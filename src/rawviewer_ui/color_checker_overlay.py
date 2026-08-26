@@ -119,6 +119,19 @@ class ColorCheckerOverlay(QWidget):
         grid_pen = QPen(QColor(theme.EMBER), 1, Qt.PenStyle.DashLine)
         painter.setPen(grid_pen)
 
+        tl, tr, br, bl = poly_pts
+        cols, rows = 6, 4
+        for i in range(1, cols):
+            u = i / cols
+            top = tl + (tr - tl) * u
+            bottom = bl + (br - bl) * u
+            painter.drawLine(top, bottom)
+        for j in range(1, rows):
+            v = j / rows
+            left = tl + (bl - tl) * v
+            right = tr + (br - tr) * v
+            painter.drawLine(left, right)
+
         # Draw 4 corner handle circles
         for idx, pt in enumerate(poly_pts):
             is_active = (idx == self._drag_idx or idx == self._hover_idx)

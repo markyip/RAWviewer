@@ -239,7 +239,13 @@ def process_linear_edit_buffer(
     merged.update(adj or {})
     img = _linear_float_from_buffer(rgb_image)
 
-    if is_default_adjustments(merged) and not uses_recovery_tone_map(merged):
+    # AI Denoise is export-only and independent of slider defaults: do not
+    # skip the pipeline when the user explicitly chose it from the menu.
+    if (
+        is_default_adjustments(merged)
+        and not uses_recovery_tone_map(merged)
+        and not use_ai_denoise
+    ):
         return img
 
     # Geometry first: every later stage (dodge/burn coordinates included)
