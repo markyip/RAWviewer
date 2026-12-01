@@ -5,6 +5,7 @@ Packaging may swap raw_r.dll / libraw_r*.dylib while rawpy.libraw_version
 stays at 0.22.x. The stamp must include the native library fingerprint so
 persisted thumb/grid/preview tiers are purged on upgrade.
 """
+
 import os
 import sys
 import tempfile
@@ -14,15 +15,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 FAILURES = []
 
 
-def check(name, ok, detail=""):
+def check(name: str, ok, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
     if not ok:
         FAILURES.append(name)
 
 
 def main() -> int:
+    import processing.unified as uip
     from image_cache import ImageCache, _libraw_native_search_dirs, libraw_runtime_stamp
-    import unified_image_processor as uip
 
     stamp = libraw_runtime_stamp()
     check("libraw_runtime_stamp is non-empty when rawpy imports", bool(stamp))
@@ -39,7 +40,7 @@ def main() -> int:
         cache = ImageCache(tmp, persistent_cache_enabled=True)
         marker = os.path.join(tmp, "libraw_pixel_ver.txt")
         check("libraw stamp marker written on init", os.path.isfile(marker))
-        with open(marker, "r", encoding="utf-8") as fh:
+        with open(marker, encoding="utf-8") as fh:
             written = fh.read().strip()
         check("marker matches current stamp", written == stamp)
 
@@ -50,7 +51,7 @@ def main() -> int:
         cache.close()
         del cache
         cache2 = ImageCache(tmp, persistent_cache_enabled=True)
-        with open(marker, "r", encoding="utf-8") as fh:
+        with open(marker, encoding="utf-8") as fh:
             written2 = fh.read().strip()
         check("stale stamp is rewritten to current", written2 == stamp)
         cache2.close()

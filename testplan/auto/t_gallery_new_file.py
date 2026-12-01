@@ -21,24 +21,24 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FAILURES = []
 
 
-def check(name, ok, detail=""):
+def check(name: str, ok, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
     if not ok:
         FAILURES.append(name)
 
 
 class _Gallery:
-    def __init__(self):
+    def __init__(self) -> None:
         self.received = None
 
-    def set_images(self, images, force_rebuild=False):
+    def set_images(self, images, force_rebuild: bool = False) -> None:
         self.received = list(images)
 
 
 class _Host:
     """Minimal stand-in carrying only what register_new_file touches."""
 
-    def __init__(self, folder, files):
+    def __init__(self, folder, files) -> None:
         self.current_folder = folder
         self.image_files = list(files)
         self.current_file_path = files[0] if files else None
@@ -62,11 +62,11 @@ class _Host:
     def _filmstrip_bar(self):
         return None
 
-    def _show_created_file(self, path):
+    def _show_created_file(self, path) -> None:
         self.opened.append(path)
 
 
-def _touch(folder, name, mtime):
+def _touch(folder, name: str, mtime):
     p = os.path.join(folder, name)
     with open(p, "wb") as fh:
         fh.write(b"\xff\xd8\xff\xe0stub")
@@ -92,8 +92,7 @@ def main() -> int:
         check("new file is added", added is True)
         check(
             "inserted in sort order, not appended",
-            [os.path.basename(p) for p in host.image_files]
-            == ["a.jpg", "b.jpg", "edit.jpg", "c.jpg"],
+            [os.path.basename(p) for p in host.image_files] == ["a.jpg", "b.jpg", "edit.jpg", "c.jpg"],
             str([os.path.basename(p) for p in host.image_files]),
         )
         check("gallery was handed the new list", host.gallery_justified.received is not None)
@@ -101,8 +100,7 @@ def main() -> int:
             "gallery list matches image_files",
             host.gallery_justified.received == host.image_files,
         )
-        check("current file index still points at the same photo",
-              host.image_files[host.current_file_index] == a)
+        check("current file index still points at the same photo", host.image_files[host.current_file_index] == a)
 
         # --- idempotent ---
         before = len(host.image_files)
@@ -132,7 +130,9 @@ def main() -> int:
         "_show_created_file exists to replace it",
         hasattr(mainmod.RAWImageViewer, "_show_created_file"),
     )
-    src = open(os.path.join(os.path.dirname(__file__), "..", "..", "src", "main.py"), encoding="utf-8").read()
+    from _source_utils import main_source
+
+    src = main_source()
     check(
         "nothing calls the missing _open_file any more",
         "self._open_file(" not in src,

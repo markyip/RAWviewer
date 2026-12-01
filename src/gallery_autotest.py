@@ -1,4 +1,4 @@
-﻿"""Gallery scroll benchmark harness (RAWVIEWER_GALLERY_AUTOTEST=1 only).
+"""Gallery scroll benchmark harness (RAWVIEWER_GALLERY_AUTOTEST=1 only).
 
 Flow (mirrors the manual repro: open file -> gallery button -> hold Up/Down):
   1. Wait for the single-view first render.
@@ -30,6 +30,7 @@ Metrics:
   first paint / confirmed gallery mode (not merely a toggle attempt).
 """
 
+import contextlib
 import os
 import time
 
@@ -41,19 +42,11 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
     duration_s = float(os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_SECONDS", "20"))
     repeat_hz = float(os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_KEY_HZ", "30"))
     settle_s = float(os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_SETTLE", "3.0"))
-    gallery_wait_s = float(
-        os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_GALLERY_WAIT", "600")
-    )
-    direction = (
-        os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_DIRECTION", "up").strip().lower()
-        or "up"
-    )
+    gallery_wait_s = float(os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_GALLERY_WAIT", "600"))
+    direction = os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_DIRECTION", "up").strip().lower() or "up"
     if direction not in ("up", "down"):
         direction = "up"
-    input_mode = (
-        os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_INPUT", "keys").strip().lower()
-        or "keys"
-    )
+    input_mode = os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_INPUT", "keys").strip().lower() or "keys"
     drag_px_s = float(os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_DRAG_PX_S", "2500"))
 
     harness_t0 = time.time()
@@ -83,10 +76,8 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
 
     def _quit_app(reason: str) -> None:
         safe_print(f"[GALLERYTEST] quit: {reason}", flush=True, force=True)
-        try:
+        with contextlib.suppress(Exception):
             viewer.close()
-        except Exception:
-            pass
         app = QApplication.instance()
         if app is not None:
             QTimer.singleShot(500, app.quit)
@@ -106,7 +97,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
         except Exception:
             return False
 
-    def _press_key():
+    def _press_key() -> None:
         # Guard: Up in single view toggles bookmark; never press until gallery.
         if not _in_gallery():
             safe_print(
@@ -123,7 +114,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
         else:
             viewer._shortcut_activate_gallery_down()
 
-    def _poll():
+    def _poll() -> None:
         g = _gallery()
         if g is None:
             return
@@ -173,7 +164,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
         )
         QApplication.sendEvent(vp, ev)
 
-    def _wheel_tick():
+    def _wheel_tick() -> None:
         """120Hz synthetic trackpad: drag 0.6s -> momentum decay -> idle 0.5s."""
         from PyQt6.QtCore import Qt
 
@@ -215,7 +206,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
                 _send_wheel(dy, Qt.ScrollPhase.ScrollMomentum)
                 state["presses"] += 1
 
-    def _heartbeat():
+    def _heartbeat() -> None:
         now = time.time()
         last = state["hb_last"]
         state["hb_last"] = now
@@ -223,11 +214,9 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
             return
         gap_ms = (now - last) * 1000.0
         if gap_ms > 25.0:
-            state["stall_gaps"].append(
-                (round(now - state["t0"], 2), round(gap_ms, 1))
-            )
+            state["stall_gaps"].append((round(now - state["t0"], 2), round(gap_ms, 1)))
 
-    def _finish():
+    def _finish() -> None:
         _poll()
         poll_timer.stop()
         gaps = sorted(g for _, g in state["stall_gaps"])
@@ -252,12 +241,10 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
             flush=True,
             force=True,
         )
-        safe_print(
-            f"[GALLERYTEST] timeline={state['samples']}", flush=True, force=True
-        )
+        safe_print(f"[GALLERYTEST] timeline={state['samples']}", flush=True, force=True)
         _quit_app("done")
 
-    def _press():
+    def _press() -> None:
         if time.time() - state["t0"] >= duration_s:
             key_timer.stop()
             # Let in-flight tiles land before the final count.
@@ -269,13 +256,12 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
         except Exception as e:  # pragma: no cover
             safe_print(f"[GALLERYTEST] key press failed: {e}", flush=True, force=True)
 
-    def _start_keyhold():
+    def _start_keyhold() -> None:
         if state["started"]:
             return
         if not _in_gallery():
             safe_print(
-                "[GALLERYTEST] refuse key-hold: view_mode="
-                f"{getattr(viewer, 'view_mode', None)}",
+                f"[GALLERYTEST] refuse key-hold: view_mode={getattr(viewer, 'view_mode', None)}",
                 flush=True,
                 force=True,
             )
@@ -293,14 +279,10 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
             if dump_path:
                 import faulthandler
 
-                state["stack_dump_fh"] = open(dump_path, "w")
-                faulthandler.dump_traceback_later(
-                    0.4, repeat=True, file=state["stack_dump_fh"]
-                )
+                state["stack_dump_fh"] = open(dump_path, "w")  # noqa: SIM115  # Intentional: must stay open for faulthandler
+                faulthandler.dump_traceback_later(0.4, repeat=True, file=state["stack_dump_fh"])
             state["wheel_phase_t0"] = state["t0"]
-            wheel_hz = float(
-                os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_WHEEL_HZ", "120")
-            )
+            wheel_hz = float(os.environ.get("RAWVIEWER_GALLERY_AUTOTEST_WHEEL_HZ", "120"))
             key_timer.setInterval(max(1, int(round(1000.0 / max(1.0, wheel_hz)))))
             key_timer.setTimerType(_Qt.TimerType.PreciseTimer)
             key_timer.timeout.connect(_wheel_tick)
@@ -324,7 +306,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
             force=True,
         )
 
-    def _try_enter_gallery():
+    def _try_enter_gallery() -> None:
         """Wait for folder scan + EXIF-sort gate (v2.5), then toggle into gallery."""
         if _in_gallery():
             _start_keyhold()
@@ -351,8 +333,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
         if n_files <= 1:
             if state["enter_attempts"] % 25 == 0:
                 safe_print(
-                    f"[GALLERYTEST] waiting for folder scan (files={n_files} "
-                    f"elapsed_s={waited:.1f})",
+                    f"[GALLERYTEST] waiting for folder scan (files={n_files} elapsed_s={waited:.1f})",
                     flush=True,
                     force=True,
                 )
@@ -361,16 +342,14 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
             return
 
         sort_ready = _exif_sort_ready()
-        if not sort_ready:
-            # v2.5: toggle is a no-op until capture-time sort finishes.
-            # v3: still enters on provisional order ??try toggle below anyway.
-            if state["enter_attempts"] % 25 == 0:
-                safe_print(
-                    f"[GALLERYTEST] waiting for EXIF sort (files={n_files} "
-                    f"elapsed_s={waited:.1f})",
-                    flush=True,
-                    force=True,
-                )
+        # v2.5: toggle is a no-op until capture-time sort finishes.
+        # v3: still enters on provisional order — try toggle below anyway.
+        if not sort_ready and state["enter_attempts"] % 25 == 0:
+            safe_print(
+                f"[GALLERYTEST] waiting for EXIF sort (files={n_files} elapsed_s={waited:.1f})",
+                flush=True,
+                force=True,
+            )
 
         state["enter_attempts"] += 1
         try:
@@ -394,7 +373,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
             )
         QTimer.singleShot(200, _try_enter_gallery)
 
-    def _wait_first_render():
+    def _wait_first_render() -> None:
         if getattr(viewer, "_single_view_first_render_logged", False):
             if state["first_render_s"] is None:
                 state["first_render_s"] = round(time.time() - harness_t0, 3)
@@ -415,8 +394,7 @@ def run_gallery_autotest(viewer, *, safe_print) -> None:
             QTimer.singleShot(200, _wait_first_render)
 
     safe_print(
-        f"[GALLERYTEST] armed settle_s={settle_s} direction={direction} "
-        f"gallery_wait_s={gallery_wait_s}",
+        f"[GALLERYTEST] armed settle_s={settle_s} direction={direction} gallery_wait_s={gallery_wait_s}",
         flush=True,
         force=True,
     )

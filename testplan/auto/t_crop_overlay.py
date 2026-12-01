@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Crop insets + overlay kernel smoke tests."""
+
 import os
 import sys
 
@@ -11,15 +12,16 @@ import numpy as np
 FAILURES = []
 
 
-def check(name, ok, detail=""):
+def check(name: str, ok, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
     if not ok:
         FAILURES.append(name)
 
 
 def main() -> int:
-    from raw_adjustments import DEFAULT_ADJUSTMENTS
     from raw_transform import apply_geometry, has_geometry
+
+    from raw_adjustments import DEFAULT_ADJUSTMENTS
 
     for k in ("CropLeft", "CropRight", "CropTop", "CropBottom"):
         check(f"DEFAULT has {k}", k in DEFAULT_ADJUSTMENTS)
@@ -37,7 +39,7 @@ def main() -> int:
     check("crop shrinks width", out.shape[1] < img.shape[1], f"{out.shape}")
     check("crop shrinks height", out.shape[0] < img.shape[0], f"{out.shape}")
 
-    from rawviewer_ui.crop_overlay import CropOverlayItem
+    from rawviewer_ui.overlays.crop_overlay import CropOverlayItem
 
     item = CropOverlayItem()
     item.set_image_size(200, 100)

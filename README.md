@@ -58,6 +58,25 @@
 
 Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md)
 
+## 3.1.2 test builds (pre-release)
+
+Source-only test pre-releases on top of 3.1.1. Not a mainstream version, and no packaged build (EXE) is attached. [test.2](https://github.com/Tuhin-thinks/RAWviewer/releases/tag/v3.1.2-test.2), [test.1](https://github.com/Tuhin-thinks/RAWviewer/releases/tag/v3.1.2-test.1). Day-to-day work happens on **`develop`**, which feature branches start from; `main` carries the tested state.
+
+- **Fewer import cycles**: the largest import cycle went from 61 modules to 40, by moving shared helpers (adjustments, cache limits, camera white balance, GPU workspaces) into small leaf modules. No behaviour change.
+- **Typing and lint cleanup**: `from __future__ import annotations` removed, ruff formatting applied, and typing tools added under `scripts/typing/`. Rules for contributors are in [`CLAUDE.md`](CLAUDE.md).
+- **Docs for the remaining work**: [`docs/TYPING_UPGRADE_PLAN.md`](docs/TYPING_UPGRADE_PLAN.md) and [`docs/typing/PENDING_WORK.md`](docs/typing/PENDING_WORK.md) (measured mypy counts included).
+- **Verified**: 15 tests pass, all 269 modules import, and the app launched three times with `launch_dev.bat lite` with no tracebacks.
+- **Known issue (older than this work)**: a `Could not pre-seed semantic metadata` warning on launch in the Lite profile. It is caught and logged, and the app keeps running.
+- **Next**: Explorer-style gallery multi-select (Shift and Ctrl+Shift range select) and Recycle Bin or permanent delete.
+
+## 3.1.1 (bug fixes)
+
+A small fix release on top of 3.1.0. [Release page](https://github.com/Tuhin-thinks/RAWviewer/releases/tag/v3.1.1).
+
+- **Gallery portraits upright again**: portrait shots (notably Sony, whose 16:9 preview differs from the 3:2 sensor) no longer show sideways or upside down in the gallery. Single view was already correct. If old thumbnails still look rotated, run `clear_cache.bat` once.
+- **Windows installer builds again**: fixed the `build_windows.bat` failures that followed the source restructure, and the installed app now reports the right version and honours the Standard/Plus choice made at install time.
+- **Startup**: resolved circular imports that broke dev launches after the restructure.
+
 ## 3.1.0 (stability + performance vs 3.0.2)
 
 **3.1.0 is a stability and performance patch**, not a feature train. It is **not on `main` yet** (PR **#10** → `release/3.1.0`). GitHub Releases still ship **3.0.2**. Testers: [`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md). Notes: [`RELEASE_NOTES.md`](RELEASE_NOTES.md#version-310).
@@ -128,7 +147,7 @@ That's the whole culling workflow. Everything else below is optional.
 <details>
 <summary><strong>All browsing &amp; gallery shortcuts</strong></summary>
 
-Open a folder (menu, drag-and-drop, or double-click a photo). Scroll the **gallery**; click a thumbnail for full-screen view. On **large folders** (thousands of photos), the **Gallery** button appears once capture-time sorting finishes, so thumbnails are in shooting order; if metadata is already cached, sort is instant. In gallery view, drag the **size slider** in the bottom bar to change thumbnail size.
+Open a folder (menu, drag-and-drop, or double-click a photo). Scroll the **gallery**; click a thumbnail to select it and **double-click** (or press **Enter**) for full-screen view. On **large folders** (thousands of photos), the **Gallery** button appears once capture-time sorting finishes, so thumbnails are in shooting order; if metadata is already cached, sort is instant. In gallery view, drag the **size slider** in the bottom bar to change thumbnail size.
 
 | Key | Action |
 |-----|--------|
@@ -139,12 +158,16 @@ Open a folder (menu, drag-and-drop, or double-click a photo). Scroll the **galle
 | **0–5** | Star rating (**0** clears; bottom stars in single view too) |
 | **6–9** | Color label (Red / Yellow / Green / Blue; **Shift+6** Purple; same key clears) |
 | **K** | Edit keywords |
-| **↓** | Move to Discard folder |
-| **Delete** | Delete image(s) |
+| **↓** | Single view: move to Discard folder |
+| **Delete** | Delete image(s) to the Recycle Bin / Trash |
+| **Shift+Delete** | Gallery: delete selection permanently (confirmation, cannot be undone) |
+| **Ctrl+↓** | Gallery: move selection to Discard folder |
 | **Esc** | Gallery: clear selection → exit filters · Single view: back to gallery |
+| **Click** | Gallery: select only this photo |
 | **Ctrl/Cmd+click** | Gallery: toggle selection |
-| **Shift+click** | Gallery: select range (visible order) |
-| **↑** | Gallery: scroll up · Compare: promote candidate |
+| **Shift+click** | Gallery: select range from the anchor (Explorer-style) · **Ctrl+Shift+click** adds the range |
+| **Arrows / Home / End** | Gallery: move the cursor; **Shift** extends the range, **Ctrl** moves without selecting, **Ctrl+Space** toggles |
+| **↑** | Gallery: move up · Compare: promote candidate |
 | **C** | Toggle Compare mode on/off (requires multiple images selected) |
 | **E** | Show / hide **Adjust** panel |
 | **G** | Cycle composition guide |

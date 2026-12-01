@@ -6,6 +6,7 @@ globals in-process only.
 
 Usage: pixi run python3 scripts/tools/shadow_tuning_sweep.py <file.CR3> <out_dir>
 """
+
 import os
 import sys
 
@@ -47,9 +48,10 @@ def main() -> None:
     out_dir = sys.argv[2] if len(sys.argv) > 2 else "/tmp/shadow_sweep"
     os.makedirs(out_dir, exist_ok=True)
 
-    from unified_image_processor import UnifiedImageProcessor
-    from raw_adjustments import DEFAULT_ADJUSTMENTS
     import raw_pv2012 as pv
+
+    from processing.unified import UnifiedImageProcessor
+    from raw_adjustments import DEFAULT_ADJUSTMENTS
 
     proc = UnifiedImageProcessor()
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -61,7 +63,7 @@ def main() -> None:
 
     orig_apply = pv.apply_pv2012_tone_rgb
 
-    def patched_apply(img, adj, *, damp_max=0.85, lift_div=3.0, anchor_hi=0.012):
+    def patched_apply(img, adj, *, damp_max: float = 0.85, lift_div: float = 3.0, anchor_hi: float = 0.012):
         # Re-implements apply_pv2012_tone_rgb's body with the damp/anchor
         # knobs parameterized, so we can sweep without editing the module.
         lum_ = pv._luminance(img)
@@ -93,7 +95,7 @@ def main() -> None:
         return np.clip(out, 0.0, None)
 
     import raw_edit_pipeline as rep
-    from raw_edit_pipeline import process_linear_edit_buffer, linear_to_display_uint8
+    from raw_edit_pipeline import linear_to_display_uint8, process_linear_edit_buffer
 
     for label, overrides in VARIANTS:
         damp_max = overrides.get("_DAMP_MAX_OVERRIDE", 0.85)

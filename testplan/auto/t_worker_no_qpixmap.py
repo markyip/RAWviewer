@@ -17,7 +17,6 @@ import tempfile
 import threading
 
 import numpy as np
-from PyQt6.QtCore import QThread
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import QApplication
 
@@ -28,7 +27,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FAILURES = []
 
 
-def check(name, ok, detail=""):
+def check(name: str, ok, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
     if not ok:
         FAILURES.append(name)
@@ -40,7 +39,7 @@ _app = QApplication.instance() or QApplication([])
 def main() -> int:
     import cv2
 
-    import unified_image_processor as uip
+    import processing.unified as uip
     from common_image_loader import load_qimage_safe
 
     with tempfile.TemporaryDirectory() as d:
@@ -58,15 +57,14 @@ def main() -> int:
                 f"{img.width()}x{img.height()}",
             )
         small = load_qimage_safe(jpg, max_edge=100)
-        check("max_edge is honoured", max(small.width(), small.height()) == 100,
-              f"{small.width()}x{small.height()}")
+        check("max_edge is honoured", max(small.width(), small.height()) == 100, f"{small.width()}x{small.height()}")
         check("missing file yields a null QImage", load_qimage_safe(os.path.join(d, "no.jpg")).isNull())
 
         # --- the thread predicate ---
         check("main thread reports as the GUI thread", uip._on_gui_thread() is True)
         seen = {}
 
-        def probe():
+        def probe() -> None:
             seen["gui"] = uip._on_gui_thread()
 
         t = threading.Thread(target=probe)
@@ -85,7 +83,7 @@ def main() -> int:
 
         result = {}
 
-        def worker():
+        def worker() -> None:
             try:
                 result["buf"] = proc._process_regular_image(jpg, use_full_resolution=True)
             except Exception as exc:  # noqa: BLE001
@@ -101,9 +99,11 @@ def main() -> int:
             isinstance(buf, QImage) and not isinstance(buf, QPixmap),
             type(buf).__name__,
         )
-        check("worker QImage carries the pixels", buf is not None and not buf.isNull()
-              and (buf.width(), buf.height()) == (320, 240),
-              f"{buf.width()}x{buf.height()}" if buf is not None else "None")
+        check(
+            "worker QImage carries the pixels",
+            buf is not None and not buf.isNull() and (buf.width(), buf.height()) == (320, 240),
+            f"{buf.width()}x{buf.height()}" if buf is not None else "None",
+        )
 
     # --- the delivery path exists on both ends ---
     import image_load_manager as ilm
@@ -111,7 +111,10 @@ def main() -> int:
 
     check("manager exposes qimage_ready", hasattr(ilm.ImageLoadManager, "qimage_ready"))
     check("host has the converting slot", hasattr(mainmod.RAWImageViewer, "on_manager_qimage_ready"))
-    src = open(os.path.join(os.path.dirname(__file__), "..", "..", "src", "image_load_manager.py"), encoding="utf-8").read()
+    with open(
+        os.path.join(os.path.dirname(__file__), "..", "..", "src", "image_load_manager", "worker.py"), encoding="utf-8"
+    ) as fh:
+        src = fh.read()
     check("the worker emits QImage buffers rather than dropping them", "qimage_ready.emit" in src)
 
     # --- the conversion must not be paid for a photo already navigated away ---

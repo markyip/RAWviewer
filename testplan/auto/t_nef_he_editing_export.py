@@ -7,6 +7,7 @@ display-referred edit base. Nikon HE/HE* and Sony ARW6 (before the packaging
 LibRaw pin) are the main cases. Composite DNGs that prefer embedded preview
 remain browse-only.
 """
+
 import inspect
 import os
 import sys
@@ -16,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 FAILURES = []
 
 
-def check(name, ok, detail=""):
+def check(name: str, ok, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
     if not ok:
         FAILURES.append(name)
@@ -27,7 +28,7 @@ def main() -> int:
 
     app = QApplication.instance() or QApplication(sys.argv)  # noqa: F841
     import main as mainmod
-    import unified_image_processor as uip
+    import processing.unified as uip
 
     src = inspect.getsource(mainmod.RAWImageViewer._editing_supported_for_file)
     check(
@@ -37,8 +38,7 @@ def main() -> int:
     )
     check(
         "unsupported-paths set does not refuse Adjust",
-        "if key in _LIBRAW_UNSUPPORTED_PATHS" not in src
-        and "key in _LIBRAW_UNSUPPORTED_PATHS" not in src,
+        "if key in _LIBRAW_UNSUPPORTED_PATHS" not in src and "key in _LIBRAW_UNSUPPORTED_PATHS" not in src,
         "that set is exactly the embedded-JPEG edit fallback population",
     )
     check(
@@ -81,13 +81,12 @@ def main() -> int:
     )
     check(
         "LibRaw unsupported uses LibRawFileUnsupportedError",
-        "_is_libraw_unsupported_error" in impl
-        or "LibRawFileUnsupportedError" in impl,
+        "_is_libraw_unsupported_error" in impl or "LibRawFileUnsupportedError" in impl,
     )
 
     # --- _nef_he_compressed helper still works for browse detection ---
     class FakeCache:
-        def __init__(self, row):
+        def __init__(self, row) -> None:
             self._row = row
 
         def get_exif(self, file_path):

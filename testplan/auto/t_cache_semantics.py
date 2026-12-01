@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """UnifiedImageProcessor cache semantics: sidecar memo, stash consumption."""
+
 import os
 import shutil
 import sys
@@ -12,7 +13,7 @@ import numpy as np  # noqa: E402
 FAILURES = []
 
 
-def check(name, ok, detail=""):
+def check(name: str, ok, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
     if not ok:
         FAILURES.append(name)
@@ -22,7 +23,7 @@ def main() -> int:
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication(sys.argv)  # noqa: F841
-    from unified_image_processor import UnifiedImageProcessor
+    from processing.unified import UnifiedImageProcessor
     from raw_adjustments import (
         AS_SHOT_TEMP_KEY,
         DEFAULT_ADJUSTMENTS,
@@ -36,7 +37,8 @@ def main() -> int:
     tmpd = tempfile.mkdtemp()
     try:
         img_path = os.path.join(tmpd, "t.CR3")
-        open(img_path, "wb").write(b"stub")
+        with open(img_path, "wb") as fh:
+            fh.write(b"stub")
         adj = dict(DEFAULT_ADJUSTMENTS)
         adj[AS_SHOT_TEMP_KEY] = 5500.0
         adj["Exposure2012"] = 0.5
