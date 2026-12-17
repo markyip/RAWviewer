@@ -1163,19 +1163,6 @@ class JustifiedGallery(QWidget):
                 best_left = left
         return best_idx
 
-    def _get_first_visible_image_index(self) -> int:
-        idx = self._get_upper_left_visible_image_index()
-        if idx >= 0:
-            return idx
-        scroll = self._scroll_area_widget()
-        if scroll is None:
-            return -1
-        scroll_y = scroll.verticalScrollBar().value()
-        for i, item in enumerate(self._gallery_layout_items):
-            if item["rect"].bottom() > scroll_y:
-                return i
-        return -1
-
     def begin_zoom_session(self) -> bool:
         """Begin interactive zoom; capture upper-left anchor for scroll restore."""
         if not self._gallery_layout_items:

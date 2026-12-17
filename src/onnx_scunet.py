@@ -85,38 +85,69 @@ def _model_candidates() -> tuple:
     return (primary, secondary, legacy)
 
 
+_GIT_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/"
+_MIN_ONNX_MODEL_BYTES = 4096
+
+
+def is_valid_onnx_model_file(path: str) -> bool:
+    """True when ``path`` is a real ONNX binary, not missing or a Git LFS pointer."""
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        if os.path.getsize(path) < _MIN_ONNX_MODEL_BYTES:
+            return False
+        with open(path, "rb") as fh:
+            head = fh.read(len(_GIT_LFS_POINTER_PREFIX))
+        if head.startswith(_GIT_LFS_POINTER_PREFIX):
+            return False
+        return True
+    except OSError:
+        return False
+
+
 def scunet_model_path() -> str:
     """Absolute path to the best available denoise ONNX model.
 
-    Returns the platform-preferred model if present, else any other known
-    model, else the preferred download destination (may not exist yet).
+    Returns the platform-preferred valid model if present, else any other valid
+    known model, else the preferred download destination (may not exist yet or
+    may still be an unhydrated Git LFS pointer).
     """
     base_dir = _models_dir()
     first_missing = None
     for name, _url, _sha in _model_candidates():
         p = os.path.join(base_dir, name)
-        if os.path.exists(p):
+        if is_valid_onnx_model_file(p):
             return p
         if first_missing is None:
             first_missing = p
     return first_missing
 
 
-def ensure_scunet_model_downloaded() -> bool:
-    """Best-effort fetch of the platform-preferred denoise model if missing."""
+def ensure_scunet_model_downloaded(cancel_check=None) -> bool:
+    """Best-effort fetch of the platform-preferred denoise model if missing/LFS pointer."""
     logger = logging.getLogger(__name__)
-    if os.path.exists(scunet_model_path()):
+    if is_valid_onnx_model_file(scunet_model_path()):
         return True
+    if cancel_check is not None and cancel_check():
+        return False
     try:
         from ssl_certs import urlretrieve
 
+        os.makedirs(_models_dir(), exist_ok=True)
         # Download to a temp file and verify integrity before moving into place,
         # so a failed/tampered download never leaves a loadable corrupt model.
         for name, url, sha256 in _model_candidates():
+            if cancel_check is not None and cancel_check():
+                return False
             model_path = os.path.join(_models_dir(), name)
             tmp_path = model_path + ".part"
             try:
                 urlretrieve(url, tmp_path, timeout=300)
+                if cancel_check is not None and cancel_check():
+                    return False
+                if not is_valid_onnx_model_file(tmp_path):
+                    logger.warning("[DENOISE] Downloaded file from %s is not a valid ONNX model", url)
+                    continue
                 if _sha256_of_file(tmp_path).lower() != sha256.lower():
                     logger.warning("[DENOISE] Model download from %s failed SHA-256 verification", url)
                     continue

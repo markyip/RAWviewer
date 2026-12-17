@@ -58,23 +58,21 @@
 
 Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md)
 
-## 3.1.0 (stability + performance vs 3.0.2)
+## 3.1.0 & Follow-ups (stability, Rust hybrid core & culling tools)
 
-**3.1.0 is a stability and performance patch**, not a feature train. It is **not on `main` yet** (PR **#10** → `release/3.1.0`). GitHub Releases still ship **3.0.2**. Testers: [`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md). Notes: [`RELEASE_NOTES.md`](RELEASE_NOTES.md#version-310).
+**3.1.0 + follow-ups** deliver stability, low-RAM reliability, a **hybrid Rust compute core**, **LibRaw 202611** build readiness, and high-impact culling tools on top of **3.0.2**. Testers: [`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md). Notes: [`RELEASE_NOTES.md`](RELEASE_NOTES.md#version-310).
 
-What 3.1.0 **ships** vs 3.0.2:
+What this line **ships** vs 3.0.2:
 
-- **RAM-tier overlay that actually sticks on ≤16 GB** — idle-preload / hover full-res no longer inherit 24 GB numbers; Adjust settle long-edge cap; gallery thumbnail byte budget. Export stays full-res. No memory-tier picker.
-- **Gallery scroll and load** — viewport-aimed queue, missing tiles return, trackpad sub-pixel, folder change does not wipe thumbs, cancel-once loads; scrollbar date bubble is throttled (cache-hit preview only).
-- **Caches** — byte-budget full-image cache; JSON-only EXIF blobs (no pickle); no wipe of every tier when Adjust is opened and left unchanged.
-- **Export reliability** — band seams, silent AI-denoise skip on the banded path, encoded-space dither; Plus AI denoise restored with NAFNet / half-res + **AI Detail**.
-- **Crash / thread / cancel** — no `QPixmap` on workers, slot double-free, `id()` registry, CUDA-GL thread, prefetch error storm; Pillow pixel cap; orientation-verify queue cap.
-- **HE/HE\* NEF and new Sony (ARW6)** — Adjust via LibRaw when possible, otherwise embedded JPEG; undecodable RAW keeps the embedded preview (not a grey tile). Packaged builds use LibRaw master.
-- **Adjust Global UX** — combined Auto Tone; panel docks left/right; LUT thumbs; rearrangeable sections (histogram pinned); Windows display brightness while Adjust is open (macOS already did this); ColorChecker camera profile; anamorphic desqueeze; startup splash.
+- **Hybrid Rust compute core (`rust/rawviewer_core`) + strip-fused RAW pipeline** — 45 MP full-res CPU RAW decode **~5.9× faster** (`397 ms → 67.5 ms`), half-res **~4.9× faster**, 16-bit TIFF export **~1.9× faster**, dithered 8-bit encode **~4.7× faster**, and **~40× lower peak intermediate RAM** (~650 MB → ~15 MB). Zero external Rust crates; automatic Python/OpenCV fallback (`RAWVIEWER_RUST_CORE=0` to disable).
+- **New culling & ingest tools** — **True RAW Sensor Histogram** (double-click histogram `H` for 12-EV R/G/B sensor data + clip %), **Focus Peaking (`V`)** in single view & Compare, **Quick ±1 EV Exposure Check (`[` / `]` / `\`)**, **Burst Sharpness Auto-Rank** (`File → Rank Burst by Sharpness`), and **SHA-256 Verified Card Ingest** (`File → Ingest from Card…`, `Ctrl+Shift+I`).
+- **RAM-tier overlay & OS memory-pressure backoff** — idle-preload / hover full-res no longer inherit 24 GB numbers on ≤16 GB; Adjust settle long-edge cap; gallery thumbnail & full-image byte budgets; session-sticky OS pressure backoff. Export stays full-res. No memory-tier picker.
+- **Gallery scroll, load & EXIF persistence** — viewport-aimed queue, missing tiles return, trackpad sub-pixel, folder change preserves disk thumbs, throttled scrollbar date bubble (RAM-cache only), JSON-only EXIF blobs (no pickle), and dedicated SQLite `rating` + `verified_orientation` columns + XMP star read so ratings survive restarts.
+- **Export reliability & Plus AI denoise** — fixed banded Dodge & Burn export (`row_offset`), banded shadow-damp overlap, encoded-space dither, HE-NEF `uint8` BT.709 linearization (no double-gamma washout), and Plus AI denoise on-demand download + Git LFS validation (SCUNet on Windows / NAFNet on macOS & Linux + **AI Detail**).
+- **LibRaw 202611 readiness & new formats** — build scripts updated for **LibRaw 202611** (native Nikon HE/HE\*, Canon R6 Mark III, Sony A7 V / A7R VI, automatic `LIBRAW_ABI_VERSION` handling) plus `nefx` / `crn` format recognition; undecodable RAWs still develop cleanly via embedded JPEG in Adjust without refusing.
+- **Adjust Global UX** — combined Auto Tone, left/right dock, LUT thumbs, drag-to-reorder sections (histogram pinned, right-click `Reset Order`), Windows & macOS display brightness while Adjust is open, ColorChecker camera calibration (with full WB+HSL apply), anamorphic desqueeze & manual distortion, WB dropper `Esc` cancel, and startup splash.
 
-*(Not in this cut:)* EXIF blob persist for fields that only lived in RAM. Shared sidecar XML parse stays with 3.2 mask XMP on `development`.
-
-Masks, pairing, MCP, Share to AI, RAM-tiered banded-export workers / OpenBLAS caps, and the rest of the feature train stay on **`development` (3.2+)** — see [Looking ahead](#looking-ahead). Generative editing stays shelved.
+Masks, RAW+JPEG pairing, MCP, Share to AI, and the rest of the 3.2+ feature train remain on **`development`** — see [Looking ahead](#looking-ahead). Generative editing stays shelved.
 
 ---
 
@@ -115,13 +113,13 @@ Open any folder of photos (drag it onto the window, or double-click a photo). Th
 |-----|--------|
 | **← / →** | Previous / next photo |
 | **Space** or double-click | Fit ↔ 100% zoom |
-| **0–5** | Star rating (0 clears; bottom stars work too) |
-| **6–9** | Color label (Red / Yellow / Green / Blue; **Shift+6** Purple; same key clears) |
-| **K** | Edit keywords (XMP `dc:subject`) |
+| **0–5** | Star rating (0 clears; bottom stars work too; persists to XMP & cache) |
 | **↓** | Move to Discard folder |
 | **C** | Compare selected photos side by side |
+| **V** | Toggle Focus Peaking (sharp-edge highlight) |
+| **[ / ] / \\** | Quick ±1 EV exposure check in single view (`\` resets; browse-only) |
 | **E** | Open the Adjust (develop) panel |
-| **Esc** | Back to gallery |
+| **Esc** | Cancel WB dropper / close Adjust / back to gallery |
 
 That's the whole culling workflow. Everything else below is optional.
 
@@ -137,30 +135,31 @@ Open a folder (menu, drag-and-drop, or double-click a photo). Scroll the **galle
 | **←** / **→** | Previous / next image |
 | **Scroll wheel** | Previous / next (single view, fit mode) |
 | **0–5** | Star rating (**0** clears; bottom stars in single view too) |
-| **6–9** | Color label (Red / Yellow / Green / Blue; **Shift+6** Purple; same key clears) |
-| **K** | Edit keywords |
-| **↓** | Move to Discard folder |
+| **↓** | Move to Discard folder (single view or gallery selection) |
 | **Delete** | Delete image(s) |
-| **Esc** | Gallery: clear selection → exit filters · Single view: back to gallery |
+| **Esc** | Gallery: clear selection → exit filters · Single view: cancel WB dropper → close Adjust → back to gallery |
 | **Ctrl/Cmd+click** | Gallery: toggle selection |
 | **Shift+click** | Gallery: select range (visible order) |
 | **↑** | Gallery: scroll up · Compare: promote candidate |
-| **C** | Toggle Compare mode on/off (requires multiple images selected) |
+| **C** | Toggle Compare mode on/off (requires multiple images selected; in Adjust: split compare) |
 | **E** | Show / hide **Adjust** panel |
 | **G** | Cycle composition guide |
-| **H** | Show / hide histogram |
+| **H** | Show / hide histogram (**double-click** card to toggle **RAW 12-EV sensor histogram**) |
 | **J** | Toggle highlight/shadow clipping overlay |
+| **V** | Toggle **Focus Peaking** sharp-edge overlay (single view & Compare) |
+| **[ / ] / \\** | Quick **±1 EV** exposure check in single view (`\` resets; browse-only) |
 | **P** | Toggle RAW recovery preview — LibRaw Reconstruct + local polish (RAW/DNG, session only; fit-only). Not the Adjust Highlights/Shadows sliders. |
 | **F** | Show / hide focus overlay (supported files) |
 | **M** | Show / hide GPS map overlay (single view, geotagged photos) |
+| **Ctrl+Shift+I** | **File → Ingest from Card…** (SHA-256 verified copy into dated folders) |
 
-**Gallery rating filter:** use the bottom **stars** to show only photos rated N★ and above. Color-label dots sit on tiles when a label is set.
+**Gallery rating filter:** use the bottom **stars** to show only photos rated N★ and above.
 
-**RAW+JPEG pairing** (on by default) stacks a same-name RAW and JPEG into one `R+J` tile. **Burst grouping** is optional and **off** by default (needs **3+** frames; you pick the cover). Pairing and bursts are separate toggles — a two-file RAW+JPEG pair is never a burst.
+**Burst grouping** is optional and **off** by default (needs **3+** frames). Use **File → Rank Burst by Sharpness** to score frames by AF/center sharpness and pick the sharpest cover automatically.
 
 **Single-view workflow toggle:** switch between **Embedded JPEG (Fast)** and **RAW (High Quality)** rendering. **Recovery preview (P)** uses Reconstruct + local polish to judge extreme contrast. It is not the Highlights/Shadows sliders (those compress/lift scene-linear luminance and cannot restore hue in fully blown whites).
 
-**Share:** bottom **Share / Open** button, or drag gallery / film-strip thumbnails out. On Mac the menu includes AirDrop (original file) and messaging apps such as WhatsApp / Signal (JPEG proxy for RAW). **File → Share to AI agent** hands a preview JPEG + MCP ticket to an agent (style brief is not a generative prompt). See [`docs/macos-sharing.md`](docs/macos-sharing.md) and [`docs/MCP.md`](docs/MCP.md).
+**Share:** bottom **Share / Open** button, or drag gallery / film-strip thumbnails out. *(RAW+JPEG pairing, color labels/keywords, WhatsApp/Signal JPEG proxy, and Share to AI/MCP belong to the 3.2+ train on `development`.)*
 
 </details>
 
@@ -344,7 +343,7 @@ To clear cache: **`scripts\Launch\windows\clear_cache.bat`** (Windows) · **`scr
 | `bash: command not found` | Type `cd `, drag the extracted folder onto Terminal, press Return, then run the command again |
 | Can't read Desktop/Documents | System Settings → Privacy → **Full Disk Access** → add RAWviewer |
 | Search says models missing (**Plus**) | Open gallery search and click **Download** when prompted (needs internet once) |
-| No **AI denoise** in Export menu | Expected — export-time SCUNet denoise was removed in 3.0.1; use Adjust chroma NR + JPEG/WebP/TIFF export. |
+| No **AI denoise** in Export menu | Ensure you are running **Plus** (Standard omits AI denoise). On first AI Denoise export, RAWviewer downloads the NAFNet ONNX model automatically (needs internet once and `onnxruntime`). |
 | Download failed (SSL / certificate error) | On a corporate VPN or proxy, add your organization's root certificate to **Keychain Access** and set it to **Always Trust** |
 | Need to uninstall completely | Use **`Uninstall RAWviewer.command`** from the release zip — not Trash alone |
 | Uninstall scripts missing | Re-download the release zip from [Releases](https://github.com/markyip/RAWviewer/releases/latest); scripts are inside the extracted folder |
@@ -416,7 +415,7 @@ Build scripts, environment variables, memory tuning, and architecture notes: **[
 | **macOS Plus** | `./scripts/Launch/macos/build_macos_full.sh` | `dist/RAWviewer.app` + release zip |
 | **macOS Standard** | `./scripts/Launch/macos/build_macos_lite.sh` | `dist/RAWviewer_Lite.app` + release zip |
 
-Day-to-day without packaging: `pixi install && pixi run start`, or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
+Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run start` (the Rust hybrid core is optional — Python/OpenCV fallback works automatically if skipped), or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
 
 **Plus (CUDA)** installs `cupy-cuda12x` for GPU demosaic (serialized, typically ~1.25–1.4× vs CPU Fast RAW; no multi-GB PyTorch). **Plus (DirectML)** and **Standard** use CPU Fast RAW. On Windows, AI search uses ONNX DirectML in both Plus editions; macOS Plus uses Core ML.
 

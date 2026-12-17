@@ -1,8 +1,9 @@
 # Build LibRaw from third_party/ and install raw_r.dll into the active rawpy.
 #
-# Why: stock rawpy 0.27 ships LibRaw 0.22.1, which cannot demosaic some newer
-# Sony ARWs (ILCE-7M5 / ARW6). LibRaw master in third_party/ includes the
-# decoder; we swap only the DLL so the Cython extension stays the PyPI wheel.
+# Why: stock rawpy wheels lag LibRaw master / 202611 snapshots (Sony ARW6 /
+# ILCE-7M5 and LibRaw 202611 native Nikon HE/HE* decoding). When LibRaw 202611+
+# introduces LIBRAW_ABI_VERSION, this script also supports rebuilding rawpy
+# against the local 202611 headers (RAWVIEWER_LIBRAW_REBUILD_RAWPY=1 or auto).
 #
 # Requires: VS 2017+ (nmake), cmake, zlib + libjpeg (vcpkg x64-windows-static
 # is bootstrapped under .cache/libraw_vcpkg when CMAKE_PREFIX_PATH is unset).
@@ -178,10 +179,30 @@ function Build-LibRawDll {
     Write-Host "[libraw] Cached $CachedDll"
 }
 
+function Test-LibRaw202611Abi {
+    $verHeader = Join-Path $LibRaw "libraw\libraw_version.h"
+    if (-not (Test-Path $verHeader)) { return $false }
+    return [bool](Select-String -Path $verHeader -Pattern "LIBRAW_ABI_VERSION" -Quiet)
+}
+
 function Install-IntoRawpy([string]$Py) {
     $rawpyDir = & $Py -c "import rawpy, os; print(os.path.dirname(rawpy.__file__))"
     if (-not $rawpyDir -or -not (Test-Path $rawpyDir)) {
         throw "rawpy not importable with $Py — pip install rawpy first."
+    }
+    if ((Test-LibRaw202611Abi) -or ($env:RAWVIEWER_LIBRAW_REBUILD_RAWPY -eq "1")) {
+        $installPrefix = Join-Path $CacheDir "cmake-build\install"
+        if (Test-Path (Join-Path $installPrefix "include\libraw")) {
+            Write-Host "[libraw] LibRaw 202611+ ABI detected — rebuilding rawpy against $installPrefix ..."
+            $env:LIBRAW_INCLUDE_DIR = Join-Path $installPrefix "include"
+            $env:LIBRAW_LIB_DIR = Join-Path $installPrefix "lib"
+            $env:RAWPY_USE_SYSTEM_LIBRAW = "1"
+            & $Py -m pip install --no-binary rawpy --no-deps --force-reinstall "rawpy>=0.28.0"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "[libraw] Source rebuild of rawpy failed; continuing with raw_r.dll swap."
+            }
+            $rawpyDir = & $Py -c "import rawpy, os; print(os.path.dirname(rawpy.__file__))"
+        }
     }
     $dest = Join-Path $rawpyDir.Trim() "raw_r.dll"
     $bak = "$dest.stock"
@@ -236,4 +257,4 @@ if ($needBuild) {
 
 Install-IntoRawpy $py
 Test-Rawpy $py
-Write-Host "[libraw] OK — packaging LibRaw (ARW6-capable) is in place."
+Write-Host "[libraw] OK — packaging LibRaw (ARW6 / 202611 Nikon HE-ready) is in place."

@@ -18,21 +18,41 @@ import os
 import numpy as np
 
 
+_RGB_TO_YCBCR_MAT = np.array(
+    [
+        [0.2126, 0.7152, 0.0722],
+        [-0.1146, -0.3854, 0.5000],
+        [0.5000, -0.4542, -0.0458],
+    ],
+    dtype=np.float32,
+)
+_YCBCR_TO_RGB_MAT = np.array(
+    [
+        [1.0, 0.0, 1.5748],
+        [1.0, -0.1873, -0.4681],
+        [1.0, 1.8556, 0.0],
+    ],
+    dtype=np.float32,
+)
+
+
 def _rgb_to_ycbcr(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
-    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    cb = -0.1146 * r - 0.3854 * g + 0.5000 * b + 0.5
-    cr = 0.5000 * r - 0.4542 * g - 0.0458 * b + 0.5
+    import cv2
+
+    ycc = cv2.transform(np.ascontiguousarray(rgb, dtype=np.float32), _RGB_TO_YCBCR_MAT)
+    y, cb, cr = cv2.split(ycc)
+    cb += np.float32(0.5)
+    cr += np.float32(0.5)
     return y, cb, cr
 
 
 def _ycbcr_to_rgb(y: np.ndarray, cb: np.ndarray, cr: np.ndarray) -> np.ndarray:
-    cb0 = cb - 0.5
-    cr0 = cr - 0.5
-    r = y + 1.5748 * cr0
-    g = y - 0.1873 * cb0 - 0.4681 * cr0
-    b = y + 1.8556 * cb0
-    return np.stack([r, g, b], axis=-1)
+    import cv2
+
+    cb0 = np.ascontiguousarray(cb, dtype=np.float32) - np.float32(0.5)
+    cr0 = np.ascontiguousarray(cr, dtype=np.float32) - np.float32(0.5)
+    y0 = np.ascontiguousarray(y, dtype=np.float32)
+    return cv2.transform(cv2.merge([y0, cb0, cr0]), _YCBCR_TO_RGB_MAT)
 
 
 def _bilateral_channel(channel: np.ndarray, sigma_color: float, *, preview: bool) -> np.ndarray:

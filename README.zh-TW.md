@@ -58,23 +58,21 @@
 
 完整變更說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)
 
-## 3.1.0（相對 3.0.2 的穩定度＋效能）
+## 3.1.0 與後續更新（穩定度、Rust 混合核心與篩片工具）
 
-**3.1.0 是穩定度與效能補丁**，不是功能車次。**尚未合進 `main`**（PR **#10** → `release/3.1.0`）。GitHub Releases 目前仍是 **3.0.2**。測試：[`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md)。說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)。
+**3.1.0 與後續更新**在 **3.0.2** 基礎上帶來穩定度、低記憶體可靠度、**Rust 混合運算核心**、**LibRaw 202611** 建置支援與實用篩片工具。測試：[`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md)。說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)。
 
-3.1.0 **相對 3.0.2 出貨**的內容：
+相對於 3.0.2 的重點：
 
-- **低記憶體機器上 RAM 分級會真正覆寫** — idle 預載／游標停留全圖不再繼承 24 GB 數字；Adjust settle 長邊上限；圖庫縮圖位元組預算。匯出仍全解析度。沒有記憶體分級選單。
-- **圖庫捲動與載入** — 佇列對準可視範圍、消失的縮圖會回來、觸控板次像素、切資料夾不清縮圖、取消載入只收尾一次；捲軸日期氣泡有節流（只吃記憶體快取預覽）。
-- **快取** — 完整影像改位元組預算；EXIF blob 只走 JSON（不再 pickle）；開啟 Adjust 未編輯離開不清所有層。
-- **匯出可靠度** — 分帶接縫、分段路徑靜默跳過 AI 降噪、編碼空間 dither；Plus AI 降噪恢復並含 NAFNet／半解析度與 **AI Detail**。
-- **當機／執行緒／取消** — 工作執行緒不建 `QPixmap`、配額重複釋放、`id()` 登錄表、CUDA-GL 執行緒、預載錯誤風暴；Pillow 像素上限；方向驗證佇列上限。
-- **HE/HE\* NEF 與新 Sony（ARW6）** — 能 demosaic 就走 LibRaw，否則內嵌 JPEG；無法解碼的 RAW 保留內嵌預覽（不是灰格）。包裝建置用 LibRaw master。
-- **Adjust Global UX** — 合併的自動色調；面板可停左／右；LUT 縮圖；可重排區段（Histogram 固定最上）；Windows 開啟 Adjust 時提高亮度（macOS 原本就有）；色卡相機描述檔；變形鏡頭反壓平；啟動 splash。
+- **Rust 混合運算核心（`rust/rawviewer_core`）＋分帶融合 RAW 管線** — 45 MP 全解析度 CPU RAW 解碼**快約 5.9×**（`397 ms → 67.5 ms`）、半解析度**快約 4.9×**、16-bit TIFF 匯出**快約 1.9×**、8-bit 抖動編碼**快約 4.7×**，峰值中介記憶體**降低約 40×**（~650 MB → ~15 MB）。零外部 Rust crate 依賴；未編譯時自動回退 Python/OpenCV（可用 `RAWVIEWER_RUST_CORE=0` 關閉）。
+- **全新篩片與匯入工具** — **真實 RAW 感光元件直方圖**（雙擊直方圖 `H` 切換 12-EV R/G/B 感測器直方圖與裁切百分比）、**對焦峰值疊圖（`V`）**（單張與比較模式）、**快速 ±1 EV 曝光檢查（`[`／`]`／`\`）**、**連拍清晰度自動排序**（`File → Rank Burst by Sharpness`），以及 **SHA-256 驗證記憶卡匯入**（`File → Ingest from Card…`，`Ctrl+Shift+I`）。
+- **RAM 分級覆寫＋OS 記憶體壓力退避** — ≤16 GB 機器不再繼承 24 GB 預載參數；Adjust settle 長邊上限；圖庫縮圖與全圖皆採位元組預算；OS 壓力退避於本工作階段生效。匯出維持全解析度，無記憶體分級選單。
+- **圖庫捲動、載入與 EXIF 持久化** — 佇列對準可視範圍、消失縮圖自動恢復、觸控板次像素、切資料夾保留磁碟快取、節流捲軸日期氣泡（僅記憶體快取）、JSON-only EXIF（不再 pickle），以及 SQLite 獨立 `rating`＋`verified_orientation` 欄位與 XMP 星級讀取，重開 App 星級不遺失。
+- **匯出可靠度與 Plus AI 降噪** — 修正分帶 Dodge & Burn（`row_offset`）、陰影分帶重疊、編碼空間抖動、Nikon HE-NEF `uint8` BT.709 線性化（修正雙重 gamma 泛白），並接上 Plus AI 降噪首次下載與 Git LFS 指標驗證（Windows 走 SCUNet／macOS 與 Linux 走 NAFNet ＋ **AI Detail**）。
+- **LibRaw 202611 支援與新格式** — 建置腳本已支援 **LibRaw 202611**（原生 Nikon HE/HE\*、Canon R6 Mark III、Sony A7 V／A7R VI 與自動 `LIBRAW_ABI_VERSION` 處理），並新增 `nefx`／`crn` 格式辨識；無法 demosaic 的 RAW 仍可以內嵌 JPEG 在 Adjust 正常顯影與匯出。
+- **Adjust Global UX** — 合併自動色調、左右停駐、LUT 縮圖、拖曳重排區段（直方圖固定最上、右鍵 `Reset Order`）、Windows 與 macOS 開啟 Adjust 時提高亮度、ColorChecker 相機校正（完整套用 WB＋HSL）、變形鏡頭反壓平與手動畸變、白平衡滴管 `Esc` 取消、啟動 splash。
 
-*（不在這次：）* 先前只活在 RAM 的 EXIF 欄位寫進磁碟 blob。sidecar XML 共用解析仍與 3.2 遮罩 XMP 一起在 `development`。
-
-遮罩、成對、MCP、Share to AI、RAM 分級的分帶匯出執行緒／OpenBLAS 上限，以及其餘功能車次留在 **`development`（3.2+）**——見[展望](#展望)。生成式編輯仍暫緩。
+遮罩、RAW+JPEG 成對、MCP、Share to AI 等 3.2+ 功能車次留在 **`development`**——見[展望](#展望)。生成式編輯仍暫緩。
 
 ---
 
@@ -115,13 +113,13 @@ RAWviewer 會複製到「應用程式」資料夾。這個一次性的終端機�
 |-----|--------|
 | **← / →** | 上一張 / 下一張 |
 | **空白鍵** 或雙擊 | 符合視窗 ↔ 100% 縮放 |
-| **0–5** | 星級評分（0 清除；底部星星亦可） |
-| **6–9** | 彩色標籤（紅／黃／綠／藍；**Shift+6** 紫；再按一次清除） |
-| **K** | 編輯關鍵字（XMP `dc:subject`） |
+| **0–5** | 星級評分（0 清除；底部星星亦可；寫入 XMP 與快取） |
 | **↓** | 移至淘汰（Discard）資料夾 |
 | **C** | 並排比較選取的相片 |
+| **V** | 切換對焦峰值（青色銳利邊緣高亮） |
+| **[ / ] / \\** | 單張快速 ±1 EV 曝光檢查（`\` 重設；僅瀏覽預覽） |
 | **E** | 開啟 Adjust（顯影）面板 |
-| **Esc** | 返回圖庫 |
+| **Esc** | 取消滴管 / 關閉 Adjust / 返回圖庫 |
 
 篩片流程就是這樣。以下內容都是選讀。
 
@@ -137,30 +135,31 @@ RAWviewer 會複製到「應用程式」資料夾。這個一次性的終端機�
 | **←** / **→** | 上一張 / 下一張 |
 | **滑鼠滾輪** | 上一張 / 下一張（單張檢視、符合模式） |
 | **0–5** | 星級評分（**0** 清除；單張檢視底部星星亦可） |
-| **6–9** | 彩色標籤（紅／黃／綠／藍；**Shift+6** 紫；再按一次清除） |
-| **K** | 編輯關鍵字 |
-| **↓** | 移至 Discard 資料夾 |
+| **↓** | 移至 Discard 資料夾（單張或圖庫選取項目） |
 | **Delete** | 刪除影像 |
-| **Esc** | 圖庫：清除選取 → 離開篩選 · 單張：返回圖庫 |
+| **Esc** | 圖庫：清除選取 → 離開篩選 · 單張：取消滴管 → 關閉 Adjust → 返回圖庫 |
 | **Ctrl/Cmd+點擊** | 圖庫：切換選取 |
 | **Shift+點擊** | 圖庫：範圍選取（可見順序） |
 | **↑** | 圖庫：向上捲動 · 比較模式：提升候選 |
-| **C** | 切換比較模式（需選取多張） |
+| **C** | 切換比較模式（需選取多張；Adjust 開啟時為前後分割比對） |
 | **E** | 顯示 / 隱藏 **Adjust** 面板 |
 | **G** | 切換構圖輔助線 |
-| **H** | 顯示 / 隱藏直方圖 |
+| **H** | 顯示 / 隱藏直方圖（**雙擊**卡片切換 **RAW 12-EV 感光元件直方圖**） |
 | **J** | 切換高光 / 陰影裁切疊圖 |
+| **V** | 切換**對焦峰值**疊圖（單張與比較模式） |
+| **[ / ] / \\** | 單張快速 **±1 EV** 曝光檢查（`\` 重設；僅瀏覽預覽） |
 | **P** | 切換 RAW 復原預覽——LibRaw Reconstruct + 局部修飾（RAW/DNG，僅本工作階段；僅符合模式）。不是 Adjust 的 Highlights／Shadows 滑桿。 |
 | **F** | 顯示 / 隱藏對焦疊圖（支援的檔案） |
 | **M** | 顯示 / 隱藏 GPS 地圖疊圖（單張檢視、含 GPS 相片） |
+| **Ctrl+Shift+I** | **File → Ingest from Card…**（SHA-256 驗證記憶卡匯入） |
 
-**圖庫星級篩選：** 用底部**星星**只顯示 ≥ N★ 的相片。有彩色標籤時，縮圖上會出現色點。
+**圖庫星級篩選：** 用底部**星星**只顯示 ≥ N★ 的相片。
 
-**RAW+JPEG 成對**（預設開啟）將同檔名 RAW 與 JPEG 疊成一格 `R+J`。**連拍分組**為選用且**預設關閉**（至少 **3** 張；封面由你指定）。成對與連拍是兩個開關——兩檔 RAW+JPEG 不會被當成連拍。
+**連拍分組**為選用且**預設關閉**（至少 **3** 張）。可用 **File → Rank Burst by Sharpness** 依對焦框／中央清晰度自動選出最銳利的一張作為封面。
 
 **單張檢視工作流程切換：** 在**內嵌 JPEG（快速）**與 **RAW（高品質）**間切換。**復原預覽（P）**使用 Reconstruct + 局部修飾來判斷極端對比，**不是** Highlights／Shadows 滑桿（滑桿在場景線性空間壓縮／提升亮度，無法把完全過曝的 (1,1,1) 高光色相救回來）。
 
-**分享：** 底部 **Share / Open** 按鈕，或將圖庫 / 底片列縮圖拖出。Mac 選單含 AirDrop（原檔）與 WhatsApp／Signal（RAW 先轉 JPEG）。**檔案 → Share to AI agent** 會把預覽 JPEG 與 MCP 工單交給 agent（風格說明不是生成式提示詞）。見 [`docs/macos-sharing.md`](docs/macos-sharing.md) 與 [`docs/MCP.md`](docs/MCP.md)。
+**分享：** 底部 **Share / Open** 按鈕，或將圖庫 / 底片列縮圖拖出。*（RAW+JPEG 成對、彩色標籤／關鍵字、WhatsApp／Signal 轉檔分享與 Share to AI／MCP 屬 `development` 的 3.2+ 車次。）*
 
 </details>
 
@@ -255,7 +254,7 @@ Windows 安裝程式提供 **Standard**、**Plus（DirectML）** 與 **Plus（CU
 
 **各大品牌 RAW：** Canon（CR2/CR3）、Nikon（NEF）、Sony（ARW）、Fujifilm（RAF）、Olympus（ORF）、Panasonic（RW2）、Adobe DNG 及多數其他相機。**另支援：** JPEG、TIFF、HEIF，與動畫 GIF／WebP。
 
-**Nikon 高效率（HE/HE\*）NEF** 以相機內建預覽開啟——瀏覽、篩片、評分皆正常。這類檔案暫時無法在 Adjust 顯影；標準與無損 NEF 顯影不受影響。
+**Nikon 高效率（HE/HE\*）NEF** 可直接瀏覽、篩片、評分，並已在 Adjust 支援以內嵌 JPEG（8-bit）基底進行顯影與匯出（線性 BT.709 轉換，不再泛白）；搭配 **LibRaw 202611** 建置更可原生解碼 HE/HE\* 感光元件資料。標準與無損 NEF 顯影不受影響。
 
 **HDR 靜態影像**（HEIC／HEIF／AVIF／HDR TIFF）會轉換為標準亮度顯示，以維持瀏覽速度。
 
@@ -344,7 +343,7 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 | `bash: command not found` | 輸入 `cd `，將解壓資料夾拖入終端機，按 Return，再執行指令 |
 | 無法讀取桌面 / 文件 | 系統設定 → 隱私權 → **完整磁碟存取** → 加入 RAWviewer |
 | 搜尋提示缺少模型（**Plus**） | 開圖庫搜尋，出現提示時點 **Download**（需網路一次） |
-| 匯出選單沒有 **AI denoise** | 預期行為——匯出時 SCUNet 降噪已於 3.0.1 移除；請用 Adjust 色度降噪 + JPEG／WebP／TIFF 匯出。 |
+| 匯出選單沒有 **AI denoise** | 請確認使用 **Plus** 版本（Standard 不含 AI 降噪）。首次選用 AI 降噪匯出會自動下載 NAFNet ONNX 模型（需一次網路連線與 `onnxruntime`）。 |
 | 下載失敗（SSL / 憑證） | 企業 VPN / Proxy 請將根憑證加入**鑰匙圈**並設為**永遠信任** |
 | 需完整解除安裝 | 使用壓縮檔內 **`Uninstall RAWviewer.command`**——勿只丟垃圾桶 |
 | 找不到解除安裝腳本 | 從 [Releases](https://github.com/markyip/RAWviewer/releases/latest) 重新下載；腳本在解壓資料夾內 |
@@ -416,7 +415,7 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 | **macOS Plus** | `./scripts/Launch/macos/build_macos_full.sh` | `dist/RAWviewer.app` + 發行 zip |
 | **macOS Standard** | `./scripts/Launch/macos/build_macos_lite.sh` | `dist/RAWviewer_Lite.app` + 發行 zip |
 
-日常開發不必打包：`pixi install && pixi run start`，或 `scripts\Launch\windows\run_debug.bat menu`／`./scripts/Launch/macos/launch_dev_full.sh`。
+日常開發不必打包：`pixi install && pixi run build-rust && pixi run start`（Rust 混合核心為選用，未編譯會自動走 Python/OpenCV），或 `scripts\Launch\windows\run_debug.bat menu`／`./scripts/Launch/macos/launch_dev_full.sh`。
 
 **Plus（CUDA）** 安裝 `cupy-cuda12x` 做 GPU demosaic（序列化；單張通常比 CPU Fast RAW 快約 1.25–1.4×；不再捆綁數 GB 的 PyTorch）。**Plus（DirectML）** 與 **Standard** 使用 CPU Fast RAW。Windows 兩個 Plus 版本的 AI 搜尋都走 ONNX DirectML；macOS Plus 用 Core ML。
 

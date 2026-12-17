@@ -1072,24 +1072,24 @@ class ImageAdjustPanelWidget(QWidget):
                 border-color: {theme.rgba(theme.INK_RGB, 20)};
                 background: transparent;
             }}
-            QPushButton#adjust_wb_picker_btn, QPushButton#adjust_auto_wb_btn {{
+            QPushButton#adjust_wb_picker_btn, QPushButton#adjust_auto_wb_btn, QPushButton#adjust_auto_btn {{
                 border: 1px solid {theme.rgba(theme.INK_RGB, 35)};
                 border-radius: 4px;
                 background: {theme.rgba(theme.INK_RGB, 12)};
                 padding: 0px;
             }}
-            QPushButton#adjust_auto_wb_btn {{
+            QPushButton#adjust_auto_wb_btn, QPushButton#adjust_auto_btn {{
                 padding: 0px 4px;
                 color: {theme.INK};
                 font-size: 10px;
                 font-weight: 600;
             }}
-            QPushButton#adjust_wb_picker_btn:checked, QPushButton#adjust_auto_wb_btn:checked {{
+            QPushButton#adjust_wb_picker_btn:checked, QPushButton#adjust_auto_wb_btn:checked, QPushButton#adjust_auto_btn:checked {{
                 border-color: {theme.rgba(theme.EMBER_RGB, 90)};
                 background: {theme.rgba(theme.EMBER_RGB, 30)};
                 color: {theme.EMBER};
             }}
-            QPushButton#adjust_wb_picker_btn:hover, QPushButton#adjust_auto_wb_btn:hover {{
+            QPushButton#adjust_wb_picker_btn:hover, QPushButton#adjust_auto_wb_btn:hover, QPushButton#adjust_auto_btn:hover {{
                 background: {theme.rgba(theme.INK_RGB, 24)};
             }}
             QPushButton#adjust_compare_btn {{
@@ -1598,7 +1598,6 @@ class ImageAdjustPanelWidget(QWidget):
         self._chroma_nr_amount_slider = AdjustSlider(Qt.Orientation.Horizontal)
         self._chroma_nr_amount_slider.setRange(1, 100)
         self._chroma_nr_amount_slider.setValue(int(CHROMA_NR_ON_VALUE))
-        self._chroma_nr_amount_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._chroma_nr_amount_slider.setToolTip(
             "Chroma denoise strength (0–100). Only applies when a method is selected."
         )
@@ -1607,6 +1606,8 @@ class ImageAdjustPanelWidget(QWidget):
         self._chroma_nr_amount_value.setStyleSheet(f"color: {theme.EMBER}; font-size: 11px;")
         self._chroma_nr_amount_value.setFixedWidth(52)
         self._chroma_nr_amount_value.setText(str(int(CHROMA_NR_ON_VALUE)))
+        self._chroma_nr_amount_value.setToolTip("Click to reset")
+        self._chroma_nr_amount_value.clicked.connect(self._reset_chroma_nr_amount)
         self._chroma_nr_amount_slider.valueChanged.connect(self._on_chroma_nr_amount_changed)
         self._chroma_nr_amount_slider.sliderReleased.connect(self._on_slider_released)
         chroma_amt_row.addWidget(self._chroma_nr_amount_slider, 1)
@@ -1788,7 +1789,6 @@ class ImageAdjustPanelWidget(QWidget):
         self._db_size_slider = AdjustSlider(Qt.Orientation.Horizontal)
         self._db_size_slider.setRange(8, 400)
         self._db_size_slider.setValue(80)
-        self._db_size_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._db_size_slider.setToolTip(
             "Brush diameter in pixels.\n"
             "With Dodge/Burn armed: two-finger scroll up/down also changes size "
@@ -1811,7 +1811,6 @@ class ImageAdjustPanelWidget(QWidget):
         # Default was 28 * 0.12 stamp scale ≈ too subtle after full settle;
         # raise flow so a short stroke remains clearly visible after apply.
         self._db_strength_slider.setValue(55)
-        self._db_strength_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._db_strength_slider.setToolTip(
             "Per-stroke flow (low = build up gradually; high = stronger each pass).\n"
             "Also sets how opaque the on-image brush preview looks.\n"
@@ -1841,7 +1840,6 @@ class ImageAdjustPanelWidget(QWidget):
         # While Heal is armed the slider is forced to max for display; this
         # holds the previous dodge/burn stops so leaving Heal restores them.
         self._db_mask_strength_saved_for_heal: int | None = None
-        self._db_mask_strength_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._db_mask_strength_slider.setToolTip(
             "How many stops of exposure the painted dodge/burn mask applies at full strength.\n"
             "Not used by Heal (inpaint always runs at full strength)."
@@ -1851,6 +1849,8 @@ class ImageAdjustPanelWidget(QWidget):
         self._db_mask_strength_value.setStyleSheet(f"color: {theme.EMBER}; font-size: 11px;")
         self._db_mask_strength_value.setFixedWidth(52)
         self._db_mask_strength_value.setText(f"{DB_DEFAULT_STRENGTH:.2f}")
+        self._db_mask_strength_value.setToolTip("Click to reset")
+        self._db_mask_strength_value.clicked.connect(self._reset_db_mask_strength)
         self._db_mask_strength_slider.valueChanged.connect(self._on_db_mask_strength_changed)
         self._db_mask_strength_slider.sliderReleased.connect(self._on_slider_released)
         db_mask_str_row.addWidget(self._db_mask_strength_slider, 1)
@@ -1912,9 +1912,11 @@ class ImageAdjustPanelWidget(QWidget):
         )
         try:
             from rawviewer_profile import ai_export_enabled
-            from onnx_scunet import scunet_model_path
 
-            denoise_ready = ai_export_enabled() and os.path.exists(scunet_model_path())
+            # Plus offers AI Denoise even before the first-use model download
+            # (the export worker fetches & verifies the ONNX weights on demand).
+            # Standard (lite) omits the submenu even if model files sit on disk.
+            denoise_ready = ai_export_enabled()
         except Exception:
             denoise_ready = False
         if denoise_ready:
@@ -2378,7 +2380,6 @@ class ImageAdjustPanelWidget(QWidget):
         self._lut_amount_slider = AdjustSlider(Qt.Orientation.Horizontal)
         self._lut_amount_slider.setRange(0, 100)
         self._lut_amount_slider.setValue(100)
-        self._lut_amount_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._lut_amount_slider.setToolTip("Strength of the active .cube LUT (ignored for .xmp)")
         self._lut_amount_value = QLabel("100")
         self._lut_amount_value.setStyleSheet(f"color: {theme.EMBER}; font-size: 11px;")
@@ -2703,7 +2704,6 @@ class ImageAdjustPanelWidget(QWidget):
             slider = AdjustSlider(Qt.Orientation.Horizontal)
             slider.setTracking(True)
             slider.setRange(-100, 100)
-            slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             slider.sliderMoved.connect(
                 lambda _v, ch=channel: self._update_hsl_label(ch)
             )
@@ -2985,16 +2985,36 @@ class ImageAdjustPanelWidget(QWidget):
         }
         self._paste_btn.setEnabled(True)
 
+    def _reset_chroma_nr_amount(self) -> None:
+        default_val = int(CHROMA_NR_ON_VALUE)
+        if self._chroma_nr_amount_slider.value() != default_val:
+            self._chroma_nr_amount_slider.setValue(default_val)
+            self._emit_preview_and_save()
+
+    def _reset_db_mask_strength(self) -> None:
+        if not self._db_mask_strength_slider.isEnabled():
+            return
+        default_val = int(round(DB_DEFAULT_STRENGTH * 20.0))
+        if self._db_mask_strength_slider.value() != default_val:
+            self._db_mask_strength_slider.setValue(default_val)
+            self._emit_preview_and_save()
+
     def _on_paste_settings_clicked(self) -> None:
         """Apply the copied settings to the current image and persist them."""
         clip = _edit_settings_clipboard()
         if not clip:
             return
-        merged = dict(self.get_adjustments())
+        cur = self.get_adjustments()
+        prev_lens = float(cur.get("LensCorrectionEnabled", 0.0) or 0.0) > 0.5
+        merged = dict(cur)
         merged.update(clip)
         self.set_adjustments(merged)
+        after = self.get_adjustments()
+        new_lens = float(after.get("LensCorrectionEnabled", 0.0) or 0.0) > 0.5
+        if new_lens != prev_lens:
+            self.lens_correction_toggled.emit(new_lens)
         # Same path as a slider-release: full-quality preview + XMP write.
-        self.editing_finished.emit(self.get_adjustments())
+        self.editing_finished.emit(after)
 
     def get_adjustments(self) -> Dict[str, float]:
         out = dict(DEFAULT_ADJUSTMENTS)

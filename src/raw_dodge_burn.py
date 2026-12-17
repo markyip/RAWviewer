@@ -85,6 +85,9 @@ class DodgeBurnMask:
     version: int = field(default=0, compare=False, repr=False)
     _empty_cache: Optional[tuple] = field(default=None, compare=False, repr=False)
     _gain_cache: Optional[tuple] = field(default=None, compare=False, repr=False)
+    _gain_lock: threading.Lock = field(
+        default_factory=threading.Lock, compare=False, repr=False
+    )
 
     @classmethod
     def empty(cls, height: int, width: int) -> "DodgeBurnMask":
@@ -477,13 +480,24 @@ def resize_mask_to(mask: DodgeBurnMask, height: int, width: int) -> np.ndarray:
 
 
 def apply_dodge_burn(
-    img: np.ndarray, mask: Optional[DodgeBurnMask], stops: float
+    img: np.ndarray,
+    mask: Optional[DodgeBurnMask],
+    stops: float,
+    *,
+    row_offset: int = 0,
+    full_height: Optional[int] = None,
 ) -> np.ndarray:
     """Scene-linear per-pixel exposure multiplier: img * 2**(mask * stops).
 
     ``img`` is (H, W, 3) scene-linear float. No-op (returns img unchanged)
     when the mask is None/empty/all-zero -- the common case, so callers can
     unconditionally call this without an extra branch.
+
+    When called on a horizontal band of a larger export frame, pass
+    ``row_offset`` and ``full_height`` so the gain map is resolved at
+    ``(full_height, W)`` (shared across bands under ``mask._gain_lock``)
+    and sliced to ``[row_offset : row_offset + H]`` instead of squashing
+    the entire mask into each band.
 
     The resize+exp2 gain map is cached on the mask, keyed by
     (mask.version, target shape, stops): this function runs on every
@@ -495,30 +509,36 @@ def apply_dodge_burn(
     if mask is None or mask.is_empty:
         return img
     h, w = img.shape[:2]
-    cache_key = (mask.version, h, w, round(float(stops), 6))
-    cached = mask._gain_cache
-    if cached is not None and cached[0] == cache_key:
-        gain = cached[1]
-    else:
-        try:
-            from perf_metrics import perf_mark
-            import time as _time
+    target_h = int(full_height) if (full_height is not None and full_height > 0) else h
+    cache_key = (mask.version, target_h, w, round(float(stops), 6))
+    with mask._gain_lock:
+        cached = mask._gain_cache
+        if cached is not None and cached[0] == cache_key:
+            full_gain = cached[1]
+        else:
+            try:
+                from perf_metrics import perf_mark
+                import time as _time
 
-            t0 = _time.perf_counter()
-            m = resize_mask_to(mask, h, w)
-            gain = np.exp2(m * float(stops)).astype(np.float32)
-            mask._gain_cache = (cache_key, gain)
-            perf_mark(
-                "db_apply",
-                (_time.perf_counter() - t0) * 1000.0,
-                h=h,
-                w=w,
-                cache="miss",
-            )
-        except Exception:
-            m = resize_mask_to(mask, h, w)
-            gain = np.exp2(m * float(stops)).astype(np.float32)
-            mask._gain_cache = (cache_key, gain)
+                t0 = _time.perf_counter()
+                m = resize_mask_to(mask, target_h, w)
+                full_gain = np.exp2(m * float(stops)).astype(np.float32)
+                mask._gain_cache = (cache_key, full_gain)
+                perf_mark(
+                    "db_apply",
+                    (_time.perf_counter() - t0) * 1000.0,
+                    h=target_h,
+                    w=w,
+                    cache="miss",
+                )
+            except Exception:
+                m = resize_mask_to(mask, target_h, w)
+                full_gain = np.exp2(m * float(stops)).astype(np.float32)
+                mask._gain_cache = (cache_key, full_gain)
+    if target_h != h or row_offset != 0:
+        gain = full_gain[row_offset : row_offset + h]
+    else:
+        gain = full_gain
     # Not `img * gain[..., np.newaxis]`: numpy's broadcasting iterator does
     # not take the contiguous SIMD path for a trailing size-1 axis. Measured
     # here at 24MP: 220ms broadcast vs 109ms per-channel-out, bit-identical.

@@ -26,6 +26,46 @@ def _ensure_src_on_path() -> None:
         sys.path.insert(0, here)
 
 
+def recommended_pool_worker_omp_threads(
+    worker_count: int,
+    *,
+    cpu_count: int | None = None,
+) -> int:
+    """Compute per-worker ``OMP_NUM_THREADS`` for the LibRaw ProcessPool.
+
+    Prevents ``N_workers * OMP_NUM_THREADS`` OpenMP oversubscription (e.g.
+    15 workers * 8 threads = 120 threads on a 16-core Windows machine) while
+    still giving small pools intra-decode parallelism.
+    """
+    cores = max(1, int(cpu_count if cpu_count is not None else (os.cpu_count() or 4)))
+    workers = max(1, int(worker_count))
+    return max(1, min(4, cores // workers))
+
+
+def init_pool_worker_omp(worker_count: int) -> int:
+    """ProcessPoolExecutor initializer: cap ``OMP_NUM_THREADS`` before rawpy loads.
+
+    Respects explicit user-supplied ``OMP_NUM_THREADS`` (flagged via
+    ``RAWVIEWER_OMP_USER_SET=1``) and ``RAWVIEWER_POOL_OMP_THREADS``.
+    """
+    override = os.environ.get("RAWVIEWER_POOL_OMP_THREADS", "").strip()
+    if override:
+        try:
+            threads = max(1, min(16, int(override)))
+            os.environ["OMP_NUM_THREADS"] = str(threads)
+            return threads
+        except ValueError:
+            pass
+    if os.environ.get("RAWVIEWER_OMP_USER_SET", "").strip() == "1":
+        try:
+            return int(os.environ.get("OMP_NUM_THREADS", "1"))
+        except ValueError:
+            return 1
+    threads = recommended_pool_worker_omp_threads(worker_count)
+    os.environ["OMP_NUM_THREADS"] = str(threads)
+    return threads
+
+
 def main() -> int:
     _ensure_src_on_path()
     # Import only what decode workers need — never Qt / main window.

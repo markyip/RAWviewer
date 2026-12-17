@@ -344,8 +344,11 @@ def decode_raw_file(file_path: str, params: Dict[str, Any]) -> np.ndarray:
     """
     import rawpy
     from enhanced_raw_processor import _rawpy_global_lock, _heavy_fallback_semaphore
+    from rawpy_gil import warm_file_head
+
+    warm_file_head(file_path)
     with _rawpy_global_lock:
-        raw_ctx = rawpy_imread_warm(file_path)
+        raw_ctx = rawpy.imread(file_path)
     with raw_ctx as raw:
         with _heavy_fallback_semaphore:
             return raw.postprocess(**params)
@@ -1799,29 +1802,6 @@ class UnifiedImageProcessor:
         from common_image_loader import dng_prefers_embedded_preview_first
         if dng_prefers_embedded_preview_first(file_path):
             _mark_libraw_unsupported(skip_key)
-        elif file_path.lower().endswith(".nef"):
-            # Proactive Nikon HE/HE* detection: skip straight to the embedded-
-            # JPEG fallback ladder below instead of a doomed LibRaw decode.
-            cached_exif = self.cache.get_exif(file_path)
-            he = cached_exif.get("nef_he_compressed") if cached_exif else None
-            if he is None:
-                # The EXIF row (with the proactive HE flag from EXIFExtractor)
-                # may not be cached yet when the FIRST full-decode task for this
-                # file runs -- e.g. a stages={'full'} nav-preload racing the
-                # combined load that populates EXIF. Without this, that early
-                # task takes the LibRaw path, fails to demosaic HE/HE*, and
-                # returns None -> a spurious "unsupported or corrupt" dialog for
-                # a file that a slightly later task displays fine from its
-                # embedded JPEG. Detect directly (~0.05ms) so every task routes
-                # to the embedded ladder regardless of EXIF-cache timing.
-                try:
-                    from enhanced_raw_processor import _detect_nef_he_compression
-
-                    he = _detect_nef_he_compression(file_path)
-                except Exception:
-                    he = None
-            if he is True:
-                _mark_libraw_unsupported(skip_key)
         if skip_key in _LIBRAW_UNSUPPORTED_PATHS:
             cached = self.cache.get_preview(file_path)
             if cached is None:

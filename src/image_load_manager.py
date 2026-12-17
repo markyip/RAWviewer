@@ -119,47 +119,20 @@ def _min_acceptable_preview_dim(file_path: str) -> int:
     return _display_preview_min_dim()
 
 
-# Memo for _preview_is_best_possible: HE detection reads the file's EXIF, and
-# a folder scan asks about the same paths repeatedly.
-_HE_PREVIEW_ONLY_CACHE: dict = {}
-
-
 def _preview_is_best_possible(processor, file_path: str) -> bool:
     """Whether no larger preview could exist for this file, however we try.
 
     An undersized preview is normally discarded so a better one can be built
-    by demosaicing. That is the wrong move when demosaicing cannot work: the
-    embedded JPEG is all there is, and dropping it leaves a grey tile instead
-    of a slightly-small thumbnail.
-
-    processor.is_libraw_unsupported() is the existing test, but it only knows
-    paths that have ALREADY failed a decode and been registered -- and the
-    registry is in-memory and pruned under pressure. During a cold gallery
-    scan an HE/HE* NEF has not failed anything yet, so the guard missed
-    exactly the files it exists for. Nikon HE is detectable up front, so ask
-    directly rather than waiting for a failure to teach us.
+    by demosaicing. When LibRaw cannot demosaic a file (already recorded in
+    ``processor.is_libraw_unsupported``), the embedded JPEG is all there is,
+    and dropping it leaves a grey tile instead of a slightly-small thumbnail.
     """
     try:
         if processor.is_libraw_unsupported(file_path):
             return True
     except Exception:
         pass
-    if not file_path.lower().endswith(".nef"):
-        return False
-    key = os.path.normcase(os.path.abspath(file_path))
-    cached = _HE_PREVIEW_ONLY_CACHE.get(key)
-    if cached is not None:
-        return cached
-    try:
-        from enhanced_raw_processor import _detect_nef_he_compression
-
-        result = _detect_nef_he_compression(file_path) is True
-    except Exception:
-        result = False
-    if len(_HE_PREVIEW_ONLY_CACHE) > 4096:
-        _HE_PREVIEW_ONLY_CACHE.clear()
-    _HE_PREVIEW_ONLY_CACHE[key] = result
-    return result
+    return False
 
 
 def _gallery_grid_min_dim() -> int:
@@ -839,14 +812,19 @@ class ImageLoadManager(QObject):
             import atexit
 
             from common_image_loader import process_pool_mp_context
+            from libraw_pool_worker import init_pool_worker_omp, recommended_pool_worker_omp_threads
 
+            _pool_workers = process_pool_worker_count()
             logging.getLogger(__name__).info(
-                "[LOAD] LibRaw process pool enabled (%d workers)",
-                process_pool_worker_count(),
+                "[LOAD] LibRaw process pool enabled (%d workers, OMP_NUM_THREADS=%d/worker)",
+                _pool_workers,
+                recommended_pool_worker_omp_threads(_pool_workers),
             )
             self._process_pool = concurrent.futures.ProcessPoolExecutor(
-                max_workers=process_pool_worker_count(),
+                max_workers=_pool_workers,
                 mp_context=process_pool_mp_context(),
+                initializer=init_pool_worker_omp,
+                initargs=(_pool_workers,),
             )
             # Keep a reference to the bound method so we can unregister it cleanly
             self._process_pool_shutdown_hook = lambda: self._process_pool.shutdown(wait=False)

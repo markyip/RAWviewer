@@ -15,6 +15,7 @@ platforms = [
 [tasks]
 start = "python src/main.py"
 start-windowless = "pythonw src/main.py"
+build-rust = "bash scripts/build_rust_core.sh"
 
 [activation.env]
 PYTHONNOUSERSITE = "1"
@@ -29,7 +30,7 @@ RAWVIEWER_PREFER_GPU_DECODE = "0"
 
 
 [dependencies]
-python = ">=3.10,<3.13"
+python = ">=3.11,<3.13"
 pip = "*"
 llvm-openmp = ">=22.1.8,<23"
 libjpeg-turbo = ">=3.1.4.1,<4"
@@ -37,21 +38,21 @@ libjpeg-turbo = ">=3.1.4.1,<4"
 [pypi-dependencies]
 PyQt6 = ">=6.6.0"
 rawpy = ">=0.27.0"
-numpy = ">=2.0.0"
-Pillow = ">=10.0.0"
-tifffile = ">=2023.7.10"
+numpy = ">=2.5.0"
+Pillow = ">=12.3.0"
+tifffile = ">=2026.7.14"
 send2trash = ">=1.8.0"
 natsort = ">=8.4.0"
-exifread = ">=3.0.0"
+exifread = ">=3.5.0"
 psutil = ">=5.9.0"
 qtawesome = ">=1.2.0"
 pycountry = "*"
-opencv-python-headless = ">=4.8,<5"
-lensfunpy = ">=1.14.0"
+opencv-python-headless = ">=4.10,<5"
+lensfunpy = ">=1.18.0"
 huggingface_hub = "*"
 requests = "*"
 certifi = "*"
-pillow-heif = "*"
+pillow-heif = ">=1.4.0"
 # Torch-free GPU pipeline: demosaic runs on CuPy (Windows CUDA) or CPU Fast
 # RAW (cv2). PyTorch is not a product dependency; optional torch in a local
 # env can still serve the legacy kornia path when present.
@@ -75,6 +76,8 @@ comtypes = "*"
 "winrt-Windows.Storage" = "*"
 
 # macOS EXIF (Exiv2). After `pixi install`, ensure native libs: brew install inih gettext
+# Note: pyexiv2 2.16+ dropped prebuilt macosx_14_0_arm64 wheels, so keep >=2.15.4.
+# For macOS Plus AI denoise (NAFNet), install onnxruntime in the Plus packaging env.
 [target.osx-arm64.pypi-dependencies]
 pyexiv2 = ">=2.15.4"
 pyobjc-framework-Cocoa = "*"

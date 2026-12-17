@@ -98,20 +98,23 @@ def _apply_distortion(img: np.ndarray, k: float, *, preview: bool) -> np.ndarray
     cy = (h - 1) * 0.5
     norm = float(np.hypot(cx, cy)) or 1.0
 
-    ys, xs = np.indices((h, w), dtype=np.float32)
-    dx = (xs - cx) / norm
-    dy = (ys - cy) / norm
-    r2 = dx * dx + dy * dy
-    factor = 1.0 + k * r2
+    # 1D broadcast coordinate vectors avoid allocating two extra full-frame 2D
+    # grids (cuts transient RAM ~50% on 45+ MP full-resolution exports).
+    dx_1d = ((np.arange(w, dtype=np.float32) - np.float32(cx)) / np.float32(norm))[None, :]
+    dy_1d = ((np.arange(h, dtype=np.float32) - np.float32(cy)) / np.float32(norm))[:, None]
+    r2 = dx_1d * dx_1d + dy_1d * dy_1d
+    factor = np.float32(1.0) + np.float32(k) * r2
+    del r2
 
-    map_x = (cx + dx * factor * norm).astype(np.float32)
-    map_y = (cy + dy * factor * norm).astype(np.float32)
+    map_x = np.float32(cx) + dx_1d * factor * np.float32(norm)
+    map_y = np.float32(cy) + dy_1d * factor * np.float32(norm)
+    del factor
 
     out = cv2.remap(
         img,
         map_x,
         map_y,
-        interpolation=cv2.INTER_NEAREST if preview else cv2.INTER_LINEAR,
+        interpolation=cv2.INTER_NEAREST if preview else cv2.INTER_CUBIC,
         borderMode=cv2.BORDER_REPLICATE,
     )
 

@@ -32,7 +32,12 @@ run "compile check" -m py_compile \
   src/raw_detail_enhance.py src/raw_tone_recovery.py src/raw_auto_adjust.py src/raw_lut.py \
   src/display_brightness.py src/memory_pressure.py src/rawviewer_ui/adjust_panel.py \
   src/startup_splash.py src/color_calibration.py src/dpreview_samples.py \
-  src/rawviewer_ui/color_calibration_dialog.py src/rawviewer_ui/color_checker_overlay.py
+  src/rawviewer_ui/color_calibration_dialog.py src/rawviewer_ui/color_checker_overlay.py \
+  src/rawviewer_core_bridge.py src/raw_sensor_histogram.py src/focus_peaking.py \
+  src/quick_ev_preview.py src/burst_sharpness.py src/card_ingest.py \
+  src/raw_lens_correction.py src/raw_transform.py src/focus_stacking.py \
+  src/raw_stitching.py src/rawviewer_ui/hdr_panorama_dialog.py \
+  src/rawviewer_ui/merge_tuning.py src/share_payload.py src/macos_share.py
 
 run "tone engine invariants" testplan/auto/t_tone_engine.py
 run "xmp round-trip" testplan/auto/t_xmp_roundtrip.py
@@ -80,12 +85,23 @@ run "gallery thumbnail cold-decode perf" testplan/auto/t_gallery_thumb_perf.py
 run "detail enhance (sharpness/clarity/defringe) perf" testplan/auto/t_detail_enhance_perf.py
 run "CR3 preview extraction perf" testplan/auto/t_cr3_preview_perf.py
 run "EXIF cache read concurrency" testplan/auto/t_exif_cache_concurrency.py
-run "NEF HE/HE* detection" testplan/auto/t_nef_he_detection.py
-run "NEF HE/HE* editing & export" testplan/auto/t_nef_he_editing_export.py t_he_nef_thumbnail.py
+run "Unsupported RAW editing & export fallback" testplan/auto/t_nef_he_editing_export.py
+run "Unsupported RAW thumbnail preservation" testplan/auto/t_he_nef_thumbnail.py
 run "full-res decode dedup" testplan/auto/t_full_decode_dedup.py
 run "redundant full re-display" testplan/auto/t_redundant_full_redisplay.py
 run "capture-time-only sort" testplan/auto/t_capture_time_only_sort.py
 run "resolution crossfade decision" testplan/auto/t_resolution_crossfade_decision.py
+run "RAW pipeline optimizations & fixes" testplan/auto/t_raw_pipeline_optimizations.py
+run "3.1 audit bug fixes" testplan/auto/t_audit_bugfixes.py
+run "Rust core & new culling/ingest features" testplan/auto/t_rust_core_and_features.py
+run "LibRaw latest runtime optimizations" testplan/auto/t_libraw_optimizations.py
+run "Interactive pure-Qt slippy map & clusters" testplan/auto/t_slippy_location_map.py
+run "Focus stacking" testplan/auto/t_focus_stacking.py
+run "HDR per-image weights" testplan/auto/t_hdr_per_image_weights.py
+run "Merge dialog live tuning" testplan/auto/t_merge_tuning.py
+run "Panorama & HDR stitch fixes" testplan/auto/t_stitch_fixes.py
+run "Merge & distortion correction fixes" testplan/auto/t_merge_and_distortion_fixes.py
+run "macOS share & oriented JPEG payload" testplan/auto/t_macos_share.py
 
 if [ "$FAST" = "0" ]; then
   # Perf first: it must measure on a quiet machine, not one still hot from

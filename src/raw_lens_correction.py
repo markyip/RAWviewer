@@ -84,10 +84,13 @@ def lens_profile_key_from_exif(exif_data: Optional[dict]) -> Optional[dict]:
         "Image LensModel",
         "Composite LensID",
     )
-    lens_make = _tag_text(tags, "EXIF LensMake") or camera_make
+    lens_make = _tag_text(tags, "EXIF LensMake") or ""
     focal_length = _parse_leading_number(str(exif_data.get("focal_length") or ""))
     aperture = _parse_leading_number(str(exif_data.get("aperture") or ""), strip_prefix="f/")
-    if not (camera_make and camera_model and lens_model and focal_length and aperture):
+    # Geometric distortion in lensfun depends only on focal length (aperture is
+    # only needed for vignetting). Allow missing aperture (e.g. adapted/manual
+    # lenses) by defaulting to 0.0 / f/4.0 for Modifier.initialize().
+    if not (camera_make and camera_model and lens_model and focal_length):
         return None
     return {
         "camera_make": camera_make,
@@ -95,7 +98,7 @@ def lens_profile_key_from_exif(exif_data: Optional[dict]) -> Optional[dict]:
         "lens_make": lens_make,
         "lens_model": lens_model,
         "focal_length": focal_length,
-        "aperture": aperture,
+        "aperture": float(aperture) if aperture and aperture > 0 else 4.0,
     }
 
 
@@ -109,16 +112,32 @@ def _find_camera_and_lens(camera_make: str, camera_model: str, lens_make: str, l
     mount, which would silently apply a wrong lens's distortion correction
     to the image (actively corrupting geometry rather than fixing it), so
     it must never be used for this "does a genuine profile exist" gate.
+
+    Note: lensfun often stores a different maker string for the body vs the
+    lens (e.g. body "Nikon Corporation" / "OM Digital Solutions" vs lens
+    "Nikon" / "Olympus", or third-party Sigma/Tamron lenses where EXIF
+    LensMake is absent). Try the explicit EXIF LensMake first, then camera
+    maker, then ``maker=None`` (still strict ``loose_search=False`` on the
+    matched camera's mount!).
     """
     db = _get_database()
     cams = db.find_cameras(camera_make, camera_model)
     if not cams:
         return None, None
     cam = cams[0]
-    lenses = db.find_lenses(cam, lens_make, lens_model)
-    if not lenses:
-        return cam, None
-    return cam, lenses[0]
+
+    makers_to_try: list[Optional[str]] = []
+    if lens_make:
+        makers_to_try.append(lens_make)
+    if camera_make and camera_make not in makers_to_try:
+        makers_to_try.append(camera_make)
+    makers_to_try.append(None)
+
+    for mk in makers_to_try:
+        lenses = db.find_lenses(cam, mk, lens_model, loose_search=False)
+        if lenses:
+            return cam, lenses[0]
+    return cam, None
 
 
 def has_lens_profile(exif_data: Optional[dict]) -> bool:
@@ -195,6 +214,12 @@ def apply_lens_correction(
         coords = mod.apply_geometry_distortion()
         if coords is None:
             return rgb_image
-        return cv2.remap(rgb_image, coords, None, cv2.INTER_LINEAR)
+        return cv2.remap(
+            rgb_image,
+            coords,
+            None,
+            cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
     except Exception:
         return rgb_image

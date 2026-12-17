@@ -86,6 +86,8 @@ class ImageHistogramWidget(QWidget):
         self._hi_clip = 0
         self._lo_clip = 0
         self._clip_total = 0
+        self._raw_sensor_hist = None
+        self._raw_mode = False
         self.setFixedSize(self._CARD_W, self._CARD_H)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -138,10 +140,35 @@ class ImageHistogramWidget(QWidget):
             return
         super().mouseReleaseEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._raw_sensor_hist is not None:
+            self._raw_mode = not self._raw_mode
+            self.update()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def clear(self) -> None:
         self._hr = self._hg = self._hb = self._hl = None
         self._hi_clip = self._lo_clip = self._clip_total = 0
+        self._raw_sensor_hist = None
         self.update()
+
+    def set_raw_sensor_histogram(self, raw_hist) -> None:
+        """Attach a RawSensorHistogram (true 12-EV Bayer data) for this photo."""
+        self._raw_sensor_hist = raw_hist
+        if raw_hist is None:
+            self._raw_mode = False
+        self.update()
+
+    def toggle_raw_histogram_mode(self) -> bool:
+        """Toggle between Display sRGB and RAW Sensor 12-EV histogram."""
+        if self._raw_sensor_hist is None:
+            self._raw_mode = False
+            return False
+        self._raw_mode = not self._raw_mode
+        self.update()
+        return self._raw_mode
 
     def set_pixmap(self, pixmap: QPixmap) -> None:
         if pixmap is None or pixmap.isNull():
@@ -201,10 +228,37 @@ class ImageHistogramWidget(QWidget):
                 vy1 = y0 + rh - (hist[i + 1] / peak) * rh
                 painter.drawLine(int(vx0), int(vy0), int(vx1), int(vy1))
 
+        if self._raw_mode and self._raw_sensor_hist is not None:
+            rh = self._raw_sensor_hist
+            polyline(rh.hist_r, QColor(235, 95, 95, 220), 1.2)
+            polyline(rh.hist_g, QColor(95, 215, 120, 220), 1.2)
+            polyline(rh.hist_b, QColor(105, 170, 255, 220), 1.2)
+            font = painter.font()
+            font.setPointSize(9)
+            painter.setFont(font)
+            painter.setPen(QColor(245, 200, 120, 235))
+            label = (
+                f"RAW 12-EV  hi R:{rh.r_hi_pct:.1f}% G:{rh.g_hi_pct:.1f}% B:{rh.b_hi_pct:.1f}%"
+            )
+            painter.drawText(chart.adjusted(2, 0, -2, 0), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, label)
+            return
+
         polyline(self._hr, QColor(220, 90, 90, 200), 1.0)
         polyline(self._hg, QColor(90, 200, 110, 200), 1.0)
         polyline(self._hb, QColor(100, 160, 255, 200), 1.0)
         polyline(self._hl, QColor(230, 230, 230, 255), 1.35)
+
+        if self._raw_sensor_hist is not None:
+            rh = self._raw_sensor_hist
+            font = painter.font()
+            font.setPointSize(8)
+            painter.setFont(font)
+            painter.setPen(QColor(180, 200, 220, 200))
+            painter.drawText(
+                chart.adjusted(2, 0, -2, 0),
+                Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
+                f"RAW hi {rh.max_hi_pct:.1f}% (2×click)",
+            )
 
         if self._clip_total > 0:
             if self._lo_clip > 0:

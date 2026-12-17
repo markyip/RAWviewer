@@ -32,12 +32,49 @@ from raw_pv2012 import apply_pv2012_tone_rgb
 from raw_tone_curve import TONE_CURVE_SERIAL_KEY
 
 
+_BT709_U8_TO_LINEAR: Optional[np.ndarray] = None
+
+
+def _bt709_u8_to_linear_lut() -> np.ndarray:
+    """256-entry exact inverse of dcraw's BT.709 8-bit encode (gamma=(2.222, 4.5)).
+
+    Maps display-referred uint8 edit bases (e.g. Nikon HE/HE* NEF and
+    undecodable-RAW embedded JPEGs) into the same scene-linear [0, 1] space
+    as 16-bit LibRaw decodes so re-encoding with ``_gamma_lut8`` /
+    ``gamma_curve16`` round-trips identically instead of double-gamma washing
+    out midtones (+52 codes at 128).
+    """
+    global _BT709_U8_TO_LINEAR
+    if _BT709_U8_TO_LINEAR is not None:
+        return _BT709_U8_TO_LINEAR
+    from fast_raw_decode import _gamma_lut8
+
+    glut = _gamma_lut8()
+    lut = np.empty(256, dtype=np.float32)
+    for code in range(256):
+        # Midpoint of all 16-bit linear indices that encode to ``code`` ->
+        # exact round-trip identity through _quantize_linear16 + _gamma_lut8.
+        lo = int(np.searchsorted(glut, code, side="left"))
+        hi = int(np.searchsorted(glut, code, side="right")) - 1
+        if lo <= hi:
+            idx = (lo + hi) * 0.5
+        else:
+            idx = min(65535, lo)
+        lut[code] = np.float32(idx / 65535.0)
+    lut[0] = np.float32(0.0)
+    lut[255] = np.float32(1.0)
+    _BT709_U8_TO_LINEAR = lut
+    return lut
+
+
 def _linear_float_from_buffer(rgb_image: np.ndarray) -> np.ndarray:
     if rgb_image.dtype == np.uint16:
-        return rgb_image.astype(np.float32) / 65535.0
+        return rgb_image.astype(np.float32) * np.float32(1.0 / 65535.0)
     if rgb_image.dtype == np.float32:
         return np.clip(rgb_image.astype(np.float32), 0.0, None)
-    return rgb_image.astype(np.float32) / 255.0
+    if rgb_image.dtype == np.uint8:
+        return _bt709_u8_to_linear_lut()[rgb_image]
+    return rgb_image.astype(np.float32) * np.float32(1.0 / 255.0)
 
 
 def _kelvin_to_rgb(k: float) -> tuple[float, float, float]:
@@ -278,7 +315,9 @@ def _process_linear_edit_tail(
         from raw_dodge_burn import apply_dodge_burn
 
         stops = float(merged.get(_DB_STRENGTH_KEY, _DB_DEFAULT_STRENGTH))
-        img = apply_dodge_burn(img, mask, stops)
+        img = apply_dodge_burn(
+            img, mask, stops, row_offset=row_offset, full_height=full_height
+        )
 
     # Spot heal (cv2.inpaint): after local exposure so the fill samples the
     # already-exposed neighborhood; before denoise/tone.
@@ -297,13 +336,13 @@ def _process_linear_edit_tail(
     use_scunet = False
     model_path = ""
     if not preview and use_ai_denoise:
-        from onnx_scunet import SCUNetONNX, scunet_model_path
+        from onnx_scunet import SCUNetONNX, is_valid_onnx_model_file, scunet_model_path
 
         model_path = scunet_model_path()
         scunet_enabled_env = (
             os.environ.get("RAWVIEWER_EXPORT_SCUNET_ONNX", os.environ.get("RAWVIEWER_EXPORT_RESTORMER_ONNX", "1")) == "1"
         )
-        scunet_model_present = os.path.exists(model_path) if model_path else False
+        scunet_model_present = is_valid_onnx_model_file(model_path) if model_path else False
         # AI denoise is export-only and opt-in: the Adjust panel's Chroma NR
         # dropdown (Bilateral/Guided/Off) always applies as selected, live in
         # preview and by default at export -- use_ai_denoise (set by the Export
@@ -398,9 +437,16 @@ def _process_linear_edit_buffer_banded(
         )
     from raw_adjustments import band_ranges, banded_executor
 
-    # 16px overlap pad handles bilateral / guided filter radii (up to r=12) and spot heal
+    # 16px overlap handles bilateral/guided (r<=12) and spot heal; bump to 24px
+    # when positive Shadows/Blacks activate PV2012's 4x-downsampled guided
+    # chroma damp (~20px effective radius) to prevent band seams on heavy lifts.
     full_h = int(img.shape[0])
-    bands = band_ranges(full_h, n_workers, pad_px=16)
+    shadow_damp_active = (
+        float(merged.get("Shadows2012", 0.0) or 0.0) > 1e-4
+        or float(merged.get("Blacks2012", 0.0) or 0.0) > 1e-4
+    )
+    pad_px = 24 if shadow_damp_active else 16
+    bands = band_ranges(full_h, n_workers, pad_px=pad_px)
 
     def _process_band(band):
         y0, y1, pad_top, pad_bot = band
@@ -888,12 +934,16 @@ def _encode_dithered_uint8_rows(display: np.ndarray, row0: int) -> np.ndarray:
 
 
 def _encode_dithered_uint8(display: np.ndarray) -> np.ndarray:
-    """Encode + TPDF dither, row-banded across the shared pixel pool.
+    """Encode + TPDF dither (hybrid Rust core when built, else Python pixel pool)."""
+    try:
+        from fast_raw_decode import gamma_curve16
+        from rawviewer_core_bridge import rust_encode_dithered_u8
 
-    Every op here is per-pixel and releases the GIL, and the full-frame
-    float32 temporaries are far larger than cache; splitting rows measured
-    146ms -> 42ms on a 6MP frame (8 threads), byte-identical output.
-    """
+        out = rust_encode_dithered_u8(display, gamma_curve16(), _dither_tile_256())
+        if out is not None:
+            return out
+    except Exception:
+        pass
     n_workers = _linear_pipeline_worker_count(display.shape[0])
     if n_workers <= 1:
         return _encode_dithered_uint8_rows(display, 0)
@@ -984,6 +1034,33 @@ def _apply_display_stage_banded(
     return np.concatenate(results, axis=0)
 
 
+def _encode_uint16_srgb_banded(display: np.ndarray) -> np.ndarray:
+    """Quantize display-linear float32 -> 16-bit BT.709 (Rust core or Python pool)."""
+    from fast_raw_decode import gamma_curve16
+
+    curve = gamma_curve16()
+    try:
+        from rawviewer_core_bridge import rust_encode_bt709_u16
+
+        out = rust_encode_bt709_u16(display, curve)
+        if out is not None:
+            return out
+    except Exception:
+        pass
+    n_workers = _linear_pipeline_worker_count(display.shape[0])
+    if n_workers <= 1:
+        return curve[_quantize_linear16(display)]
+    from raw_adjustments import band_ranges, banded_executor
+
+    bands = band_ranges(display.shape[0], n_workers)
+    parts = list(
+        banded_executor().map(
+            lambda b: curve[_quantize_linear16(display[b[0] : b[1]])], bands
+        )
+    )
+    return np.concatenate(parts, axis=0)
+
+
 def linear_to_export_uint16_srgb(img: np.ndarray, adj: dict[str, float] | None = None) -> np.ndarray:
     """Display-referred 16-bit export, same dcraw BT.709 curve as display.
 
@@ -991,15 +1068,18 @@ def linear_to_export_uint16_srgb(img: np.ndarray, adj: dict[str, float] | None =
     BT.709-encoded rendering, tagged/treated as sRGB exactly like every
     LibRaw/dcraw-derived pipeline does.)
     """
-    from fast_raw_decode import gamma_curve16
     from raw_lut import apply_pipeline_lut_encoded, apply_pipeline_lut_linear
     from raw_tone_curve import apply_channel_curves_encoded
 
     merged = dict(adj or {})
-    display = _apply_display_stage(img, merged)
+    n_workers = _linear_pipeline_worker_count(img.shape[0])
+    if not uses_recovery_tone_map(merged) and n_workers > 1:
+        display = _apply_display_stage_banded(img, merged, n_workers)
+    else:
+        display = _apply_display_stage(img, merged)
     display = apply_pipeline_lut_linear(display, merged)
-    idx = _quantize_linear16(display)
-    encoded = apply_pipeline_lut_encoded(gamma_curve16()[idx], merged, 65535.0)
+    encoded = _encode_uint16_srgb_banded(display)
+    encoded = apply_pipeline_lut_encoded(encoded, merged, 65535.0)
     return apply_channel_curves_encoded(encoded, merged, 65535.0)
 
 
