@@ -57,17 +57,30 @@ def apply_guided_filter(guide: np.ndarray, src: np.ndarray, r: int, eps: float) 
     if r < 1:
         return src
         
-    g_f32 = guide.astype(np.float32)
-    s_f32 = src.astype(np.float32)
-    
+    # Inputs are only read below, so skip the copy when they're already
+    # contiguous float32 (the common case).
+    g_f32 = np.ascontiguousarray(guide, dtype=np.float32)
     ksize = (2 * r + 1, 2 * r + 1)
-    mean_I = cv2.boxFilter(g_f32, -1, ksize)
-    mean_p = cv2.boxFilter(s_f32, -1, ksize)
-    mean_Ip = cv2.boxFilter(g_f32 * s_f32, -1, ksize)
-    cov_Ip = mean_Ip - mean_I * mean_p
-    
-    mean_II = cv2.boxFilter(g_f32 * g_f32, -1, ksize)
-    var_I = mean_II - mean_I * mean_I
+
+    if src is guide:
+        # Self-guided (every PV2012 / chroma-NR call site): mean_p == mean_I
+        # and mean_Ip == mean_II, so 2 of the 6 box filters and one full-frame
+        # product were recomputing identical values. Same ops on the same
+        # data -> bit-identical output.
+        mean_I = cv2.boxFilter(g_f32, -1, ksize)
+        mean_p = mean_I
+        mean_II = cv2.boxFilter(g_f32 * g_f32, -1, ksize)
+        var_I = mean_II - mean_I * mean_I
+        cov_Ip = var_I
+    else:
+        s_f32 = np.ascontiguousarray(src, dtype=np.float32)
+        mean_I = cv2.boxFilter(g_f32, -1, ksize)
+        mean_p = cv2.boxFilter(s_f32, -1, ksize)
+        mean_Ip = cv2.boxFilter(g_f32 * s_f32, -1, ksize)
+        cov_Ip = mean_Ip - mean_I * mean_p
+
+        mean_II = cv2.boxFilter(g_f32 * g_f32, -1, ksize)
+        var_I = mean_II - mean_I * mean_I
     
     a = cov_Ip / (var_I + eps)
     b = mean_p - a * mean_I
