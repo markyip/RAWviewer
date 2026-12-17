@@ -32419,6 +32419,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         file_label = self._metadata_file_label(self.current_file_path)
         ow = int(cached_exif.get("original_width") or 0)
         oh = int(cached_exif.get("original_height") or 0)
+        if is_raw_file(self.current_file_path) and (
+            not ow or not oh or max(ow, oh) <= 1920
+        ):
+            # Missing, or suspiciously small for a RAW sensor -- either the
+            # initial sensor-size read failed, or this is a thumbnail/preview
+            # IFD dimension rather than the true size. Don't show a small
+            # reading with the same confidence as a real one, and kick off
+            # resolution of the real dimensions so a later refresh can
+            # replace it -- this HUD is otherwise the only thing shown while
+            # ``minimal_preview_exif`` holds and never escalates on its own.
+            ow = oh = 0
+            self._request_sensor_dimensions_async(self.current_file_path, cached_exif)
         gv = getattr(self, "gpu_view", None)
         if gv is not None and gv.has_pixmap():
             zoom_level = "Fit" if gv.is_fit_mode() else f"{int(round(gv.current_scale() * 100))}%"
@@ -32475,11 +32487,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if isinstance(cached_exif, dict):
             ow = cached_exif.get("original_width")
             oh = cached_exif.get("original_height")
-            if ow and oh:
-                if cached_exif.get("verified_orientation"):
-                    return
-                if max(int(ow), int(oh)) > 1920:
-                    return
+            # ``verified_orientation`` says the ORIENTATION value is trusted;
+            # it is set unconditionally by build_minimal_raw_exif and says
+            # nothing about whether these dimensions are the real sensor
+            # size (vs. a thumbnail/preview IFD) -- only the size check does.
+            if ow and oh and max(int(ow), int(oh)) > 1920:
+                return
         # Attempt each file at most once per session: prevents both concurrent duplicate
         # probes and a re-probe loop when extraction fails (we then keep display dims).
         attempted = getattr(self, "_sensor_dim_probe_attempted", None)
@@ -32525,6 +32538,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                             oh = int(str(tags[h_tag]))
                             break
                 except Exception:
+                    ow = oh = None
+                # RAW EXIF's IFD0 tags are conventionally the embedded
+                # thumbnail, not the sensor — rawpy already failed above, so
+                # this is our only source, but a suspiciously small result is
+                # almost certainly that thumbnail rather than a tiny sensor.
+                # Discard it rather than caching a wrong "original" size
+                # forever (nothing else re-probes once this file is marked
+                # attempted).
+                if ow and oh and max(ow, oh) <= 1920:
                     ow = oh = None
             try:
                 if ow and oh:
@@ -32743,8 +32765,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
             # Sanity check: if RAW but dimensions are suspiciously small (<=1920),
             # they are likely from a preview. Force re-extraction.
-            raw_map = {'.arw', '.cr2', '.cr3', '.nef', '.dng', '.raf', '.orf', '.rw2'}
-            is_raw_preview = os.path.splitext(_require_str_path(self.current_file_path))[1].lower() in raw_map
+            is_raw_preview = is_raw_file(self.current_file_path)
 
             if is_raw_preview and original_width and original_height and max(original_width, original_height) <= 1920:
                 import logging
@@ -32756,8 +32777,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 original_height = None
 
         if not original_width or not original_height:
-            raw_map = {'.arw', '.cr2', '.cr3', '.nef', '.dng', '.raf', '.orf', '.rw2'}
-            is_raw = os.path.splitext(_require_str_path(self.current_file_path))[1].lower() in raw_map
+            is_raw = is_raw_file(self.current_file_path)
 
             if is_raw:
                 # Resolve true sensor dimensions OFF the main thread; the HUD refreshes
