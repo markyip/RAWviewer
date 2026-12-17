@@ -1,22 +1,43 @@
 # Pinned LibRaw used for RAWviewer packaging (new Sony ARW6 / A7 V support).
 #
 # LibRaw (third_party/LibRaw)
-#   commit:  df226ea4178ccd74245f4f13c23adddfa01411c9
-#   date:    2026-08-18
+#   commit:  7a212a01d3c027b01cde0e9e726b61a8bdd1a234
+#   date:    2026-09-25 (bumped from df226ea4178c, 2026-08-18)
 #   note:    master tip that includes sony_arw6 (PR #824) and follow-ups.
 #            Version macros still say 0.22.0-Release; SHLIB_CURRENT is 26.
 #            We keep installing as rawpy's expected names:
 #              Windows: raw_r.dll
 #              macOS:   libraw_r.25.dylib  (stock rawpy 0.27 soname)
 #
-# LibRaw-cmake (third_party/LibRaw-cmake)
-#   commit:  eb98e43 (master; JasPer optional / unused for 0.22+)
+#   Bump rationale (2026-09-25): diffed df226ea4..7a212a0 -- 15 commits,
+#   none touching Sony files (src/decoders/sony_arw6.cpp / src/metadata/
+#   sony.cpp unchanged since 2026-06-30, well before the old pin), so ARW6
+#   behavior is identical to the previous pin. The 15 commits are pure
+#   defensive/bounds-check fixes: CR3 stream-validity check before size
+#   checking, CRX decoder overrun protection on damaged files, DNG
+#   tone-curve table initialization before OpcodeList2 parsing, Hasselblad/
+#   Kodak/X3F malformed-metadata hardening, NaN/Inf validation in
+#   getreal(). Pure upgrade, no known regressions. (This same commit is
+#   also what the Android port pins -- see core-native-libraw/PIN.txt in
+#   that repo -- chosen independently there and cross-checked here for
+#   parity; that repo is local-only as of this writing, not yet pushed
+#   anywhere.)
 #
-# Verified locally against Sony ILCE-7M5 _DSC6131.ARW (2026-08-22):
+# LibRaw-cmake (third_party/LibRaw-cmake)
+#   commit:  eb98e43 (master; JasPer optional / unused for 0.22+, unchanged by this bump)
+#
+# Verified locally against Sony ILCE-7M5 _DSC6131.ARW (2026-08-22, at the
+# previous pin df226ea4 -- carries forward unchanged since sony_arw6.cpp
+# didn't change in this bump):
 #   stock rawpy/LibRaw 0.22.1 → LibRawFileUnsupportedError
 #   this pin → open + postprocess + decode_raw_edit_base OK
 #
+# Also verified at THIS pin (2026-09-25), rawpy decode smoke test against
+# Canon CR3, Nikon NEF (incl. HE*-compressed correctly raising
+# LibRawFileUnsupportedError), and Sony ARW (ILCE-7M4) -- see
+# scripts/libraw/README or the packaging smoke test for the harness.
+#
 # Bump: update both submodule gitlinks, this file, and re-run packaging smoke
 # on an A7 V (or newer) ARW before merging.
-LibRaw=df226ea4178ccd74245f4f13c23adddfa01411c9
+LibRaw=7a212a01d3c027b01cde0e9e726b61a8bdd1a234
 LibRaw-cmake=eb98e43
