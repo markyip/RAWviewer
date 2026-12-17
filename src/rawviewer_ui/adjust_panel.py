@@ -499,6 +499,84 @@ class _LooksRowWidget(QWidget):
         self.remove_clicked.emit()
 
 
+class _SectionGrip(QLabel):
+    """Drag handle for reordering a section.
+
+    A dedicated widget rather than a drag gesture on the header, because the
+    header already owns mouse-press for click-to-collapse
+    (``CollapsibleSection._on_header_pressed``). Teasing a drag out of that by
+    distance and timing would put the gesture people use constantly --
+    collapsing -- at risk to add one they use rarely. A grip has its own
+    events and cannot be confused with anything.
+
+    It accepts its presses rather than ignoring them, which is what stops the
+    press reaching the header underneath and toggling the section every time
+    someone grabs the handle.
+    """
+
+    grab_started = pyqtSignal()
+    grab_moved = pyqtSignal(int)  # global Y of the pointer
+    grab_ended = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__("⣿", parent)
+        self.setObjectName("section_grip")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAutoFillBackground(False)
+        self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
+        self.setToolTip(
+            "Drag to reorder this section.\n\n"
+            "Your arrangement is saved between launches. Right-click the "
+            "header to reset it."
+        )
+        self._dragging = False
+        self._restyle(False)
+
+    def _restyle(self, active: bool) -> None:
+        color = theme.EMBER if active else theme.INK_FAINT
+        self.setStyleSheet(
+            f"color: {color}; font-size: 11px; background: transparent;"
+            " border: none; letter-spacing: -1px;"
+        )
+
+    def enterEvent(self, event):
+        if not self._dragging:
+            self._restyle(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if not self._dragging:
+            self._restyle(False)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            event.ignore()
+            return
+        self._dragging = True
+        self._restyle(True)
+        self.setCursor(QCursor(Qt.CursorShape.ClosedHandCursor))
+        self.grab_started.emit()
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        if not self._dragging:
+            event.ignore()
+            return
+        self.grab_moved.emit(int(event.globalPosition().y()))
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if not self._dragging:
+            event.ignore()
+            return
+        self._dragging = False
+        self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
+        self._restyle(self.underMouse())
+        self.grab_ended.emit()
+        event.accept()
+
+
 class CollapsibleSection(QWidget):
     """A clean, Lightroom-style collapsible accordion section for PyQt6.
 
@@ -560,12 +638,19 @@ class CollapsibleSection(QWidget):
             border: none;
         """)
         header_layout.addWidget(self.title_lbl, 1)
-        
+
+        # Reorder handle, created only for sections the user may rearrange
+        # (see enable_reorder_grip). Trailing rather than leading so it does
+        # not push the arrow and title out of line with the sections that
+        # have no grip.
+        self.grip: _SectionGrip | None = None
+        self._header_layout = header_layout
+
         # Enable clicking on header (left toggles; right-click is section order)
         self.header.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.header.mousePressEvent = self._on_header_pressed
-        
+
         main_layout.addWidget(self.header)
 
         # Content container — opaque Surface so macOS light-mode scroll
@@ -614,6 +699,13 @@ class CollapsibleSection(QWidget):
             QSettings("RAWviewer", "RAWviewer").setValue(
                 _SECTION_EXPANDED_SETTINGS_PREFIX + self._settings_key, self._expanded
             )
+
+    def enable_reorder_grip(self) -> "_SectionGrip":
+        """Give this section a drag handle, once."""
+        if self.grip is None:
+            self.grip = _SectionGrip(self.header)
+            self._header_layout.addWidget(self.grip)
+        return self.grip
 
     def add_widget(self, widget: QWidget) -> None:
         self.content_layout.addWidget(widget)
@@ -1059,6 +1151,14 @@ class ImageAdjustPanelWidget(QWidget):
         vp = scroll.viewport()
         vp.setAutoFillBackground(True)
         vp.setStyleSheet(f"background-color: {theme.SURFACE};")
+        # Pinned region above the scroll area: header controls, the usage
+        # hint, the camera-profile banner, and the Histogram section all live
+        # here rather than in the scrollable list, so Histogram stays on
+        # screen while the user works further down the sections below it.
+        pinned_layout = QVBoxLayout()
+        pinned_layout.setContentsMargins(14, 10, 14, 0)
+        pinned_layout.setSpacing(6)
+        card_layout.insertLayout(0, pinned_layout)
         card_layout.addWidget(scroll)
 
         inner = QWidget()
@@ -1105,7 +1205,7 @@ class ImageAdjustPanelWidget(QWidget):
         reset_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         reset_btn.clicked.connect(self._on_reset_clicked)
         header.addWidget(reset_btn)
-        layout.addLayout(header)
+        pinned_layout.addLayout(header)
 
         hint = QLabel(
             "E / Esc — close · D/B/X/H brush tools · two-finger scroll = Brush Size"
@@ -1120,8 +1220,8 @@ class ImageAdjustPanelWidget(QWidget):
             "(Ctrl+scroll still zooms)\n"
             "• Brush Flow changes how opaque the brush preview looks"
         )
-        layout.addWidget(hint)
-        self._build_camera_profile_banner(layout)
+        pinned_layout.addWidget(hint)
+        self._build_camera_profile_banner(pinned_layout)
 
         self._tone_curve_row = None
 
@@ -1156,8 +1256,11 @@ class ImageAdjustPanelWidget(QWidget):
             self.sect_local.hide()
         self.sect_lut = CollapsibleSection("Looks (.cube / .xmp)", settings_key="lut")
 
+        # Histogram is pinned above the scroll area (see pinned_layout) so it
+        # stays on screen while the rest of the sections scroll underneath it.
+        pinned_layout.addWidget(self.sect_histogram)
+
         # Add Collapsible Sections to main scroll layout
-        layout.addWidget(self.sect_histogram)
         layout.addWidget(self.sect_light)
         layout.addWidget(self.sect_color)
         layout.addWidget(self.sect_curve)
@@ -1183,10 +1286,18 @@ class ImageAdjustPanelWidget(QWidget):
             "transform": self.sect_transform,
         }
         self._section_order = _sanitize_section_order(self._load_section_order())
+        self._section_drag_key = None
         for key, sect in self._global_sections.items():
             sect.header.customContextMenuRequested.connect(
                 lambda _pos, k=key: self._on_section_context_menu(k)
             )
+            # Drag the grip to reorder. That is the ONLY way to rearrange --
+            # the header's right-click menu offers Reset Order and nothing
+            # else, deliberately (see _on_section_context_menu).
+            grip = sect.enable_reorder_grip()
+            grip.grab_started.connect(lambda k=key: self._begin_section_drag(k))
+            grip.grab_moved.connect(lambda y, k=key: self._drag_section_to(k, y))
+            grip.grab_ended.connect(self._end_section_drag)
 
         # Build tone curve editor row inside the curve section first
         if _SHOW_TONE_CURVE_UI:
@@ -3736,17 +3847,50 @@ class ImageAdjustPanelWidget(QWidget):
         for slot, k in zip(slots, visible):
             self._section_order[slot] = k
 
-    def _nudge_section(self, key: str, delta: int) -> None:
+    def _begin_section_drag(self, key: str) -> None:
+        self._section_drag_key = key
+
+    def _drag_section_to(self, key: str, global_y: int) -> None:
+        """Live-reorder while the grip is held.
+
+        Reorders as you move rather than showing an insertion line and
+        committing on release: the sections ARE the preview, and a drop
+        indicator would be a second, less honest depiction of the same thing.
+
+        The target is chosen by which section's vertical midpoint the pointer
+        has passed, which is what makes the swap happen when the dragged
+        header visually overtakes its neighbour rather than at the moment it
+        first touches it.
+        """
+        if self._section_drag_key != key:
+            return
         visible = self._visible_section_order()
         if key not in visible:
             return
         pos = visible.index(key)
-        target = pos + int(delta)
-        if target < 0 or target >= len(visible):
+        target = pos
+        for i, k in enumerate(visible):
+            sect = self._global_sections.get(k)
+            if sect is None or i == pos:
+                continue
+            top = sect.mapToGlobal(sect.rect().topLeft()).y()
+            mid = top + sect.height() // 2
+            if i < pos and global_y < mid:
+                target = min(target, i)
+            elif i > pos and global_y > mid:
+                target = max(target, i)
+        if target == pos:
             return
         visible.insert(target, visible.pop(pos))
         self._set_visible_section_order(visible)
         self._apply_section_order()
+
+    def _end_section_drag(self) -> None:
+        if self._section_drag_key is None:
+            return
+        self._section_drag_key = None
+        # Saved once on release, not on every move: a drag crosses many
+        # positions and only the one it ends on is a decision.
         self._save_section_order()
 
     def _reset_section_order(self) -> None:
@@ -3755,18 +3899,17 @@ class ImageAdjustPanelWidget(QWidget):
         self._save_section_order()
 
     def _on_section_context_menu(self, key: str) -> None:
-        visible = self._visible_section_order()
-        if key not in visible:
+        """Right-click a header: Reset Order only.
+
+        Move Up / Move Down used to live here and were removed once the grip
+        shipped -- two ways to do the same reordering, one of them strictly
+        slower. Reset Order stays because it is not reordering: without it,
+        undoing an arrangement would mean dragging every section back by hand
+        to an order the user would have to remember.
+        """
+        if key not in self._global_sections:
             return
-        pos = visible.index(key)
         menu = QMenu(self)
-        up = menu.addAction("Move Up")
-        up.setEnabled(pos > 0)
-        up.triggered.connect(lambda: self._nudge_section(key, -1))
-        down = menu.addAction("Move Down")
-        down.setEnabled(pos < len(visible) - 1)
-        down.triggered.connect(lambda: self._nudge_section(key, 1))
-        menu.addSeparator()
         reset = menu.addAction("Reset Order")
         reset.setEnabled(list(self._section_order) != list(_GLOBAL_SECTION_DEFAULT_ORDER))
         reset.triggered.connect(self._reset_section_order)

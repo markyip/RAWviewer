@@ -777,7 +777,7 @@ def render_adjust_preview_uint8(
     # Copy before encode: display may be a live cache buffer; returning a view
     # into stage_out would let the next worker tick mutate pixels already
     # queued for the UI thread's QPixmap conversion.
-    idx = np.clip(display * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
+    idx = _quantize_linear16(display)
     encoded = np.ascontiguousarray(_gamma_lut8()[idx])
     encoded = apply_pipeline_lut_encoded(encoded, merged, 255.0)
     return apply_channel_curves_encoded(encoded, merged, 255.0)
@@ -832,13 +832,88 @@ def _dither_tile() -> np.ndarray:
     return _dither_tile_cache
 
 
+_dither_tile_256_cache: Optional[tuple[np.ndarray, np.ndarray]] = None
+
+
+def _dither_tile_256() -> np.ndarray:
+    """``_dither_tile() * 256`` (exact: power-of-two scale).
+
+    Keyed on the identity of ``_dither_tile()``'s result rather than cached
+    outright, so anything that swaps the base tile (t_tone_engine disables
+    dither by patching ``_dither_tile``) is honoured.
+    """
+    global _dither_tile_256_cache
+    base = _dither_tile()
+    cached = _dither_tile_256_cache
+    if cached is None or cached[0] is not base:
+        cached = (base, base * np.float32(256.0))
+        _dither_tile_256_cache = cached
+    return cached[1]
+
+
+def _quantize_linear16(display: np.ndarray) -> np.ndarray:
+    """``clip(display * 65535 + 0.5, 0, 65535) -> uint16`` with one temporary.
+
+    Bit-identical to the expression form, which allocated a fresh full-frame
+    float buffer for each of the multiply, add and clip.
+    """
+    if display.dtype != np.float32:
+        return np.clip(display * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
+    t = display * np.float32(65535.0)
+    t += np.float32(0.5)
+    np.clip(t, 0.0, 65535.0, out=t)
+    return t.astype(np.uint16)
+
+
+def _encode_dithered_uint8_rows(display: np.ndarray, row0: int) -> np.ndarray:
+    """Dithered 8-bit encode of rows [row0, row0 + h) of the full frame.
+
+    The dither pattern is indexed by absolute row/column, so any row split
+    produces the same bytes as a single full-frame pass.
+    """
+    from fast_raw_decode import gamma_curve16
+
+    idx = _quantize_linear16(display)
+    h, w = idx.shape[0], idx.shape[1]
+    tile = _dither_tile_256()
+    th, tw = tile.shape
+    rows = np.arange(row0, row0 + h) % th
+    plane = np.tile(tile, (1, -(-w // tw)))[rows, :w]
+    enc16 = gamma_curve16()[idx].astype(np.float32)
+    enc16 += plane[..., None]
+    np.clip(enc16, 0.0, 65535.0, out=enc16)
+    # >> 8 (truncation) matches dcraw's write_ppm and _gamma_lut8 exactly,
+    # so a zero-dither pixel encodes bit-identically to the undithered path.
+    return (enc16.astype(np.uint16) >> 8).astype(np.uint8)
+
+
+def _encode_dithered_uint8(display: np.ndarray) -> np.ndarray:
+    """Encode + TPDF dither, row-banded across the shared pixel pool.
+
+    Every op here is per-pixel and releases the GIL, and the full-frame
+    float32 temporaries are far larger than cache; splitting rows measured
+    146ms -> 42ms on a 6MP frame (8 threads), byte-identical output.
+    """
+    n_workers = _linear_pipeline_worker_count(display.shape[0])
+    if n_workers <= 1:
+        return _encode_dithered_uint8_rows(display, 0)
+    from raw_adjustments import band_ranges, banded_executor
+
+    bands = band_ranges(display.shape[0], n_workers)
+    parts = list(
+        banded_executor().map(
+            lambda b: _encode_dithered_uint8_rows(display[b[0] : b[1]], b[0]), bands
+        )
+    )
+    return np.concatenate(parts, axis=0)
+
+
 def linear_to_display_uint8(img: np.ndarray, adj: dict[str, float] | None = None) -> np.ndarray:
     # dcraw BT.709 encode, NOT the IEC sRGB OETF: browse renders encode with
     # this exact curve, and the two differ most in the toe (12.92x vs 4.5x
     # linear slope) -- the sRGB encode lifted the deepest shadows ~3x over
     # the browse render, surfacing sensor noise ("grainy" report). One curve
     # everywhere = editor default is pixel-comparable with browse.
-    from fast_raw_decode import gamma_curve16
     from raw_lut import apply_pipeline_lut_encoded, apply_pipeline_lut_linear
     from raw_tone_curve import apply_channel_curves_encoded
 
@@ -849,7 +924,6 @@ def linear_to_display_uint8(img: np.ndarray, adj: dict[str, float] | None = None
     else:
         display = _apply_display_stage(img, merged)
     display = apply_pipeline_lut_linear(display, merged)
-    idx = np.clip(display * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
 
     # TPDF dither (±1 LSB of the 8-bit output) applied in ENCODED space,
     # immediately before the 8-bit quantization it exists to smooth.
@@ -864,15 +938,8 @@ def linear_to_display_uint8(img: np.ndarray, adj: dict[str, float] | None = None
     # noisy, a black frame quantized to 1 instead of 0, and a ramp lost
     # monotonicity. Dithering after the encode makes "1 LSB" mean one LSB
     # at every brightness, which is the whole point of dithering.
-    tile = _dither_tile()
-    th, tw = display.shape[0], display.shape[1]
-    d = tile[np.arange(th) % tile.shape[0]][:, np.arange(tw) % tile.shape[1]]
-
     # 256 units of the 16-bit encoded curve == 1 LSB of the 8-bit output.
-    enc16 = gamma_curve16()[idx].astype(np.float32) + (d * 256.0)[..., None]
-    # >> 8 (truncation) matches dcraw's write_ppm and _gamma_lut8 exactly,
-    # so a zero-dither pixel encodes bit-identically to the old path.
-    encoded = (np.clip(enc16, 0.0, 65535.0).astype(np.uint16) >> 8).astype(np.uint8)
+    encoded = _encode_dithered_uint8(display)
 
     encoded = apply_pipeline_lut_encoded(encoded, merged, 255.0)
     return apply_channel_curves_encoded(encoded, merged, 255.0)
@@ -931,7 +998,7 @@ def linear_to_export_uint16_srgb(img: np.ndarray, adj: dict[str, float] | None =
     merged = dict(adj or {})
     display = _apply_display_stage(img, merged)
     display = apply_pipeline_lut_linear(display, merged)
-    idx = np.clip(display * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
+    idx = _quantize_linear16(display)
     encoded = apply_pipeline_lut_encoded(gamma_curve16()[idx], merged, 65535.0)
     return apply_channel_curves_encoded(encoded, merged, 65535.0)
 

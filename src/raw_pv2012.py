@@ -401,10 +401,9 @@ def apply_pv2012_tone_rgb(
     else:
         from raw_chroma_denoise import apply_guided_filter
 
+        y0_f32 = y0_raw.astype(np.float32, copy=False)
         y0 = np.clip(
-            apply_guided_filter(
-                y0_raw.astype(np.float32), y0_raw.astype(np.float32), 2, 0.0005
-            ),
+            apply_guided_filter(y0_f32, y0_f32, 2, 0.0005),
             0.0,
             None,
         )
