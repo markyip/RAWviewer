@@ -46,6 +46,10 @@ def main() -> int:
         m.status_bar = SB()
         m._nav_calls = []
         m.navigate_to_next_image = lambda: m._nav_calls.append(1)
+        # Camera-profile banner refresh is a separate feature (XMP/profile
+        # lookup) unrelated to the skip/navigate behavior under test here;
+        # stub it out rather than mock its dependencies.
+        m._refresh_camera_profile_banner = lambda *a, **k: None
         for name in ("_on_adjust_edit_base_ready", "_adjust_panel_active"):
             setattr(m, name, getattr(mainmod.RAWImageViewer, name).__get__(m))
         return m
