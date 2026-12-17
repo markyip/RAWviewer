@@ -18282,6 +18282,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 "Dodge/Burn/Heal armed: two-finger scroll — Brush Size",
                 "D / B / X / H — Arm Dodge / Burn / Eraser / Heal (again to disarm)",
                 "M — Toggle Mask overlay (armed, or an existing dodge/burn/heal edit)",
+                "C — Compare with original (split view; drag the divider)",
                 "← / → — Nudge focused slider (or previous/next when none focused)",
                 "J — Show/hide highlight/shadow clipping",
                 "G — Cycle composition guide",
@@ -30303,6 +30304,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _shortcut_activate_compare(self) -> None:
         if self._shortcut_blocked_by_text_input():
+            return
+        # Editor open: "C" is the Adjust panel's own before/after split (RAW
+        # edit base vs. current adjustments), not the gallery multi-select
+        # Compare mode below -- the two are unrelated features that happen to
+        # share a key and a name.
+        if getattr(self, "view_mode", "single") == "single" and getattr(
+            self, "_adjust_overlay_visible", False
+        ):
+            panel = getattr(self, "single_image_adjust_panel", None)
+            btn = getattr(panel, "_compare_btn", None) if panel is not None else None
+            if btn is not None:
+                btn.click()
             return
         if getattr(self, "view_mode", "") == "compare":
             self._exit_compare_mode()

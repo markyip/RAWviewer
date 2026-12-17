@@ -23,7 +23,7 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 def main() -> int:
     from PyQt6.QtCore import QSettings
-    from PyQt6.QtWidgets import QApplication
+    from PyQt6.QtWidgets import QApplication, QScrollArea
 
     app = QApplication.instance() or QApplication([])
 
@@ -49,6 +49,12 @@ def main() -> int:
         return ImageAdjustPanelWidget(histogram_widget=ImageHistogramWidget())
 
     def order_on_screen(p) -> list:
+        """The order the LAYOUT actually holds, not the bookkeeping list.
+
+        Read from the layout on purpose: a bug that updates _section_order but
+        fails to move the widgets would pass any assertion made against the
+        list itself.
+        """
         rev = {v: k for k, v in p._global_sections.items()}
         out = []
         for i in range(p._global_layout.count()):
@@ -56,6 +62,22 @@ def main() -> int:
             if w in rev:
                 out.append(rev[w])
         return out
+
+    def inside_scroll(w) -> bool:
+        node = w
+        while node is not None:
+            if isinstance(node, QScrollArea):
+                return True
+            node = node.parentWidget()
+        return False
+
+    def drag(p, key: str, onto: str) -> None:
+        """Grab ``key``'s grip and drag it to the top edge of ``onto``."""
+        target = p._global_sections[onto]
+        y = target.mapToGlobal(target.rect().topLeft()).y() + 2
+        p._begin_section_drag(key)
+        p._drag_section_to(key, y)
+        p._end_section_drag()
 
     try:
         canon = list(_GLOBAL_SECTION_DEFAULT_ORDER)
@@ -82,17 +104,24 @@ def main() -> int:
 
         settings.remove(_GLOBAL_SECTION_ORDER_SETTING)
         p = new_panel()
-        p.resize(360, 700)
+        p.resize(380, 1400)
         p.show()
         app.processEvents()
 
         check("histogram is not in the reorderable map", "histogram" not in p._global_sections)
+        check("histogram is NOT in the scroll area", not inside_scroll(p.sect_histogram))
+        check("ordinary sections still scroll", inside_scroll(p.sect_light))
         check("histogram keeps its collapse header", p.sect_histogram.header is not None)
         p.sect_histogram.set_expanded(False)
         check("pinned histogram still collapses", not p.sect_histogram.content.isVisible())
         p.sect_histogram.set_expanded(True)
+        check("histogram has no drag grip", p.sect_histogram.grip is None)
 
         check("fresh panel uses canonical order", order_on_screen(p) == canon, f"{order_on_screen(p)}")
+        check(
+            "every reorderable section has a grip",
+            all(s.grip is not None for s in p._global_sections.values()),
+        )
 
         def export_is_last_widget() -> bool:
             widgets = [
@@ -104,11 +133,11 @@ def main() -> int:
 
         check("Export sits below the sections to begin with", export_is_last_widget())
 
-        p._nudge_section("detail", -1)
-        check("Export stays below the sections after a move", export_is_last_widget())
+        drag(p, "detail", "light")
+        check("Export stays below the sections after a drag", export_is_last_widget())
         moved = order_on_screen(p)
         check(
-            "Move Up changes order",
+            "dragging changes order",
             moved != canon and sorted(moved) == sorted(canon),
             f"{moved}",
         )
@@ -116,7 +145,21 @@ def main() -> int:
         check("Reset Order restores canonical", order_on_screen(p) == canon)
         check("Export stays below the sections after Reset Order", export_is_last_widget())
 
-        p._nudge_section("detail", -1)
+        # A drag that goes nowhere must not scramble anything.
+        stable = order_on_screen(p)
+        p._begin_section_drag("detail")
+        d = p._global_sections["detail"]
+        p._drag_section_to("detail", d.mapToGlobal(d.rect().center()).y())
+        p._end_section_drag()
+        check("a drag onto itself changes nothing", order_on_screen(p) == stable)
+
+        # Movement without a grab must be ignored, or a stray mouse-move
+        # after release would keep reordering.
+        p._section_drag_key = None
+        p._drag_section_to("detail", 0)
+        check("moving with no grab in progress is ignored", order_on_screen(p) == stable)
+
+        drag(p, "detail", "light")
         arranged = order_on_screen(p)
         q = new_panel()
         check(
