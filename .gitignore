@@ -245,5 +245,14 @@ bench/
 models/birefnet.onnx
 models/skyseg.onnx
 models/depth_anything_v2_vits.onnx
+models/depth_anything_3_small.onnx
 models/mobilesam_encoder.onnx
 models/mobilesam_decoder.onnx
+models/sam2.1_hiera_tiny_encoder.onnx
+models/sam2.1_hiera_tiny_decoder.onnx
+
+# Rust hybrid compute core build artifacts & compiled native libraries
+rust/*/target/
+src/_native/*.dylib
+src/_native/*.so
+src/_native/*.dll

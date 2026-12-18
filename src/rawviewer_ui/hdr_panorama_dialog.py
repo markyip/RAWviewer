@@ -218,6 +218,13 @@ class HDRPanoramaDialog(QDialog):
         self._signals.proxies_ready.connect(self._on_proxies_ready)
         self._signals.preview_ready.connect(self._on_preview_ready)
         self._signals.failed.connect(self._on_preview_failed)
+        try:
+            from i18n import get_language, retranslate_widget_tree
+
+            if get_language() != "en":
+                retranslate_widget_tree(self)
+        except Exception:
+            pass
         self._start_proxy_load()
 
     # ---------------------------------------------------------------- UI ---

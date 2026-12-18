@@ -52,6 +52,7 @@ def main() -> int:
         m.image_manager = FakeImageManager()
         m.loading_overlay = FakeLoadingOverlay()
         m._reset_adjust_compare_state = lambda: None
+        m._drop_adjust_preview_bases = lambda: None
         m._request_adjust_edit_base = lambda path: None
         m._begin_adjust_editing_session = mainmod.RAWImageViewer._begin_adjust_editing_session.__get__(m)
         return m

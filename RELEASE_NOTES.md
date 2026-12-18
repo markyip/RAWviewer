@@ -3,6 +3,27 @@
 **Language / 語言：** English · [繁體中文](RELEASE_NOTES.zh-TW.md)
 
 
+## 🚀 Version 3.2.0
+**Status: merged onto `main` (via `3.1-followups`, uniting `development` + v3.2 upgrades on top of `v3.1.0`).**
+
+### AI Masking, Segmentation & Interactive Editing Upgrades
+
+- **macOS Apple Vision Subject Separation & Multi-Instance Picker (`apple_vision_masks.py`):** Native `VNGenerateForegroundInstanceMaskRequest` runs in ~25 ms at 0 MB download; when 2+ subjects are detected, a thumbnail picker lets you mask All Subjects or pick any single subject individually (with BiRefNet connected-components fallback on Windows/Linux).
+- **Depth Anything 3 Small (`DA3-SMALL`) & SAM 2.1 Hiera-Tiny + Negative Clicks:** Upgraded Depth estimation (with DA2 fallback) and click segmentation (with MobileSAM fallback), plus **Right-click / Alt+click** negative exclusion points (`label=0`).
+- **Zero-MB Pure-OpenCV Guided Filter Edge-Snap:** Snaps upsampled AI masks (Subject, Sky, SAM, Depth) onto full-resolution RAW luminance edges for cleaner hair, foliage, and horizon boundaries.
+- **Masking UX & Reliability Fixes:** Fixed painting/erasing on grouped masks and inverted masks (e.g. Blur background); added **Redo (`Ctrl+Shift+Z` / `Ctrl+Y`)** alongside Undo (`Ctrl+Z`); synced mask overlay & cleared stale SAM state on Undo, Delete, and SAM refinement; added component-level Duplicate/Delete/Move-across-groups and right-click Add/Subtract (`+`/`−`) blend toggle; added `Space`+drag temporary pan while zoomed in with a mask tool armed.
+
+### Workflow, Sharing, Maps & Localization
+
+- **MCP Live-Reload (`QFileSystemWatcher`):** Automatically detects external `.xmp` sidecar edits (e.g. from the headless MCP server), reloads active Adjust sliders/masks/preview live, and rebakes gallery/filmstrip thumbnails.
+- **In-App UI Language Switcher (`i18n.py`):** Live `File → Language` switching (`English`, `繁體中文`, `日本語`, System Default) with automatic retranslation of dynamically opened dialogs (`ExportOptionsDialog`, `PeopleDialog`, `HDRPanoramaDialog`, `AlbumMapDialog`).
+- **Windows Frameless Titlebar Menu (`☰`):** Exposes all `File` / `Tools` / `Language` / `Keyboard Shortcuts` actions directly from `CustomTitleBar` when the native menu bar is hidden.
+- **Named People (`Shift+P`) & `person:<name>` Search:** Familiar-face clustering, naming, merging, and gallery filtering (`people_clustering.py`, `people_dialog.py`).
+- **AI Upscale Strength Slider (0–100%) & Cold-Folder Edited Tile Regen:** Context-aware Real-ESRGAN blend slider in Export Options & Export Queue, plus background tile baking for cold folders with existing XMP edits.
+- **Upgraded macOS Share & Pure-Qt Maps:** Out-of-process delegate AirDrop (JPEG + RAW), Messages, auto-detected WhatsApp/LINE/Signal/Telegram/WeChat with oriented edit-baked JPEG + dual-type pasteboard, and LocateIt-style pure-Qt slippy maps + Album Location Map (`Shift+M`).
+
+---
+
 ## 🚀 Version 3.1.0 (+ Follow-ups)
 **Status: `3.1-followups` branch (built on top of `v3.1.0`).**
 

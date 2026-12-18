@@ -251,6 +251,10 @@ def main():
     app = QApplication.instance() or QApplication(sys.argv)  # noqa: F841
 
     print("Automatic ColorChecker detection (cv2.mcc)")
+    if not hasattr(cv2, "mcc"):
+        print("  SKIP  cv2.mcc not available (opencv-python-headless build)")
+        print("\n0 failure(s)")
+        return 0
     test_mcc_available()
     test_upright()
     test_rotated_180()

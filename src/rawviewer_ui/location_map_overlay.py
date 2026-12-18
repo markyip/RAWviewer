@@ -1108,6 +1108,13 @@ class AlbumMapDialog(QDialog):
 
         self._set_style(initial_style)
         self.set_points(points)
+        try:
+            from i18n import get_language, retranslate_widget_tree
+
+            if get_language() != "en":
+                retranslate_widget_tree(self)
+        except Exception:
+            pass
 
     def set_points(self, points: Sequence[GpsPhotoPoint]) -> None:
         pts = list(points)

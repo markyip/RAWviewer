@@ -582,6 +582,9 @@ class GpuImageView(QGraphicsView):
     # host's cue to edge-snap the touched region and trigger the exact
     # (worker-thread) re-render.
     dodgeBurnStroke = pyqtSignal(QPointF, float, bool)
+    # Negative (exclude, label=0) click for SAM / AI Selection: Right-click or
+    # Alt+Left-click while set_click_tool_mode(True) is active.
+    aiNegativeClick = pyqtSignal(QPointF)
     # Mouse left the photo (or the view) while a brush tool was armed — host
     # should disarm Dodge/Burn/Eraser/Heal so the tool does not stay sticky.
     brushToolLeftImage = pyqtSignal()
@@ -2392,9 +2395,34 @@ class GpuImageView(QGraphicsView):
 
     # ------------------------------------------------------------------ events
     def mousePressEvent(self, event) -> None:
+        # Space+drag temporary pan while zoomed in, even when a mask/brush tool is armed.
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and not self._fit_mode
+            and getattr(self, "_space_pan_held", False)
+        ):
+            self._manual_pan_start = event.position().toPoint()
+            self._manual_pan_scroll_h = self.horizontalScrollBar().value()
+            self._manual_pan_scroll_v = self.verticalScrollBar().value()
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
         # Gradient drag is checked first: it owns the whole press-drag-release
         # while armed, and must not also be interpreted as a brush stamp or a
         # pan.
+        if getattr(self, "_click_tool_mode", False) and self._dodge_burn_mode:
+            is_right = event.button() == Qt.MouseButton.RightButton
+            is_alt_left = (
+                event.button() == Qt.MouseButton.LeftButton
+                and bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
+            )
+            if is_right or is_alt_left:
+                if self._has_pixmap:
+                    view_pos = event.position().toPoint()
+                    if self._view_pos_on_image(view_pos):
+                        self._ai_neg_click_armed = True
+                event.accept()
+                return
         if event.button() == Qt.MouseButton.LeftButton and self._dodge_burn_mode:
             if self._has_pixmap:
                 view_pos = event.position().toPoint()
@@ -2444,7 +2472,18 @@ class GpuImageView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._dodge_burn_mode and self._has_pixmap:
+        if (
+            (event.buttons() & Qt.MouseButton.LeftButton)
+            and not self._fit_mode
+            and getattr(self, "_manual_pan_start", None) is not None
+            and getattr(self, "_space_pan_held", False)
+        ):
+            delta = event.position().toPoint() - self._manual_pan_start
+            self.horizontalScrollBar().setValue(self._manual_pan_scroll_h - delta.x())
+            self.verticalScrollBar().setValue(self._manual_pan_scroll_v - delta.y())
+            event.accept()
+            return
+        if self._dodge_burn_mode and self._has_pixmap and not getattr(self, "_space_pan_held", False):
             view_pos = event.position().toPoint()
             button_painting = (event.buttons() & Qt.MouseButton.LeftButton) and getattr(
                 self, "_dodge_burn_painting", False
@@ -2532,6 +2571,27 @@ class GpuImageView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if getattr(self, "_ai_neg_click_armed", False) and event.button() in (
+            Qt.MouseButton.RightButton,
+            Qt.MouseButton.LeftButton,
+        ):
+            self._ai_neg_click_armed = False
+            if self._has_pixmap:
+                view_pos = event.position().toPoint()
+                if self._view_pos_on_image(view_pos):
+                    pt = self._clamped_scene_point(view_pos)
+                    self.aiNegativeClick.emit(pt)
+            event.accept()
+            return
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and getattr(self, "_manual_pan_start", None) is not None
+            and getattr(self, "_space_pan_held", False)
+        ):
+            self._manual_pan_start = None
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and getattr(
             self, "_dodge_burn_painting", False
         ):
@@ -2618,11 +2678,32 @@ class GpuImageView(QGraphicsView):
         return super().event(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if (
+            event.key() == Qt.Key.Key_Space
+            and not event.isAutoRepeat()
+            and self._dodge_burn_mode
+            and not self._fit_mode
+        ):
+            self._space_pan_held = True
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+            event.accept()
+            return
         handler = getattr(self, "_shortcut_handler", None)
         if callable(handler) and handler(event):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat() and getattr(
+            self, "_space_pan_held", False
+        ):
+            self._space_pan_held = False
+            self._manual_pan_start = None
+            self.viewport().unsetCursor()
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
 
     def tabletEvent(self, event) -> None:
         """Real pressure from a graphics tablet/stylus (Wacom, iPad+Sidecar, ...).
@@ -2640,6 +2721,16 @@ class GpuImageView(QGraphicsView):
         pressure = max(0.0, min(1.0, float(event.pressure())))
         view_pos = event.position().toPoint()
         etype = event.type()
+        if getattr(self, "_click_tool_mode", False):
+            # AI Selection takes a single point on release (Alt+tap excludes).
+            if etype == _QEvent.Type.TabletRelease and self._view_pos_on_image(view_pos):
+                pt = self._clamped_scene_point(view_pos)
+                if bool(event.modifiers() & Qt.KeyboardModifier.AltModifier):
+                    self.aiNegativeClick.emit(pt)
+                else:
+                    self.dodgeBurnStroke.emit(pt, 1.0, True)
+            event.accept()
+            return
         painting = getattr(self, "_dodge_burn_painting", False)
         if self._view_pos_on_image(view_pos):
             self._dodge_burn_confirmed_on_image = True

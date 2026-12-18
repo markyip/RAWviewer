@@ -45,9 +45,25 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 from raw_ai_masks import _MODELS  # noqa: E402
 
 SOURCES = {
-    kind: (spec["filename"], spec["url"], spec.get("archive_member", ""), spec["sha256"])
+    kind: (
+        spec["filename"],
+        spec["url"],
+        spec.get("fallback_url", ""),
+        spec.get("archive_member", ""),
+        spec["sha256"],
+    )
     for kind, spec in _MODELS.items()
 }
+
+
+def is_lfs_pointer(path: str) -> bool:
+    try:
+        if os.path.getsize(path) > 1024:
+            return False
+        with open(path, "rb") as fh:
+            return fh.read(64).startswith(b"version https://git-lfs.github.com/spec/")
+    except OSError:
+        return False
 
 
 def sha256_of(path):
@@ -107,6 +123,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", choices=sorted(SOURCES), help="fetch a single model")
     ap.add_argument("--force", action="store_true", help="re-download if present")
+    ap.add_argument(
+        "--print-hashes",
+        action="store_true",
+        help="print SHA-256 of models already present without downloading",
+    )
     args = ap.parse_args()
 
     os.makedirs(MODELS_DIR, exist_ok=True)
@@ -115,16 +136,30 @@ def main():
     hashes = {}
     failed = []
     for kind in kinds:
-        filename, url, archive_member, expected = SOURCES[kind]
+        filename, url, fallback_url, archive_member, expected = SOURCES[kind]
         dest = os.path.join(MODELS_DIR, filename)
         print(f"\n{kind} -> models/{filename}")
-        if os.path.exists(dest) and not args.force:
+        present = os.path.exists(dest) and not is_lfs_pointer(dest)
+        if args.print_hashes:
+            if not present:
+                print("  missing (or Git LFS pointer)")
+                continue
+        elif present and not args.force:
             print("  already present (use --force to re-download)")
         else:
-            try:
-                download(url, dest, archive_member)
-            except Exception as exc:  # noqa: BLE001
-                print(f"  [ERROR] download failed: {exc}")
+            urls = [u for u in (url, fallback_url) if u]
+            ok = False
+            last_exc = None
+            for cand_url in urls:
+                try:
+                    download(cand_url, dest, archive_member)
+                    ok = True
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    last_exc = exc
+                    print(f"  [WARN] failed from {cand_url}: {exc}")
+            if not ok:
+                print(f"  [ERROR] download failed: {last_exc}")
                 failed.append(kind)
                 continue
         verify_loads(dest)
@@ -133,7 +168,7 @@ def main():
         size_mb = os.path.getsize(dest) / 1e6
         print(f"  {size_mb:.1f} MB  sha256={digest}")
         if expected and digest.lower() != expected.lower():
-            print(f"  [ERROR] hash differs from the one recorded in raw_ai_masks._MODELS")
+            print("  [ERROR] hash differs from the one recorded in raw_ai_masks._MODELS")
             print(f"          recorded: {expected}")
             failed.append(kind)
         elif expected:

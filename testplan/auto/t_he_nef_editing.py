@@ -28,7 +28,12 @@ SAMPLE_DIR = os.environ.get(
 
 
 def _he_files(limit=2):
-    from enhanced_raw_processor import _detect_nef_he_compression
+    # Proactive NEF HE detection was removed once LibRaw 202611 added native
+    # Nikon HE/HE* decoding; return [] when helper is absent so this test skips.
+    try:
+        from enhanced_raw_processor import _detect_nef_he_compression
+    except ImportError:
+        return []
 
     out = []
     for path in sorted(glob.glob(os.path.join(SAMPLE_DIR, "*.NEF"))):
@@ -40,7 +45,10 @@ def _he_files(limit=2):
 
 
 def _non_he_file():
-    from enhanced_raw_processor import _detect_nef_he_compression
+    try:
+        from enhanced_raw_processor import _detect_nef_he_compression
+    except ImportError:
+        return None
 
     for path in sorted(glob.glob(os.path.join(SAMPLE_DIR, "*.NEF"))):
         if _detect_nef_he_compression(path) is False:

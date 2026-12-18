@@ -147,7 +147,11 @@ def main() -> int:
             for a in panel._export_btn.menu().actions()
             if a.menu() is not None
         ]
-        check("Plus build shows AI Denoise export submenu", "AI Denoise" in ai_titles, str(ai_titles))
+        check(
+            "Plus build shows AI Denoise export submenu",
+            any("AI Denoise" in t for t in ai_titles),
+            str(ai_titles),
+        )
 
         sliders_to_check = [
             ("chroma_nr_amount", panel._chroma_nr_amount_slider),
@@ -233,6 +237,9 @@ def main() -> int:
         def _cancel_wb_picker(self):
             self.cancelled = True
 
+        def _disarm_adjust_brushes_if_any(self):
+            return False
+
         def _close_adjust_panel_from_ui(self):
             self.closed = True
 
@@ -247,8 +254,8 @@ def main() -> int:
     # 5. Source-level guards for Auto Tone/Straighten, Compare delete, no-edit Adjust close
     auto_tone_src = inspect.getsource(mainmod.RAWImageViewer._on_auto_tone_requested)
     check(
-        "Auto Tone processes linear buffer before straighten display encode",
-        "process_linear_edit_buffer(fast, adj0" in auto_tone_src,
+        "Auto Tone operates on fast preview linear base",
+        "_make_fast_preview_base(base)" in auto_tone_src and "estimate_auto_tone" in auto_tone_src,
     )
     auto_str_src = inspect.getsource(mainmod.RAWImageViewer._on_auto_straighten_requested)
     check(

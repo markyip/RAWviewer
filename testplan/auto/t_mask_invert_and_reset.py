@@ -182,9 +182,10 @@ def main() -> int:
     unwired = []
     for k, *_ in p._MASK_SLIDER_SPECS:
         sl = p._mask_sliders[k]
-        sl.setValue(sl.maximum())
+        expected_default = 100 if k == "BlurFocus" else 0
+        sl.setValue(sl.minimum() if expected_default == sl.maximum() else sl.maximum())
         p._mask_value_labels[k].clicked.emit()
-        if sl.value() != 0:
+        if sl.value() != expected_default:
             unwired.append(k)
     check("every mask slider resets", not unwired, str(unwired))
 

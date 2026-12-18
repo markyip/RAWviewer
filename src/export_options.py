@@ -482,6 +482,14 @@ def load_export_prefs(settings) -> dict[str, Any]:
         except Exception:
             return default
 
+    def _i(key: str, default: int, lo: int = 0, hi: int = 100) -> int:
+        try:
+            raw = settings.value(p + key, default)
+            val = int(round(float(raw))) if raw is not None else default
+        except Exception:
+            val = default
+        return max(lo, min(hi, val))
+
     signature = (_s("watermark_signature", "") or _s("watermark_name", "")).strip()[
         :MAX_SIGNATURE_NAME
     ]
@@ -502,6 +510,7 @@ def load_export_prefs(settings) -> dict[str, Any]:
         "queue_format": _s("queue_format", "jpeg"),
         "queue_ai_denoise": _b("queue_ai_denoise", False),
         "queue_ai_upscale": _b("queue_ai_upscale", False),
+        "ai_upscale_strength": _i("ai_upscale_strength", 100, 0, 100),
     }
 
 

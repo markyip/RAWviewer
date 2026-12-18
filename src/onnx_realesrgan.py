@@ -86,7 +86,13 @@ def realesrgan_model_path() -> str:
 
 
 def realesrgan_model_available() -> bool:
-    return os.path.exists(realesrgan_model_path())
+    path = realesrgan_model_path()
+    try:
+        from onnx_scunet import is_valid_onnx_model_file
+
+        return is_valid_onnx_model_file(path)
+    except Exception:
+        return os.path.exists(path) and os.path.getsize(path) > 1024
 
 
 def ensure_realesrgan_model_downloaded() -> bool:
@@ -97,7 +103,7 @@ def ensure_realesrgan_model_downloaded() -> bool:
     tampered download never leaves a loadable corrupt model behind.
     """
     model_path = realesrgan_model_path()
-    if os.path.exists(model_path):
+    if realesrgan_model_available():
         return True
     tmp_path = model_path + ".part"
     try:

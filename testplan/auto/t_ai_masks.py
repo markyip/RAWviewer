@@ -149,6 +149,8 @@ def test_missing_model_degrades():
     """No weights on disk must return None, never raise."""
     saved_models = {k: dict(v) for k, v in aim._MODELS.items()}
     saved_sessions = dict(aim._SESSIONS)
+    prev_vis = os.environ.get("RAWVIEWER_DISABLE_APPLE_VISION")
+    os.environ["RAWVIEWER_DISABLE_APPLE_VISION"] = "1"
     try:
         aim._SESSIONS.clear()
         # Point at a file that cannot exist and a URL that cannot resolve.
@@ -162,6 +164,10 @@ def test_missing_model_degrades():
             check("missing model returns None", False, f"raised {exc!r}")
         check("op_is_ready False when absent", aim.op_is_ready("subject") is False)
     finally:
+        if prev_vis is None:
+            os.environ.pop("RAWVIEWER_DISABLE_APPLE_VISION", None)
+        else:
+            os.environ["RAWVIEWER_DISABLE_APPLE_VISION"] = prev_vis
         for k, v in saved_models.items():
             aim._MODELS[k] = v
         aim._SESSIONS.clear()
@@ -388,12 +394,13 @@ def test_postprocess_helpers():
 
 def test_op_download_mb_is_per_model():
     """The wait dialog used to claim every first use was 214 MB."""
-    check("subject is the large one", aim.op_download_mb("subject") == 214)
+    expected_subject = 0 if aim._apple_vision_subject_available() else 214
+    check("subject is platform-appropriate", aim.op_download_mb("subject") == expected_subject)
     check("sky is the compact one", aim.op_download_mb("sky") == 84)
-    check("depth is its own size", aim.op_download_mb("depth") == 94)
+    check("depth is DA3-SMALL size", aim.op_download_mb("depth") == 105)
     check(
-        "click sums encoder and decoder",
-        aim.op_download_mb("click") == 27 + 16,
+        "click sums SAM 2.1 encoder and decoder",
+        aim.op_download_mb("click") == 108 + 17,
     )
     check("unknown op is zero", aim.op_download_mb("nope") == 0)
 

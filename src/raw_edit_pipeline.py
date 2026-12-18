@@ -1179,6 +1179,7 @@ def _process_for_export(
     *,
     use_ai_denoise: bool = False,
     use_ai_upscale: bool = False,
+    ai_upscale_strength: Optional[float] = None,
     cancel_check=None,
     progress_cb=None,
 ) -> np.ndarray:
@@ -1192,11 +1193,22 @@ def _process_for_export(
         progress_cb=progress_cb,
     )
     if use_ai_upscale:
-        processed = _apply_ai_upscale(processed, cancel_check=cancel_check, progress_cb=progress_cb)
+        processed = _apply_ai_upscale(
+            processed,
+            cancel_check=cancel_check,
+            progress_cb=progress_cb,
+            strength=ai_upscale_strength,
+        )
     return processed
 
 
-def _apply_ai_upscale(img: np.ndarray, *, cancel_check=None, progress_cb=None) -> np.ndarray:
+def _apply_ai_upscale(
+    img: np.ndarray,
+    *,
+    cancel_check=None,
+    progress_cb=None,
+    strength: Optional[float] = None,
+) -> np.ndarray:
     """Real-ESRGAN x2, applied last so every earlier stage runs at native res.
 
     Returns the input unchanged if the model is missing or the run fails: an
@@ -1229,14 +1241,20 @@ def _apply_ai_upscale(img: np.ndarray, *, cancel_check=None, progress_cb=None) -
         except TypeError:
             progress_cb(frac)
 
-    try:
-        strength = float(os.environ.get("RAWVIEWER_AI_UPSCALE_STRENGTH", "1.0"))
-    except ValueError:
-        strength = 1.0
+    if strength is None:
+        try:
+            eff_strength = float(os.environ.get("RAWVIEWER_AI_UPSCALE_STRENGTH", "1.0"))
+        except ValueError:
+            eff_strength = 1.0
+    else:
+        eff_strength = max(0.0, min(1.0, float(strength)))
 
     try:
         return RealESRGANONNX().process(
-            img, progress_callback=_upscale_progress, cancel_check=cancel_check, strength=strength
+            img,
+            progress_callback=_upscale_progress,
+            cancel_check=cancel_check,
+            strength=eff_strength,
         )
     except ExportCancelled:
         raise
@@ -1338,6 +1356,7 @@ def export_adjusted_tiff16(
     embed_xmp_path: Optional[str] = None,
     use_ai_denoise: bool = False,
     use_ai_upscale: bool = False,
+    ai_upscale_strength: Optional[float] = None,
     cancel_check=None,
     progress_cb=None,
     strip_gps: bool = True,
@@ -1351,6 +1370,7 @@ def export_adjusted_tiff16(
     """Bake adjustments to 16-bit sRGB TIFF; optionally embed XMP packet."""
     processed = _process_for_export(
         rgb_linear, adj, use_ai_denoise=use_ai_denoise, use_ai_upscale=use_ai_upscale,
+        ai_upscale_strength=ai_upscale_strength,
         cancel_check=cancel_check, progress_cb=progress_cb,
     )
     if progress_cb is not None:
@@ -1377,6 +1397,7 @@ def export_adjusted_jpeg(
     quality: int = 92,
     use_ai_denoise: bool = False,
     use_ai_upscale: bool = False,
+    ai_upscale_strength: Optional[float] = None,
     cancel_check=None,
     progress_cb=None,
     strip_gps: bool = True,
@@ -1390,6 +1411,7 @@ def export_adjusted_jpeg(
     """Bake adjustments to 8-bit JPEG."""
     processed = _process_for_export(
         rgb_linear, adj, use_ai_denoise=use_ai_denoise, use_ai_upscale=use_ai_upscale,
+        ai_upscale_strength=ai_upscale_strength,
         cancel_check=cancel_check, progress_cb=progress_cb,
     )
     if progress_cb is not None:
@@ -1431,6 +1453,7 @@ def export_adjusted_webp(
     quality: int = 95,
     use_ai_denoise: bool = False,
     use_ai_upscale: bool = False,
+    ai_upscale_strength: Optional[float] = None,
     cancel_check=None,
     progress_cb=None,
     strip_gps: bool = True,
@@ -1448,6 +1471,7 @@ def export_adjusted_webp(
     """
     processed = _process_for_export(
         rgb_linear, adj, use_ai_denoise=use_ai_denoise, use_ai_upscale=use_ai_upscale,
+        ai_upscale_strength=ai_upscale_strength,
         cancel_check=cancel_check, progress_cb=progress_cb,
     )
     if progress_cb is not None:
@@ -1501,6 +1525,7 @@ def export_adjusted_image(
     progress_cb=None,
     use_ai_denoise: bool = False,
     use_ai_upscale: bool = False,
+    ai_upscale_strength: Optional[float] = None,
     strip_gps: bool = True,
     watermark_text: str = "",
     watermark_signature: str = "",
@@ -1518,6 +1543,7 @@ def export_adjusted_image(
     extra = dict(
         use_ai_denoise=use_ai_denoise,
         use_ai_upscale=use_ai_upscale,
+        ai_upscale_strength=ai_upscale_strength,
         cancel_check=cancel_check,
         progress_cb=progress_cb,
         strip_gps=strip_gps,

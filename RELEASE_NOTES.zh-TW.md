@@ -3,6 +3,27 @@
 **Language / 語言：** [English](RELEASE_NOTES.md) · 繁體中文
 
 
+## 🚀 版本 3.2.0
+**狀態：已合併至 `main`（經由 `3.1-followups`，整合 `development` 與 v3.2 升級於 `v3.1.0` 之上）。**
+
+### AI 遮罩、智慧分割與互動式編輯升級
+
+- **macOS Apple Vision 主體分離與多主體挑選器（`apple_vision_masks.py`）：** 原生 `VNGenerateForegroundInstanceMaskRequest` 約 25 ms 完成且 0 MB 下載；偵測到 2 個以上前景主體時，跳出縮圖挑選器讓使用者一次遮罩全部或挑選單一主體（Windows／Linux 自動回退 BiRefNet 連通元件分群）。
+- **Depth Anything 3 Small（`DA3-SMALL`）與 SAM 2.1 Hiera-Tiny＋負向點擊：** 升級景深估算（含 DA2 回退）與點擊選取（含 MobileSAM 回退），新增**右鍵／Alt+點擊**負向排除點（`label=0`）。
+- **零額外空間純 OpenCV Guided Filter 邊緣吸附：** 將低解析度 AI 遮罩（主體、天空、SAM、景深）吸附至全解析度 RAW 亮度邊緣，大幅改善髮絲、樹葉與地平線邊界。
+- **遮罩互動與可靠度修正：** 修正群組遮罩與反轉遮罩（如 Blur background）的 Add／Erase 筆刷；新增 **重做（`Cmd+Shift+Z`／`Ctrl+Shift+Z`／`Ctrl+Y`）**；復原／刪除／SAM 微調時同步更新紅色遮罩疊圖並清除過期 SAM 座標；新增群組元件複製／刪除／跨群組拖曳與右鍵 Add (`+`)／Subtract (`−`) 切換；放大檢視且筆刷啟用時支援按住 `Space`＋拖曳平移。
+
+### 工作流程、分享、地圖與多語系
+
+- **MCP 即時重載（`QFileSystemWatcher`）：** 自動偵測外部 `.xmp` sidecar 變更（如 Headless MCP 伺服器寫入），即時重載 Adjust 滑桿／遮罩／預覽並於背景重建圖庫與底片列縮圖。
+- **App 內語言切換（`i18n.py`）：** `File → Language` 即時切換（English、繁體中文、日本語、系統預設），並於開啟 `ExportOptionsDialog`、`PeopleDialog`、`HDRPanoramaDialog`、`AlbumMapDialog` 時自動套用翻譯。
+- **Windows 無邊框標題列選單（`☰`）：** 於隱藏原生選單列時，從 `CustomTitleBar` 一鍵存取所有 `File`／工具／語言／快捷鍵項目。
+- **具名人物（`Shift+P`）與 `person:<name>` 搜尋：** 熟面孔分群、命名、合併與圖庫篩選（`people_clustering.py`、`people_dialog.py`）。
+- **AI 2× 放大強度滑桿（0–100%）與冷資料夾已編輯縮圖重生：** 於 AI 放大匯出選項與匯出佇列提供 Real-ESRGAN 混合強度滑桿，並於背景為既有 XMP 編輯資料夾重建圖庫縮圖。
+- **升級版 macOS 分享與純 Qt 地圖：** 跨程序 delegate AirDrop（JPEG＋RAW）、訊息、自動偵測 WhatsApp／LINE／Signal／Telegram／WeChat（套用方向與編輯的 JPEG＋雙型別剪貼簿），以及 LocateIt 風格純 Qt 互動地圖與相簿地點地圖（`Shift+M`）。
+
+---
+
 ## 🚀 版本 3.1.0（含後續更新）
 **狀態：`3.1-followups` 分支（建基於 `v3.1.0`）。**
 

@@ -956,8 +956,12 @@ class UnifiedImageProcessor:
                     if rgb_image is not None and rgb_image.dtype == np.uint16:
                         rgb_image = linearize_reconstruct_edit_base(rgb_image, mul)
                 except Exception as libraw_err:
+                    _unsup_cls = getattr(
+                        sys.modules.get("rawpy"), "LibRawFileUnsupportedError", None
+                    )
                     is_unsupported = (
-                        "unsupported" in str(libraw_err).lower()
+                        (_unsup_cls is not None and isinstance(libraw_err, _unsup_cls))
+                        or "unsupported" in str(libraw_err).lower()
                         or "not recognized" in str(libraw_err).lower()
                     )
                     if is_unsupported:
@@ -2710,53 +2714,33 @@ class UnifiedImageProcessor:
     ) -> Optional[np.ndarray]:
         """Largest embedded preview as an 8-bit RGB edit base, or None.
 
-        For RAW that LibRaw cannot demosaic (Nikon HE/HE*, primarily). Returns
-        the same contract as the non-RAW branch above -- uint8 RGB, already
-        orientation-corrected -- so the pipeline needs no special case: it
-        divides uint8 by 255 the same way it does for a JPEG being edited.
-
-        Half-res is honoured for the live-preview base the same way the LibRaw
-        path honours ``half_size``, so responsiveness does not depend on which
-        kind of base a file happens to have.
+        Used when LibRaw cannot demosaic. Extracts directly via byte-scan so
+        live Adjust stays responsive and never re-enters process_full_image.
         """
         try:
-            import cv2
+            from enhanced_raw_processor import extract_embedded_jpeg_by_scan
 
-            # Reuse the paths browse already uses for these files rather than a
-            # new extractor: process_raw_image routes HE/HE* down the embedded
-            # ladder for full-res, and process_thumbnail is what the gallery
-            # gets its (1920px-class) preview from.
-            # Always the full embedded frame, downscaled below for the
-            # half-res base. process_thumbnail looked like the cheaper source
-            # for half-res but returns None when called from inside a failed
-            # decode, so the half-res base silently never materialised.
-            # apply_sidecar_adjustments=False: an edit base must be unedited,
-            # or every adjustment would be applied twice once the pipeline runs.
-            preview = self.process_full_image(
-                file_path,
-                use_full_resolution=True,
-                apply_sidecar_adjustments=False,
-            )
-            if preview is None:
-                preview = self.process_thumbnail(file_path, allow_heavy_fallback=True)
-            if preview is None:
+            # 0 = largest embed (export); 2048 = live-Adjust budget.
+            max_size = 0 if use_full_resolution else 2048
+            img = extract_embedded_jpeg_by_scan(file_path, max_size)
+            if img is None:
                 return None
-            img = np.asarray(preview)
+            img = np.asarray(img)
             if img.ndim != 3 or img.shape[2] < 3:
                 return None
             if img.dtype != np.uint8:
                 img = np.clip(img, 0, 255).astype(np.uint8)
             img = np.ascontiguousarray(img[..., :3])
 
-            if not use_full_resolution:
-                h, w = img.shape[:2]
-                if max(h, w) > 2048:
-                    scale = 2048.0 / float(max(h, w))
-                    img = cv2.resize(
-                        img,
-                        (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
-                        interpolation=cv2.INTER_AREA,
+            try:
+                exif_data = self.exif_extractor.extract_exif_data(file_path)
+                orientation = (exif_data or {}).get("orientation", 1)
+                if orientation != 1:
+                    img = self._apply_orientation_correction(
+                        img, orientation, exif_data
                     )
+            except Exception:
+                pass
             return img
         except Exception as exc:
             logging.getLogger(__name__).warning(

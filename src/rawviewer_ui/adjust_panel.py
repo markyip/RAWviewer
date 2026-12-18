@@ -719,6 +719,15 @@ class MaskTreeWidget(QTreeWidget):
     # Drag a component out of its group: (group index, component index,
     # where it lands as a top-level mask).
     ungroup_requested = pyqtSignal(int, int, int)
+    # Drag a component directly onto a different top-level mask/group:
+    # (source group index, component index, target top-level index).
+    move_component_requested = pyqtSignal(int, int, int)
+    # Context-menu actions on rows
+    component_blend_toggled = pyqtSignal(int, int)  # (group index, component index)
+    component_duplicate_requested = pyqtSignal(int, int)
+    component_delete_requested = pyqtSignal(int, int)
+    row_duplicate_requested = pyqtSignal(int)
+    row_delete_requested = pyqtSignal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -757,9 +766,8 @@ class MaskTreeWidget(QTreeWidget):
             return
 
         # Dragging a component out of its group promotes it back to its own
-        # mask. Dropping it inside its own group is a no-op rather than a
-        # reorder: component order does not change the result, since add is
-        # a union and subtract is applied against what came before it.
+        # mask, or moves it directly into another group if dropped ON another
+        # top-level mask/group. Dropping it inside its own group is a no-op.
         if source.parent() is not None:
             parent = source.parent()
             group_index = self.indexOfTopLevelItem(parent)
@@ -771,18 +779,40 @@ class MaskTreeWidget(QTreeWidget):
                 event.ignore()
                 return
             dst = self._top_index(target)
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+            event.accept()
+            if (
+                dst >= 0
+                and dst != group_index
+                and position == QAbstractItemView.DropIndicatorPosition.OnItem
+            ):
+                self.move_component_requested.emit(group_index, comp_index, dst)
+                return
             if dst < 0:
                 dst = self.topLevelItemCount()
             elif position == QAbstractItemView.DropIndicatorPosition.BelowItem:
                 dst += 1
-            event.setDropAction(Qt.DropAction.IgnoreAction)
-            event.accept()
             self.ungroup_requested.emit(group_index, comp_index, dst)
             return
 
         src_index = self._top_index(source)
+        if src_index < 0:
+            event.ignore()
+            return
+        # Dropping a top-level mask into the empty area below the last row
+        # moves it to the end of the stack rather than silently ignoring it.
+        if target is None:
+            count = self.topLevelItemCount()
+            if src_index >= count - 1:
+                event.ignore()
+                return
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+            event.accept()
+            self.reorder_requested.emit(src_index, count)
+            return
+
         dst_index = self._top_index(target)
-        if src_index < 0 or dst_index < 0 or src_index == dst_index:
+        if dst_index < 0 or src_index == dst_index:
             event.ignore()
             return
 
@@ -793,6 +823,51 @@ class MaskTreeWidget(QTreeWidget):
         else:
             below = position == QAbstractItemView.DropIndicatorPosition.BelowItem
             self.reorder_requested.emit(src_index, dst_index + (1 if below else 0))
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        item = self.itemAt(event.pos())
+        if item is None:
+            return
+        self.setCurrentItem(item)
+        menu = QMenu(self)
+        parent = item.parent()
+        if parent is not None:
+            g_idx = self.indexOfTopLevelItem(parent)
+            c_idx = parent.indexOfChild(item)
+            if g_idx < 0 or c_idx < 0:
+                return
+            is_sub = item.text(0).startswith("−")
+            blend_label = "Switch to Add (+)" if is_sub else "Switch to Subtract (−)"
+            menu.addAction(
+                blend_label,
+                lambda _c=False, g=g_idx, c=c_idx: self.component_blend_toggled.emit(g, c),
+            )
+            menu.addAction(
+                "Move Out of Group",
+                lambda _c=False, g=g_idx, c=c_idx: self.ungroup_requested.emit(g, c, g + 1),
+            )
+            menu.addSeparator()
+            menu.addAction(
+                "Duplicate Component",
+                lambda _c=False, g=g_idx, c=c_idx: self.component_duplicate_requested.emit(g, c),
+            )
+            menu.addAction(
+                "Delete Component",
+                lambda _c=False, g=g_idx, c=c_idx: self.component_delete_requested.emit(g, c),
+            )
+        else:
+            idx = self.indexOfTopLevelItem(item)
+            if idx < 0:
+                return
+            menu.addAction(
+                "Duplicate Mask",
+                lambda _c=False, i=idx: self.row_duplicate_requested.emit(i),
+            )
+            menu.addAction(
+                "Delete Mask",
+                lambda _c=False, i=idx: self.row_delete_requested.emit(i),
+            )
+        menu.exec(event.globalPos())
 
 
 class PanelTabBar(QWidget):
@@ -1495,6 +1570,10 @@ class ImageAdjustPanelWidget(QWidget):
     mask_reorder_requested = pyqtSignal(int, int)
     # Drag a component out of its group: (group, component, new position).
     mask_ungroup_requested = pyqtSignal(int, int, int)
+    mask_component_move_requested = pyqtSignal(int, int, int)
+    mask_component_blend_toggled = pyqtSignal(int, int)
+    mask_component_duplicate_requested = pyqtSignal(int, int)
+    mask_component_delete_requested = pyqtSignal(int, int)
     # A Looks rename could not be completed (name taken, unwritable, ...).
     looks_rename_failed = pyqtSignal(str)
     # "paint" / "erase" / "ai_click" / None -- see main.py._on_mask_layer_mode_changed.
@@ -2295,7 +2374,6 @@ class ImageAdjustPanelWidget(QWidget):
         self._chroma_nr_amount_slider = AdjustSlider(Qt.Orientation.Horizontal)
         self._chroma_nr_amount_slider.setRange(1, 100)
         self._chroma_nr_amount_slider.setValue(int(CHROMA_NR_ON_VALUE))
-        self._chroma_nr_amount_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._chroma_nr_amount_slider.setToolTip(
             "Chroma denoise strength (0–100). Only applies when a method is selected."
         )
@@ -2506,7 +2584,6 @@ class ImageAdjustPanelWidget(QWidget):
         self._db_size_slider = AdjustSlider(Qt.Orientation.Horizontal)
         self._db_size_slider.setRange(8, 400)
         self._db_size_slider.setValue(80)
-        self._db_size_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._db_size_slider.setToolTip(
             "Brush diameter in pixels.\n"
             "With Dodge/Burn armed: two-finger scroll up/down also changes size "
@@ -2529,7 +2606,6 @@ class ImageAdjustPanelWidget(QWidget):
         # Default was 28 * 0.12 stamp scale ≈ too subtle after full settle;
         # raise flow so a short stroke remains clearly visible after apply.
         self._db_strength_slider.setValue(55)
-        self._db_strength_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._db_strength_slider.setToolTip(
             "Per-stroke flow (low = build up gradually; high = stronger each pass).\n"
             "Also sets how opaque the on-image brush preview looks.\n"
@@ -2585,7 +2661,6 @@ class ImageAdjustPanelWidget(QWidget):
         # While Heal is armed the slider is forced to max for display; this
         # holds the previous dodge/burn stops so leaving Heal restores them.
         self._db_mask_strength_saved_for_heal: int | None = None
-        self._db_mask_strength_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._db_mask_strength_slider.setToolTip(
             "How many stops of exposure the painted dodge/burn mask applies at full strength.\n"
             "Not used by Heal (inpaint always runs at full strength)."
@@ -2595,6 +2670,8 @@ class ImageAdjustPanelWidget(QWidget):
         self._db_mask_strength_value.setStyleSheet(f"color: {theme.EMBER}; font-size: 12px;")
         self._db_mask_strength_value.setFixedWidth(52)
         self._db_mask_strength_value.setText(f"{DB_DEFAULT_STRENGTH:.2f}")
+        self._db_mask_strength_value.setToolTip("Click to reset")
+        self._db_mask_strength_value.clicked.connect(self._reset_db_mask_strength)
         self._db_mask_strength_slider.valueChanged.connect(self._on_db_mask_strength_changed)
         self._db_mask_strength_slider.sliderReleased.connect(self._on_slider_released)
         db_mask_str_row.addWidget(self._db_mask_strength_slider, 1)
@@ -3485,7 +3562,6 @@ class ImageAdjustPanelWidget(QWidget):
         self._lut_amount_slider = AdjustSlider(Qt.Orientation.Horizontal)
         self._lut_amount_slider.setRange(0, 100)
         self._lut_amount_slider.setValue(100)
-        self._lut_amount_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._lut_amount_slider.setToolTip("Strength of the active .cube LUT (ignored for .xmp)")
         self._lut_amount_value = QLabel("100")
         self._lut_amount_value.setStyleSheet(f"color: {theme.EMBER}; font-size: 12px;")
@@ -4021,7 +4097,6 @@ class ImageAdjustPanelWidget(QWidget):
             slider = AdjustSlider(Qt.Orientation.Horizontal)
             slider.setTracking(True)
             slider.setRange(-100, 100)
-            slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             slider.sliderMoved.connect(
                 lambda _v, ch=channel: self._update_hsl_label(ch)
             )
@@ -4498,6 +4573,13 @@ class ImageAdjustPanelWidget(QWidget):
         if hasattr(self, "_chroma_nr_amount_slider") and self._chroma_nr_amount_slider.value() != default_val:
             self._chroma_nr_amount_slider.setValue(default_val)
             self._emit_preview_and_save()
+
+    def _reset_db_mask_strength(self) -> None:
+        if hasattr(self, "_db_mask_strength_slider") and self._db_mask_strength_slider.isEnabled():
+            default_val = int(round(DB_DEFAULT_STRENGTH * 20.0))
+            if self._db_mask_strength_slider.value() != default_val:
+                self._db_mask_strength_slider.setValue(default_val)
+                self._emit_preview_and_save()
 
     def _on_paste_settings_clicked(self) -> None:
         """Apply the copied settings to the current image and persist them."""
@@ -5162,6 +5244,22 @@ class ImageAdjustPanelWidget(QWidget):
         self._mask_list.group_requested.connect(self.mask_group_requested.emit)
         self._mask_list.reorder_requested.connect(self.mask_reorder_requested.emit)
         self._mask_list.ungroup_requested.connect(self.mask_ungroup_requested.emit)
+        self._mask_list.move_component_requested.connect(
+            self.mask_component_move_requested.emit
+        )
+        self._mask_list.component_blend_toggled.connect(
+            self.mask_component_blend_toggled.emit
+        )
+        self._mask_list.component_duplicate_requested.connect(
+            self.mask_component_duplicate_requested.emit
+        )
+        self._mask_list.component_delete_requested.connect(
+            self.mask_component_delete_requested.emit
+        )
+        self._mask_list.row_duplicate_requested.connect(
+            self.mask_duplicate_requested.emit
+        )
+        self._mask_list.row_delete_requested.connect(self.mask_delete_requested.emit)
         self._mask_stack_head = self._mask_section_head("Masks", "top paints last")
         col.addWidget(self._mask_stack_head)
 
@@ -5387,18 +5485,27 @@ class ImageAdjustPanelWidget(QWidget):
         self._mask_ai_depth_btn = QPushButton("Depth")
         self._mask_ai_bokeh_btn = QPushButton("Blur background")
         self._mask_ai_click_btn = QPushButton("AI Selection")
+        import sys as _sys
+
+        _subject_tip = (
+            "Smart Object — instant on-device Apple Vision subject separation.\n\n"
+            "Finds foreground subjects in ~25 ms with zero model download. "
+            "It returns ONE mask — when multiple subjects are detected, a "
+            "picker lets you mask all of them together or choose a single "
+            "subject. To isolate a specific part of an object, use AI Selection.\n\n"
+            "Makes its own mask, which you can then paint or erase."
+            if _sys.platform == "darwin"
+            else "Smart Object — one press, no aiming.\n\n"
+            "Finds whatever stands out in the photo and returns ONE mask. When "
+            "multiple distinct foreground subjects are detected, a picker "
+            "lets you choose all of them or one individual subject; to isolate "
+            "a specific part of an object, use AI Selection.\n\n"
+            "Makes its own mask, which you can then paint or erase."
+        )
         for btn, tip in (
             (
                 self._mask_ai_subject_btn,
-                "Smart Object — one press, no aiming.\n\n"
-                "Finds whatever stands out in the photo and masks it. It "
-                "returns ONE mask:\nif two people stand together they come "
-                "back in the same mask, not two.\nTo mask just one of them, "
-                "use AI Selection instead.\n\n"
-                "The slowest tool here — around ten seconds, and a large "
-                "download the first\ntime. What you get for the wait is the "
-                "cleanest edge of any of them.\n\n"
-                "Makes its own mask, which you can then paint or erase.",
+                _subject_tip,
             ),
             (
                 self._mask_ai_sky_btn,
@@ -5433,11 +5540,11 @@ class ImageAdjustPanelWidget(QWidget):
             (
                 self._mask_ai_click_btn,
                 "AI Selection — you choose what gets masked, not the app.\n\n"
-                "Click a thing in the photo and it masks that thing: a jacket, "
-                "one flower,\none person in a group. Click more spots to add "
-                "them to the SAME mask.\n\n"
-                "Use this when Smart Object picks the wrong thing, or when you "
-                "want part\nof something rather than all of it.\n\n"
+                "Left-click an object to mask it (a jacket, one flower, one "
+                "person in a group). Left-click more spots to include them in "
+                "the SAME mask.\n\n"
+                "Right-click or Alt+click anywhere to EXCLUDE unwanted areas "
+                "and refine the selection boundary.\n\n"
                 "The first click pauses briefly while the photo is analysed.",
             ),
         ):
@@ -6491,12 +6598,22 @@ class ImageAdjustPanelWidget(QWidget):
 
     def _on_mask_delete_clicked(self) -> None:
         idx = self.active_mask_index()
-        if idx is not None:
+        if idx is None:
+            return
+        comp_idx = self.active_component_index()
+        if comp_idx is not None:
+            self.mask_component_delete_requested.emit(idx, comp_idx)
+        else:
             self.mask_delete_requested.emit(idx)
 
     def _on_mask_duplicate_clicked(self) -> None:
         idx = self.active_mask_index()
-        if idx is not None:
+        if idx is None:
+            return
+        comp_idx = self.active_component_index()
+        if comp_idx is not None:
+            self.mask_component_duplicate_requested.emit(idx, comp_idx)
+        else:
             self.mask_duplicate_requested.emit(idx)
 
     def _on_mask_tool_toggled(self, btn: QPushButton, checked: bool) -> None:
@@ -6985,9 +7102,11 @@ class ImageAdjustPanelWidget(QWidget):
         except Exception:
             denoise_ready = False
         try:
-            from onnx_realesrgan import realesrgan_model_available
+            from onnx_realesrgan import realesrgan_model_available, realesrgan_model_path
 
-            upscale_ready = ai_allowed and realesrgan_model_available()
+            upscale_ready = ai_allowed and (
+                realesrgan_model_available() or os.path.exists(realesrgan_model_path())
+            )
         except Exception:
             upscale_ready = False
 

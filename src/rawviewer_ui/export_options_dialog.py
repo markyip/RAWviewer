@@ -61,7 +61,14 @@ def _form_row_buttons(parent: QDialog, *, ok_text: str, cancel_text: str = "Canc
 
 
 class ExportOptionsForm(QWidget):
-    def __init__(self, parent=None, *, show_format: bool = False, show_directory: bool = False):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        show_format: bool = False,
+        show_directory: bool = False,
+        show_ai_upscale_strength: bool | None = None,
+    ):
         super().__init__(parent)
         self._show_format = show_format
         self._show_directory = show_directory
@@ -141,6 +148,48 @@ class ExportOptionsForm(QWidget):
             self.ai_denoise = None
             self.ai_upscale = None
 
+        # User-facing AI Upscale strength slider (0% = plain Lanczos, 100% = full Real-ESRGAN).
+        # Applies to both single-image Export and Export Queue whenever AI Upscale 2x is used.
+        from PyQt6.QtWidgets import QSlider
+
+        _denoise_avail, _upscale_avail = queue_ai_export_availability()
+        str_row = QHBoxLayout()
+        str_row.setContentsMargins(0, 0, 0, 0)
+        str_row.setSpacing(8)
+        self.ai_upscale_strength = QSlider(Qt.Orientation.Horizontal)
+        self.ai_upscale_strength.setRange(0, 100)
+        self.ai_upscale_strength.setValue(100)
+        self.ai_upscale_strength.setToolTip(
+            "Blend between natural Lanczos 2× (0%) and full Real-ESRGAN detail synthesis (100%). "
+            "Try 50–75% on clean RAWs to avoid over-sharpening."
+        )
+        self.ai_upscale_strength_label = QLabel("100%")
+        self.ai_upscale_strength_label.setFixedWidth(40)
+        self.ai_upscale_strength_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.ai_upscale_strength.valueChanged.connect(
+            lambda v: self.ai_upscale_strength_label.setText(f"{int(v)}%")
+        )
+        str_row.addWidget(self.ai_upscale_strength, 1)
+        str_row.addWidget(self.ai_upscale_strength_label)
+        self._upscale_strength_wrap = QWidget()
+        self._upscale_strength_wrap.setLayout(str_row)
+        if self.ai_upscale is not None:
+            self.ai_upscale.toggled.connect(
+                lambda checked: self._upscale_strength_wrap.setEnabled(bool(checked))
+            )
+            self._upscale_strength_wrap.setEnabled(self.ai_upscale.isChecked())
+        else:
+            self._upscale_strength_wrap.setEnabled(
+                bool(show_ai_upscale_strength) if show_ai_upscale_strength is not None else _upscale_avail
+            )
+        _show_strength_row = (
+            bool(show_ai_upscale_strength)
+            if show_ai_upscale_strength is not None
+            else (_upscale_avail or (self.ai_upscale is not None and _denoise_avail))
+        )
+        if _show_strength_row:
+            layout.addRow("AI upscale strength", self._upscale_strength_wrap)
+
         if show_directory:
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
@@ -209,6 +258,14 @@ class ExportOptionsForm(QWidget):
             self.ai_upscale.setChecked(
                 bool(prefs.get("queue_ai_upscale")) and self.ai_upscale.isEnabled()
             )
+            self._upscale_strength_wrap.setEnabled(self.ai_upscale.isChecked())
+        if getattr(self, "ai_upscale_strength", None) is not None:
+            try:
+                pct = max(0, min(100, int(round(float(prefs.get("ai_upscale_strength", 100))))))
+            except Exception:
+                pct = 100
+            self.ai_upscale_strength.setValue(pct)
+            self.ai_upscale_strength_label.setText(f"{pct}%")
         if self.dir_edit is not None:
             self.dir_edit.setText(str(prefs.get("last_directory") or ""))
 
@@ -247,12 +304,25 @@ class ExportOptionsForm(QWidget):
                 and self.ai_upscale.isEnabled()
                 and self.ai_upscale.isChecked()
             ),
+            "ai_upscale_strength": int(
+                self.ai_upscale_strength.value()
+                if getattr(self, "ai_upscale_strength", None) is not None
+                else 100
+            ),
             "last_directory": directory,
         }
 
 
 class ExportOptionsDialog(QDialog):
-    def __init__(self, parent=None, *, prefs: dict | None = None, queue_mode: bool = False, count: int = 1):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        prefs: dict | None = None,
+        queue_mode: bool = False,
+        count: int = 1,
+        use_ai_upscale: bool = False,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Export queue" if queue_mode else "Export options")
         self.setModal(True)
@@ -270,12 +340,24 @@ class ExportOptionsDialog(QDialog):
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
         layout.addWidget(hint)
-        self.form = ExportOptionsForm(self, show_format=queue_mode, show_directory=queue_mode)
+        self.form = ExportOptionsForm(
+            self,
+            show_format=queue_mode,
+            show_directory=queue_mode,
+            show_ai_upscale_strength=(None if queue_mode else bool(use_ai_upscale)),
+        )
         if prefs:
             self.form.set_values(prefs)
         layout.addWidget(self.form)
         ok_text = "Start export" if queue_mode else "Export"
         layout.addLayout(_form_row_buttons(self, ok_text=ok_text))
+        try:
+            from i18n import get_language, retranslate_widget_tree
+
+            if get_language() != "en":
+                retranslate_widget_tree(self)
+        except Exception:
+            pass
 
     def values(self) -> dict:
         return self.form.values()

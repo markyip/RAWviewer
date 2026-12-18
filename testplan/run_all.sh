@@ -42,7 +42,10 @@ run "compile check" -m py_compile \
   src/rawviewer_ui/merge_tuning.py src/share_payload.py src/macos_share.py \
   src/rawviewer_mcp/server.py src/rawviewer_mcp/service.py \
   src/rawviewer_mcp/paths.py src/rawviewer_mcp/adjustments.py src/rawviewer_mcp/preview.py \
-  src/rawviewer_share_agent.py src/rawviewer_ui/share_agent_dialog.py
+  src/rawviewer_share_agent.py src/rawviewer_ui/share_agent_dialog.py \
+  src/apple_vision_masks.py src/raw_ai_masks.py src/onnx_realesrgan.py \
+  src/cold_edited_tile_regen.py src/i18n.py src/people_clustering.py \
+  src/rawviewer_ui/people_dialog.py src/rawviewer_ui/export_options_dialog.py
 
 run "tone engine invariants" testplan/auto/t_tone_engine.py
 run "auto tone estimator" testplan/auto/t_auto_tone.py
@@ -120,6 +123,7 @@ run "camera profile apply" testplan/auto/t_camera_profile_apply.py
 run "camera profile decode signature" testplan/auto/t_profile_decode_signature.py
 run "colorchecker auto-detect (cv2.mcc)" testplan/auto/t_colorchecker_autodetect.py
 run "AI masks (raw_ai_masks)" testplan/auto/t_ai_masks.py testplan/auto/t_ai_af_prior.py testplan/auto/t_depth_blur.py
+run "v3.2 AI / Upscale / Cold Tiles / i18n / People upgrades" testplan/auto/t_v32_upgrades.py
 
 if [ "$FAST" = "0" ]; then
   # Perf first: it must measure on a quiet machine, not one still hot from

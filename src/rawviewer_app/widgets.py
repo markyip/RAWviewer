@@ -231,6 +231,34 @@ class CustomTitleBar(QFrame):
             """)
         layout.addWidget(self.icon_label)
 
+        # Compact app menu button (shown on frameless platforms such as Windows
+        # where the native menubar is hidden so File / Tools / Language remain
+        # clickable without keyboard shortcuts).
+        import qtawesome as qta
+
+        self._app_menu = None
+        self.menu_btn = QPushButton()
+        self.menu_btn.setObjectName("titlebar_menu_btn")
+        self.menu_btn.setIcon(qta.icon("fa5s.bars", color=theme.INK_MUTED))
+        self.menu_btn.setIconSize(QSize(13, 13))
+        self.menu_btn.setFixedSize(34, 40)
+        self.menu_btn.setToolTip("Menu")
+        self.menu_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.menu_btn.setStyleSheet("""
+            QPushButton {
+                background-color: transparent;
+                border: none;
+                margin: 0px 0px 0px 6px;
+                padding: 0px;
+            }
+            QPushButton:hover {
+                background-color: rgba(255, 255, 255, 0.1);
+            }
+        """)
+        self.menu_btn.clicked.connect(self._show_app_menu)
+        self.menu_btn.hide()
+        layout.addWidget(self.menu_btn)
+
         # Reserved for API compatibility; title bar shows icon only (no app name/version).
         self.title_label = QLabel("")
         self.title_label.hide()
@@ -259,7 +287,6 @@ class CustomTitleBar(QFrame):
         layout.addStretch(1)
         
         # Window Controls - Smaller buttons
-        import qtawesome as qta
         
         control_btn_style = """
             QPushButton {
@@ -299,6 +326,20 @@ class CustomTitleBar(QFrame):
         self._is_maximized = False
         self._dragging = False
         self._drag_pos = None
+
+    def set_app_menu(self, menu) -> None:
+        """Attach a QMenu to the title bar's hamburger button and make it visible."""
+        self._app_menu = menu
+        if menu is not None:
+            self.menu_btn.show()
+        else:
+            self.menu_btn.hide()
+
+    def _show_app_menu(self) -> None:
+        if self._app_menu is None:
+            return
+        pos = self.menu_btn.mapToGlobal(self.menu_btn.rect().bottomLeft())
+        self._app_menu.exec(pos)
 
     def _sync_maximize_state(self) -> None:
         """Keep title-bar button/icon aligned with the real window state."""

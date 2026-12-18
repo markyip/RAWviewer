@@ -1,0 +1,335 @@
+"""In-app UI localization engine backed by ``i18n/catalog.json``.
+
+Supports English (``en``), Traditional Chinese (``zh_TW``), and Japanese
+(``ja``), plus ``auto`` (detects the OS locale via ``QLocale.system()``).
+
+Provides:
+- Key-based translation ``tr(key, fallback=None)``
+- Source-string translation ``translate_text(en_text)``
+- Qt ``CatalogTranslator(QTranslator)`` for ``QCoreApplication.translate`` / ``tr()``
+- Instant live widget-tree retranslation ``retranslate_widget_tree(root)`` that
+  preserves each widget's canonical English source text in a Qt dynamic property
+  so switching ``en -> zh_TW -> ja -> en`` is 100% lossless with zero restart.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+LANGUAGE_SETTING_KEY = "ui/language"
+SUPPORTED_LANGUAGES: Tuple[Tuple[str, str], ...] = (
+    ("auto", "System Default"),
+    ("en", "English"),
+    ("zh_TW", "繁體中文 (Traditional Chinese)"),
+    ("ja", "日本語 (Japanese)"),
+)
+
+# Extra UI labels added alongside catalog.json so every top-level menu/dialog
+# item translates cleanly even if not yet mirrored in catalog.json.
+_EXTRA_STRINGS: Dict[str, Dict[str, str]] = {
+    "menu.language": {"en": "Language", "zh_TW": "語言", "ja": "言語"},
+    "menu.language.auto": {"en": "System Default", "zh_TW": "跟隨系統", "ja": "システム設定"},
+    "menu.people": {"en": "People…", "zh_TW": "人物…", "ja": "人物…"},
+    "menu.album_map": {"en": "Album Location Map…", "zh_TW": "相簿地點地圖…", "ja": "アルバム撮影地マップ…"},
+    "menu.ingest": {"en": "Ingest from Card…", "zh_TW": "從記憶卡匯入…", "ja": "カードから読み込み…"},
+    "menu.rank_burst": {"en": "Rank Burst by Sharpness", "zh_TW": "依銳利度排序連拍", "ja": "シャープネスで連写をランク付け"},
+    "menu.export_queue": {"en": "Export Queue…", "zh_TW": "匯出佇列…", "ja": "書き出しキュー…"},
+    "menu.add_queue": {"en": "Add to Export Queue", "zh_TW": "加入匯出佇列", "ja": "書き出しキューに追加"},
+    "menu.keywords": {"en": "Keywords…", "zh_TW": "關鍵字…", "ja": "キーワード…"},
+    "export.ai_upscale_strength": {"en": "AI upscale strength", "zh_TW": "AI 放大強度", "ja": "AI超解像の強さ"},
+}
+
+_CATALOG_LOADED = False
+_BY_KEY: Dict[str, Dict[str, str]] = {}
+_BY_EN: Dict[str, Dict[str, str]] = {}
+_CURRENT_LOCALE = "en"
+_ACTIVE_TRANSLATOR = None
+
+
+def _catalog_path() -> str:
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, "..", "i18n", "catalog.json"),
+        os.path.join(here, "i18n", "catalog.json"),
+    ]
+    meipass = getattr(__import__("sys"), "_MEIPASS", None)
+    if meipass:
+        candidates.insert(0, os.path.join(meipass, "i18n", "catalog.json"))
+    for p in candidates:
+        if os.path.isfile(p):
+            return os.path.abspath(p)
+    return os.path.abspath(candidates[0])
+
+
+def _ensure_catalog_loaded() -> None:
+    global _CATALOG_LOADED
+    if _CATALOG_LOADED:
+        return
+    _CATALOG_LOADED = True
+    _BY_KEY.clear()
+    _BY_EN.clear()
+
+    path = _catalog_path()
+    entries: Dict[str, Dict[str, str]] = {}
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            raw = data.get("strings") if isinstance(data, dict) else None
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(v, dict):
+                        entries[str(k)] = {
+                            loc: str(val)
+                            for loc, val in v.items()
+                            if loc in ("en", "zh_TW", "ja") and isinstance(val, str)
+                        }
+    except Exception as exc:
+        logger.warning("[I18N] Could not load %s: %s", path, exc)
+
+    for k, v in _EXTRA_STRINGS.items():
+        entries.setdefault(k, dict(v))
+
+    for key, loc_map in entries.items():
+        _BY_KEY[key] = loc_map
+        en_val = loc_map.get("en", "")
+        if en_val and en_val not in _BY_EN:
+            _BY_EN[en_val] = loc_map
+
+
+def normalize_locale(code: Optional[str]) -> str:
+    """Normalize a locale / preference string into 'en', 'zh_TW', or 'ja'."""
+    raw = str(code or "").strip()
+    if not raw or raw.lower() == "auto":
+        return detect_system_locale()
+    low = raw.lower().replace("-", "_")
+    if low.startswith("zh"):
+        return "zh_TW"
+    if low.startswith("ja"):
+        return "ja"
+    return "en"
+
+
+def detect_system_locale() -> str:
+    """Map the OS locale (via QLocale or LANG) to a supported app locale."""
+    try:
+        from PyQt6.QtCore import QLocale
+
+        name = QLocale.system().name() or ""
+        low = name.lower().replace("-", "_")
+        if low.startswith("zh"):
+            return "zh_TW"
+        if low.startswith("ja"):
+            return "ja"
+    except Exception:
+        pass
+    env_lang = (os.environ.get("LC_ALL") or os.environ.get("LANG") or "").lower()
+    if env_lang.startswith("zh"):
+        return "zh_TW"
+    if env_lang.startswith("ja"):
+        return "ja"
+    return "en"
+
+
+def get_language() -> str:
+    """Return the active resolved locale ('en', 'zh_TW', or 'ja')."""
+    return _CURRENT_LOCALE
+
+
+def load_language_pref(settings) -> str:
+    """Read stored preference ('auto', 'en', 'zh_TW', 'ja') from QSettings."""
+    try:
+        val = str(settings.value(LANGUAGE_SETTING_KEY, "auto") or "auto").strip()
+        if val in {code for code, _ in SUPPORTED_LANGUAGES}:
+            return val
+    except Exception:
+        pass
+    return "auto"
+
+
+def save_language_pref(settings, pref: str) -> None:
+    """Persist chosen language preference ('auto', 'en', 'zh_TW', 'ja')."""
+    valid = {code for code, _ in SUPPORTED_LANGUAGES}
+    chosen = pref if pref in valid else "auto"
+    try:
+        settings.setValue(LANGUAGE_SETTING_KEY, chosen)
+    except Exception:
+        pass
+
+
+def set_language(code: Optional[str], *, app=None, root_widget=None) -> str:
+    """Switch active UI language, install QTranslator, and retranslate live widgets.
+
+    Returns the resolved locale ('en', 'zh_TW', or 'ja').
+    """
+    global _CURRENT_LOCALE, _ACTIVE_TRANSLATOR
+    _ensure_catalog_loaded()
+    resolved = normalize_locale(code)
+    _CURRENT_LOCALE = resolved
+
+    if app is None:
+        try:
+            from PyQt6.QtWidgets import QApplication
+
+            app = QApplication.instance()
+        except Exception:
+            app = None
+
+    if app is not None:
+        try:
+            if _ACTIVE_TRANSLATOR is not None:
+                app.removeTranslator(_ACTIVE_TRANSLATOR)
+                _ACTIVE_TRANSLATOR = None
+            if resolved != "en":
+                trans = _make_qt_translator(resolved)
+                if trans is not None:
+                    app.installTranslator(trans)
+                    _ACTIVE_TRANSLATOR = trans
+        except Exception as exc:
+            logger.debug("[I18N] QTranslator install skipped: %s", exc)
+
+    if root_widget is not None:
+        retranslate_widget_tree(root_widget)
+    elif app is not None:
+        try:
+            for w in app.topLevelWidgets():
+                retranslate_widget_tree(w)
+        except Exception:
+            pass
+
+    return resolved
+
+
+def tr(key: str, fallback: Optional[str] = None, *, locale: Optional[str] = None) -> str:
+    """Translate a catalog key (e.g. 'menu.file.open') into the active locale."""
+    _ensure_catalog_loaded()
+    loc = normalize_locale(locale) if locale is not None else _CURRENT_LOCALE
+    entry = _BY_KEY.get(key)
+    if entry:
+        val = entry.get(loc) or entry.get("en")
+        if val:
+            return val
+    return fallback if fallback is not None else key
+
+
+def translate_text(text: str, *, locale: Optional[str] = None) -> str:
+    """Translate an exact English UI string via the catalog reverse index.
+
+    Returns ``text`` unchanged if not present in the catalog or if locale is 'en'.
+    """
+    if not text:
+        return text
+    _ensure_catalog_loaded()
+    loc = normalize_locale(locale) if locale is not None else _CURRENT_LOCALE
+    if loc == "en":
+        return text
+    entry = _BY_EN.get(text)
+    if entry:
+        return entry.get(loc) or text
+    # Also try stripping trailing colon (common for QFormLayout labels like "Exposure:").
+    if text.endswith(":"):
+        base = text[:-1]
+        entry2 = _BY_EN.get(base)
+        if entry2 and entry2.get(loc):
+            return entry2[loc] + "："
+    return text
+
+
+def _make_qt_translator(locale: str):
+    try:
+        from PyQt6.QtCore import QTranslator
+
+        class CatalogTranslator(QTranslator):
+            def __init__(self, loc: str):
+                super().__init__()
+                self._loc = loc
+
+            def isEmpty(self) -> bool:  # noqa: N802
+                return False
+
+            def translate(self, context, source_text, disambiguation=None, n=-1):  # noqa: N802
+                if not source_text:
+                    return ""
+                translated = translate_text(str(source_text), locale=self._loc)
+                return translated if translated != source_text else ""
+
+        return CatalogTranslator(locale)
+    except Exception:
+        return None
+
+
+def _retranslate_prop(obj, getter_name: str, setter_name: str, prop_name: str) -> None:
+    getter = getattr(obj, getter_name, None)
+    setter = getattr(obj, setter_name, None)
+    if not callable(getter) or not callable(setter):
+        return
+    try:
+        saved = obj.property(prop_name)
+        if saved is None:
+            cur = str(getter() or "")
+            if not cur:
+                return
+            # Only anchor English source strings we actually know how to translate
+            # so dynamic counters / filenames are never frozen in properties.
+            _ensure_catalog_loaded()
+            base = cur[:-1] if cur.endswith(":") else cur
+            if cur not in _BY_EN and base not in _BY_EN:
+                return
+            obj.setProperty(prop_name, cur)
+            src = cur
+        else:
+            src = str(saved)
+        new_text = translate_text(src)
+        if str(getter() or "") != new_text:
+            setter(new_text)
+    except Exception:
+        pass
+
+
+def retranslate_widget_tree(root) -> int:
+    """Walk ``root`` and its child widgets/actions, updating translatable labels live.
+
+    Returns the number of widgets/actions inspected.
+    """
+    if root is None:
+        return 0
+    _ensure_catalog_loaded()
+    count = 0
+    try:
+        from PyQt6.QtGui import QAction
+        from PyQt6.QtWidgets import QMenu, QWidget
+    except Exception:
+        return 0
+
+    objects: List[object] = [root]
+    try:
+        objects.extend(root.findChildren(QWidget))
+        objects.extend(root.findChildren(QAction))
+    except Exception:
+        pass
+
+    seen: set[int] = set()
+    for obj in objects:
+        oid = id(obj)
+        if oid in seen:
+            continue
+        seen.add(oid)
+        count += 1
+        if isinstance(obj, QMenu):
+            _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
+            continue
+        if isinstance(obj, QAction):
+            _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
+            _retranslate_prop(obj, "statusTip", "setStatusTip", "_i18n_en_statustip")
+            _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")
+            continue
+        _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
+        _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
+        _retranslate_prop(obj, "placeholderText", "setPlaceholderText", "_i18n_en_placeholder")
+        _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")
+    return count

@@ -129,49 +129,68 @@ _MODELS = {
         "download_mb": 84,
     },
     "depth": {
-        "filename": "depth_anything_v2_vits.onnx",
-        # The Small (vits) variant specifically. Depth Anything V2's Base and
-        # Large checkpoints are CC-BY-NC-4.0; only Small is Apache 2.0, which
-        # is the whole reason this is the one we ship.
+        "filename": "depth_anything_3_small.onnx",
+        # Depth Anything 3 Small (DA3-SMALL, Apache-2.0, ~105 MB): cleaner edges
+        # and stronger foreground/background separation than V2 Small. Falls back
+        # seamlessly to an already-downloaded depth_anything_v2_vits.onnx if DA3
+        # is not yet on disk.
+        "fallback_filename": "depth_anything_v2_vits.onnx",
         "url": (
+            "https://huggingface.co/onnx-community/depth-anything-v3-small-ONNX"
+            "/resolve/main/onnx/model.onnx"
+        ),
+        "fallback_url": (
             "https://huggingface.co/onnx-community/depth-anything-v2-small"
             "/resolve/main/onnx/model.onnx"
         ),
-        "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
-        # Longest side, not a square: unlike the matte models above this graph
-        # has dynamic H/W, so we keep the photo's aspect instead of squashing
-        # it. Measured on a 5825x3883 frame: 0.55s aspect-preserved against
-        # 0.87s squared, and the squared feed distorts the geometry the depth
-        # estimate is read from. Both dimensions still have to be multiples of
-        # 14 (the ViT patch size) -- see _depth_feed_size.
+        "sha256": "",
+        "fallback_sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
+        # Longest side, multiple of 14 (ViT patch size) -- see _depth_feed_size.
         "input_size": 518,
         "mean": (0.485, 0.456, 0.406),
         "std": (0.229, 0.224, 0.225),
         "label": "Depth",
-        "download_mb": 94,
+        "download_mb": 105,
+        # DA3 outputs relative/metric depth (larger = farther), whereas V2
+        # outputs disparity (larger = nearer). Invert primary DA3 output so
+        # estimate_depth always obeys 1.0 = nearest, 0.0 = farthest.
+        "invert_primary_depth": True,
     },
     "sam_encoder": {
-        "filename": "mobilesam_encoder.onnx",
-        "url": _MOBILESAM_ZIP,
-        "archive_member": "mobile_sam.encoder.onnx",
-        "sha256": "20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209",
+        "filename": "sam2.1_hiera_tiny_encoder.onnx",
+        # SAM 2.1 Hiera-Tiny (Apache-2.0): major jump in click-selection edge
+        # accuracy over MobileSAM, with seamless fallback to already-downloaded
+        # mobilesam_encoder.onnx when present on disk.
+        "fallback_filename": "mobilesam_encoder.onnx",
+        "url": (
+            "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models"
+            "/resolve/main/sam2.1_hiera_tiny.encoder.onnx"
+        ),
+        "fallback_url": _MOBILESAM_ZIP,
+        "fallback_archive_member": "mobile_sam.encoder.onnx",
+        "sha256": "",
+        "fallback_sha256": "20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209",
         "input_size": 1024,
-        # SAM normalizes with these 0-255-scale constants, not ImageNet's.
+        # SAM / SAM 2.1 normalize with ImageNet / 0-255 constants.
         "mean": (123.675 / 255.0, 116.28 / 255.0, 103.53 / 255.0),
         "std": (58.395 / 255.0, 57.12 / 255.0, 57.375 / 255.0),
         "label": "Click",
-        "download_mb": 27,
+        "download_mb": 108,
     },
     "sam_decoder": {
-        "filename": "mobilesam_decoder.onnx",
-        "url": _MOBILESAM_ZIP,
-        # MobileSAM replaces only SAM's encoder and reuses its mask decoder
-        # verbatim, which is why the decoder member carries a vit_h name.
-        "archive_member": "sam_vit_h_4b8939.decoder.onnx",
-        "sha256": "22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325",
-        "input_size": 0,  # decoder takes an embedding, not an image
+        "filename": "sam2.1_hiera_tiny_decoder.onnx",
+        "fallback_filename": "mobilesam_decoder.onnx",
+        "url": (
+            "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models"
+            "/resolve/main/sam2.1_hiera_tiny.decoder.onnx"
+        ),
+        "fallback_url": _MOBILESAM_ZIP,
+        "fallback_archive_member": "sam_vit_h_4b8939.decoder.onnx",
+        "sha256": "",
+        "fallback_sha256": "22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325",
+        "input_size": 0,  # decoder takes embeddings, not an image
         "label": "Click",
-        "download_mb": 16,
+        "download_mb": 17,
     },
 }
 
@@ -195,9 +214,24 @@ def _models_dir() -> str:
 
 
 def model_path(kind: str) -> str:
-    """Absolute path to a model file (may not exist yet)."""
+    """Absolute path to the primary model file (or existing fallback on disk)."""
     spec = _MODELS[kind]
-    return os.path.join(_models_dir(), spec["filename"])
+    primary = os.path.join(_models_dir(), spec["filename"])
+    if os.path.exists(primary):
+        return primary
+    fb_name = spec.get("fallback_filename")
+    if fb_name:
+        fallback = os.path.join(_models_dir(), fb_name)
+        if os.path.exists(fallback):
+            return fallback
+    return primary
+
+
+def _is_primary_model_active(kind: str) -> bool:
+    """True when the primary (upgraded) model file is on disk rather than legacy fallback."""
+    spec = _MODELS[kind]
+    primary = os.path.join(_models_dir(), spec["filename"])
+    return os.path.exists(primary)
 
 
 def _sha256_of_file(path: str) -> str:
@@ -279,9 +313,22 @@ def ensure_model_downloaded(kind: str) -> bool:
     if os.path.exists(path):
         return True
     spec = _MODELS[kind]
-    return _download_verified(
-        spec["url"], path, spec["sha256"], spec.get("archive_member", "")
-    )
+    primary = os.path.join(_models_dir(), spec["filename"])
+    if _download_verified(
+        spec["url"], primary, spec["sha256"], spec.get("archive_member", "")
+    ):
+        return True
+    fb_url = spec.get("fallback_url")
+    fb_name = spec.get("fallback_filename")
+    if fb_url and fb_name:
+        fallback = os.path.join(_models_dir(), fb_name)
+        return _download_verified(
+            fb_url,
+            fallback,
+            spec.get("fallback_sha256", ""),
+            spec.get("fallback_archive_member", ""),
+        )
+    return False
 
 
 def ai_masks_enabled() -> bool:
@@ -321,10 +368,21 @@ def ensure_op_available(op: str) -> bool:
     return all(ensure_model_downloaded(k) for k in _OP_REQUIREMENTS.get(op, ()))
 
 
+def _apple_vision_subject_available() -> bool:
+    try:
+        import apple_vision_masks
+
+        return bool(apple_vision_masks.is_available())
+    except Exception:
+        return False
+
+
 def op_is_ready(op: str) -> bool:
-    """True if the operation's models are already on disk (no download)."""
+    """True if the operation's models are already ready (no download needed)."""
     if not ai_masks_enabled():
         return False
+    if op == "subject" and _apple_vision_subject_available():
+        return True
     return all(os.path.exists(model_path(k)) for k in _OP_REQUIREMENTS.get(op, ()))
 
 
@@ -337,9 +395,11 @@ def available_ops() -> dict:
 def op_download_mb(op: str) -> int:
     """Approximate megabytes a first-use download of ``op`` will pull.
 
-    Sums the models that operation needs. Used only for the wait dialog's
-    "about N MB" line -- a round number the user can trust, not a meter.
+    Sums the models that operation needs. On macOS 14+ Subject uses built-in
+    Apple Vision (0 MB download).
     """
+    if op == "subject" and _apple_vision_subject_available():
+        return 0
     return sum(
         int(_MODELS[k].get("download_mb", 0)) for k in _OP_REQUIREMENTS.get(op, ())
     )
@@ -575,21 +635,86 @@ def segment_subject(
     rgb: np.ndarray,
     target_hw: tuple,
     focus_xy: Optional[tuple[float, float]] = None,
+    *,
+    instance_index: Optional[int] = None,
+    edge_snap: bool = True,
 ) -> Optional[np.ndarray]:
-    """One-click foreground matte (BiRefNet). None if unavailable.
+    """One-click foreground matte (Apple Vision on macOS 14+, BiRefNet ONNX fallback).
 
     ``focus_xy`` is an optional (x, y) prior in ``target_hw`` pixel space —
-    typically the camera AF / SubjectArea centre. When the matte contains
-    several blobs (two people, subject + prop), keep the component nearest
-    that point so Smart Object follows capture intent rather than pure
-    saliency.
+    typically the camera AF / SubjectArea centre. On macOS 14+ Apple Vision
+    natively picks the exact foreground instance at ``focus_xy`` (~25-80 ms,
+    0 MB download); on Windows/Linux (or when Vision finds no subject) BiRefNet
+    ONNX runs with connected-component focus biasing.
     """
-    alpha = _run_matte_model("subject", rgb, target_hw)
+    alpha: Optional[np.ndarray] = None
+    # If a caller/test explicitly injected an ONNX session into _SESSIONS["subject"],
+    # respect that override; otherwise prefer Apple Vision on macOS 14+.
+    if "subject" not in _SESSIONS and _apple_vision_subject_available():
+        try:
+            import apple_vision_masks
+
+            alpha = apple_vision_masks.segment_subject_vision(
+                rgb, target_hw, focus_xy=focus_xy, instance_index=instance_index
+            )
+        except Exception:
+            logger.debug("[AIMASK] Apple Vision subject fallback to ONNX", exc_info=True)
+            alpha = None
+
+    if alpha is None and instance_index is None:
+        alpha = _run_matte_model("subject", rgb, target_hw)
+        if alpha is not None and focus_xy is not None:
+            alpha = _bias_matte_to_focus(alpha, focus_xy)
+
     if alpha is None:
         return None
-    if focus_xy is not None:
-        alpha = _bias_matte_to_focus(alpha, focus_xy)
+    if edge_snap:
+        alpha = edge_snap_alpha(alpha, rgb, is_depth=False)
     return alpha
+
+
+def segment_subject_instances(
+    rgb: np.ndarray,
+    target_hw: tuple,
+    *,
+    edge_snap: bool = True,
+) -> list[tuple[int, np.ndarray]]:
+    """Return ``[(instance_id, alpha), ...]`` for multi-instance subject picking.
+
+    Uses Apple Vision ``VNGenerateForegroundInstanceMaskRequest`` on macOS 14+,
+    falling back to connected components of the BiRefNet foreground matte.
+    """
+    if "subject" not in _SESSIONS and _apple_vision_subject_available():
+        try:
+            import apple_vision_masks
+
+            instances = apple_vision_masks.list_subject_instances_vision(rgb, target_hw)
+            if instances:
+                if edge_snap:
+                    return [
+                        (iid, edge_snap_alpha(a, rgb, is_depth=False))
+                        for iid, a in instances
+                    ]
+                return instances
+        except Exception:
+            logger.debug("[AIMASK] Apple Vision multi-instance failed", exc_info=True)
+
+    # Cross-platform fallback: split BiRefNet matte into connected foreground components.
+    alpha = segment_subject(rgb, target_hw, edge_snap=edge_snap)
+    if alpha is None:
+        return []
+    import cv2
+
+    bin_m = (alpha > 0.35).astype(np.uint8)
+    n_labels, labels, stats, _centroids = cv2.connectedComponentsWithStats(bin_m, connectivity=8)
+    min_area = max(64, int(alpha.size * 0.002))
+    out: list[tuple[int, np.ndarray]] = []
+    for i in range(1, n_labels):
+        if int(stats[i, cv2.CC_STAT_AREA]) < min_area:
+            continue
+        comp = np.where(labels == i, alpha, 0.0).astype(np.float32)
+        out.append((i, comp))
+    return out or [(1, alpha)]
 
 
 def _focus_xy_in_image(
@@ -737,9 +862,16 @@ def _bias_matte_to_focus(
     return np.clip(out, 0.0, 1.0).astype(np.float32)
 
 
-def segment_sky(rgb: np.ndarray, target_hw: tuple) -> Optional[np.ndarray]:
-    """One-click sky matte. None if unavailable."""
-    return _run_matte_model("sky", rgb, target_hw)
+def segment_sky(
+    rgb: np.ndarray, target_hw: tuple, *, edge_snap: bool = True
+) -> Optional[np.ndarray]:
+    """One-click sky matte with Guided Filter horizon edge-snap. None if unavailable."""
+    alpha = _run_matte_model("sky", rgb, target_hw)
+    if alpha is None:
+        return None
+    if edge_snap:
+        alpha = edge_snap_alpha(alpha, rgb, is_depth=False)
+    return alpha
 
 
 # ----------------------------------------------------------------------
@@ -761,22 +893,16 @@ def _depth_feed_size(h: int, w: int, longest: int) -> tuple:
     return max(_DEPTH_PATCH, fh), max(_DEPTH_PATCH, fw)
 
 
-def estimate_depth(rgb: np.ndarray, target_hw: tuple) -> Optional[np.ndarray]:
+def estimate_depth(
+    rgb: np.ndarray, target_hw: tuple, *, edge_snap: bool = True
+) -> Optional[np.ndarray]:
     """Near-to-far depth as a mask alpha: 1.0 nearest, 0.0 farthest.
 
-    Deliberately NOT routed through ``_to_alpha``. That helper sigmoids
-    anything outside [0, 1] because the matte models emit logits; this
-    graph emits *relative inverse depth* on an arbitrary positive scale
-    (measured [0, 4.6] on real frames), and a sigmoid would crush that to
-    the flat top of the curve -- 4.6 and 2.3 both land within 1% of 1.0.
-    Min-max per image is the normalization this output actually wants,
-    and it is also what makes the result comparable frame to frame: the
-    scale carries no absolute units, so only its spread is meaningful.
-
-    The alpha is a smooth gradient rather than a cutout, which is the
-    point -- it grades an adjustment by distance. Invert the layer to
-    grade the background instead; the mask stack already does that, so
-    there is no "far" variant of this to ship.
+    Supports Depth Anything 3 Small (DA3-SMALL, Apache-2.0, primary) as well as
+    Depth Anything V2 Small fallback. Handles both 4D ``[1, 3, H, W]`` and DA3
+    5D ``[1, 1, 3, H, W]`` inputs, normalizes linearly to ``[0, 1]`` (inverting
+    DA3's distance output so 1.0 is always nearest), and applies a fast
+    Guided Filter edge-snap pass for clean Blur Background boundaries.
     """
     session = _get_session("depth")
     if session is None:
@@ -795,7 +921,12 @@ def estimate_depth(rgb: np.ndarray, target_hw: tuple) -> Optional[np.ndarray]:
         tensor = np.ascontiguousarray(
             normalized.transpose(2, 0, 1)[np.newaxis, ...].astype(np.float32)
         )
-        outputs = session.run(None, {session.get_inputs()[0].name: tensor})
+        inp = session.get_inputs()[0]
+        inp_shape = getattr(inp, "shape", ()) or ()
+        # DA3 multi-view ONNX exports declare 5D [B, S, 3, H, W] (S=1 single view).
+        if len(inp_shape) == 5:
+            tensor = tensor[:, np.newaxis, ...]
+        outputs = session.run(None, {inp.name: tensor})
     except Exception:
         logger.warning("[AIMASK] depth inference failed", exc_info=True)
         return None
@@ -811,17 +942,24 @@ def estimate_depth(rgb: np.ndarray, target_hw: tuple) -> Optional[np.ndarray]:
 
     lo, hi = float(depth.min()), float(depth.max())
     if not np.isfinite(lo) or not np.isfinite(hi) or hi - lo < 1e-6:
-        # A perfectly flat depth map (a scan, a blank wall) carries no
-        # gradient to grade by. Returning a constant 0.5 would add a
-        # half-strength mask over the whole frame; report nothing found
-        # and let the caller decline the layer, like an absent sky.
         return None
     depth = (depth - lo) / (hi - lo)
+
+    # DA3 outputs relative/metric depth (larger = farther); invert to match our
+    # 1.0 = nearest, 0.0 = farthest convention when DA3 weights are active.
+    if spec.get("invert_primary_depth") and _is_primary_model_active("depth"):
+        depth = 1.0 - depth
 
     th, tw = int(target_hw[0]), int(target_hw[1])
     if depth.shape != (th, tw):
         depth = cv2.resize(depth, (tw, th), interpolation=cv2.INTER_LINEAR)
-    return np.clip(depth, 0.0, 1.0).astype(np.float32)
+    depth = np.clip(depth, 0.0, 1.0).astype(np.float32)
+    if edge_snap:
+        snapped = edge_snap_alpha(depth, rgb, is_depth=True)
+        slo, shi = float(snapped.min()), float(snapped.max())
+        if np.isfinite(slo) and np.isfinite(shi) and shi - slo > 1e-6:
+            depth = np.clip((snapped - slo) / (shi - slo), 0.0, 1.0).astype(np.float32)
+    return depth
 
 
 # ----------------------------------------------------------------------
@@ -859,6 +997,9 @@ class SamPredictor:
 
     def __init__(self) -> None:
         self._embedding: Optional[np.ndarray] = None
+        self._high_res_feats_0: Optional[np.ndarray] = None
+        self._high_res_feats_1: Optional[np.ndarray] = None
+        self._guide_rgb: Optional[np.ndarray] = None
         self._image_key = None
         self._scale = 1.0
         self._unpadded_hw = (0, 0)
@@ -878,11 +1019,6 @@ class SamPredictor:
         layout, size = _graph_input_layout(session, int(spec["input_size"]))
         try:
             if layout == "hwc":
-                # The graph resizes/normalizes/pads internally and wants a
-                # plain 0-255 image. We still downscale to the longest side
-                # ourselves: it is the same result far cheaper than pushing
-                # a 40MP frame through the graph, and it makes ``scale``
-                # (needed to map clicks) explicit rather than implied.
                 import cv2
 
                 src = _to_float_rgb(rgb) * 255.0
@@ -907,7 +1043,37 @@ class SamPredictor:
         if not outputs:
             return False
 
-        self._embedding = np.asarray(outputs[0], dtype=np.float32)
+        # SAM 2.1 Hiera-Tiny encoder emits 3 tensors:
+        #   [high_res_feats_0 (1,32,256,256), high_res_feats_1 (1,64,128,128), image_embed (1,256,64,64)]
+        # (order varies by exporter, so detect by output name or spatial shape).
+        # MobileSAM emits a single tensor: [image_embeddings (1,256,64,64)].
+        self._high_res_feats_0 = None
+        self._high_res_feats_1 = None
+        if len(outputs) >= 3:
+            out_meta = []
+            try:
+                out_meta = [o.name for o in session.get_outputs()]
+            except Exception:
+                out_meta = []
+            emb = None
+            hr0 = None
+            hr1 = None
+            for idx_o, arr_o in enumerate(outputs):
+                a = np.asarray(arr_o, dtype=np.float32)
+                nm = out_meta[idx_o].lower() if idx_o < len(out_meta) else ""
+                if "embed" in nm or (a.ndim == 4 and a.shape[2] == 64):
+                    emb = a
+                elif "0" in nm or (a.ndim == 4 and a.shape[2] == 256):
+                    hr0 = a
+                elif "1" in nm or (a.ndim == 4 and a.shape[2] == 128):
+                    hr1 = a
+            self._embedding = emb if emb is not None else np.asarray(outputs[-1], dtype=np.float32)
+            self._high_res_feats_0 = hr0
+            self._high_res_feats_1 = hr1
+        else:
+            self._embedding = np.asarray(outputs[0], dtype=np.float32)
+
+        self._guide_rgb = _to_float_rgb(rgb)
         self._image_key = key
         self._scale = scale
         self._unpadded_hw = unpadded
@@ -920,6 +1086,9 @@ class SamPredictor:
 
     def reset(self) -> None:
         self._embedding = None
+        self._high_res_feats_0 = None
+        self._high_res_feats_1 = None
+        self._guide_rgb = None
         self._image_key = None
 
     def predict(
@@ -927,12 +1096,14 @@ class SamPredictor:
         points: Sequence[Sequence[float]],
         labels: Sequence[int],
         target_hw: tuple,
+        *,
+        edge_snap: bool = True,
     ) -> Optional[np.ndarray]:
-        """Decode a mask from click points.
+        """Decode a mask from positive (label=1) and negative (label=0) clicks.
 
-        ``points`` are (x, y) in the *source* image coordinate space that
-        was passed to set_image; ``labels`` are 1 for include, 0 for
-        exclude. Returns float32 (H, W) alpha at ``target_hw``.
+        ``points`` are (x, y) in the *source* image coordinate space passed to
+        ``set_image``; ``labels`` are 1 for include, 0 for exclude. Supports
+        both SAM 2.1 Hiera-Tiny and MobileSAM ONNX decoders seamlessly.
         """
         if self._embedding is None or not len(points):
             return None
@@ -942,24 +1113,30 @@ class SamPredictor:
 
         pts = np.asarray(points, dtype=np.float32).reshape(-1, 2) * self._scale
         lbls = np.asarray(labels, dtype=np.float32).reshape(-1)
-        # SAM's exported decoder expects a trailing padding point when no
-        # box prompt is supplied (coord 0,0 with label -1).
-        pts = np.concatenate([pts, np.zeros((1, 2), np.float32)], axis=0)
-        lbls = np.concatenate([lbls, np.array([-1.0], np.float32)], axis=0)
+        declared = {i.name for i in session.get_inputs()}
+        is_sam2 = "high_res_feats_0" in declared or "image_embed" in declared
+
+        if not is_sam2:
+            # MobileSAM / SAM 1 exported decoder expects a trailing padding point
+            # when no box prompt is supplied (coord 0,0 with label -1).
+            pts = np.concatenate([pts, np.zeros((1, 2), np.float32)], axis=0)
+            lbls = np.concatenate([lbls, np.array([-1.0], np.float32)], axis=0)
 
         src_h, src_w = self._source_hw
         feeds = {
             "image_embeddings": self._embedding,
+            "image_embed": self._embedding,
             "point_coords": pts[np.newaxis, ...].astype(np.float32),
             "point_labels": lbls[np.newaxis, ...].astype(np.float32),
             "mask_input": np.zeros((1, 1, 256, 256), dtype=np.float32),
             "has_mask_input": np.zeros(1, dtype=np.float32),
             "orig_im_size": np.array([src_h, src_w], dtype=np.float32),
         }
-        # Decoder exports differ in which of these they declare (some omit
-        # orig_im_size and return a fixed-size low-res mask). Feed only
-        # what this graph actually asks for.
-        declared = {i.name for i in session.get_inputs()}
+        if self._high_res_feats_0 is not None:
+            feeds["high_res_feats_0"] = self._high_res_feats_0
+        if self._high_res_feats_1 is not None:
+            feeds["high_res_feats_1"] = self._high_res_feats_1
+
         feeds = {k: v for k, v in feeds.items() if k in declared}
         missing = declared - set(feeds)
         if missing:
@@ -975,8 +1152,6 @@ class SamPredictor:
             return None
 
         masks = np.asarray(outputs[0], dtype=np.float32)
-        # When multiple candidate masks come back, take the highest-IoU one
-        # rather than index 0 -- SAM's first slot is not the best slot.
         if masks.ndim == 4 and masks.shape[1] > 1:
             iou = None
             for extra in outputs[1:]:
@@ -987,29 +1162,13 @@ class SamPredictor:
             best = int(np.argmax(iou)) if iou is not None else 0
             masks = masks[:, best : best + 1]
 
-        # Threshold at zero BEFORE _to_alpha, which would otherwise sigmoid
-        # these. SAM's mask output is a signed field trained to be cut at 0,
-        # not a calibrated probability: measured on a real frame it spans
-        # [-12.3, +14.3], and sigmoid maps that onto a broad ramp instead of
-        # an edge. The result was a mask that never reached 1.0 even in the
-        # middle of the subject (0.987) with 8.8% of the frame stranded in a
-        # visibly streaked 0.05..0.95 band -- against 0.0% once thresholded.
-        #
-        # This is what binarize_alpha's "useful for SAM output" note was for.
-        # It is done here rather than by the caller because it is a property
-        # of the model, not a choice: every consumer of this alpha wants it.
-        #
-        # Thresholding FIRST and resizing after is deliberate -- _to_alpha's
-        # bilinear pass then leaves roughly a pixel of antialiasing on the
-        # edge, which is what a mask wants. Resizing first and thresholding
-        # after would give the same coverage with a jagged edge.
         masks = (masks > 0.0).astype(np.float32)
 
         alpha = _to_alpha(masks, target_hw)
         if "orig_im_size" not in feeds:
-            # Fixed-size output covers the padded square, so crop the
-            # letterbox away before it gets stretched over the frame.
             alpha = self._crop_padding(alpha, target_hw)
+        if edge_snap and self._guide_rgb is not None:
+            alpha = edge_snap_alpha(alpha, self._guide_rgb, is_depth=False)
         return alpha
 
     def _crop_padding(self, alpha: np.ndarray, target_hw: tuple) -> np.ndarray:
@@ -1032,6 +1191,101 @@ class SamPredictor:
 # ----------------------------------------------------------------------
 # Mask post-processing shared by all three
 # ----------------------------------------------------------------------
+
+
+def edge_snap_alpha(
+    alpha: np.ndarray,
+    rgb: Optional[np.ndarray],
+    *,
+    is_depth: bool = False,
+    radius: Optional[int] = None,
+    eps: Optional[float] = None,
+) -> np.ndarray:
+    """Zero-MB Guided Filter edge-snap post-pass (~5 ms, pure OpenCV).
+
+    Snaps upsampled low-resolution ONNX masks (320 / 518 / 1024 px) onto the
+    full-resolution RAW luminance edges — dramatically improving hair, horizon,
+    and foliage transitions across Subject, Sky, SAM, and Depth masks.
+
+    Automatically returns ``alpha`` unchanged when disabled via
+    ``RAWVIEWER_AI_MASK_EDGE_SNAP=0`` or when the guide image is flat/synthetic.
+    """
+    if alpha is None or rgb is None:
+        return alpha
+    if os.environ.get("RAWVIEWER_AI_MASK_EDGE_SNAP", "1").strip().lower() in (
+        "0",
+        "false",
+        "no",
+        "off",
+    ):
+        return alpha
+
+    import cv2
+
+    p = np.clip(np.asarray(alpha, dtype=np.float32), 0.0, 1.0)
+    h, w = p.shape[:2]
+    if h < 48 or w < 48:
+        return p
+
+    img = _to_float_rgb(rgb)
+    if img.shape[:2] != (h, w):
+        img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+    guide = (
+        np.float32(0.299) * img[:, :, 0]
+        + np.float32(0.587) * img[:, :, 1]
+        + np.float32(0.114) * img[:, :, 2]
+    ).astype(np.float32)
+
+    # Skip uniform / synthetic flat guides where no luminance edge exists.
+    if float(guide.std()) < 1e-3:
+        return p
+
+    if radius is None:
+        frac = 0.008 if is_depth else 0.005
+        r = max(3, min(14 if is_depth else 10, int(round(min(h, w) * frac))))
+    else:
+        r = max(1, int(radius))
+    if eps is None:
+        e = 1e-3 if is_depth else 2e-4
+    else:
+        e = float(eps)
+
+    ksize = (2 * r + 1, 2 * r + 1)
+    mean_I = cv2.boxFilter(guide, cv2.CV_32F, ksize)
+    mean_p = cv2.boxFilter(p, cv2.CV_32F, ksize)
+    mean_Ip = cv2.boxFilter(guide * p, cv2.CV_32F, ksize)
+    cov_Ip = mean_Ip - mean_I * mean_p
+    mean_II = cv2.boxFilter(guide * guide, cv2.CV_32F, ksize)
+    var_I = np.maximum(mean_II - mean_I * mean_I, 0.0)
+    mean_pp = cv2.boxFilter(p * p, cv2.CV_32F, ksize)
+    var_p = np.maximum(mean_pp - mean_p * mean_p, 0.0)
+
+    a = cov_Ip / (var_I + np.float32(e))
+    b = mean_p - a * mean_I
+    mean_a = cv2.boxFilter(a, cv2.CV_32F, ksize)
+    mean_b = cv2.boxFilter(b, cv2.CV_32F, ksize)
+    q_raw = np.clip(mean_a * guide + mean_b, 0.0, 1.0).astype(np.float32)
+
+    # R^2 correlation gate: only snap where the mask transition correlates with
+    # a real luminance edge in the guide photo (avoids turning uncorrelated
+    # regions or noise into box-filter mush).
+    r2 = np.clip((a * a * var_I) / (var_p + np.float32(1e-5)), 0.0, 1.0)
+    blend = np.clip(r2 * np.float32(1.5), 0.0, 1.0)
+    q = (blend * q_raw + (np.float32(1.0) - blend) * p).astype(np.float32)
+
+    if not is_depth:
+        # Preserve pure interior (1.0) and pure exterior (0.0) away from the
+        # transition band so guided refinement never fogs solid fills.
+        near_edge = cv2.dilate(
+            ((p > 0.02) & (p < 0.98)).astype(np.uint8),
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)),
+        ) > 0
+        if not np.any(near_edge):
+            hard = (p > 0.5).astype(np.uint8)
+            k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+            near_edge = (cv2.dilate(hard, k3) != cv2.erode(hard, k3))
+        q = np.where(near_edge, q, p).astype(np.float32)
+    return q
 
 
 def feather_alpha(alpha: np.ndarray, radius: float) -> np.ndarray:

@@ -58,21 +58,19 @@
 
 Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md)
 
-## 3.1.0 & Follow-ups (stability, Rust hybrid core & culling tools)
+## 3.2.0 (AI Masking, Merges, Maps, People, MCP Live-Reload & Rust Core)
 
-**3.1.0 + follow-ups** deliver stability, low-RAM reliability, a **hybrid Rust compute core**, **LibRaw 202611** build readiness, and high-impact culling tools on top of **3.0.2**. Testers: [`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md). Notes: [`RELEASE_NOTES.md`](RELEASE_NOTES.md#version-310).
+**3.2.0** merges the full **3.2 feature train** together with the **3.1.0 + follow-ups** stability, **hybrid Rust compute core**, **LibRaw 202611** native decoding, and culling upgrades onto **`main`**. Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
 
-What this line **ships** vs 3.0.2:
+Highlights shipped on `main`:
 
-- **Hybrid Rust compute core (`rust/rawviewer_core`) + strip-fused RAW pipeline** — 45 MP full-res CPU RAW decode **~5.9× faster** (`397 ms → 67.5 ms`), half-res **~4.9× faster**, 16-bit TIFF export **~1.9× faster**, dithered 8-bit encode **~4.7× faster**, and **~40× lower peak intermediate RAM** (~650 MB → ~15 MB). Zero external Rust crates; automatic Python/OpenCV fallback (`RAWVIEWER_RUST_CORE=0` to disable).
-- **New culling & ingest tools** — **True RAW Sensor Histogram** (double-click histogram `H` for 12-EV R/G/B sensor data + clip %), **Focus Peaking (`V`)** in single view & Compare, **Quick ±1 EV Exposure Check (`[` / `]` / `\`)**, **Burst Sharpness Auto-Rank** (`File → Rank Burst by Sharpness`), and **SHA-256 Verified Card Ingest** (`File → Ingest from Card…`, `Ctrl+Shift+I`).
-- **RAM-tier overlay & OS memory-pressure backoff** — idle-preload / hover full-res no longer inherit 24 GB numbers on ≤16 GB; Adjust settle long-edge cap; gallery thumbnail & full-image byte budgets; session-sticky OS pressure backoff. Export stays full-res. No memory-tier picker.
-- **Gallery scroll, load & EXIF persistence** — viewport-aimed queue, missing tiles return, trackpad sub-pixel, folder change preserves disk thumbs, throttled scrollbar date bubble (RAM-cache only), JSON-only EXIF blobs (no pickle), and dedicated SQLite `rating` + `verified_orientation` columns + XMP star read so ratings survive restarts.
-- **Export reliability & Plus AI denoise** — fixed banded Dodge & Burn export (`row_offset`), banded shadow-damp overlap, encoded-space dither, HE-NEF `uint8` BT.709 linearization (no double-gamma washout), and Plus AI denoise on-demand download + Git LFS validation (SCUNet on Windows / NAFNet on macOS & Linux + **AI Detail**).
-- **LibRaw 202611 readiness & new formats** — build scripts updated for **LibRaw 202611** (native Nikon HE/HE\*, Canon R6 Mark III, Sony A7 V / A7R VI, automatic `LIBRAW_ABI_VERSION` handling) plus `nefx` / `crn` format recognition; undecodable RAWs still develop cleanly via embedded JPEG in Adjust without refusing.
-- **Adjust Global UX** — combined Auto Tone, left/right dock, LUT thumbs, drag-to-reorder sections (histogram pinned, right-click `Reset Order`), Windows & macOS display brightness while Adjust is open, ColorChecker camera calibration (with full WB+HSL apply), anamorphic desqueeze & manual distortion, WB dropper `Esc` cancel, and startup splash.
+- **AI Masking & Interactive Editing** — Masks tab with brush/luminance/colour masks, invert, groups (component Add `+` / Subtract `−` toggle, component paint/erase/duplicate/delete, drag-and-drop across groups), **Undo + Redo (`Ctrl+Z` / `Ctrl+Shift+Z`)**, zoomed-in `Space`+drag pan, **macOS Apple Vision** instant multi-instance subject picker (~25 ms, 0 MB download), **Depth Anything 3 Small (`DA3-SMALL`)**, **SAM 2.1 Hiera-Tiny + negative clicks (`Right-click` / `Alt+click`)**, and zero-MB **Guided Filter edge-snap**.
+- **Computational Merges & Lens/Distortion** — **Focus Stacking** (pure-OpenCV Guided Filter, 16-bit dark sharpness), **HDR Merge** (scene-luma tone lobes + motion deghosting), **Panorama** (Spherical/Cylindrical/Planar), **HDR Panorama** live tuning dialog, **lensfunpy** distortion matching + manual distortion, ColorChecker camera calibration, anamorphic desqueeze, and full **Raster Develop** (JPEG/TIFF/WebP/PNG/BMP + XMP).
+- **Hybrid Rust Compute Core (`rust/rawviewer_core`) + LibRaw 202611** — 45 MP full-res CPU RAW decode **~5.9× faster** (`397 ms → 67.5 ms`), half-res **~4.9× faster**, 16-bit TIFF export **~1.9× faster**, dithered 8-bit encode **~4.7× faster**, **~40× lower peak intermediate RAM**, native **Nikon HE/HE\*** decoding via LibRaw 202611, and `nefx`/`crn` support.
+- **Sharing, Pure-Qt Maps & Organization** — Upgraded **macOS Share** (AirDrop JPEG + RAW, Messages, auto-detected WhatsApp/LINE/Signal/Telegram/WeChat with oriented edit-baked JPEG), pure-Qt slippy GPS maps + **Album Location Map (`Shift+M`)**, **Named People** face clustering (`Shift+P` + `person:<name>`), RAW+JPEG pairing, color labels/keywords, **Cold-folder edited tile regen**, Export Queue/Templates/Watermarks, and **AI Upscale 2× Strength Slider (0–100%)**.
+- **MCP Live-Reload, In-App Languages & Culling Tools** — Headless MCP server (`src/rawviewer_mcp/`) with live debounced `QFileSystemWatcher` XMP reload in the GUI, **In-app UI Language Switcher** (`File → Language`: English / 繁體中文 / 日本語) with auto-retranslated dialogs, **Windows frameless titlebar `☰` menu**, **True RAW Sensor Histogram**, **Focus Peaking (`V`)**, **Quick ±1 EV Check**, **Burst Sharpness Auto-Rank**, and **SHA-256 Verified Card Ingest (`Ctrl+Shift+I`)**.
 
-Masks, RAW+JPEG pairing, MCP, Share to AI, and the rest of the 3.2+ feature train remain on **`development`** — see [Looking ahead](#looking-ahead). Generative editing stays shelved.
+See [Looking ahead](#looking-ahead) for remaining future roadmap items. Generative editing stays shelved.
 
 ---
 
@@ -159,7 +157,7 @@ Open a folder (menu, drag-and-drop, or double-click a photo). Scroll the **galle
 
 **Single-view workflow toggle:** switch between **Embedded JPEG (Fast)** and **RAW (High Quality)** rendering. **Recovery preview (P)** uses Reconstruct + local polish to judge extreme contrast. It is not the Highlights/Shadows sliders (those compress/lift scene-linear luminance and cannot restore hue in fully blown whites).
 
-**Share:** bottom **Share / Open** button, or drag gallery / film-strip thumbnails out. *(RAW+JPEG pairing, color labels/keywords, WhatsApp/Signal JPEG proxy, and Share to AI/MCP belong to the 3.2+ train on `development`.)*
+**Share:** bottom **Share / Open** button (AirDrop JPEG/RAW, Messages, WhatsApp/LINE/Signal/Telegram/WeChat with edit-baked JPEG, Copy Photo, Share to AI Agent), or drag gallery / film-strip thumbnails out.
 
 </details>
 
@@ -357,49 +355,37 @@ To clear cache: **`scripts\Launch\windows\clear_cache.bat`** (Windows) · **`scr
 
 ## Looking ahead
 
-**3.1.0** is the [stability / performance patch vs 3.0.2](#310-stability--performance-vs-302) on **`main`**. The items below are **later trains (3.2+)** on **`development`**. They are **kept** there; they are **not** what 3.1.0 ships.
+The **3.2 train** has been merged into **`main`** (via `3.1-followups`) alongside the stability, LibRaw 202611, and Rust hybrid core work.
 
 Rule of thumb: **if it can ship in Plus, it counts as feasible** even when Standard must omit it (size / no ML).
 
-### Later trains (3.2+) — in the tree, not 3.1.0
+### Shipped on `main` (v3.2.0)
 
-| Area | Where | Notes |
+| Area | Status | Notes |
 |------|--------|-------|
-| **Masks tab** (brush, luminance, colour, invert, grouping) + Plus AI masks / Depth / Blur background | `development` | Not a 3.1.0 product claim |
-| **Merges** — HDR, panorama, panorama HDR, focus stack | `development` | |
-| **Raster develop** (JPEG / TIFF / WebP / PNG / BMP + XMP) | `development` | HE-NEF *refuse* fix is the 3.1.0 exception |
-| **Manual distortion** | `development` | ColorChecker camera profile, DPReview search (browser URL only), and anamorphic desqueeze ship in **3.1.0** |
-| **Share** WhatsApp / Signal (JPEG for RAW) and AirDrop | `development` | |
-| **AI Upscale 2×** | `development` | Plus denoise *reliability* is 3.1.0 |
-| **Color labels / keywords** | dirty tree | Label **cache persist** is 3.1.0-targeted hardening, not the catalog UI |
-| **RAW+JPEG pairing** | dirty tree | Startup splash, Adjust dock L/R, LUT thumbs, Auto Tone, rearrangeable Global sections, and Windows Adjust brightness ship in **3.1.0** |
-| **Export template / GPS strip / watermark / queue** | dirty tree | Queue must not drop jobs *when that train ships*; watermark uses a **corner patch** (not a full-page overlay) as a memory choice |
-| **Headless MCP**, Share to AI agent | dirty tree | GUI does **not** live-reload MCP sidecars |
-| **In-app UI language** | dirty tree (`i18n/`) | Catalog on disk; UI still English until `QTranslator` |
+| **Masks tab + AI Segmentation** | Shipped | Brush, luminance, colour, invert, grouping (with Add/Subtract components, component paint/erase/dup/delete, Undo + Redo); **macOS Apple Vision** instant multi-instance subject picker (0 MB), **Depth Anything 3 Small**, **SAM 2.1 Hiera-Tiny + negative clicks (`Right-click` / `Alt+click`)**, **Guided Filter edge-snap** |
+| **Merges** — HDR, panorama, panorama HDR, focus stack | Shipped | Pure-OpenCV Guided Filter focus stack, scene-luma HDR + deghosting, Spherical/Cylindrical/Planar panorama, live HDR Panorama tuning dialog |
+| **Raster develop & Lens / Distortion** | Shipped | JPEG / TIFF / WebP / PNG / BMP + XMP; native LibRaw 202611 Nikon HE/HE\*; lensfunpy + manual distortion + ColorChecker + anamorphic desqueeze |
+| **Share & Maps** | Shipped | Upgraded macOS Share (AirDrop JPEG + RAW, Messages, auto-detected WhatsApp/LINE/Signal/Telegram/WeChat); pure-Qt slippy map + Album Location Map (`Shift+M`) |
+| **AI Upscale 2× + Strength Slider** | Shipped | User-facing 0–100% Real-ESRGAN blend slider in Export Options & Export Queue |
+| **Organization & Export** | Shipped | Named People face clustering (`Shift+P` + `person:<name>`), Color labels / keywords, RAW+JPEG pairing, Cold-folder edited tile regen, Export template / GPS strip / watermark / queue |
+| **Headless MCP + Live-Reload** | Shipped | Debounced `QFileSystemWatcher` reloads external XMP edits live into Adjust + rebakes gallery/filmstrip tiles |
+| **In-app UI Language Switcher** | Shipped | Live `File → Language` switching (`English` / `繁體中文` / `日本語` / System Default) + auto-retranslated dialogs + Windows frameless titlebar `☰` menu |
 
 ### Still not done
 
 | Rank | Item | Feasibility | Effort | Notes |
 |------|------|-------------|--------|-------|
-| 1 | **MCP live-reload in the GUI** | **High** | M | Headless MCP already writes XMP + previews. Adjust / gallery do not watch those sidecars — re-open the photo (or Adjust) to see agent edits |
-| 2 | **In-app UI language** | **High** | M | `i18n/catalog.json` holds EN / zh-TW / ja wording. The app is not wired to `QTranslator` yet; the UI stays English |
-| 3 | **Cold-folder edited tile regen** | **High** | M | Save-from-Adjust already bakes editor-aligned thumbs; a folder you have never opened in Adjust can still show the embedded JPEG |
-| 4 | **User-facing upscale strength** | **High** | S | Real-ESRGAN can look over-sharp at full strength; the blend exists as an env var, not a slider |
-| 5 | **Negative clicks for AI Selection** | **Medium–High** | M | The model accepts “not this” points; only positive clicks are sent. Trim over-reach with the brush |
-| 6 | **Named People / familiar-face clustering** | **Medium** | L | Plus can filter `has:face`. There is no named People library or “this is the same person” clustering |
-| 7 | **Generative editing via a local server** | **High** | S | **Shelved** in-app. Backend parked on `generative-editing`. Revival is a local OpenAI-compatible `/v1/images/edits` server, not an embedded 6–7 GB model |
-| 8 | **DNG export / round-trip** | **Medium** | L | Writer removed 2026-07; needs a real DNG path, not a stub |
-| 9 | **Windows HDR display path** | **Medium** | L | macOS EDR was removed for Fast RAW speed; Windows stays SDR tone-map |
-| 10 | **Restore macOS EDR alongside Fast RAW** | **Low–Medium** | L | Previously fought the fast load pipeline |
-| 11 | **VLM-assisted Auto** | **Low–Medium** | L | Product Auto is WB + Light + straighten only — no pixel/VLM look. A vision-model Auto is out of scope |
-| 12 | **Google Drive browse / edit / XMP sync** | **Medium** | L | Local cache sync + OAuth; not started |
-| 13 | **Edit Nikon HE/HE\* NEF as sensor data** | **Low** | L+ | Today: embedded JPEG. True RAW waits on a LibRaw HE mosaic decoder |
+| 1 | **Generative editing via a local server** | **High** | S | **Shelved** in-app. Backend parked on `generative-editing`. Revival is a local OpenAI-compatible `/v1/images/edits` server, not an embedded 6–7 GB model |
+| 2 | **DNG export / round-trip** | **Medium** | L | Writer removed 2026-07; needs a real DNG path, not a stub |
+| 3 | **Windows HDR display path** | **Medium** | L | macOS EDR was removed for Fast RAW speed; Windows stays SDR tone-map |
+| 4 | **Restore macOS EDR alongside Fast RAW** | **Low–Medium** | L | Previously fought the fast load pipeline |
+| 5 | **VLM-assisted Auto** | **Low–Medium** | L | Product Auto is WB + Light + straighten only — no pixel/VLM look. A vision-model Auto is out of scope |
+| 6 | **Google Drive browse / edit / XMP sync** | **Medium** | L | Local cache sync + OAuth; not started |
 
 **Current limits (not a wishlist):**
-- **Cold gallery tiles** for never-opened-in-Adjust edits may still show embedded JPEG.
-- **Nikon HE-NEF** develops from the embedded JPEG (8-bit) once Adjust is allowed (3.1.0 refuse fix).
 - **No memory-tier picker** — RAM caps are automatic.
-- **3.2+ only:** AI mask / upscale weights on first use; Smart Object returns one mask; watermarks JPEG/WebP only; Apply to Burst Group copies tone / colour / noise, not crop, dodge/heal, or local masks.
+- **AI weights on first use** — ONNX mask/upscale weights download on demand (macOS Smart Object uses native Apple Vision at 0 MB); watermarks apply to JPEG/WebP; Apply to Burst Group copies tone / colour / noise, not crop, dodge/heal, or local masks.
 
 ---
 

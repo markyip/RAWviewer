@@ -399,12 +399,12 @@ def main() -> int:
     # --- grouped adjustments, named as Global names them ---
     p4 = _panel(MaskLayerStack(layers=[_layer()]))
     titles = [t for t, _ in p4._MASK_SLIDER_GROUPS]
-    check("adjustments are grouped", titles == ["Light", "Color", "Detail"], str(titles))
+    check("adjustments are grouped", titles == ["Light", "Color", "Detail", "Blur"], str(titles))
     # --- the groups fold, the way the Global page's sections do ---
     from rawviewer_ui.adjust_panel import CollapsibleSection
 
     secs = p4._mask_group_sections
-    check("there is a section per group", len(secs) == 3, str(len(secs)))
+    check("there is a section per group", len(secs) == 4, str(len(secs)))
     check(
         "and they are the Global page's own section widget",
         all(isinstance(s, CollapsibleSection) for s in secs),
@@ -412,9 +412,9 @@ def main() -> int:
         "and should behave the same",
     )
     check(
-        "they start open",
-        all(s._expanded for s in secs),
-        "collapsed by default would hide every slider behind a header on the "
+        "primary tone/color/detail groups start open",
+        all(s._expanded for s in secs[:3]),
+        "collapsed by default would hide primary sliders behind a header on the "
         "one page whose purpose is adjusting the selected mask",
     )
 
@@ -501,9 +501,10 @@ def main() -> int:
     unwired = []
     for k, *_ in p4._MASK_SLIDER_SPECS:
         sl = p4._mask_sliders[k]
-        sl.setValue(sl.maximum())
+        expected_default = 100 if k == "BlurFocus" else 0
+        sl.setValue(sl.minimum() if expected_default == sl.maximum() else sl.maximum())
         p4._mask_value_labels[k].clicked.emit()
-        if sl.value() != 0:
+        if sl.value() != expected_default:
             unwired.append(k)
     check("all grouped sliders reset", not unwired, str(unwired))
 
