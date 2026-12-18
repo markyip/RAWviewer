@@ -69,10 +69,9 @@ _EDIT_BASE_LRU_MAX = 2
 def _edit_base_max_edge() -> int:
     """Optional long-edge cap for the working (non-export) edit base.
 
-    Unset = LibRaw half-size only. RAM-tier overlay sets this on slower
-    machines so settle / Auto Tone do not keep a 12 MP uint16/float working
-    copy. Export still uses ``use_full_resolution=True`` and is never capped
-    here.
+    Unset = LibRaw half-size only. RAM-tier overlay sets this on ≤16 GB so
+    settle / masks / Auto Tone do not keep a 12 MP uint16/float working copy.
+    Export still uses ``use_full_resolution=True`` and is never capped here.
     """
     raw = os.environ.get("RAWVIEWER_EDIT_BASE_MAX_EDGE", "").strip()
     if not raw:
@@ -115,9 +114,70 @@ def cap_working_edit_base(img, *, use_full_resolution: bool = False):
         return cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
     except Exception:
         return img
+# Unpacked-RAW stash. Module-level for the same reason the in-flight registry
+# above is: workers build their own UnifiedImageProcessor, so instance state
+# is thrown away with the worker.
+def release_edit_base_cache() -> int:
+    """Drop the half-size edit-base LRU. Returns bytes freed (approx).
+
+    Called by the image cache's aggressive purge. This LRU holds up to two
+    float32 half-size bases -- on a 45MP file that is ~135 MB each -- and was
+    the one heavy cache the purge could not see, so a critical-pressure purge
+    cleared everything else and left ~270 MB sitting here.
+    """
+    freed = 0
+    with _EDIT_BASE_LRU_LOCK:
+        for value in _EDIT_BASE_LRU.values():
+            try:
+                arr = value[0] if isinstance(value, tuple) else value
+                freed += int(getattr(arr, "nbytes", 0) or 0)
+            except Exception:
+                pass
+        _EDIT_BASE_LRU.clear()
+    return freed
 
 
-_LIBRAW_UNSUPPORTED_MAX = 2048
+def trim_edit_base_lru(max_items: int = 1) -> int:
+    """Cap the edit-base LRU (session memory-pressure backoff). Returns items kept."""
+    keep = max(0, int(max_items))
+    with _EDIT_BASE_LRU_LOCK:
+        while len(_EDIT_BASE_LRU) > keep:
+            _EDIT_BASE_LRU.popitem(last=False)
+        return len(_EDIT_BASE_LRU)
+
+
+def _normalise_raster_edit_base(img):
+    """Coerce a decoded raster into the edit base contract.
+
+    RGB, and either uint8 (8-bit sources, unchanged) or float32 in [0, 1]
+    (anything deeper). IMREAD_UNCHANGED gives back whatever the file holds --
+    grayscale, BGRA, 16-bit, even float -- so the shapes and depths are
+    reconciled here rather than downstream.
+    """
+    import cv2
+
+    if img is None:
+        return None
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
+    elif img.shape[2] == 4:
+        img = cv2.cvtColor(img, cv2.COLOR_BGRA2RGB)
+    elif img.shape[2] == 3:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    else:
+        return None
+
+    if img.dtype == np.uint8:
+        return img
+    if img.dtype == np.uint16:
+        return (img.astype(np.float32) / 65535.0)
+    if img.dtype in (np.float32, np.float64):
+        # Already linear-ish float (OpenEXR, float TIFF): clip rather than
+        # rescale, since the values are meaningful as they stand.
+        return np.clip(img.astype(np.float32), 0.0, 1.0)
+    # Anything else (int8/int32/...) is not a depth this app produces; fall
+    # back to a plain 8-bit read rather than guessing a scale factor.
+    return None
 
 
 def _on_gui_thread() -> bool:
@@ -169,13 +229,6 @@ def release_adjusted_full_cache() -> int:
     return freed
 
 
-# Unpacked-RAW stash. Module-level for the same reason the in-flight registry
-# above is: workers build their own UnifiedImageProcessor, so instance state
-# is thrown away with the worker.
-_UNPACKED_RAW_LOCK = _ebt.Lock()
-_UNPACKED_RAW_SLOTS: OrderedDict = OrderedDict()
-
-
 def release_unpacked_raw_cache() -> int:
     """Drop the unpacked-mosaic stash. Returns approximate bytes freed."""
     freed = 0
@@ -188,7 +241,6 @@ def release_unpacked_raw_cache() -> int:
                 pass
         _UNPACKED_RAW_SLOTS.clear()
     return freed
-
 
 # Serialises the post-decode persist work. Each of these captures the FULL
 # sensor buffer (hundreds of MB) in a closure and may re-apply the sidecar at
@@ -222,6 +274,8 @@ def _submit_persist(fn) -> None:
         except Exception:
             pass
 
+_UNPACKED_RAW_LOCK = _ebt.Lock()
+_UNPACKED_RAW_SLOTS: OrderedDict = OrderedDict()
 
 # Generation tokens for deferred put_full / preview persist. MODULE-level:
 # ImageLoadWorker builds a fresh UnifiedImageProcessor per task, so a
@@ -233,6 +287,8 @@ def _submit_persist(fn) -> None:
 _ASYNC_CACHE_GEN: OrderedDict = OrderedDict()
 _ASYNC_CACHE_GEN_LOCK = _ebt.Lock()
 _ASYNC_CACHE_GEN_MAX = 4096
+
+_LIBRAW_UNSUPPORTED_MAX = 2048
 
 
 def _edit_base_file_ident(file_path: str) -> tuple:
@@ -277,64 +333,10 @@ def prune_libraw_unsupported_paths(
         _LIBRAW_UNSUPPORTED_PATHS.discard(k)
 
 
-def _is_libraw_unsupported_error(exc: BaseException) -> bool:
-    """True when LibRaw rejected the file (not a transient decode failure)."""
-    try:
-        import rawpy
-
-        cls = getattr(rawpy, "LibRawFileUnsupportedError", None)
-        if cls is not None and isinstance(exc, cls):
-            return True
-    except Exception:
-        pass
-    msg = str(exc).lower()
-    return "unsupported" in msg or "not recognized" in msg
-
-
 def _mark_libraw_unsupported(path_key: str) -> None:
     _LIBRAW_UNSUPPORTED_PATHS.add(path_key)
     if len(_LIBRAW_UNSUPPORTED_PATHS) > _LIBRAW_UNSUPPORTED_MAX:
         prune_libraw_unsupported_paths(max_keep=_LIBRAW_UNSUPPORTED_MAX // 2)
-
-
-def release_edit_base_cache() -> int:
-    """Drop the half-size edit-base LRU. Returns bytes freed (approx).
-
-    Called by the image cache's aggressive purge, and after a LibRaw binary
-    swap. This LRU holds up to two float32 half-size bases -- on a 45MP file
-    that is ~135 MB each -- and was the one heavy cache the purge could not
-    see, so a critical-pressure purge cleared everything else and left
-    ~270 MB sitting here.
-    """
-    freed = 0
-    with _EDIT_BASE_LRU_LOCK:
-        for value in _EDIT_BASE_LRU.values():
-            try:
-                arr = value[0] if isinstance(value, tuple) else value
-                freed += int(getattr(arr, "nbytes", 0) or 0)
-            except Exception:
-                pass
-        _EDIT_BASE_LRU.clear()
-    return freed
-
-
-def trim_edit_base_lru(max_items: int | None = None) -> int:
-    """Drop oldest edit-base LRU entries down to ``max_items`` (keep the newest).
-
-    Used by memory-pressure backoff. Does not change ``RAWVIEWER_EDIT_BASE_MAX_EDGE``
-    and does not rebuild the in-use working buffer.
-    """
-    cap = max(1, int(max_items if max_items is not None else _edit_base_lru_max()))
-    freed = 0
-    with _EDIT_BASE_LRU_LOCK:
-        while len(_EDIT_BASE_LRU) > cap:
-            _key, value = _EDIT_BASE_LRU.popitem(last=False)
-            try:
-                arr = value[0] if isinstance(value, tuple) else value
-                freed += int(getattr(arr, "nbytes", 0) or 0)
-            except Exception:
-                pass
-    return freed
 
 
 def decode_raw_file(file_path: str, params: Dict[str, Any]) -> np.ndarray:
@@ -371,7 +373,10 @@ class UnifiedImageProcessor:
         #
         # MODULE-level, not per instance. ImageLoadWorker is a one-shot
         # QRunnable that builds its own UnifiedImageProcessor, so an instance
-        # stash died with the worker and never served a hit across tasks.
+        # stash was thrown away with the worker and every task re-unpacked
+        # through LibRaw -- the LRU never once served a hit across tasks,
+        # which is the only thing it exists for. Shared here, with the same
+        # lock discipline.
         self._unpacked_raw_lock = _UNPACKED_RAW_LOCK
         self._unpacked_raw_slots = _UNPACKED_RAW_SLOTS
         # Sidecar-adjusted full-buffer memo: applying XMP adjustments to a
@@ -599,6 +604,20 @@ class UnifiedImageProcessor:
                 if ev is not None:
                     ev.set()
         except Exception:
+            # Falling back to the UNADJUSTED image is a real answer to give a
+            # caller, but it must not be a silent one: it looks identical to
+            # "this photo has no edits", so a broken pipeline reads as a photo
+            # the user never edited. Logged, and deliberately not cached --
+            # caching the fallback would make one transient failure stick for
+            # the rest of the session.
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "[EDIT] Sidecar apply failed for %s -- showing the unadjusted "
+                "image. Edits are NOT lost; they are still in the sidecar.",
+                os.path.basename(file_path or ""),
+                exc_info=True,
+            )
             return rgb_image
 
     def apply_sidecar_progressive(
@@ -701,20 +720,14 @@ class UnifiedImageProcessor:
         apply_lens_correction: bool = False,
     ) -> Optional[np.ndarray]:
         """
-        Edit-panel working base for a RAW file.
-
-        Prefer LibRaw scene-linear demosaic (16-bit / float). When LibRaw cannot
-        demosaic (HE/HE* NEF, ARW6 before the packaging pin, …), fall back to
-        the largest embedded JPEG as an 8-bit display-referred base — same
-        contract the pipeline already uses for uint8 inputs. Not cached for
-        browse. Defaults to half-size for responsive live editing.
+        Demosaic from RAW sensor data for the adjust panel.
+        Returns 16-bit scene-linear RGB (never embedded JPEG; not cached for browse).
+        Defaults to LibRaw half-size for responsive live editing.
 
         ``apply_lens_correction``: if True, undistort using a lensfun profile
         matched from this file's EXIF (see raw_lens_correction.py) -- applied
         once here, after orientation correction (so the Modifier sees the
         buffer's final width/height), not as a per-tick pipeline adjustment.
-        Only applied on the LibRaw demosaic path (embedded JPEG is already
-        camera-processed).
         """
         skip_key = os.path.normcase(os.path.abspath(file_path))
         # Half-size only: full-res export bases are too large to keep around.
@@ -753,15 +766,19 @@ class UnifiedImageProcessor:
             with _EDIT_BASE_INFLIGHT_LOCK:
                 slot = _EDIT_BASE_INFLIGHT.get(dedup_key)
                 if slot is None:
-                    slot = {"event": _threading.Event(), "result": None}
+                    slot = {"event": _threading.Event(), "result": None, "done": False}
                     _EDIT_BASE_INFLIGHT[dedup_key] = slot
                     mine = True
             if mine:
                 break
             slot["event"].wait(timeout=60.0)
+            if not slot["done"]:
+                # Owner still running past the wait timeout: keep waiting on
+                # the same slot instead of becoming a duplicate second owner.
+                continue
             if slot["result"] is not None:
                 return slot["result"]
-            # Owner failed or timed out: loop and try to become the owner.
+            # Owner failed: loop and try to become the owner.
             with _EDIT_BASE_INFLIGHT_LOCK:
                 if _EDIT_BASE_INFLIGHT.get(dedup_key) is slot:
                     _EDIT_BASE_INFLIGHT.pop(dedup_key, None)
@@ -785,6 +802,7 @@ class UnifiedImageProcessor:
         finally:
             with _EDIT_BASE_INFLIGHT_LOCK:
                 _EDIT_BASE_INFLIGHT.pop(dedup_key, None)
+            slot["done"] = True
             slot["event"].set()
 
     def _decode_raw_edit_base_impl(
@@ -795,14 +813,55 @@ class UnifiedImageProcessor:
         use_full_resolution: bool = False,
         apply_lens_correction: bool = False,
     ) -> Optional[np.ndarray]:
-        from common_image_loader import dng_prefers_embedded_preview_first
-        from raw_tone_recovery import edit_base_decode_params
+        from common_image_loader import dng_prefers_embedded_preview_first, is_raw_file
+        from raw_tone_recovery import (
+            edit_base_decode_params,
+            linearize_reconstruct_edit_base,
+        )
 
         try:
+            if not is_raw_file(file_path):
+                try:
+                    import cv2
+
+                    # IMREAD_UNCHANGED, not IMREAD_COLOR: the latter forces
+                    # 8-bit, so a 16-bit TIFF -- which is exactly what this
+                    # app's own HDR merge, panorama and focus-stack export --
+                    # reached the editor with 256 levels of the 65536 it had
+                    # on disk. Push shadows on a merged HDR and it banded
+                    # where the file would not have.
+                    #
+                    # The pipeline already accepts float32 [0,1]: that is what
+                    # the RAW branch below returns. So >8-bit sources are
+                    # normalised to float32 and travel the same high-precision
+                    # path, while 8-bit files stay uint8 and cost nothing.
+                    raw_img = cv2.imread(file_path, cv2.IMREAD_UNCHANGED)
+                    img = _normalise_raster_edit_base(raw_img)
+                    if img is None:
+                        # Unreadable that way, or a depth this cannot place
+                        # (int32, and so on). An 8-bit read is worse than the
+                        # file but far better than refusing to open it.
+                        img = cv2.imread(file_path, cv2.IMREAD_COLOR)
+                        if img is not None:
+                            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                    if img is not None:
+                        try:
+                            exif = self.exif_extractor.extract_exif_data(file_path)
+                            orient = int((exif or {}).get("orientation", 1) or 1)
+                        except Exception:
+                            orient = 1
+                            exif = None
+                        if orient != 1:
+                            img = self._apply_orientation_correction(img, orient, exif)
+                        return img
+                except Exception as exc:
+                    logger.warning("Failed to decode raster edit base for %s: %s", file_path, exc)
+                    return None
+
             exif_data = self.exif_extractor.extract_exif_data(file_path)
             half_size = not use_full_resolution
-            # Browse-brightness decode (Blend highlights, no exp_shift) with
-            # the corrected-WB handling built in; see edit_base_decode_params.
+            # Reconstruct CFA highlights; browse brightness via
+            # linearize_reconstruct_edit_base (no P-key exp_shift).
             edit_params = edit_base_decode_params(
                 half_size=half_size, demosaic="AHD", for_file=file_path
             )
@@ -835,6 +894,19 @@ class UnifiedImageProcessor:
                                 )
                             except Exception:
                                 rgb_image = None
+                    else:
+                        # Full-res export / use_full_resolution bases: reuse
+                        # the same mosaic and the existing GPU demosaic gate
+                        # (CuPy / CUDA). Peek, don't take — browse still owns
+                        # the stash for its 8-bit full-tier finish.
+                        from edit_gpu_policy import (
+                            finish_linear_edit_base_from_unpacked,
+                        )
+
+                        rgb_image = finish_linear_edit_base_from_unpacked(
+                            self._peek_unpacked_raw(file_path),
+                            edit_params,
+                        )
 
                     if rgb_image is None:
                         rgb_image = try_fast_raw_decode(
@@ -870,34 +942,25 @@ class UnifiedImageProcessor:
                             cam_mul_for_scale = list(raw.camera_whitebalance or [])
                             with _heavy_fallback_semaphore:
                                 rgb_image = raw.postprocess(**edit_params)
-                    # Restore browse (min-normalized) brightness: dcraw
-                    # divides the WB multipliers by their MAX whenever
-                    # highlight_mode > 0 (measured: a uniform 1.74x darkening
-                    # on a cam_mul of [1780,1024,1786]), which made the
-                    # editor's default rendering visibly darker than browse.
-                    # Rescale to float32 scene-linear where 1.0 = camera clip
-                    # point: unclipped tones land exactly on browse scale,
-                    # and values > 1.0 are the Blend-reconstructed highlight
-                    # headroom that Exposure/Highlights can pull back down
-                    # (display clips them to white, matching browse).
+                    # Reconstruct shares Blend's max-normalized WB scale.
+                    # Restore browse (min-normalized) midtones; values that
+                    # hit the 16-bit ceiling become >1.0 headroom.
                     try:
                         from fast_raw_decode import get_corrected_camera_wb
 
                         mul = get_corrected_camera_wb(file_path) or cam_mul_for_scale
                         if mul is None and edit_params.get("user_wb"):
                             mul = edit_params.get("user_wb")
-                        mul3 = [float(m) for m in (mul or [])[:3] if float(m) > 0]
-                        dmax_over_dmin = (
-                            (max(mul3) / min(mul3)) if len(mul3) == 3 else 1.0
-                        )
                     except Exception:
-                        dmax_over_dmin = 1.0
+                        mul = cam_mul_for_scale
                     if rgb_image is not None and rgb_image.dtype == np.uint16:
-                        rgb_image = rgb_image.astype(np.float32) * (
-                            dmax_over_dmin / 65535.0
-                        )
+                        rgb_image = linearize_reconstruct_edit_base(rgb_image, mul)
                 except Exception as libraw_err:
-                    if _is_libraw_unsupported_error(libraw_err):
+                    is_unsupported = (
+                        "unsupported" in str(libraw_err).lower()
+                        or "not recognized" in str(libraw_err).lower()
+                    )
+                    if is_unsupported:
                         _mark_libraw_unsupported(skip_key)
                     logging.getLogger(__name__).warning(
                         "[EDIT] LibRaw linear decode failed for %s: %s",
@@ -936,28 +999,33 @@ class UnifiedImageProcessor:
                 )
                 return None
 
-            # LibRaw cannot demosaic (Nikon HE/HE*, Sony ARW6 before the
-            # packaging LibRaw pin, exotic compressions, …): fall back to the
-            # largest embedded JPEG as an 8-bit display-referred edit base.
-            # WB / highlight recovery have far less headroom than a real RAW
-            # base, but tone/colour/masks/crop/detail match the JPEG path the
-            # pipeline already supports via uint8→linear.
-            embedded = self._embedded_jpeg_edit_base(
-                file_path, use_full_resolution=use_full_resolution
-            )
-            if embedded is not None:
-                logging.getLogger(__name__).info(
-                    "[EDIT] Embedded-JPEG edit base for %s (%dx%d, 8-bit) "
-                    "-- no LibRaw demosaic available",
-                    os.path.basename(file_path),
-                    embedded.shape[1],
-                    embedded.shape[0],
+            # Nikon HE/HE* (and any other demosaic-failed NEF): no scene-linear
+            # demosaic exists, so fall back to the embedded JPEG as the edit
+            # base. It is 8-bit display-referred rather than scene-linear, so
+            # white balance and highlight recovery have far less to work with
+            # than on a real RAW base -- but every other adjustment (tone,
+            # colour, masks, crop, detail) behaves exactly as it does on the
+            # JPEG/TIFF editing path that already ships, and editing the
+            # embedded JPEG beats the file being browse-only.
+            if file_path.lower().endswith(".nef"):
+                embedded = self._embedded_jpeg_edit_base(
+                    file_path, use_full_resolution=use_full_resolution
                 )
-                return embedded
-            logging.getLogger(__name__).warning(
-                "[EDIT] No demosaic base and no usable embedded JPEG for %s",
-                os.path.basename(file_path),
-            )
+                if embedded is not None:
+                    logging.getLogger(__name__).info(
+                        "[EDIT] Embedded-JPEG edit base for %s (%dx%d, 8-bit) "
+                        "-- no LibRaw demosaic available (HE/HE* or unsupported)",
+                        os.path.basename(file_path),
+                        embedded.shape[1],
+                        embedded.shape[0],
+                    )
+                    return embedded
+                logging.getLogger(__name__).warning(
+                    "[EDIT] No demosaic base and no usable embedded JPEG for %s",
+                    os.path.basename(file_path),
+                )
+                return None
+
             return None
         except Exception as e:
             logging.getLogger(__name__).error(
@@ -2259,6 +2327,8 @@ class UnifiedImageProcessor:
                     if use_full_resolution:
                         if isinstance(rgb_image, DeviceRgb):
                             # Defer host D2H so CUDA-GL display can paint first.
+                            import threading
+
                             def _cache_device_host(
                                 dev=rgb_image, fp=file_path, expected=cache_gen
                             ):
@@ -2316,9 +2386,9 @@ class UnifiedImageProcessor:
                     # embedded mode is unaffected.
                     #
                     # Hybrid bake of browse-edits (when enabled):
-                    #   1) Warm full-res adjusted memo -- resize+encode only
+                    #   1) Warm full-res adjusted memo → resize+encode only
                     #      (UI already paid the multi-second apply).
-                    #   2) Memo miss -- resize FIRST, then apply at preview
+                    #   2) Memo miss → resize FIRST, then apply at preview
                     #      scale (never a second full-res apply just for a
                     #      2304px JPEG; spatial tools run at preview scale).
                     # Default (no browse-edits): persist the unadjusted base.
@@ -2355,10 +2425,10 @@ class UnifiedImageProcessor:
                                         fp, adj, rgb.shape
                                     )
                                     if memo is not None:
-                                        # Path 1: warm memo -- no re-apply.
+                                        # Path 1: warm memo — no re-apply.
                                         source = memo
                                     else:
-                                        # Path 2: miss -- downscale then apply.
+                                        # Path 2: miss — downscale then apply.
                                         h0, w0 = rgb.shape[:2]
                                         cap0 = memory_preview_max_edge()
                                         if max(h0, w0) > cap0:
@@ -2427,7 +2497,7 @@ class UnifiedImageProcessor:
             import logging
             logger = logging.getLogger(__name__)
             
-            is_unsupported = _is_libraw_unsupported_error(e)
+            is_unsupported = "unsupported" in str(e).lower() or "not recognized" in str(e).lower()
             if is_unsupported:
                 _mark_libraw_unsupported(skip_key)
                 logger.warning(
@@ -2640,42 +2710,53 @@ class UnifiedImageProcessor:
     ) -> Optional[np.ndarray]:
         """Largest embedded preview as an 8-bit RGB edit base, or None.
 
-        Used when LibRaw cannot demosaic (Nikon HE/HE*, Sony ARW6 before the
-        packaging LibRaw pin, …). Returns uint8 RGB already orientation-corrected
-        so the edit pipeline can divide by 255 the same way it does for a JPEG.
+        For RAW that LibRaw cannot demosaic (Nikon HE/HE*, primarily). Returns
+        the same contract as the non-RAW branch above -- uint8 RGB, already
+        orientation-corrected -- so the pipeline needs no special case: it
+        divides uint8 by 255 the same way it does for a JPEG being edited.
 
-        Half-res matches the LibRaw path's ``half_size`` budget (long edge ≤2048)
-        so live Adjust stays responsive regardless of base kind.
-
-        Extract via byte-scan — do not route through ``process_full_image`` /
-        ``process_thumbnail``, which refuse LibRaw-unsupported RAW or decode a
-        full-size JPEG only to downscale it for live Adjust.
+        Half-res is honoured for the live-preview base the same way the LibRaw
+        path honours ``half_size``, so responsiveness does not depend on which
+        kind of base a file happens to have.
         """
         try:
-            from enhanced_raw_processor import extract_embedded_jpeg_by_scan
+            import cv2
 
-            # 0 = largest embed (export); 2048 = live-Adjust budget.
-            max_size = 0 if use_full_resolution else 2048
-            img = extract_embedded_jpeg_by_scan(file_path, max_size)
-            if img is None:
+            # Reuse the paths browse already uses for these files rather than a
+            # new extractor: process_raw_image routes HE/HE* down the embedded
+            # ladder for full-res, and process_thumbnail is what the gallery
+            # gets its (1920px-class) preview from.
+            # Always the full embedded frame, downscaled below for the
+            # half-res base. process_thumbnail looked like the cheaper source
+            # for half-res but returns None when called from inside a failed
+            # decode, so the half-res base silently never materialised.
+            # apply_sidecar_adjustments=False: an edit base must be unedited,
+            # or every adjustment would be applied twice once the pipeline runs.
+            preview = self.process_full_image(
+                file_path,
+                use_full_resolution=True,
+                apply_sidecar_adjustments=False,
+            )
+            if preview is None:
+                preview = self.process_thumbnail(file_path, allow_heavy_fallback=True)
+            if preview is None:
                 return None
-            img = np.asarray(img)
+            img = np.asarray(preview)
             if img.ndim != 3 or img.shape[2] < 3:
                 return None
             if img.dtype != np.uint8:
                 img = np.clip(img, 0, 255).astype(np.uint8)
             img = np.ascontiguousarray(img[..., :3])
 
-            # Scan returns TIFF-IFD pixels without the container Orientation.
-            try:
-                exif_data = self.exif_extractor.extract_exif_data(file_path)
-                orientation = (exif_data or {}).get("orientation", 1)
-                if orientation != 1:
-                    img = self._apply_orientation_correction(
-                        img, orientation, exif_data
+            if not use_full_resolution:
+                h, w = img.shape[:2]
+                if max(h, w) > 2048:
+                    scale = 2048.0 / float(max(h, w))
+                    img = cv2.resize(
+                        img,
+                        (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                        interpolation=cv2.INTER_AREA,
                     )
-            except Exception:
-                pass
             return img
         except Exception as exc:
             logging.getLogger(__name__).warning(

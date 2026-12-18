@@ -1,4 +1,8 @@
-"""Shared edit decode → denoise → PV2012 adjust → display / 16-bit export."""
+"""Shared edit decode → denoise → PV2012 adjust → display / 16-bit export.
+
+Live Adjust ticks stay on CPU (cv2/numpy). GPU demosaic is decode-only —
+see ``edit_gpu_policy``. Do not pull torch/kornia into this module.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 _scunet_availability_logged = False
+_restormer_availability_logged = False
 
 from raw_adjustments import (
     DEFAULT_ADJUSTMENTS,
@@ -18,7 +23,6 @@ from raw_adjustments import (
     is_default_adjustments,
     uses_recovery_tone_map,
 )
-from raw_transform import TRANSFORM_KEYS as _TRANSFORM_KEYS
 from raw_chroma_denoise import apply_chroma_denoise, apply_luma_denoise, chroma_denoise_enabled
 from raw_dodge_burn import DEFAULT_STRENGTH as _DB_DEFAULT_STRENGTH
 from raw_dodge_burn import MASK_KEY as _DB_MASK_KEY
@@ -28,6 +32,11 @@ from raw_dodge_burn import resolve_mask_from_adj as _resolve_db_mask
 from raw_spot_heal import MASK_KEY as _HEAL_MASK_KEY
 from raw_spot_heal import MASK_OBJ_KEY as _HEAL_MASK_OBJ_KEY
 from raw_spot_heal import resolve_mask_from_adj as _resolve_heal_mask
+from raw_mask_layers import MASK_ACTIVE_INDEX_KEY as _MASK_ACTIVE_INDEX_KEY
+from raw_mask_layers import MASK_LAYERS_KEY as _MASK_LAYERS_KEY
+from raw_mask_layers import MASK_LAYERS_OBJ_KEY as _MASK_LAYERS_OBJ_KEY
+from raw_mask_layers import apply_mask_layers as _apply_mask_layers
+from raw_mask_layers import resolve_stack_from_adj as _resolve_mask_layers
 from raw_pv2012 import apply_pv2012_tone_rgb
 from raw_tone_curve import TONE_CURVE_SERIAL_KEY
 
@@ -65,6 +74,19 @@ def _bt709_u8_to_linear_lut() -> np.ndarray:
     lut[255] = np.float32(1.0)
     _BT709_U8_TO_LINEAR = lut
     return lut
+
+
+def _mask_active_index(merged: dict | None) -> int | None:
+    """Read ephemeral drag-time active-layer hint (never from XMP)."""
+    if not merged:
+        return None
+    raw = merged.get(_MASK_ACTIVE_INDEX_KEY)
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def _linear_float_from_buffer(rgb_image: np.ndarray) -> np.ndarray:
@@ -273,7 +295,8 @@ def process_linear_edit_buffer(
     if n_workers > 1:
         return _process_linear_edit_buffer_banded(
             img, merged, n_workers, preview=preview, chroma_denoise=chroma_denoise,
-            use_ai_denoise=use_ai_denoise, cancel_check=cancel_check, progress_cb=progress_cb,
+            use_ai_denoise=use_ai_denoise,
+            cancel_check=cancel_check, progress_cb=progress_cb,
         )
 
     return _process_linear_edit_tail(
@@ -292,8 +315,8 @@ def _process_linear_edit_tail(
     merged: dict[str, float],
     *,
     preview: bool,
-    chroma_denoise: Optional[bool],
     use_ai_denoise: bool = False,
+    chroma_denoise: Optional[bool],
     cancel_check=None,
     progress_cb=None,
     row_offset: int = 0,
@@ -329,6 +352,24 @@ def _process_linear_edit_tail(
             img, heal_mask, row_offset=row_offset, full_height=full_height
         )
 
+    # Mask Editing / Local Adjustments (Phase 0 perf rewrite): layered masked
+    # adjustments composite after dodge/burn+heal, before denoise/tone, so
+    # a masked exposure/contrast/WB change sees the same downstream
+    # denoise/tone response as the equivalent global change would.
+    mask_stack = _resolve_mask_layers(merged)
+    if mask_stack is not None:
+        img = _apply_mask_layers(
+            img,
+            mask_stack,
+            active_index=_mask_active_index(merged),
+            row_offset=row_offset,
+            full_height=full_height,
+            # Export gets the full-quality blur (raw_depth_blur allows a wider
+            # sigma and more bands there). This was hardcoded True, so the
+            # export path was unreachable dead code.
+            preview=preview,
+        )
+
     do_denoise = chroma_denoise if chroma_denoise is not None else chroma_denoise_enabled()
     nr_amount = float(merged.get("ColorNoiseReduction", 0.0))
     method = int(float(merged.get("DenoiseMethod", 0.0)))
@@ -350,19 +391,20 @@ def _process_linear_edit_tail(
         # pass over to SCUNet/NAFNet instead of the legacy method.
         use_scunet = scunet_enabled_env and scunet_model_present
 
-        global _scunet_availability_logged
-        if not _scunet_availability_logged:
-            _scunet_availability_logged = True
-            if not scunet_enabled_env:
-                logger.info("[DENOISE] AI denoise (SCUNet ONNX) disabled via RAWVIEWER_EXPORT_SCUNET_ONNX=0")
-            elif not scunet_model_present:
-                logger.warning(
-                    "[DENOISE] AI denoise model not found at %s -- falling back to legacy chroma/luma "
-                    "noise reduction.",
-                    model_path,
-                )
-            else:
-                logger.info("[DENOISE] AI denoise model found at %s", model_path)
+    global _scunet_availability_logged
+    if not preview and use_ai_denoise and not _scunet_availability_logged:
+        _scunet_availability_logged = True
+        if not scunet_enabled_env:
+            logger.info("[DENOISE] AI denoise (SCUNet ONNX) disabled via RAWVIEWER_EXPORT_SCUNET_ONNX=0")
+        elif not scunet_model_present:
+            logger.warning(
+                "[DENOISE] AI denoise model not found at %s -- falling back to legacy chroma/luma "
+                "noise reduction. Run scripts/models/download_mobileclip_onnx.py (Plus install step) "
+                "to fetch it.",
+                model_path,
+            )
+        else:
+            logger.info("[DENOISE] AI denoise model found at %s", model_path)
 
     if use_scunet:
         # The AI Denoise export submenu is explicit user intent: run the model
@@ -433,7 +475,8 @@ def _process_linear_edit_buffer_banded(
         # exports through the banded full-res path never denoised at all.)
         return _process_linear_edit_tail(
             img, merged, preview=preview, chroma_denoise=chroma_denoise,
-            use_ai_denoise=use_ai_denoise, cancel_check=cancel_check, progress_cb=progress_cb,
+            use_ai_denoise=use_ai_denoise,
+            cancel_check=cancel_check, progress_cb=progress_cb,
         )
     from raw_adjustments import band_ranges, banded_executor
 
@@ -498,9 +541,14 @@ class PreviewStageCache:
         self.stage_out: dict[str, np.ndarray] = {}
 
 
-# TRANSFORM_KEYS is imported from raw_transform so Distortion / AnamorphicRatio
-# cannot drift out of the preview cache (a hand-maintained copy missed them
-# on development and the controls looked dead).
+# Imported, not re-listed. This used to be a hand-maintained copy of
+# raw_transform.TRANSFORM_KEYS and it drifted: AnamorphicRatio was added to the
+# geometry stage but never here, so changing the desqueeze ratio did not
+# invalidate the cached pre-tone stage. The live preview kept showing the
+# previous ratio -- the control looked dead while working correctly on export.
+# Importing means any future transform key is covered the moment
+# raw_transform declares it.
+from raw_transform import TRANSFORM_KEYS as _TRANSFORM_KEYS  # noqa: E402
 
 _PRE_TONE_KEYS = (
     "Temperature",
@@ -510,17 +558,22 @@ _PRE_TONE_KEYS = (
     "LuminanceNoiseReduction",
     "DenoiseMethod",
     _DB_MASK_KEY,
+    _MASK_ACTIVE_INDEX_KEY,
     _DB_MASK_OBJ_KEY,
     _DB_STRENGTH_KEY,
     _HEAL_MASK_KEY,
     _HEAL_MASK_OBJ_KEY,
+    _MASK_LAYERS_KEY,
+    _MASK_LAYERS_OBJ_KEY,
     # Geometry runs at the head of the pipeline (before WB), so any transform
     # change invalidates pre_tone and everything chained to it.
     *_TRANSFORM_KEYS,
 )
 
-# Live-drag (preview_lite) may denoise before warp so Transform-slider ticks
-# only re-run apply_geometry — see process_linear_edit_buffer_staged.
+# Live-drag (preview_lite) caches WB/exposure before warp so Transform-slider
+# ticks only re-run apply_geometry + post-geo local masks — see
+# process_linear_edit_buffer_staged. Local masks stay in _PRE_TONE_KEYS_NO_GEO
+# so painting still invalidates the pre_geom fingerprint via geo_key.
 _PRE_TONE_KEYS_NO_GEO = tuple(k for k in _PRE_TONE_KEYS if k not in _TRANSFORM_KEYS)
 
 # Every key uses_recovery_tone_map() and apply_pv2012_tone_rgb() read, so the
@@ -580,6 +633,13 @@ def _stage_key(merged: dict, keys: tuple) -> tuple:
             # Live DodgeBurnMask or HealMask object: O(1) version fingerprint!
             h, w = v.data.shape[:2]
             parts.append(f"mem:{int(h)}x{int(w)}:v{int(v.version)}")
+            continue
+        if hasattr(v, "layers") and hasattr(v, "fingerprint"):
+            # Live MaskLayerStack: per-layer version/adjustment fingerprint.
+            # Without this branch the object fell through to float() -> 0.0,
+            # a CONSTANT -- painting a layer or editing its sliders never
+            # changed the pre_tone key, so the cached stage was served stale.
+            parts.append(v.fingerprint())
             continue
         if isinstance(v, str):
             if v.startswith("mem:"):
@@ -645,10 +705,14 @@ def process_linear_edit_buffer_staged(
             img = _linear_float_from_buffer(rgb_image)
             from raw_transform import apply_geometry
 
-            # preview_lite: apply WB/denoise on the uncropped frame once, then
+            # preview_lite: apply WB/exposure on the uncropped frame once, then
             # warp. Transform-slider ticks then only invalidate the cheap
-            # geometry stage instead of re-running denoise every angle step.
-            # Settle / export keep geometry-first order (correct for D&B).
+            # geometry stage. Local masks (D&B / heal / mask layers) always
+            # composite AFTER geometry — their buffers are authored in the
+            # transformed frame (anamorphic desqueeze included). Pre-warp
+            # compositing shifted painted regions during live rotate /
+            # perspective / anamorphic drags.
+            # Settle / export keep the same geometry-first order.
             if preview_lite:
                 pre_geo_key = _stage_key(merged, _PRE_TONE_KEYS_NO_GEO)
                 if (
@@ -660,17 +724,6 @@ def process_linear_edit_buffer_staged(
                     exp_val = float(merged.get("Exposure2012", 0.0))
                     if abs(exp_val) > 1e-4:
                         pre = pre * (2.0 ** exp_val)
-                    mask = _resolve_db_mask(merged)
-                    if mask is not None:
-                        from raw_dodge_burn import apply_dodge_burn
-
-                        stops = float(merged.get(_DB_STRENGTH_KEY, _DB_DEFAULT_STRENGTH))
-                        pre = apply_dodge_burn(pre, mask, stops)
-                    heal_mask = _resolve_heal_mask(merged)
-                    if heal_mask is not None:
-                        from raw_spot_heal import apply_spot_heal
-
-                        pre = apply_spot_heal(pre, heal_mask)
                     # Skip denoise on lite transform path — largest cost after
                     # warp; settle_fast / full path still applies NR.
                     cache.stage_out["pre_geom"] = pre
@@ -680,9 +733,28 @@ def process_linear_edit_buffer_staged(
                     cache.stage_keys.get("geom") != geo_key
                     or "geom" not in cache.stage_out
                 ):
-                    cache.stage_out["geom"] = apply_geometry(
+                    geom_out = apply_geometry(
                         cache.stage_out["pre_geom"], merged, preview=True
                     )
+                    mask = _resolve_db_mask(merged)
+                    if mask is not None:
+                        from raw_dodge_burn import apply_dodge_burn
+
+                        stops = float(merged.get(_DB_STRENGTH_KEY, _DB_DEFAULT_STRENGTH))
+                        geom_out = apply_dodge_burn(geom_out, mask, stops)
+                    heal_mask = _resolve_heal_mask(merged)
+                    if heal_mask is not None:
+                        from raw_spot_heal import apply_spot_heal
+
+                        geom_out = apply_spot_heal(geom_out, heal_mask)
+                    mask_stack = _resolve_mask_layers(merged)
+                    if mask_stack is not None:
+                        geom_out = _apply_mask_layers(
+                            geom_out,
+                            mask_stack,
+                            active_index=_mask_active_index(merged),
+                        )
+                    cache.stage_out["geom"] = geom_out
                     cache.stage_keys["geom"] = geo_key
                 img = cache.stage_out["geom"]
             else:
@@ -705,6 +777,14 @@ def process_linear_edit_buffer_staged(
                     from raw_spot_heal import apply_spot_heal
 
                     img = apply_spot_heal(img, heal_mask)
+
+                mask_stack = _resolve_mask_layers(merged)
+                if mask_stack is not None:
+                    img = _apply_mask_layers(
+                        img,
+                        mask_stack,
+                        active_index=_mask_active_index(merged),
+                    )
 
                 do_denoise = chroma_denoise if chroma_denoise is not None else chroma_denoise_enabled()
                 nr_amount = float(merged.get("ColorNoiseReduction", 0.0))
@@ -1098,10 +1178,11 @@ def _process_for_export(
     adj: dict[str, float],
     *,
     use_ai_denoise: bool = False,
+    use_ai_upscale: bool = False,
     cancel_check=None,
     progress_cb=None,
 ) -> np.ndarray:
-    return process_linear_edit_buffer(
+    processed = process_linear_edit_buffer(
         rgb_linear,
         adj,
         preview=False,
@@ -1110,14 +1191,108 @@ def _process_for_export(
         cancel_check=cancel_check,
         progress_cb=progress_cb,
     )
+    if use_ai_upscale:
+        processed = _apply_ai_upscale(processed, cancel_check=cancel_check, progress_cb=progress_cb)
+    return processed
 
 
-def _xmp_extratags(embed_xmp_path: Optional[str]) -> list:
+def _apply_ai_upscale(img: np.ndarray, *, cancel_check=None, progress_cb=None) -> np.ndarray:
+    """Real-ESRGAN x2, applied last so every earlier stage runs at native res.
+
+    Returns the input unchanged if the model is missing or the run fails: an
+    export that silently comes out at 1x is a far better outcome than an
+    export that dies at the final stage after minutes of work. The log line
+    is the record that it happened.
+    """
+    from onnx_realesrgan import RealESRGANONNX, realesrgan_model_available, realesrgan_model_path
+
+    if os.environ.get("RAWVIEWER_EXPORT_REALESRGAN_ONNX", "1") != "1":
+        logger.info("[UPSCALE] AI upscale disabled via RAWVIEWER_EXPORT_REALESRGAN_ONNX=0")
+        return img
+    if not realesrgan_model_available():
+        logger.warning(
+            "[UPSCALE] Upscale model not found at %s -- exporting at native resolution",
+            realesrgan_model_path(),
+        )
+        return img
+
+    h, w = img.shape[:2]
+    logger.info("[UPSCALE] Real-ESRGAN x2: %dx%d -> %dx%d", w, h, w * 2, h * 2)
+
+    def _upscale_progress(frac: float) -> None:
+        if progress_cb is None:
+            return
+        # Same two-arity dance the tonemap/encode stages use -- some callers
+        # supply a plain single-argument callback.
+        try:
+            progress_cb(frac, "upscale")
+        except TypeError:
+            progress_cb(frac)
+
+    try:
+        strength = float(os.environ.get("RAWVIEWER_AI_UPSCALE_STRENGTH", "1.0"))
+    except ValueError:
+        strength = 1.0
+
+    try:
+        return RealESRGANONNX().process(
+            img, progress_callback=_upscale_progress, cancel_check=cancel_check, strength=strength
+        )
+    except ExportCancelled:
+        raise
+    except Exception:
+        logger.warning("[UPSCALE] AI upscale failed -- exporting at native resolution", exc_info=True)
+        return img
+
+
+def _xmp_extratags(embed_xmp_path: Optional[str], *, strip_gps: bool = False) -> list:
     if not embed_xmp_path or not os.path.isfile(embed_xmp_path):
         return []
     with open(embed_xmp_path, "rb") as f:
         xmp_bytes = f.read()
+    if strip_gps:
+        try:
+            from export_options import strip_gps_from_xmp_text
+
+            xmp_bytes = strip_gps_from_xmp_text(xmp_bytes.decode("utf-8", errors="replace")).encode("utf-8")
+        except Exception:
+            pass
     return [(700, "B", len(xmp_bytes), xmp_bytes, False)]
+
+
+def _export_exif_bytes(source_path: str, *, strip_gps: bool, copy_metadata: bool) -> bytes | None:
+    if not copy_metadata:
+        return None
+    try:
+        from export_options import _read_source_exif, strip_gps_from_pil_exif
+
+        exif = _read_source_exif(source_path)
+        if exif is None:
+            return None
+        if strip_gps:
+            strip_gps_from_pil_exif(exif)
+        data = exif.tobytes() if hasattr(exif, "tobytes") else None
+        return data or None
+    except Exception:
+        return None
+
+
+def _watermark_uint8(
+    rgb_u8,
+    watermark_text: str = "",
+    watermark_signature: str = "",
+    watermark_font: str = "",
+    watermark_corner: str = "",
+):
+    from export_options import apply_export_watermark_rgb
+
+    return apply_export_watermark_rgb(
+        rgb_u8,
+        remark=watermark_text or "",
+        signature=watermark_signature or "",
+        font_id=watermark_font or "",
+        corner=watermark_corner or "",
+    )
 
 
 def _write_16bit_rgb_tiff(
@@ -1125,6 +1300,7 @@ def _write_16bit_rgb_tiff(
     rgb_uint16: np.ndarray,
     *,
     embed_xmp_path: Optional[str] = None,
+    strip_gps: bool = False,
 ) -> None:
     """
     Write a genuine 16-bit-per-channel, 3-sample RGB TIFF via ``tifffile``.
@@ -1143,7 +1319,7 @@ def _write_16bit_rgb_tiff(
     """
     import tifffile
 
-    extratags = _xmp_extratags(embed_xmp_path)
+    extratags = _xmp_extratags(embed_xmp_path, strip_gps=strip_gps)
     _ensure_parent_dir(output_path)
     tifffile.imwrite(
         output_path,
@@ -1161,19 +1337,36 @@ def export_adjusted_tiff16(
     *,
     embed_xmp_path: Optional[str] = None,
     use_ai_denoise: bool = False,
+    use_ai_upscale: bool = False,
     cancel_check=None,
     progress_cb=None,
+    strip_gps: bool = True,
+    watermark_text: str = "",
+    watermark_signature: str = "",
+    watermark_font: str = "",
+    watermark_corner: str = "",
+    source_path: str = "",
+    copy_metadata: bool = True,
 ) -> None:
     """Bake adjustments to 16-bit sRGB TIFF; optionally embed XMP packet."""
     processed = _process_for_export(
-        rgb_linear,
-        adj,
-        use_ai_denoise=use_ai_denoise,
-        cancel_check=cancel_check,
-        progress_cb=progress_cb,
+        rgb_linear, adj, use_ai_denoise=use_ai_denoise, use_ai_upscale=use_ai_upscale,
+        cancel_check=cancel_check, progress_cb=progress_cb,
     )
+    if progress_cb is not None:
+        try:
+            progress_cb(0.5, "tonemap")
+        except TypeError:
+            progress_cb(0.85)
     out = linear_to_export_uint16_srgb(processed, adj)
-    _write_16bit_rgb_tiff(output_path, out, embed_xmp_path=embed_xmp_path)
+    if progress_cb is not None:
+        try:
+            progress_cb(0.5, "encode")
+        except TypeError:
+            progress_cb(0.95)
+    _write_16bit_rgb_tiff(
+        output_path, out, embed_xmp_path=embed_xmp_path, strip_gps=strip_gps
+    )
 
 
 def export_adjusted_jpeg(
@@ -1183,35 +1376,51 @@ def export_adjusted_jpeg(
     *,
     quality: int = 92,
     use_ai_denoise: bool = False,
+    use_ai_upscale: bool = False,
     cancel_check=None,
     progress_cb=None,
+    strip_gps: bool = True,
+    watermark_text: str = "",
+    watermark_signature: str = "",
+    watermark_font: str = "",
+    watermark_corner: str = "",
+    source_path: str = "",
+    copy_metadata: bool = True,
 ) -> None:
     """Bake adjustments to 8-bit JPEG."""
     processed = _process_for_export(
-        rgb_linear,
-        adj,
-        use_ai_denoise=use_ai_denoise,
-        cancel_check=cancel_check,
-        progress_cb=progress_cb,
+        rgb_linear, adj, use_ai_denoise=use_ai_denoise, use_ai_upscale=use_ai_upscale,
+        cancel_check=cancel_check, progress_cb=progress_cb,
     )
+    if progress_cb is not None:
+        try:
+            progress_cb(0.5, "tonemap")
+        except TypeError:
+            progress_cb(0.85)
     out = linear_to_display_uint8(processed, adj)
+    out = _watermark_uint8(
+        out, watermark_text, watermark_signature, watermark_font, watermark_corner
+    )
     from PIL import Image
 
     im = Image.fromarray(out, mode="RGB")
     _ensure_parent_dir(output_path)
-    im.save(
-        output_path,
-        format="JPEG",
-        quality=max(1, min(100, int(quality))),
-        subsampling=0,
-        # Deliberately no optimize=True: that flag combined with
-        # subsampling=0 triggers a libjpeg "Suspension not allowed here"
-        # encoder crash on some Pillow/libjpeg builds -- reproduced with a
-        # plain synthetic array, unrelated to any RAWViewer-specific data.
-        # subsampling=0 (no chroma subsampling) matters for color fidelity;
-        # optimize is a pure file-size optimization with no visible quality
-        # difference, not worth the crash risk.
+    if progress_cb is not None:
+        try:
+            progress_cb(0.5, "encode")
+        except TypeError:
+            progress_cb(0.95)
+    save_kw: dict = {
+        "format": "JPEG",
+        "quality": max(1, min(100, int(quality))),
+        "subsampling": 0,
+    }
+    exif_bytes = _export_exif_bytes(
+        source_path, strip_gps=strip_gps, copy_metadata=copy_metadata
     )
+    if exif_bytes:
+        save_kw["exif"] = exif_bytes
+    im.save(output_path, **save_kw)
 
 
 def export_adjusted_webp(
@@ -1221,8 +1430,16 @@ def export_adjusted_webp(
     *,
     quality: int = 95,
     use_ai_denoise: bool = False,
+    use_ai_upscale: bool = False,
     cancel_check=None,
     progress_cb=None,
+    strip_gps: bool = True,
+    watermark_text: str = "",
+    watermark_signature: str = "",
+    watermark_font: str = "",
+    watermark_corner: str = "",
+    source_path: str = "",
+    copy_metadata: bool = True,
 ) -> None:
     """Bake adjustments to 8-bit WebP.
 
@@ -1230,23 +1447,38 @@ def export_adjusted_webp(
     denoised gradients into visible 16x16 macroblock grid banding.
     """
     processed = _process_for_export(
-        rgb_linear,
-        adj,
-        use_ai_denoise=use_ai_denoise,
-        cancel_check=cancel_check,
-        progress_cb=progress_cb,
+        rgb_linear, adj, use_ai_denoise=use_ai_denoise, use_ai_upscale=use_ai_upscale,
+        cancel_check=cancel_check, progress_cb=progress_cb,
     )
+    if progress_cb is not None:
+        try:
+            progress_cb(0.5, "tonemap")
+        except TypeError:
+            progress_cb(0.85)
     out = linear_to_display_uint8(processed, adj)
+    out = _watermark_uint8(
+        out, watermark_text, watermark_signature, watermark_font, watermark_corner
+    )
     from PIL import Image
 
     im = Image.fromarray(out, mode="RGB")
     _ensure_parent_dir(output_path)
-    im.save(
-        output_path,
-        format="WEBP",
-        quality=max(1, min(100, int(quality))),
-        method=6,
+    if progress_cb is not None:
+        try:
+            progress_cb(0.5, "encode")
+        except TypeError:
+            progress_cb(0.95)
+    save_kw: dict = {
+        "format": "WEBP",
+        "quality": max(1, min(100, int(quality))),
+        "method": 6,
+    }
+    exif_bytes = _export_exif_bytes(
+        source_path, strip_gps=strip_gps, copy_metadata=copy_metadata
     )
+    if exif_bytes:
+        save_kw["exif"] = exif_bytes
+    im.save(output_path, **save_kw)
 
 
 EXPORT_FORMAT_TIFF16 = "tiff16"
@@ -1268,23 +1500,39 @@ def export_adjusted_image(
     cancel_check=None,
     progress_cb=None,
     use_ai_denoise: bool = False,
+    use_ai_upscale: bool = False,
+    strip_gps: bool = True,
+    watermark_text: str = "",
+    watermark_signature: str = "",
+    watermark_font: str = "",
+    watermark_corner: str = "",
+    source_path: str = "",
+    copy_metadata: bool = True,
 ) -> None:
     """Dispatch baked export (TIFF16 / JPEG / WebP)."""
     fmt = (export_format or EXPORT_FORMAT_TIFF16).strip().lower()
-    extra = dict(
-        use_ai_denoise=use_ai_denoise,
-        cancel_check=cancel_check,
-        progress_cb=progress_cb,
-    )
     if rgb_linear is None:
         raise RuntimeError("Full-resolution RAW decode failed")
     if cancel_check is not None and cancel_check():
         raise ExportCancelled()
+    extra = dict(
+        use_ai_denoise=use_ai_denoise,
+        use_ai_upscale=use_ai_upscale,
+        cancel_check=cancel_check,
+        progress_cb=progress_cb,
+        strip_gps=strip_gps,
+        watermark_text=watermark_text,
+        watermark_signature=watermark_signature,
+        watermark_font=watermark_font,
+        watermark_corner=watermark_corner,
+        source_path=source_path,
+        copy_metadata=copy_metadata,
+    )
     if fmt == EXPORT_FORMAT_JPEG:
         export_adjusted_jpeg(rgb_linear, adj, output_path, **extra)
     elif fmt == EXPORT_FORMAT_WEBP:
         export_adjusted_webp(rgb_linear, adj, output_path, **extra)
     else:
         export_adjusted_tiff16(
-            rgb_linear, adj, output_path, embed_xmp_path=embed_xmp_path, **extra,
+            rgb_linear, adj, output_path, embed_xmp_path=embed_xmp_path, **extra
         )

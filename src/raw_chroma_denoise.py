@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 
+import cv2
 import numpy as np
 
 
@@ -56,8 +57,6 @@ def _ycbcr_to_rgb(y: np.ndarray, cb: np.ndarray, cr: np.ndarray) -> np.ndarray:
 
 
 def _bilateral_channel(channel: np.ndarray, sigma_color: float, *, preview: bool) -> np.ndarray:
-    import cv2
-
     d = 5 if preview else 7
     return cv2.bilateralFilter(
         np.ascontiguousarray(channel, dtype=np.float32),
@@ -71,8 +70,6 @@ def apply_guided_filter(guide: np.ndarray, src: np.ndarray, r: int, eps: float) 
     """
     Fast O(N) Guided Filter using float32 cv2.boxFilter.
     """
-    import cv2
-    
     r = int(round(r))
     if r < 1:
         return src
@@ -138,8 +135,6 @@ def _downsample_blur_upsample(channel: np.ndarray, factor: int, blur_sigma: floa
     color at far lower spatial resolution than luminance (the same premise
     JPEG/video 4:2:0 chroma subsampling relies on).
     """
-    import cv2
-
     h, w = channel.shape
     sh, sw = max(1, h // factor), max(1, w // factor)
     small = cv2.resize(
@@ -152,9 +147,7 @@ def _downsample_blur_upsample(channel: np.ndarray, factor: int, blur_sigma: floa
 
 def _luma_edge_weight(y: np.ndarray, *, soft: float = 0.04) -> np.ndarray:
     """0 in flat regions, -> 1 near a real luminance edge (Sobel gradient, soft-knee)."""
-    import cv2
-
-    yf = np.ascontiguousarray(y, dtype=np.float32)
+    yf = y.astype(np.float32, copy=False)
     gx = cv2.Sobel(yf, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(yf, cv2.CV_32F, 0, 1, ksize=3)
     grad = np.sqrt(gx * gx + gy * gy)
@@ -168,7 +161,7 @@ def _shadow_weight(y: np.ndarray, *, mid: float = 0.12) -> np.ndarray:
     blotches that live in these dark regions, so the coarse chroma pass
     should lean harder there than on well-exposed flats.
     """
-    yf = np.maximum(y.astype(np.float32, copy=False), 0.0)
+    yf = y.astype(np.float32, copy=False)
     return mid / (mid + yf)
 
 

@@ -7,8 +7,8 @@ from typing import Optional, Tuple
 import numpy as np
 
 from exposure_clipping import clipping_counts
-from PyQt6.QtCore import Qt, QRect, QRectF
-from PyQt6.QtGui import QColor, QCursor, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtCore import Qt, QRect, QRectF, QPointF
+from PyQt6.QtGui import QColor, QCursor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 
@@ -88,6 +88,8 @@ class ImageHistogramWidget(QWidget):
         self._clip_total = 0
         self._raw_sensor_hist = None
         self._raw_mode = False
+        self._polys: Optional[list] = None  # cached QPolygonF per channel
+        self._peaks: Optional[list] = None  # cached peak value per channel
         self.setFixedSize(self._CARD_W, self._CARD_H)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -152,6 +154,7 @@ class ImageHistogramWidget(QWidget):
         self._hr = self._hg = self._hb = self._hl = None
         self._hi_clip = self._lo_clip = self._clip_total = 0
         self._raw_sensor_hist = None
+        self._polys = self._peaks = None
         self.update()
 
     def set_raw_sensor_histogram(self, raw_hist) -> None:
@@ -194,6 +197,7 @@ class ImageHistogramWidget(QWidget):
             return
         self._hr, self._hg, self._hb, self._hl = _histograms_from_rgb(rgb)
         self._hi_clip, self._lo_clip, self._clip_total = clipping_counts(rgb)
+        self._polys = self._peaks = None  # invalidate cached geometry
         self.update()
 
     def paintEvent(self, event):
@@ -212,27 +216,43 @@ class ImageHistogramWidget(QWidget):
             painter.drawText(chart, Qt.AlignmentFlag.AlignCenter, "—")
             return
 
-        def polyline(hist: np.ndarray, color: QColor, width_f: float = 1.2):
-            peak = float(np.max(hist))
-            if peak < 1.0:
-                peak = 1.0
+        if self._polys is None:
             x0, y0 = chart.left(), chart.top()
             rw, rh = chart.width(), chart.height()
-            painter.setPen(QPen(color, width_f))
-            for i in range(255):
-                t0 = i / 255.0
-                t1 = (i + 1) / 255.0
-                vx0 = x0 + t0 * rw
-                vx1 = x0 + t1 * rw
-                vy0 = y0 + rh - (hist[i] / peak) * rh
-                vy1 = y0 + rh - (hist[i + 1] / peak) * rh
-                painter.drawLine(int(vx0), int(vy0), int(vx1), int(vy1))
+            polys = []
+            peaks = []
+            for hist in (self._hr, self._hg, self._hb, self._hl):
+                peak = float(np.max(hist))
+                if peak < 1.0:
+                    peak = 1.0
+                peaks.append(peak)
+                poly = QPolygonF()
+                for i in range(256):
+                    vx = x0 + (i / 255.0) * rw
+                    vy = y0 + rh - (hist[i] / peak) * rh
+                    poly.append(QPointF(vx, vy))
+                polys.append(poly)
+            self._polys = polys
+            self._peaks = peaks
 
         if self._raw_mode and self._raw_sensor_hist is not None:
             rh = self._raw_sensor_hist
-            polyline(rh.hist_r, QColor(235, 95, 95, 220), 1.2)
-            polyline(rh.hist_g, QColor(95, 215, 120, 220), 1.2)
-            polyline(rh.hist_b, QColor(105, 170, 255, 220), 1.2)
+            def _raw_poly(bins, color, width_f):
+                peak = float(np.max(bins)) if len(bins) else 0.0
+                if peak <= 0.0:
+                    return
+                pts = []
+                n = len(bins)
+                for i in range(n):
+                    x = chart.left() + (i / max(1, n - 1)) * chart.width()
+                    y = chart.bottom() - (float(bins[i]) / peak) * chart.height()
+                    pts.append(QPointF(x, y))
+                painter.setPen(QPen(color, width_f))
+                painter.drawPolyline(QPolygonF(pts))
+
+            _raw_poly(rh.hist_r, QColor(235, 95, 95, 220), 1.2)
+            _raw_poly(rh.hist_g, QColor(95, 215, 120, 220), 1.2)
+            _raw_poly(rh.hist_b, QColor(105, 170, 255, 220), 1.2)
             font = painter.font()
             font.setPointSize(9)
             painter.setFont(font)
@@ -243,10 +263,14 @@ class ImageHistogramWidget(QWidget):
             painter.drawText(chart.adjusted(2, 0, -2, 0), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, label)
             return
 
-        polyline(self._hr, QColor(220, 90, 90, 200), 1.0)
-        polyline(self._hg, QColor(90, 200, 110, 200), 1.0)
-        polyline(self._hb, QColor(100, 160, 255, 200), 1.0)
-        polyline(self._hl, QColor(230, 230, 230, 255), 1.35)
+        for poly, color, width_f in (
+            (self._polys[0], QColor(220, 90, 90, 200), 1.0),
+            (self._polys[1], QColor(90, 200, 110, 200), 1.0),
+            (self._polys[2], QColor(100, 160, 255, 200), 1.0),
+            (self._polys[3], QColor(230, 230, 230, 255), 1.35),
+        ):
+            painter.setPen(QPen(color, width_f))
+            painter.drawPolyline(poly)
 
         if self._raw_sensor_hist is not None:
             rh = self._raw_sensor_hist

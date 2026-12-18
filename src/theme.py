@@ -64,19 +64,199 @@ def rgba(rgb: tuple[int, int, int], alpha: int) -> str:
     return f"rgba({r}, {g}, {b}, {alpha})"
 
 
+# --- Type ------------------------------------------------------------------
+#
+# ONE font stack for the whole app, for the same reason there is one palette:
+# a second one is a second answer to a question that has one right answer.
+#
+# The app used to declare three, and the majority stack put **Roboto** first.
+# Roboto ships with neither macOS nor Windows, so on a default install of
+# either it fell through -- to the system UI font on macOS, to Segoe UI on
+# Windows -- and everything happened to match. That match was luck, not
+# design: a user who has Roboto installed (Android Studio and several design
+# tools install it) got Roboto in the twelve places that named it first and
+# the platform font in the three that did not, splitting the UI across two
+# typefaces on one screen.
+#
+# The fix is NOT a better stack in every stylesheet -- it is no family in any
+# stylesheet. The app font is set once (main.py, at startup) from the families
+# below, and widgets inherit it. A QSS `font-family` rule OVERRIDES that app
+# font, so every such rule is a place the single typeface can silently come
+# apart again; there are now none outside bootstrap.py.
+#
+# Order matters. The platform's own UI font comes first, and no third-party
+# family is named at all -- naming one is what created a preference for a font
+# the app does not ship and cannot rely on. Qt resolves this list itself, which
+# a hardcoded QFont("Segoe UI", ...) cannot do: one family is not a list, so it
+# substitutes silently on macOS rather than falling through.
+#
+# `bootstrap.py` deliberately does NOT use this: it imports winreg at module
+# scope, so it only ever runs on Windows, and naming Segoe UI directly there
+# is correct rather than inconsistent.
+FONT_FAMILIES = (".AppleSystemUIFont", "Segoe UI", "Helvetica Neue", "Arial")
+
+# How much bigger than the platform default the base UI font runs, in points.
+# A delta rather than an absolute size: macOS defaults to 13pt and Windows to
+# 9pt, and pinning one number makes the app correct on one platform and wrong
+# on the other. Stylesheet `font-size: Npx` rules do NOT scale with this --
+# they are absolute by definition -- so they were bumped to match, and any new
+# one should be sized against its neighbours rather than against this.
+FONT_BASE_BUMP_PT = 1.0
+
+
+def shortcut(*keys: str) -> str:
+    """Render a shortcut for a tooltip, in the platform's own vocabulary.
+
+    ``shortcut("Ctrl", "C")`` reads "⌘C" on macOS and "Ctrl+C" on Windows.
+    Writing "Ctrl+C" on a Mac is not a small inaccuracy -- Macs have a Control
+    key that does something else, so it names the wrong key rather than the
+    right key awkwardly.
+
+    Pass the modifier as the literal "Ctrl" regardless of platform; this is
+    where it becomes ⌘.
+    """
+    import sys
+
+    mac = sys.platform == "darwin"
+    glyphs = {"Ctrl": "⌘", "Shift": "⇧", "Alt": "⌥", "Meta": "⌃"} if mac else {}
+    parts = [glyphs.get(k, k) for k in keys]
+    return "".join(parts) if mac else "+".join(parts)
+
+
+def with_shortcut(tip: str, *keys: str) -> str:
+    """A tooltip with its shortcut appended in a consistent place and form.
+
+    One helper rather than each call site formatting its own, so that a
+    control's key is always in the same position -- at the end, parenthesised
+    -- instead of sometimes mid-sentence and sometimes missing.
+    """
+    return f"{tip} ({shortcut(*keys)})"
+
+
 def ui_font(size_px: int, weight=None):
-    """QFont for dialogs that cannot inherit the app font (pixel size only)."""
+    """A QFont on the canonical stack, for non-stylesheet call sites."""
     from PyQt6.QtGui import QFont
 
     f = QFont()
+    f.setFamilies(list(FONT_FAMILIES))
     f.setPixelSize(int(size_px))
     if weight is not None:
         f.setWeight(weight)
     return f
 
 
+def form_dialog_stylesheet() -> str:
+    """QSS for option/form dialogs (export, share, keywords).
+
+    Matches HDR / ColorChecker chrome: VOID surround, SURFACE fields, LINE
+    borders, EMBER only for the primary action and checked radios. No
+    ``font-family`` — the app font is set once at startup.
+    """
+    return f"""
+        QDialog {{
+            background-color: {VOID};
+            color: {INK};
+        }}
+        QLabel {{
+            color: {INK};
+            font-size: 13px;
+            background: transparent;
+        }}
+        QLineEdit, QPlainTextEdit {{
+            background-color: {SURFACE};
+            color: {INK};
+            border: 1px solid {LINE};
+            border-radius: 6px;
+            padding: 6px 8px;
+            font-size: 13px;
+            selection-background-color: {EMBER_DIM};
+            selection-color: {INK};
+        }}
+        QLineEdit:focus, QPlainTextEdit:focus {{
+            border: 1px solid {EMBER};
+        }}
+        QLineEdit::placeholder, QPlainTextEdit::placeholder {{
+            color: {INK_MUTED};
+        }}
+        QComboBox {{
+            background-color: {RAISED};
+            border: 1px solid {LINE};
+            border-radius: 6px;
+            color: {INK};
+            font-size: 13px;
+            padding: 4px 8px;
+            min-height: 22px;
+        }}
+        QComboBox:hover {{
+            border-color: {rgba(INK_RGB, 70)};
+        }}
+        QComboBox:focus {{
+            border: 1px solid {EMBER};
+        }}
+        QComboBox::drop-down {{
+            subcontrol-origin: padding;
+            subcontrol-position: top right;
+            width: 0px;
+            border: none;
+            background: transparent;
+        }}
+        QComboBox::down-arrow {{
+            image: none;
+            width: 0px;
+            height: 0px;
+            border: none;
+        }}
+        QComboBox QAbstractItemView {{
+            background-color: {SURFACE};
+            border: 1px solid {LINE};
+            color: {INK};
+            selection-background-color: {rgba(EMBER_RGB, 140)};
+            selection-color: {INK};
+            outline: none;
+            font-size: 13px;
+            padding: 2px;
+        }}
+        QComboBox QAbstractItemView::item {{
+            min-height: 22px;
+            padding: 2px 6px;
+        }}
+        QComboBox QAbstractItemView::item:hover {{
+            background-color: {rgba(EMBER_RGB, 90)};
+            color: {INK};
+        }}
+        QCheckBox, QRadioButton {{
+            color: {INK};
+            font-size: 13px;
+            spacing: 8px;
+            background: transparent;
+        }}
+        QCheckBox::indicator, QRadioButton::indicator {{
+            width: 14px;
+            height: 14px;
+            border: 1px solid {LINE};
+            background: {RAISED};
+        }}
+        QCheckBox::indicator {{
+            border-radius: 3px;
+        }}
+        QRadioButton::indicator {{
+            border-radius: 8px;
+        }}
+        QCheckBox::indicator:hover, QRadioButton::indicator:hover {{
+            border-color: {INK_FAINT};
+        }}
+        QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+            background-color: {EMBER};
+            border-color: {EMBER};
+        }}
+        QCheckBox:disabled, QRadioButton:disabled {{
+            color: {INK_FAINT};
+        }}
+    """
+
+
 def form_secondary_button_stylesheet() -> str:
-    """Cancel / Browse — same padding and radius as calibrate actions."""
+    """Cancel / Browse — same padding and radius as HDR / calibrate actions."""
     return f"""
         QPushButton {{
             background-color: {SURFACE};
@@ -102,7 +282,7 @@ def form_secondary_button_stylesheet() -> str:
 
 
 def form_primary_button_stylesheet() -> str:
-    """Confirm / Calibrate — EMBER fill."""
+    """Confirm / Share / Start export — EMBER fill, same radius as HDR merge."""
     return f"""
         QPushButton {{
             background-color: {EMBER};

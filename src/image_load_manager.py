@@ -308,6 +308,10 @@ class ImageLoadWorker(QRunnable):
         worker_thread_local.priority = getattr(self.task, 'priority', None)
         worker_thread_local.task = self.task
         self.manager._mark_task_running(self.task)
+        # Bound before the try: the logging block below can raise, and an
+        # exception handler that then referenced file_path would fail with
+        # UnboundLocalError, hiding whatever actually went wrong.
+        file_path = self.task.file_path
         try:
             if self.task.priority == Priority.CURRENT:
                 import logging
@@ -329,7 +333,6 @@ class ImageLoadWorker(QRunnable):
                 # produces cancelled-at-start tasks.
                 return
             
-            file_path = self.task.file_path
             self._yield_if_needed()
             stages = self.task.stages or set()
             if self._safe_emit() and not self.task.is_cancelled():
@@ -764,6 +767,9 @@ class ImageLoadManager(QObject):
         # Tasks currently holding a heavy RAW slot. Source of truth for
         # _active_raw_tasks; see _claim_raw_slot_locked.
         self._raw_slot_holders: set = set()
+        # Workers still inside an uninterruptible demosaic after cancel.
+        # Slot holders drop on cancel so CURRENT can claim; this set keeps
+        # peak RAM from stacking a new heavy on top of a cancelled one.
         self._demosaic_in_flight: set = set()
         self._running_tasks_lock = threading.Lock()
         
@@ -921,7 +927,7 @@ class ImageLoadManager(QObject):
             if not is_throttled:
                 self._thread_pool.setMaxThreadCount(default_workers)
                 self._apply_current_pool_limit(current_workers)
-            
+
             # Save baseline to be restored when throttles exit
             self._pressure_saved_max_threads = default_workers
             self._warmup_saved_max_threads = default_workers
@@ -930,7 +936,7 @@ class ImageLoadManager(QObject):
             self._warmup_saved_current_threads = current_workers
             self._indexing_saved_current_threads = current_workers
             self._current_pool_baseline = current_workers
-            
+
             from common_image_loader import raw_load_limit_aligned_to_gpu
 
             # Inside the lock: the indexing throttle saves and restores this
@@ -1202,40 +1208,42 @@ class ImageLoadManager(QObject):
 
     def enter_io_pressure_throttle(self) -> None:
         """Cut worker/RAW concurrency after EMFILE so open fds can drain."""
-        self._io_pressure_throttle_depth = (
-            int(getattr(self, "_io_pressure_throttle_depth", 0) or 0) + 1
-        )
-        if self._io_pressure_throttle_depth != 1:
-            return
-        self._pressure_saved_max_threads = self._thread_pool.maxThreadCount()
-        self._pressure_saved_current_threads = self._current_thread_pool.maxThreadCount()
-        pressure_max = _env_int("RAWVIEWER_IO_PRESSURE_MAX_WORKERS", 6, minimum=2)
-        self._thread_pool.setMaxThreadCount(
-            min(pressure_max, self._pressure_saved_max_threads)
-        )
-        # Keep a small CURRENT lane open so UI never hard-blocks under pressure.
-        self._apply_current_pool_limit(
-            min(max(2, pressure_max // 2), self._pressure_saved_current_threads)
-        )
-        self._pressure_saved_raw_limit = self._raw_load_limit
-        self._raw_load_limit = min(2, int(self._raw_load_limit or 2))
+        with self._throttle_lock:
+            self._io_pressure_throttle_depth = (
+                int(getattr(self, "_io_pressure_throttle_depth", 0) or 0) + 1
+            )
+            if self._io_pressure_throttle_depth != 1:
+                return
+            self._pressure_saved_max_threads = self._thread_pool.maxThreadCount()
+            self._pressure_saved_current_threads = self._current_thread_pool.maxThreadCount()
+            pressure_max = _env_int("RAWVIEWER_IO_PRESSURE_MAX_WORKERS", 6, minimum=2)
+            self._thread_pool.setMaxThreadCount(
+                min(pressure_max, self._pressure_saved_max_threads)
+            )
+            # Keep a small CURRENT lane open so UI never hard-blocks under pressure.
+            self._apply_current_pool_limit(
+                min(max(2, pressure_max // 2), self._pressure_saved_current_threads)
+            )
+            self._pressure_saved_raw_limit = self._raw_load_limit
+            self._raw_load_limit = min(2, int(self._raw_load_limit or 2))
 
     def exit_io_pressure_throttle(self) -> None:
-        depth = int(getattr(self, "_io_pressure_throttle_depth", 0) or 0)
-        if depth <= 0:
-            return
-        self._io_pressure_throttle_depth = depth - 1
-        if self._io_pressure_throttle_depth > 0:
-            return
-        saved_threads = getattr(self, "_pressure_saved_max_threads", None)
-        if saved_threads is not None:
-            self._thread_pool.setMaxThreadCount(saved_threads)
-        saved_current = getattr(self, "_pressure_saved_current_threads", None)
-        if saved_current is not None:
-            self._apply_current_pool_limit(saved_current)
-        saved_raw = getattr(self, "_pressure_saved_raw_limit", None)
-        if saved_raw is not None:
-            self._raw_load_limit = saved_raw
+        with self._throttle_lock:
+            depth = int(getattr(self, "_io_pressure_throttle_depth", 0) or 0)
+            if depth <= 0:
+                return
+            self._io_pressure_throttle_depth = depth - 1
+            if self._io_pressure_throttle_depth > 0:
+                return
+            saved_threads = getattr(self, "_pressure_saved_max_threads", None)
+            if saved_threads is not None:
+                self._thread_pool.setMaxThreadCount(saved_threads)
+            saved_current = getattr(self, "_pressure_saved_current_threads", None)
+            if saved_current is not None:
+                self._apply_current_pool_limit(saved_current)
+            saved_raw = getattr(self, "_pressure_saved_raw_limit", None)
+            if saved_raw is not None:
+                self._raw_load_limit = saved_raw
 
     def enter_gallery_warmup_throttle(self) -> None:
         """Raise worker/RAW concurrency while gallery tiles are first painting.
@@ -1245,57 +1253,60 @@ class ImageLoadManager(QObject):
         GPU cap during gallery entry instead of restoring volume parallelism —
         a regression when switching single→gallery with CUDA demosaic on.
         """
-        self._gallery_warmup_throttle_depth = (
-            int(getattr(self, "_gallery_warmup_throttle_depth", 0) or 0) + 1
-        )
-        if self._gallery_warmup_throttle_depth != 1:
-            return
-        self._warmup_saved_max_threads = self._thread_pool.maxThreadCount()
-        self._warmup_saved_current_threads = self._current_thread_pool.maxThreadCount()
-        warmed_max = _env_int("RAWVIEWER_GALLERY_WARMUP_MAX_WORKERS", 24, minimum=2)
-        self._thread_pool.setMaxThreadCount(
-            min(warmed_max, max(self._warmup_saved_max_threads, warmed_max))
-        )
-        # Warmup is CURRENT-heavy: raise CURRENT pool toward the warmup budget
-        # (baseline CURRENT is intentionally small for single-view).
-        bg_cap = self._thread_pool.maxThreadCount()
-        self._apply_current_pool_limit(min(warmed_max, bg_cap))
-        self._warmup_saved_raw_limit = self._raw_load_limit
-        pre_gpu = getattr(self, "_pre_gpu_raw_limit", None)
-        try:
-            pre_gpu_n = int(pre_gpu) if pre_gpu is not None else 0
-        except (TypeError, ValueError):
-            pre_gpu_n = 0
-        # Prefer the pre-GPU volume limit (often cpu_count-based) over the
-        # GPU-aligned single-view cap so thumbnail admission is not serialized.
-        base = pre_gpu_n if pre_gpu_n > 0 else int(self._raw_load_limit or 6)
-        self._raw_load_limit = max(6, min(32, base))
-        import logging
+        with self._throttle_lock:
+            self._gallery_warmup_throttle_depth = (
+                int(getattr(self, "_gallery_warmup_throttle_depth", 0) or 0) + 1
+            )
+            if self._gallery_warmup_throttle_depth != 1:
+                return
+            self._warmup_saved_max_threads = self._thread_pool.maxThreadCount()
+            self._warmup_saved_current_threads = self._current_thread_pool.maxThreadCount()
+            warmed_max = _env_int("RAWVIEWER_GALLERY_WARMUP_MAX_WORKERS", 24, minimum=2)
+            self._thread_pool.setMaxThreadCount(
+                min(warmed_max, max(self._warmup_saved_max_threads, warmed_max))
+            )
+            # Warmup is CURRENT-heavy: raise CURRENT pool toward the warmup budget
+            # (baseline CURRENT is intentionally small for single-view).
+            bg_cap = self._thread_pool.maxThreadCount()
+            self._apply_current_pool_limit(min(warmed_max, bg_cap))
+            self._warmup_saved_raw_limit = self._raw_load_limit
+            pre_gpu = getattr(self, "_pre_gpu_raw_limit", None)
+            try:
+                pre_gpu_n = int(pre_gpu) if pre_gpu is not None else 0
+            except (TypeError, ValueError):
+                pre_gpu_n = 0
+            # Prefer the pre-GPU volume limit (often cpu_count-based) over the
+            # GPU-aligned single-view cap so thumbnail admission is not serialized.
+            base = pre_gpu_n if pre_gpu_n > 0 else int(self._raw_load_limit or 6)
+            self._raw_load_limit = max(6, min(32, base))
+            import logging
 
-        logging.getLogger(__name__).info(
-            "[LOAD] Gallery warmup throttle ON (workers=%d current=%d raw_limit=%d; was raw_limit=%s pre_gpu=%s)",
-            self._thread_pool.maxThreadCount(),
-            self._current_thread_pool.maxThreadCount(),
-            self._raw_load_limit,
-            self._warmup_saved_raw_limit,
-            pre_gpu_n or "n/a",
-        )
+            logging.getLogger(__name__).info(
+                "[LOAD] Gallery warmup throttle ON (workers=%d current=%d raw_limit=%d; was raw_limit=%s pre_gpu=%s)",
+                self._thread_pool.maxThreadCount(),
+                self._current_thread_pool.maxThreadCount(),
+                self._raw_load_limit,
+                self._warmup_saved_raw_limit,
+                pre_gpu_n or "n/a",
+            )
+
     def exit_gallery_warmup_throttle(self) -> None:
-        depth = int(getattr(self, "_gallery_warmup_throttle_depth", 0) or 0)
-        if depth <= 0:
-            return
-        self._gallery_warmup_throttle_depth = depth - 1
-        if self._gallery_warmup_throttle_depth > 0:
-            return
-        saved_threads = getattr(self, "_warmup_saved_max_threads", None)
-        if saved_threads is not None:
-            self._thread_pool.setMaxThreadCount(saved_threads)
-        saved_current = getattr(self, "_warmup_saved_current_threads", None)
-        if saved_current is not None:
-            self._apply_current_pool_limit(saved_current)
-        saved_raw = getattr(self, "_warmup_saved_raw_limit", None)
-        if saved_raw is not None:
-            self._raw_load_limit = saved_raw
+        with self._throttle_lock:
+            depth = int(getattr(self, "_gallery_warmup_throttle_depth", 0) or 0)
+            if depth <= 0:
+                return
+            self._gallery_warmup_throttle_depth = depth - 1
+            if self._gallery_warmup_throttle_depth > 0:
+                return
+            saved_threads = getattr(self, "_warmup_saved_max_threads", None)
+            if saved_threads is not None:
+                self._thread_pool.setMaxThreadCount(saved_threads)
+            saved_current = getattr(self, "_warmup_saved_current_threads", None)
+            if saved_current is not None:
+                self._apply_current_pool_limit(saved_current)
+            saved_raw = getattr(self, "_warmup_saved_raw_limit", None)
+            if saved_raw is not None:
+                self._raw_load_limit = saved_raw
 
     def indexing_throttle_active(self) -> bool:
         """True while semantic/face heavy work has engaged the ILM throttle."""
@@ -1619,12 +1630,8 @@ class ImageLoadManager(QObject):
             return
         if getattr(task, "_counted_raw_slot", False):
             task._counted_raw_slot = False
-        holders = getattr(self, "_raw_slot_holders", None)
-        if holders is None:
-            self._raw_slot_holders = set()
-            holders = self._raw_slot_holders
-        holders.discard(task)
-        self._active_raw_tasks = len(holders)
+        self._raw_slot_holders.discard(task)
+        self._active_raw_tasks = len(self._raw_slot_holders)
 
     def cancel_task(self, file_path: str):
         """取消任務（非阻塞）"""
@@ -1833,7 +1840,7 @@ class ImageLoadManager(QObject):
 
         Only queued tasks: running ones hold a slot and a decode that cannot
         be interrupted. Gallery thumbnails are CURRENT priority (so they beat
-        prefetch), which used to exempt them from this prune -- they then sat
+        prefetch), which used to exempt them from this prune — they then sat
         in the queue until the visible-pass cancel, starving newly visible
         tiles. Far-off gallery thumbs are dropped; single-view CURRENT is not.
         """
@@ -2371,9 +2378,15 @@ class ImageLoadManager(QObject):
                         continue
 
                     if is_heavy:
-                        # Claim at admission, under the lock, so a cancelled
-                        # mid-demosaic task cannot be forgotten by a later
-                        # recount of _active_tasks.
+                        # Claim the slot on the SHARED counter, not just the
+                        # local one. _schedule_next_task has no re-entrancy
+                        # guard and runs from worker completions as well as
+                        # the watchdog, so a pass that had merely decided to
+                        # start a heavy task -- lock dropped, tryStart not yet
+                        # returned -- left _active_raw_tasks reading low, and
+                        # a concurrent pass admitted a second heavy demosaic
+                        # against a limit of one. Rolled back below if the
+                        # pool refuses the worker.
                         provisional_raw += 1
                         self._claim_raw_slot_locked(task)
                     to_start.append((task, pool, is_heavy))
@@ -2421,11 +2434,13 @@ class ImageLoadManager(QObject):
 
     def get_stats(self) -> Dict[str, Any]:
         """獲取管理器統計信息"""
+        with self._running_tasks_lock:
+            running = len(self._running_tasks)
         with self._queue_lock:
             return {
                 'queue_size': self._work_queue.qsize(),
                 'active_tasks': len(self._active_tasks),
-                'running_tasks': len(self._running_tasks),
+                'running_tasks': running,
                 'active_threads': self._thread_pool.activeThreadCount(),
                 'max_threads': self._thread_pool.maxThreadCount(),
                 'current_active_threads': self._current_thread_pool.activeThreadCount(),

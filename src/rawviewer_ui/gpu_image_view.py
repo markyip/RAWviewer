@@ -43,6 +43,13 @@ from rawviewer_ui.composition_grid import CompositionGridGraphicsItem
 from rawviewer_ui.widgets import stamp_rawviewer_export_drag
 
 
+# Mask overlay tints, taken from theme.py rather than picked: EMBER is
+# reserved there for "what's currently active", which is exactly what the
+# selected mask is. BURN is a cool low-chroma steel that recedes behind it.
+_MASK_TINT_ACTIVE = (217, 105, 30)   # theme.EMBER
+_MASK_TINT_OTHER = (91, 122, 140)    # theme.BURN
+
+
 class CompareHandleItem(QGraphicsEllipseItem):
     """A custom comparison view split divider handle.
     It renders a prominent white circle with a dark border, and draws two vertical
@@ -581,6 +588,13 @@ class GpuImageView(QGraphicsView):
     # Vertical wheel/trackpad delta while D&B is armed — host nudges Brush Size
     # instead of navigating images.
     dodgeBurnBrushSizeWheel = pyqtSignal(int)
+    # Two-finger HORIZONTAL scroll while a hold-to-paint stroke is live: adjust
+    # Brush Flow/Strength (the orthogonal axis to vertical = size).
+    dodgeBurnBrushStrengthWheel = pyqtSignal(int)
+    # Fingers lifted after a mid-stroke two-finger resize: host resets its
+    # per-stroke stamp anchor so the resumed stamp is not flow-scaled against
+    # the pre-pause position.
+    dodgeBurnResumeAfterResize = pyqtSignal()
     # Crop overlay: insets changed / drag finished (CropLeft/Right/Top/Bottom).
     cropInsetsChanged = pyqtSignal(float, float, float, float)
     cropEditingFinished = pyqtSignal()
@@ -616,6 +630,19 @@ class GpuImageView(QGraphicsView):
         # disarm itself on the very next mouse-move -- only a genuine
         # "was on the image, now isn't" transition should disarm.
         self._dodge_burn_confirmed_on_image = False
+        # Hold-to-paint: True while a brush hotkey is physically held (paint
+        # gate, decoupled from the persistent _dodge_burn_mode context).
+        self._db_key_held = False
+        # True between a two-finger-scroll ScrollBegin and ScrollEnd while a
+        # hold-to-paint stroke is live: stamping is suspended so the user can
+        # resize the brush mid-stroke without painting, and the stroke stays
+        # open (one undo unit) until the fingers lift and painting resumes.
+        self._brush_resizing = False
+        # Per-gesture dominant-axis lock: None until the first significant
+        # delta, then "size" (vertical) or "flow" (horizontal) for the rest of
+        # the gesture, so a slightly diagonal scroll can't nudge both.
+        self._resize_axis = None
+        self._brush_hud = None  # lazily-created transient readout label
         self._crop_mode = False
         self._export_drag_enabled = True
         self._drag_start_pos = None
@@ -650,10 +677,15 @@ class GpuImageView(QGraphicsView):
             Qt.TransformationMode.SmoothTransformation
         )
         self._brush_cursor_item.hide()
+        # Set by set_click_tool_mode: AI Selection routes strokes like a brush
+        # but is aimed at a point, so it must not draw a brush circle.
+        self._click_tool_mode = False
         self._dodge_burn_brush_radius = 40.0
         self._dodge_burn_brush_flow = 0.55
         self._brush_cursor_pixmap_r = -1.0
         self._brush_cursor_pixmap_flow = -1.0
+        self._brush_cursor_pixmap_feather = -1.0
+        self._dodge_burn_brush_feather = 0.70
         self._scene.addItem(self._brush_cursor_item)
 
         # Opt-in RGB→OpenGL paint path (RAWVIEWER_GPU_GL_TEX=1): skips QPixmap.
@@ -741,7 +773,7 @@ class GpuImageView(QGraphicsView):
         self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._placeholder.setWordWrap(True)
         self._placeholder.setStyleSheet(
-            "QLabel { color: #666; font-size: 14px; background-color: transparent; }"
+            "QLabel { color: #666; font-size: 15px; background-color: transparent; }"
         )
         self._placeholder.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._placeholder.hide()
@@ -868,6 +900,115 @@ class GpuImageView(QGraphicsView):
             ).astype(np.uint8)
         return overlay
 
+    def hide_mask_overlay(self) -> None:
+        """Take the overlay down (the Mask toggle going off)."""
+        self._mask_overlay_wanted = False
+        self._mask_item.hide()
+        self._mask_item.setPixmap(QPixmap())
+        self._mask_overlay_shape = None
+
+    def update_mask_layer_overlay(self, layers, active_index, max_dim=None) -> None:
+        """Colour overlay for the mask stack, regardless of mask provenance.
+
+        Once a mask exists, how it was made does not change what you do next.
+        Colouring by provenance would compete with the one thing that matters
+        here: which mask am I editing.
+
+        So the encoding is selection, and it borrows the palette rule
+        theme.py already states -- EMBER means "what's currently active":
+
+            selected mask   EMBER   the one your sliders are driving
+            other masks     BURN    context, cool and low-chroma so it recedes
+
+        Alpha tracks coverage with a floor, so a feathered edge at 10% still
+        reads as masked rather than fading into the photo.
+        """
+        # No _mask_overlay_wanted gate here. That flag is owned by the
+        # dodge/burn overlay path and is only ever set when THAT path runs, so
+        # gating on it meant a mask-layer overlay could never draw unless a
+        # dodge/burn mask happened to be showing too. The host
+        # already decides visibility (panel.dodge_burn_show_mask); the view's
+        # job is to draw what it is handed.
+        self._mask_overlay_wanted = True
+        import numpy as np
+
+        entries = []
+        for i, layer in enumerate(layers or []):
+            if not getattr(layer, "enabled", True):
+                continue
+            # View state, not an edit: this layer's adjustment is still being
+            # applied to the photo underneath. Hiding the tint is how you see
+            # the result of a mask you have finished aiming.
+            if getattr(layer, "overlay_hidden", False):
+                continue
+            entries.append((i, layer))
+        if not entries:
+            self._mask_item.hide()
+            self._mask_item.setPixmap(QPixmap())
+            self._mask_overlay_shape = None
+            return
+
+        h = w = 0
+        for _i, layer in entries:
+            lh, lw = layer.alpha.shape[:2]
+            if lh * lw > h * w:
+                h, w = lh, lw
+        if h <= 0 or w <= 0:
+            self._mask_item.hide()
+            self._mask_item.setPixmap(QPixmap())
+            self._mask_overlay_shape = None
+            return
+
+        # ``max_dim`` caps the buffer while a stroke is in flight. Building it
+        # at the full mask resolution costs ~186ms at a 2200x3300 base, which
+        # no longer keeps up with a brush once it is the only per-stamp work
+        # left; at 1280 it is ~25ms. Only during a stroke, because a capped
+        # overlay is visibly soft when scaled up at 100% zoom -- and that is
+        # exactly when the pointer is still and the edges are worth seeing.
+        if max_dim:
+            longest = max(h, w)
+            if longest > int(max_dim):
+                scale = float(max_dim) / float(longest)
+                h = max(1, int(round(h * scale)))
+                w = max(1, int(round(w * scale)))
+
+        rgba = np.zeros((h, w, 4), dtype=np.uint8)
+        # Selected last so it wins where masks overlap -- you are looking at
+        # the one you are editing.
+        order = [e for e in entries if e[0] != active_index]
+        order += [e for e in entries if e[0] == active_index]
+        for index, layer in order:
+            try:
+                alpha = layer.effective_alpha_at(h, w)
+            except Exception:
+                continue
+            cov = np.clip(np.asarray(alpha, dtype=np.float32), 0.0, 1.0)
+            on = cov > 0.02
+            if not bool(on.any()):
+                continue
+            tint = _MASK_TINT_ACTIVE if index == active_index else _MASK_TINT_OTHER
+            rgba[on, 0] = tint[0]
+            rgba[on, 1] = tint[1]
+            rgba[on, 2] = tint[2]
+            rgba[on, 3] = np.clip(cov[on] * 165.0 + 45.0, 0, 255).astype(np.uint8)
+
+        rgba = np.ascontiguousarray(rgba)
+        qimg = QImage(
+            rgba.data, rgba.shape[1], rgba.shape[0], rgba.strides[0],
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+        self._mask_item.setPixmap(QPixmap.fromImage(qimg))
+        self._mask_overlay_shape = (h, w)
+        self._mask_overlay_is_heal = None  # not the dodge/burn overlay's state
+        self._mask_item.setOffset(0, 0)
+        if self._img_w > 0 and self._img_h > 0 and (w != self._img_w or h != self._img_h):
+            self._mask_item.setTransform(
+                QTransform().scale(self._img_w / w, self._img_h / h)
+            )
+        else:
+            self._mask_item.setTransform(QTransform())
+        self._mask_item.show()
+
     def update_dodge_burn_mask(self, mask, dirty_bbox=None) -> None:
         """Refresh the red/blue mask overlay when Show Mask is on.
 
@@ -966,12 +1107,31 @@ class GpuImageView(QGraphicsView):
             self._mask_item.show()
 
     def _refresh_dodge_burn_mask_overlay_size(self) -> None:
-        """Re-fit the mask overlay after the displayed pixmap size changes."""
+        """Re-fit the mask overlay after the displayed pixmap size changes.
+
+        Dodge/Burn keeps a numpy mask and rebuilds; mask-layer overlays keep
+        only the pixmap + ``_mask_overlay_shape``, so anamorphic / crop size
+        changes used to leave their tint stuck on the pre-stretch transform.
+        """
         if not getattr(self, "_mask_overlay_wanted", False):
             return
         mask = getattr(self, "_mask_overlay_mask", None)
         if mask is not None:
             self.update_dodge_burn_mask(mask)
+            return
+        shape = getattr(self, "_mask_overlay_shape", None)
+        if shape is None:
+            return
+        h, w = int(shape[0]), int(shape[1])
+        if h <= 0 or w <= 0:
+            return
+        self._mask_item.setOffset(0, 0)
+        if self._img_w > 0 and self._img_h > 0 and (w != self._img_w or h != self._img_h):
+            self._mask_item.setTransform(
+                QTransform().scale(self._img_w / w, self._img_h / h)
+            )
+        else:
+            self._mask_item.setTransform(QTransform())
 
     def _mouse_stroke_pressure(self, event) -> float:
         """Pressure for mouse/trackpad dodge-burn stamps (0.05..1).
@@ -1792,16 +1952,152 @@ class GpuImageView(QGraphicsView):
         if self._dodge_burn_mode:
             self._dodge_burn_confirmed_on_image = False
             self.set_crop_mode(False)
-            # Hide OS cursor — the circular brush preview is the hit target.
-            self.viewport().setCursor(Qt.CursorShape.BlankCursor)
             self.setAttribute(Qt.WidgetAttribute.WA_TabletTracking, True)
             self.setMouseTracking(True)
-            self._brush_cursor_item.show()
-            self._sync_brush_cursor_at_view_center()
         else:
+            # Exiting the context also closes any in-progress hold-stroke.
+            self.end_key_paint()
+            self.setMouseTracking(False)
+        self._apply_pointer_cursor()
+
+    def set_click_tool_mode(self, on: bool) -> None:
+        """The armed tool selects by clicking rather than painting.
+
+        Stroke routing stays on -- AI Selection needs the press to reach the
+        host the same way a brush does -- but the pointer must not be a brush
+        circle. That circle is sized by Brush Size, which the tool does not
+        read and cannot act on, so it invites aiming an area at something
+        that only takes a point.
+        """
+        self._click_tool_mode = bool(on)
+        self._apply_pointer_cursor()
+
+    def _apply_pointer_cursor(self) -> None:
+        """Cursor for the armed tool: brush circle, crosshair, or normal."""
+        if not self._dodge_burn_mode:
             self._brush_cursor_item.hide()
             self.viewport().unsetCursor()
-            self.setMouseTracking(False)
+            return
+        if getattr(self, "_click_tool_mode", False):
+            self._brush_cursor_item.hide()
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+            return
+        # Hide OS cursor — the circular brush preview is the hit target.
+        self.viewport().setCursor(Qt.CursorShape.BlankCursor)
+        self._brush_cursor_item.show()
+        self._sync_brush_cursor_at_view_center()
+
+    def begin_key_paint(self) -> None:
+        """Hold-to-paint: a brush hotkey went down.
+
+        Opens the key-driven paint gate. Painting itself is decoupled from the
+        brush *context* (``_dodge_burn_mode``, which drives the cursor preview
+        and wheel-to-resize and persists across holds): this only controls
+        whether pointer movement stamps. If the pointer is already over the
+        image, stamp immediately so a stationary tap leaves a single dab.
+        """
+        if not self._dodge_burn_mode or not self._has_pixmap:
+            return
+        self._db_key_held = True
+        # The pointer is deliberately on the image for a hold; never let the
+        # leave-image auto-disarm fire mid-hold.
+        self._dodge_burn_confirmed_on_image = True
+        from PyQt6.QtGui import QCursor
+
+        view_pos = self.viewport().mapFromGlobal(QCursor.pos())
+        if self._view_pos_on_image(view_pos):
+            pt = self._clamped_scene_point(view_pos)
+            self._place_brush_cursor(pt)
+            self._dodge_burn_painting = True
+            # No button is down, so Force Touch pressure is unavailable here by
+            # design (accepted trade-off) -- stamp at full strength.
+            self.dodgeBurnStroke.emit(pt, 1.0, False)
+
+    def _normalised_image_point(self, view_pos) -> tuple:
+        pt = self._clamped_scene_point(view_pos)
+        w = max(1, int(getattr(self, "_img_w", 0) or 1) - 1)
+        h = max(1, int(getattr(self, "_img_h", 0) or 1) - 1)
+        return (
+            max(0.0, min(1.0, pt.x() / float(w))),
+            max(0.0, min(1.0, pt.y() / float(h))),
+        )
+
+    def begin_latched_paint(self) -> None:
+        """Tap-to-paint: a brush hotkey tap armed the tool and latched it on.
+
+        Same gate as ``begin_key_paint`` -- pointer movement stamps with no
+        mouse button held -- except it stays open after the key comes back
+        up. The tool is live until something disarms it (tapping the same key
+        again, Esc, choosing another tool, switching image), so there is
+        nothing to hold down: tap, sweep, tap off.
+
+        Also used when Add / Erase is armed from the panel: those paths must
+        open the same gate, otherwise the blank brush cursor appears but
+        only a later P press actually paints.
+        """
+        self._db_paint_latched = True
+        self.begin_key_paint()
+        # begin_key_paint no-ops when the pixmap is not ready yet; keep the
+        # move-to-paint gate open anyway so panel arming matches a P tap.
+        if self._dodge_burn_mode:
+            self._db_key_held = True
+
+    def is_paint_latched(self) -> bool:
+        return bool(getattr(self, "_db_paint_latched", False))
+
+    def end_key_paint(self) -> None:
+        """Hotkey released (or focus lost): close any active hold-stroke.
+
+        Idempotent -- safe to call when no hold is in progress, which is what
+        the focus-loss safety net relies on.
+        """
+        self._db_paint_latched = False
+        self._db_key_held = False
+        self._brush_resizing = False
+        self._resize_axis = None
+        self._hide_brush_hud()
+        if getattr(self, "_dodge_burn_painting", False):
+            self._dodge_burn_painting = False
+            from PyQt6.QtGui import QCursor
+
+            view_pos = self.viewport().mapFromGlobal(QCursor.pos())
+            pt = self._clamped_scene_point(view_pos)
+            self.dodgeBurnStroke.emit(pt, 1.0, True)
+
+    def _show_brush_hud(self, text: str) -> None:
+        """Transient readout during a resize gesture.
+
+        With two axes (size vs flow) the cursor ring alone can't say which is
+        changing -- flow has no visual analog -- so a small label names the
+        parameter and value while the gesture is active. Anchored to the
+        viewport (fixed screen position), not the scene, so it doesn't pan/zoom.
+        """
+        from PyQt6.QtCore import Qt as _Qt
+        from PyQt6.QtWidgets import QLabel
+
+        hud = self._brush_hud
+        if hud is None:
+            hud = QLabel(self.viewport())
+            hud.setAttribute(_Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            # Hardcoded to match the app palette (VOID/INK/LINE); this widget
+            # deliberately carries no theme-module dependency, like the rest of
+            # the view's chrome.
+            hud.setStyleSheet(
+                "background-color: #14120f; color: #ede7dd; "
+                "border: 1px solid #3a332a; border-radius: 6px; "
+                "padding: 4px 10px; font-size: 14px; font-weight: 600;"
+            )
+            self._brush_hud = hud
+        hud.setText(text)
+        hud.adjustSize()
+        vp = self.viewport()
+        hud.move((vp.width() - hud.width()) // 2, 18)
+        hud.show()
+        hud.raise_()
+
+    def _hide_brush_hud(self) -> None:
+        if self._brush_hud is not None:
+            self._brush_hud.hide()
 
     def set_dodge_burn_brush_radius(self, radius_px: float) -> None:
         """Brush radius in *display/scene* pixels (matches the Size slider)."""
@@ -1811,6 +2107,12 @@ class GpuImageView(QGraphicsView):
     def set_dodge_burn_brush_flow(self, flow: float) -> None:
         """Per-stroke flow 0..1 — drives preview opacity (matches Brush Flow)."""
         self._dodge_burn_brush_flow = max(0.05, min(1.0, float(flow)))
+        self._refresh_brush_cursor_placement()
+
+    def set_dodge_burn_brush_feather(self, feather: float) -> None:
+        """Edge softness 0..1 — must track the slider or the on-image ring
+        stops describing what a stroke will actually cover."""
+        self._dodge_burn_brush_feather = max(0.0, min(1.0, float(feather)))
         self._refresh_brush_cursor_placement()
 
     def _refresh_brush_cursor_placement(self) -> None:
@@ -1831,10 +2133,17 @@ class GpuImageView(QGraphicsView):
         """Soft radial preview: size from radius, opacity from flow. No hard ring."""
         r = float(getattr(self, "_dodge_burn_brush_radius", 40.0))
         flow = float(getattr(self, "_dodge_burn_brush_flow", 0.55))
-        # Rebuild when radius moves by >=0.5px or flow by >=2%.
+        feather = float(getattr(self, "_dodge_burn_brush_feather", 0.70))
+        # Rebuild when radius moves by >=0.5px, or flow/feather by >=2%.
+        # Feather MUST be part of this key: without it the preview keeps the
+        # softness it was first built with and stops describing what paints.
         if (
             abs(r - float(getattr(self, "_brush_cursor_pixmap_r", -1.0))) < 0.5
             and abs(flow - float(getattr(self, "_brush_cursor_pixmap_flow", -1.0)))
+            < 0.02
+            and abs(
+                feather - float(getattr(self, "_brush_cursor_pixmap_feather", -1.0))
+            )
             < 0.02
         ):
             if not self._brush_cursor_item.pixmap().isNull():
@@ -1845,7 +2154,9 @@ class GpuImageView(QGraphicsView):
 
             ri = max(2, int(np.ceil(r)))
             size = 2 * ri + 1
-            falloff = circular_brush_falloff(0, size, 0, size, float(ri), float(ri), r)
+            falloff = circular_brush_falloff(
+                0, size, 0, size, float(ri), float(ri), r, feather
+            )
             rgba = np.zeros((size, size, 4), dtype=np.uint8)
             # Soft white fill; peak alpha scales with Brush Flow so the preview
             # matches how strong each stamp will land.
@@ -1863,11 +2174,13 @@ class GpuImageView(QGraphicsView):
             self._brush_cursor_item.setPixmap(QPixmap.fromImage(qimg))
             self._brush_cursor_pixmap_r = r
             self._brush_cursor_pixmap_flow = flow
+            self._brush_cursor_pixmap_feather = feather
         except Exception:
             # Fallback: empty — cursor still hidden OS-side while armed.
             self._brush_cursor_item.setPixmap(QPixmap())
             self._brush_cursor_pixmap_r = -1.0
             self._brush_cursor_pixmap_flow = -1.0
+            self._brush_cursor_pixmap_feather = -1.0
 
     def _place_brush_cursor(self, scene_pt: QPointF) -> None:
         self._ensure_brush_cursor_pixmap()
@@ -1896,8 +2209,15 @@ class GpuImageView(QGraphicsView):
         insets: tuple[float, float, float, float] | None = None,
         aspect: float | None = None,
         refit: bool = True,
+        interactive: bool = True,
     ) -> None:
-        """Show/hide the interactive crop overlay (mutually exclusive with D&B)."""
+        """Show/hide the crop overlay.
+
+        ``interactive`` is True for explicit Crop mode (edges resize the crop)
+        and False for geometry-overlay preview (draw the frame only). A
+        non-interactive overlay still sitting on the photo boundary used to
+        steal edge drags and look like the image itself was resizing.
+        """
         enabled = bool(enabled) and self._has_pixmap
         was_on = bool(getattr(self, "_crop_mode", False))
         self._crop_mode = enabled
@@ -1907,12 +2227,14 @@ class GpuImageView(QGraphicsView):
             if insets is not None:
                 self._crop_item.set_insets(*insets)
             self._crop_item.set_aspect_ratio(aspect)
+            self._crop_item.set_interactive(bool(interactive))
             self._crop_item.show()
             # Skip fit when already in crop mode — Transform-slider ticks
             # re-enter overlay often; refitting every time feels laggy.
             if refit and not was_on:
                 self.fit_to_window()
         else:
+            self._crop_item.set_interactive(False)
             self._crop_item.hide()
             self._crop_item._apply_hover_cursor("")
             self.viewport().unsetCursor()
@@ -2070,6 +2392,9 @@ class GpuImageView(QGraphicsView):
 
     # ------------------------------------------------------------------ events
     def mousePressEvent(self, event) -> None:
+        # Gradient drag is checked first: it owns the whole press-drag-release
+        # while armed, and must not also be interpreted as a brush stamp or a
+        # pan.
         if event.button() == Qt.MouseButton.LeftButton and self._dodge_burn_mode:
             if self._has_pixmap:
                 view_pos = event.position().toPoint()
@@ -2121,20 +2446,45 @@ class GpuImageView(QGraphicsView):
     def mouseMoveEvent(self, event) -> None:
         if self._dodge_burn_mode and self._has_pixmap:
             view_pos = event.position().toPoint()
-            painting = (event.buttons() & Qt.MouseButton.LeftButton) and getattr(
+            button_painting = (event.buttons() & Qt.MouseButton.LeftButton) and getattr(
                 self, "_dodge_burn_painting", False
+            )
+            key_held = bool(
+                getattr(self, "_db_key_held", False)
+                or getattr(self, "_db_paint_latched", False)
             )
             on_image = self._view_pos_on_image(view_pos)
             if on_image:
                 self._dodge_burn_confirmed_on_image = True
-            if not painting and not on_image:
+            # A held brush key keeps the tool live even off-image (the stroke
+            # just doesn't stamp until the pointer is back over the photo), so
+            # a mid-hold excursion must not trip the leave-image auto-disarm.
+            if not button_painting and not key_held and not on_image:
                 self._maybe_emit_brush_tool_left_image(view_pos)
                 event.accept()
                 return
             pt = self._clamped_scene_point(view_pos)
             self._place_brush_cursor(pt)
-            if painting:
+            # Mid-stroke resize gesture in progress: keep the cursor tracking but
+            # stamp nothing, and leave the stroke open (no is_stroke_end) so the
+            # whole paint+resize+paint sequence remains a single undo unit.
+            if getattr(self, "_brush_resizing", False):
+                event.accept()
+                return
+            if button_painting:
                 self.dodgeBurnStroke.emit(pt, self._mouse_stroke_pressure(event), False)
+                event.accept()
+                return
+            if key_held and on_image:
+                # Starts the stroke on first on-image move when the key went
+                # down off-image; the host captures the undo baseline on the
+                # first non-end stamp, so this stays one undo unit per hold.
+                self._dodge_burn_painting = True
+                self.dodgeBurnStroke.emit(pt, 1.0, False)
+                event.accept()
+                return
+            if key_held:
+                # Held but off-image: keep the tool live, stamp nothing.
                 event.accept()
                 return
         host = self.parentWidget()
@@ -2318,18 +2668,78 @@ class GpuImageView(QGraphicsView):
         event.accept()
 
     def wheelEvent(self, event) -> None:
+        # Mid-stroke resize gesture (hold-to-paint only): a macOS trackpad
+        # brackets a two-finger scroll with ScrollBegin/ScrollEnd, so we can
+        # suspend stamping for the duration, resize on the updates, and resume
+        # the same stroke when the fingers lift. This is handled BEFORE the
+        # delta==0 guard below because ScrollEnd on macOS carries zero delta --
+        # dropping it there would strand the brush in resize-suspend forever
+        # (fingers lifted but painting never resumes). Platforms/devices without
+        # phase report NoScrollPhase and fall through to plain per-tick resize.
+        if (
+            getattr(self, "_dodge_burn_mode", False)
+            and getattr(self, "_db_key_held", False)
+            and not (event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        ):
+            phase = event.phase()
+            if phase == Qt.ScrollPhase.ScrollBegin:
+                self._brush_resizing = True
+                self._resize_axis = None
+            elif phase == Qt.ScrollPhase.ScrollEnd:
+                # Fingers lifted -- resume painting and reset the stamp anchor.
+                self._brush_resizing = False
+                self._resize_axis = None
+                self._hide_brush_hud()
+                self.dodgeBurnResumeAfterResize.emit()
+                event.accept()
+                return
+            elif phase == Qt.ScrollPhase.ScrollMomentum:
+                # Inertia after the fingers lifted: ignore so the brush does not
+                # keep growing once the gesture is physically over.
+                event.accept()
+                return
+
+            if phase in (Qt.ScrollPhase.ScrollBegin, Qt.ScrollPhase.ScrollUpdate):
+                dx = event.angleDelta().x() or event.pixelDelta().x()
+                dy = event.angleDelta().y() or event.pixelDelta().y()
+                # Lock the dominant axis on the first significant delta so a
+                # slightly diagonal scroll can't nudge both size and flow.
+                if self._resize_axis is None and max(abs(dx), abs(dy)) >= 2:
+                    self._resize_axis = "flow" if abs(dx) > abs(dy) else "size"
+                if self._resize_axis == "flow" and dx:
+                    self.dodgeBurnBrushStrengthWheel.emit(int(dx))
+                    self._show_brush_hud(
+                        f"Flow  {int(round(self._dodge_burn_brush_flow * 100))}%"
+                    )
+                elif self._resize_axis == "size" and dy:
+                    self.dodgeBurnBrushSizeWheel.emit(int(dy))
+                    self._show_brush_hud(f"Size  {int(round(self._dodge_burn_brush_radius))} px")
+                event.accept()
+                return
+
+        # Brush armed (D&B or mask Paint/Erase via set_dodge_burn_mode):
+        # vertical scroll → Size, horizontal → Flow. Ctrl+scroll still zooms.
+        # Checked before the delta==0 bail-out so a pure horizontal gesture
+        # is not dropped on platforms that report dy=0 for that axis.
+        if getattr(self, "_dodge_burn_mode", False) and not (
+            event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            dx = event.angleDelta().x() or event.pixelDelta().x()
+            dy = event.angleDelta().y() or event.pixelDelta().y()
+            if abs(dx) > abs(dy) and dx:
+                self.dodgeBurnBrushStrengthWheel.emit(int(dx))
+                event.accept()
+                return
+            if dy:
+                self.dodgeBurnBrushSizeWheel.emit(int(dy))
+                event.accept()
+                return
+
         delta = event.angleDelta().y()
         if delta == 0:
             delta = event.pixelDelta().y()
         if delta == 0:
             super().wheelEvent(event)
-            return
-        # Dodge/Burn armed: two-finger scroll changes Brush Size, not image.
-        if getattr(self, "_dodge_burn_mode", False) and not (
-            event.modifiers() & Qt.KeyboardModifier.ControlModifier
-        ):
-            self.dodgeBurnBrushSizeWheel.emit(int(delta))
-            event.accept()
             return
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
         if ctrl:

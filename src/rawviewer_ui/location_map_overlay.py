@@ -53,6 +53,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+try:
+    from PyQt6.sip import isdeleted as _sip_isdeleted
+except Exception:  # pragma: no cover - sip always ships with PyQt6
+    def _sip_isdeleted(_obj) -> bool:
+        return False
+
 import metadata_backend
 from location_map_engine import (
     AsyncTileStore,
@@ -908,8 +914,7 @@ class MapCoordinateBadge(QWidget):
             }
             QLabel {
                 color: #ECECEC;
-                font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-                font-size: 10px;
+                font-size: 11px;
                 font-weight: 500;
                 background-color: transparent;
                 border: none;
@@ -1410,6 +1415,9 @@ class ImageLocationMapWidget(QWidget):
         self._worker = worker
 
         def _done(coords: object, points: object, err: str) -> None:
+            if _sip_isdeleted(self):
+                # Queued emission delivered after the overlay was destroyed.
+                return
             self._active_signals.discard(signals)
             if load_generation != self._load_generation or self._worker is not worker:
                 return
@@ -1504,6 +1512,9 @@ class ImageLocationMapWidget(QWidget):
         self._probe = probe
 
         def _on_result(ok: bool) -> None:
+            if _sip_isdeleted(self):
+                # Queued emission delivered after the overlay was destroyed.
+                return
             self._active_signals.discard(signals)
             if self._probe is not probe:
                 return

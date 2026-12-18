@@ -78,12 +78,19 @@ DEFAULT_ADJUSTMENTS: Dict[str, float] = {
     "CropAngle": 0.0,
     "PerspectiveVertical": 0.0,
     "PerspectiveHorizontal": 0.0,
-    "Distortion": 0.0,
-    "AnamorphicRatio": 1.0,
     "CropLeft": 0.0,
     "CropRight": 0.0,
     "CropTop": 0.0,
     "CropBottom": 0.0,
+    # Manual radial lens distortion, -100..+100 (see raw_transform.py).
+    # Positive corrects PINCUSHION (telephoto bowing lines inward), negative
+    # corrects BARREL (wide-angle bulge). Independent of the automatic
+    # profile-based LensCorrectionEnabled above, which is baked in at decode
+    # time and only fires when a lens profile actually matches -- this is the
+    # by-hand fallback for every lens that has no profile.
+    "Distortion": 0.0,
+    # Anamorphic lens desqueeze factor (1.0 = Off, 1.33 = 1.33x, 1.5 = 1.5x, 1.6 = 1.6x, 2.0 = 2.0x).
+    "AnamorphicRatio": 1.0,
     # Dodge & burn stops-per-mask-unit (see raw_dodge_burn.py). The mask
     # itself (a base64 PNG blob, potentially large) is NOT a plain numeric
     # attribute -- it's stored as its own XMP child element, mirroring
@@ -108,15 +115,6 @@ for _hsl_color in HSL_COLOR_NAMES:
 RELEVANT_ADJUSTMENT_KEYS = frozenset(DEFAULT_ADJUSTMENTS.keys())
 AS_SHOT_TEMP_KEY = "AsShotTemperature"
 
-ANAMORPHIC_DESQUEEZE_PRESETS: tuple[tuple[str, float], ...] = (
-    ("Off (1.0x)", 1.0),
-    ("1.33x", 1.33),
-    ("1.5x", 1.5),
-    ("1.6x", 1.6),
-    ("2.0x", 2.0),
-)
-_PROFILE_STALE_WARNED: set[str] = set()
-
 # Common photographic white-balance presets (Kelvin). These are industry-
 # standard illuminant targets (Lightroom-style), not EXIF enums — cameras
 # rarely store "Cloudy"/"Shade" as a named mode with a reliable K value.
@@ -131,6 +129,13 @@ WB_PRESETS: tuple[tuple[str, float | None], ...] = (
     ("Flash", 5500.0),
 )
 CHROMA_NR_ON_VALUE = 50.0
+ANAMORPHIC_DESQUEEZE_PRESETS: tuple[tuple[str, float], ...] = (
+    ("Off (1.0x)", 1.0),
+    ("1.33x", 1.33),
+    ("1.5x", 1.5),
+    ("1.6x", 1.6),
+    ("2.0x", 2.0),
+)
 RECOVERY_BASELINE_KEY = "_recovery_baseline"
 # UI hints when recovery look is on (local S/H recovery ≈ these PV2012 readouts).
 RECOVERY_BASELINE_SHADOWS2012 = 40.0
@@ -208,6 +213,7 @@ CRS_NS = "http://adobe.com/camera-raw-settings/1.0/"
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 X_NS = "adobe:ns:meta/"
 XMP_NS = "http://ns.adobe.com/xap/1.0/"
+DC_NS = "http://purl.org/dc/elements/1.1/"
 
 
 @dataclass(frozen=True)
@@ -221,6 +227,7 @@ class SliderSpec:
     slider_to_value: Callable[[int], float]
     value_to_slider: Callable[[float], int]
     format_value: Callable[[float], str]
+    tooltip: str = ""
 
 
 def _slider_linear(
@@ -232,6 +239,7 @@ def _slider_linear(
     *,
     scale: float = 1.0,
     fmt: Callable[[float], str] | None = None,
+    tooltip: str = "",
 ) -> SliderSpec:
     def slider_to_value(v: int) -> float:
         return float(v) * scale
@@ -249,20 +257,55 @@ def _slider_linear(
         slider_to_value=slider_to_value,
         value_to_slider=value_to_slider,
         format_value=fmt or (lambda x: f"{x:+.0f}"),
+        tooltip=tooltip,
     )
 
 
 SLIDER_SPECS: tuple[SliderSpec, ...] = (
     _slider_linear("Exposure2012", "Exposure", -500, 500, 0.0, scale=0.01, fmt=lambda x: f"{x:+.2f}"),
     _slider_linear("Contrast2012", "Contrast", -100, 100, 0.0),
-    _slider_linear("Highlights2012", "Highlights", -100, 100, 0.0),
-    _slider_linear("Shadows2012", "Shadows", -100, 100, 0.0),
+    _slider_linear(
+        "Highlights2012",
+        "Highlights",
+        -100,
+        100,
+        0.0,
+        tooltip=(
+            "Compress or lift scene-linear highlights, including a clipped "
+            "single channel (RGB×same gain — hue is kept).\n"
+            "The edit base is LibRaw Reconstruct (browse-matched brightness), "
+            "so recovered CFA chroma is already in the buffer. Opening Adjust "
+            "is not the P-key preview (Reconstruct + polish + exposure anchor)."
+        ),
+    ),
+    _slider_linear(
+        "Shadows2012",
+        "Shadows",
+        -100,
+        100,
+        0.0,
+        tooltip=(
+            "Lift or crush scene-linear shadows (luminance-masked).\n"
+            "Not the P-key recovery preview, which uses Reconstruct + polish "
+            "and does not move this slider."
+        ),
+    ),
     _slider_linear("Whites2012", "Whites", -100, 100, 0.0),
     _slider_linear("Blacks2012", "Blacks", -100, 100, 0.0),
     _slider_linear("ParametricShadows", "PV Shad", -100, 100, 0.0),
     _slider_linear("ParametricDarks", "PV Dark", -100, 100, 0.0),
     _slider_linear("ParametricLights", "PV Light", -100, 100, 0.0),
-    _slider_linear("ParametricHighlights", "PV High", -100, 100, 0.0),
+    _slider_linear(
+        "ParametricHighlights",
+        "PV High",
+        -100,
+        100,
+        0.0,
+        tooltip=(
+            "Tone-curve highlight region (ParametricHighlights). "
+            "Not the Light-panel Highlights slider (Highlights2012)."
+        ),
+    ),
     SliderSpec(
         key="Temperature",
         label="Temp",
@@ -308,16 +351,18 @@ SLIDER_SPECS: tuple[SliderSpec, ...] = (
 
 
 def resolve_xmp_path(image_path: str) -> str:
-    """Sidecar path next to the image (Lightroom-style basename.xmp)."""
+    """Sidecar path next to the image (Lightroom-style basename.xmp or image.ext.xmp)."""
     if not image_path:
-        return ""
-    from common_image_loader import is_raw_file
-    if not is_raw_file(image_path):
         return ""
     companion = image_path + ".xmp"
     if os.path.isfile(companion):
         return companion
-    return os.path.splitext(image_path)[0] + ".xmp"
+    from common_image_loader import is_raw_file
+    if is_raw_file(image_path):
+        stem_xmp = os.path.splitext(image_path)[0] + ".xmp"
+        if os.path.isfile(stem_xmp):
+            return stem_xmp
+    return companion
 
 
 def editing_features_enabled() -> bool:
@@ -529,32 +574,105 @@ def _parse_rating_value(raw: object) -> int:
         return 0
 
 
-def parse_xmp_rating(xmp_path: str) -> int:
-    """Parse xmp:Rating from a sidecar without loading adjustment sliders."""
-    if not xmp_path or not os.path.isfile(xmp_path):
-        return 0
+_XMP_ROOT_CACHE: "OrderedDict[str, tuple[tuple[int, int], object]]" = OrderedDict()
+_XMP_ROOT_CACHE_MAX = 8
+_XMP_ROOT_CACHE_LOCK = threading.Lock()
+
+
+def _cached_xmp_root(xmp_path: str):
+    """Parsed root element for a sidecar, memoised on (mtime_ns, size).
+
+    A single ``load_adjustments_for_file`` calls ~11 different parse helpers,
+    each of which used to re-read and re-parse the whole sidecar.  On a mask-
+    heavy sidecar (>1 MB of base64 PNG) that parse dominates load time, so the
+    root is shared across helpers instead.
+
+    Callers must treat the returned tree as read-only -- the sidecar *write*
+    path mutates its tree and so deliberately parses its own fresh copy.
+    Returns ``None`` if the file is missing or malformed.
+    """
+    if not xmp_path:
+        return None
     try:
-        tree = ET.parse(xmp_path)
-        root = tree.getroot()
-        ns = {
-            "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
-            "xmp": "http://ns.adobe.com/xap/1.0/",
-        }
-        for desc in root.findall(".//rdf:Description", ns):
+        st = os.stat(xmp_path)
+    except OSError:
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    with _XMP_ROOT_CACHE_LOCK:
+        hit = _XMP_ROOT_CACHE.get(xmp_path)
+        if hit is not None and hit[0] == sig:
+            _XMP_ROOT_CACHE.move_to_end(xmp_path)
+            return hit[1]
+    try:
+        root = ET.parse(xmp_path).getroot()
+    except Exception:
+        return None
+    with _XMP_ROOT_CACHE_LOCK:
+        _XMP_ROOT_CACHE[xmp_path] = (sig, root)
+        _XMP_ROOT_CACHE.move_to_end(xmp_path)
+        while len(_XMP_ROOT_CACHE) > _XMP_ROOT_CACHE_MAX:
+            _XMP_ROOT_CACHE.popitem(last=False)
+    return root
+
+
+def parse_xmp_catalog(xmp_path: str) -> tuple[int, str, list[str]]:
+    """One sidecar parse: rating, color label, keywords.
+
+    Skips missing files. Walks rdf:Description attributes and *direct*
+    children only so mask-heavy sidecars are not fully iterated.
+    """
+    if not xmp_path or not os.path.isfile(xmp_path):
+        return 0, "", []
+    try:
+        from xmp_catalog import normalize_color_label, normalize_keywords
+
+        root = _cached_xmp_root(xmp_path)
+        if root is None:
+            return 0, "", []
+        rating = 0
+        label = ""
+        words: list[str] = []
+        for desc in root.findall(f".//{{{RDF_NS}}}Description"):
             for key, val in desc.attrib.items():
                 local_key = key.split("}", 1)[-1] if "}" in key else key.split(":")[-1]
-                if local_key == "Rating":
+                if local_key == "Rating" and not rating:
                     rating = _parse_rating_value(val)
-                    if rating:
-                        return rating
-            rating_el = desc.find("{http://ns.adobe.com/xap/1.0/}Rating")
-            if rating_el is not None and rating_el.text:
-                rating = _parse_rating_value(rating_el.text)
-                if rating:
-                    return rating
+                elif local_key == "Label" and not label:
+                    label = normalize_color_label(val)
+            if not rating:
+                rating_el = desc.find(f"{{{XMP_NS}}}Rating")
+                if rating_el is not None and rating_el.text:
+                    rating = _parse_rating_value(rating_el.text)
+            if not label:
+                label_el = desc.find(f"{{{XMP_NS}}}Label")
+                if label_el is not None and label_el.text:
+                    label = normalize_color_label(label_el.text)
+            for child in list(desc):
+                local = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+                if local != "subject":
+                    continue
+                for li in child:
+                    li_local = li.tag.split("}", 1)[-1] if "}" in li.tag else li.tag
+                    if li_local == "Bag":
+                        for bag_li in li:
+                            bag_local = (
+                                bag_li.tag.split("}", 1)[-1]
+                                if "}" in bag_li.tag
+                                else bag_li.tag
+                            )
+                            if bag_local == "li" and (bag_li.text or "").strip():
+                                words.append(bag_li.text.strip())
+                    elif li_local == "li" and (li.text or "").strip():
+                        words.append(li.text.strip())
+        return rating, label, normalize_keywords(words)
     except Exception:
-        pass
-    return 0
+        return 0, "", []
+
+
+def parse_xmp_rating(xmp_path: str) -> int:
+    """Parse xmp:Rating from a sidecar without loading adjustment sliders."""
+    rating, _, _ = parse_xmp_catalog(xmp_path)
+    return rating
 
 
 def load_rating_for_file(image_path: str) -> int:
@@ -590,6 +708,7 @@ def _write_xmp_rating_locked(xmp_path: str, rating: int) -> None:
     ET.register_namespace("rdf", RDF_NS)
     ET.register_namespace("crs", CRS_NS)
     ET.register_namespace("xmp", XMP_NS)
+    ET.register_namespace("dc", DC_NS)
 
     root = None
     if os.path.isfile(xmp_path):
@@ -606,34 +725,10 @@ def _write_xmp_rating_locked(xmp_path: str, rating: int) -> None:
         desc = ET.SubElement(rdf, f"{{{RDF_NS}}}Description")
         desc.set(f"{{{RDF_NS}}}about", "")
     else:
-        rdf = root.find(f"{{{RDF_NS}}}RDF")
-        if rdf is None:
-            rdf = ET.SubElement(root, f"{{{RDF_NS}}}RDF")
-        desc = rdf.find(f"{{{RDF_NS}}}Description")
-        if desc is None:
-            desc = ET.SubElement(rdf, f"{{{RDF_NS}}}Description")
-            desc.set(f"{{{RDF_NS}}}about", "")
+        desc = _find_or_create_rdf_description(root)
 
-    rating_attr = f"{{{XMP_NS}}}Rating"
-    if rating > 0:
-        desc.set(rating_attr, str(rating))
-    else:
-        desc.attrib.pop(rating_attr, None)
-        for child in list(desc):
-            tag = child.tag
-            local = tag.split("}", 1)[-1] if "}" in tag else tag
-            if local == "Rating":
-                desc.remove(child)
-
-    # Nothing left worth keeping (no rating, no crs sliders, no child
-    # elements like tone curve / dodge-burn mask) -- remove the sidecar
-    # instead of littering the folder with an empty .xmp per photo.
-    has_rating = rating_attr in desc.attrib
-    has_crs = any(
-        key.startswith(f"{{{CRS_NS}}}") for key in desc.attrib
-    )
-    has_children = len(list(desc)) > 0
-    if not has_rating and not has_crs and not has_children:
+    _set_xmp_rating_on_desc(desc, rating)
+    if _sidecar_description_is_empty(desc):
         if os.path.isfile(xmp_path):
             os.remove(xmp_path)
         return
@@ -665,6 +760,189 @@ def write_rating_for_file(image_path: str, rating: int) -> None:
     if not xmp_path:
         raise ValueError("Invalid image path")
     write_xmp_rating(xmp_path, rating)
+
+
+def _set_xmp_rating_on_desc(desc: ET.Element, rating: int) -> None:
+    rating_attr = f"{{{XMP_NS}}}Rating"
+    rating = max(0, min(5, int(rating)))
+    if rating > 0:
+        desc.set(rating_attr, str(rating))
+    else:
+        desc.attrib.pop(rating_attr, None)
+        for child in list(desc):
+            local = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+            if local == "Rating":
+                desc.remove(child)
+
+
+def _set_xmp_label_on_desc(desc: ET.Element, label: str) -> None:
+    from xmp_catalog import normalize_color_label
+
+    label_attr = f"{{{XMP_NS}}}Label"
+    label = normalize_color_label(label)
+    if label:
+        desc.set(label_attr, label)
+    else:
+        desc.attrib.pop(label_attr, None)
+        for child in list(desc):
+            local = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+            if local == "Label":
+                desc.remove(child)
+
+
+def _set_dc_subject_on_desc(desc: ET.Element, keywords: list[str]) -> None:
+    from xmp_catalog import normalize_keywords
+
+    keywords = normalize_keywords(keywords)
+    for child in list(desc):
+        local = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+        if local == "subject":
+            desc.remove(child)
+    if not keywords:
+        return
+    subj = ET.SubElement(desc, f"{{{DC_NS}}}subject")
+    bag = ET.SubElement(subj, f"{{{RDF_NS}}}Bag")
+    for word in keywords:
+        li = ET.SubElement(bag, f"{{{RDF_NS}}}li")
+        li.text = word
+
+
+def _sidecar_description_is_empty(desc: ET.Element) -> bool:
+    """True when the Description holds nothing worth keeping on disk."""
+    rating_attr = f"{{{XMP_NS}}}Rating"
+    label_attr = f"{{{XMP_NS}}}Label"
+    try:
+        if int(desc.attrib.get(rating_attr) or 0) > 0:
+            return False
+    except ValueError:
+        if desc.attrib.get(rating_attr):
+            return False
+    if str(desc.attrib.get(label_attr) or "").strip():
+        return False
+    for attr in desc.attrib:
+        if attr in (f"{{{RDF_NS}}}about", rating_attr, label_attr):
+            continue
+        return False
+    if len(list(desc)) > 0:
+        return False
+    return True
+
+
+def parse_xmp_label(xmp_path: str) -> str:
+    _, label, _ = parse_xmp_catalog(xmp_path)
+    return label
+
+
+def load_label_for_file(image_path: str) -> str:
+    return parse_xmp_label(resolve_xmp_path(image_path))
+
+
+def parse_xmp_keywords(xmp_path: str) -> list[str]:
+    _, _, keywords = parse_xmp_catalog(xmp_path)
+    return keywords
+
+
+def load_keywords_for_file(image_path: str) -> list[str]:
+    return parse_xmp_keywords(resolve_xmp_path(image_path))
+
+
+def load_catalog_for_file(image_path: str) -> tuple[int, str, list[str]]:
+    """Rating, color label, and keywords from one sidecar parse (or skip)."""
+    return parse_xmp_catalog(resolve_xmp_path(image_path))
+
+
+def write_xmp_label(xmp_path: str, label: str) -> None:
+    if not xmp_path:
+        raise ValueError("Invalid xmp path")
+    with _xmp_write_lock(xmp_path):
+        _write_xmp_label_locked(xmp_path, label)
+
+
+def _write_xmp_label_locked(xmp_path: str, label: str) -> None:
+    from xmp_catalog import normalize_color_label
+
+    label = normalize_color_label(label)
+    ET.register_namespace("x", X_NS)
+    ET.register_namespace("rdf", RDF_NS)
+    ET.register_namespace("crs", CRS_NS)
+    ET.register_namespace("xmp", XMP_NS)
+    ET.register_namespace("dc", DC_NS)
+
+    root = None
+    if os.path.isfile(xmp_path):
+        try:
+            root = ET.parse(xmp_path).getroot()
+        except Exception:
+            root = None
+    if root is None:
+        if not label:
+            return
+        root = ET.Element(f"{{{X_NS}}}xmpmeta")
+        rdf = ET.SubElement(root, f"{{{RDF_NS}}}RDF")
+        desc = ET.SubElement(rdf, f"{{{RDF_NS}}}Description")
+        desc.set(f"{{{RDF_NS}}}about", "")
+    else:
+        desc = _find_or_create_rdf_description(root)
+    _set_xmp_label_on_desc(desc, label)
+    if _sidecar_description_is_empty(desc):
+        if os.path.isfile(xmp_path):
+            os.remove(xmp_path)
+        return
+    _write_xmp_tree_atomic(root, xmp_path)
+
+
+def write_label_for_file(image_path: str, label: str) -> None:
+    xmp_path = resolve_xmp_path(image_path)
+    if not xmp_path:
+        raise ValueError("Invalid image path")
+    write_xmp_label(xmp_path, label)
+
+
+def write_xmp_keywords(xmp_path: str, keywords: list[str]) -> None:
+    if not xmp_path:
+        raise ValueError("Invalid xmp path")
+    with _xmp_write_lock(xmp_path):
+        _write_xmp_keywords_locked(xmp_path, keywords)
+
+
+def _write_xmp_keywords_locked(xmp_path: str, keywords: list[str]) -> None:
+    from xmp_catalog import normalize_keywords
+
+    keywords = normalize_keywords(keywords)
+    ET.register_namespace("x", X_NS)
+    ET.register_namespace("rdf", RDF_NS)
+    ET.register_namespace("crs", CRS_NS)
+    ET.register_namespace("xmp", XMP_NS)
+    ET.register_namespace("dc", DC_NS)
+
+    root = None
+    if os.path.isfile(xmp_path):
+        try:
+            root = ET.parse(xmp_path).getroot()
+        except Exception:
+            root = None
+    if root is None:
+        if not keywords:
+            return
+        root = ET.Element(f"{{{X_NS}}}xmpmeta")
+        rdf = ET.SubElement(root, f"{{{RDF_NS}}}RDF")
+        desc = ET.SubElement(rdf, f"{{{RDF_NS}}}Description")
+        desc.set(f"{{{RDF_NS}}}about", "")
+    else:
+        desc = _find_or_create_rdf_description(root)
+    _set_dc_subject_on_desc(desc, keywords)
+    if _sidecar_description_is_empty(desc):
+        if os.path.isfile(xmp_path):
+            os.remove(xmp_path)
+        return
+    _write_xmp_tree_atomic(root, xmp_path)
+
+
+def write_keywords_for_file(image_path: str, keywords: list[str]) -> None:
+    xmp_path = resolve_xmp_path(image_path)
+    if not xmp_path:
+        raise ValueError("Invalid image path")
+    write_xmp_keywords(xmp_path, keywords)
 
 
 # Per-path memo for read_as_shot_temperature: the value is a per-file constant
@@ -750,8 +1028,9 @@ def _parse_point_curve_from_xmp(xmp_path: str, tag_name: str) -> str:
 
     points: list[tuple[float, float]] = []
     try:
-        tree = ET.parse(xmp_path)
-        root = tree.getroot()
+        root = _cached_xmp_root(xmp_path)
+        if root is None:
+            return ""
         ns = {
             "rdf": RDF_NS,
             "crs": CRS_NS,
@@ -792,12 +1071,18 @@ def parse_spot_heal_mask_from_xmp(xmp_path: str) -> str:
     return _parse_crs_child_text_from_xmp(xmp_path, "SpotHealMask")
 
 
+def parse_mask_layers_from_xmp(xmp_path: str) -> str:
+    """Read the custom RVMaskLayers child element -> JSON string (see mask_layers_xmp.py)."""
+    return _parse_crs_child_text_from_xmp(xmp_path, "RVMaskLayers")
+
+
 def _parse_crs_child_text_from_xmp(xmp_path: str, local_name: str) -> str:
     if not xmp_path or not os.path.isfile(xmp_path) or not local_name:
         return ""
     try:
-        tree = ET.parse(xmp_path)
-        root = tree.getroot()
+        root = _cached_xmp_root(xmp_path)
+        if root is None:
+            return ""
         ns = {"rdf": RDF_NS, "crs": CRS_NS}
         for desc in root.findall(".//rdf:Description", ns):
             for child in desc:
@@ -823,8 +1108,9 @@ def _parse_crs_string_from_xmp(xmp_path: str, local_name: str) -> str:
     if not xmp_path or not os.path.isfile(xmp_path) or not local_name:
         return ""
     try:
-        tree = ET.parse(xmp_path)
-        root = tree.getroot()
+        root = _cached_xmp_root(xmp_path)
+        if root is None:
+            return ""
         ns = {"rdf": RDF_NS, "crs": CRS_NS}
         for desc in root.findall(".//rdf:Description", ns):
             for key, val in desc.attrib.items():
@@ -881,6 +1167,11 @@ def load_adjustments_from_xmp(xmp_path: str) -> Dict[str, float]:
     heal_serial = parse_spot_heal_mask_from_xmp(xmp_path)
     if heal_serial:
         adj[HEAL_MASK_KEY] = heal_serial
+    from raw_mask_layers import MASK_LAYERS_KEY
+
+    mask_layers_serial = parse_mask_layers_from_xmp(xmp_path)
+    if mask_layers_serial:
+        adj[MASK_LAYERS_KEY] = mask_layers_serial
     from raw_lut import LUT_NAME_KEY, LUT_SPACE_DEFAULT, LUT_SPACE_KEY
 
     lut_name = parse_creative_lut_name_from_xmp(xmp_path)
@@ -892,6 +1183,38 @@ def load_adjustments_from_xmp(xmp_path: str) -> Dict[str, float]:
     elif lut_name:
         adj[LUT_SPACE_KEY] = LUT_SPACE_DEFAULT
     return adj
+
+
+_PROFILE_STALE_WARNED: set = set()
+
+
+def _warn_if_profile_decode_stale(prof, make, model, iso_val, image_path) -> None:
+    """Log once per profile when the decode it was calibrated against changed.
+
+    Once per key, not once per file: this runs for every image from the body,
+    and a per-file warning would bury the one line that matters under a
+    folder's worth of duplicates. The profile is still applied -- it is the
+    user's measurement and may well still be closer than nothing; what is not
+    acceptable is the change happening silently.
+    """
+    try:
+        from color_calibration import normalize_camera_key, profile_decode_mismatch
+
+        reason = profile_decode_mismatch(prof, image_path)
+        if not reason:
+            return
+        key = normalize_camera_key(make, model, iso=iso_val)
+        if key in _PROFILE_STALE_WARNED:
+            return
+        _PROFILE_STALE_WARNED.add(key)
+        logger.warning(
+            "[CALIBRATION] Camera profile for %s may no longer match this "
+            "decode: %s (still applied)",
+            key,
+            reason,
+        )
+    except Exception:
+        pass
 
 
 def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
@@ -917,17 +1240,20 @@ def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
             if make or model:
                 prof = get_camera_profile(make, model, iso=iso_val)
                 if prof:
-                    _warn_if_profile_decode_stale(
-                        prof, make, model, iso_val, image_path
-                    )
+                    _warn_if_profile_decode_stale(prof, make, model, iso_val, image_path)
                     if "temperature_shift" in prof:
-                        adj["Temperature"] = float(
-                            adj.get("Temperature", as_shot)
-                        ) + float(prof["temperature_shift"])
+                        adj["Temperature"] = float(adj.get("Temperature", as_shot)) + float(prof["temperature_shift"])
                     if "tint_shift" in prof:
-                        adj["Tint"] = float(adj.get("Tint", 0.0)) + float(
-                            prof["tint_shift"]
-                        )
+                        adj["Tint"] = float(adj.get("Tint", 0.0)) + float(prof["tint_shift"])
+                    # Key names MUST match what raw_hsl.apply_hsl_adjustments
+                    # reads ("HueAdjustmentRed", not "HueRed"). These were
+                    # written as Hue/Sat/Lum + band, which are in neither
+                    # DEFAULT_ADJUSTMENTS nor RELEVANT_ADJUSTMENT_KEYS, so
+                    # every calibrated HSL value was dropped -- a second,
+                    # independent defect that would have surfaced the moment
+                    # the identity lookup above was repaired. Band list and
+                    # prefixes now come from the same source the pipeline
+                    # uses, so they cannot drift apart again.
                     from raw_hsl import HSL_COLOR_NAMES
 
                     for band in HSL_COLOR_NAMES:
@@ -940,43 +1266,16 @@ def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
                             if isinstance(values, dict) and band in values:
                                 adj[f"{adj_prefix}{band}"] = float(values[band])
         except Exception:
+            # Logged, not swallowed: a bare `pass` here hid a dead import
+            # (`exif_extractor`, a module that does not exist) for the
+            # entire life of this feature. A camera profile that cannot be
+            # applied must still leave a trace.
             import logging
 
             logging.getLogger(__name__).warning(
-                "[CALIB] Could not apply camera profile to %s",
-                image_path,
-                exc_info=True,
+                "[CALIB] Could not apply camera profile to %s", image_path, exc_info=True
             )
     return adj
-
-
-def _warn_if_profile_decode_stale(
-    prof: dict,
-    make: str,
-    model: str,
-    iso_val,
-    image_path: str,
-) -> None:
-    try:
-        from color_calibration import normalize_camera_key, profile_decode_mismatch
-
-        reason = profile_decode_mismatch(prof, image_path)
-        if not reason:
-            return
-        key = normalize_camera_key(make, model, iso=iso_val)
-        if key in _PROFILE_STALE_WARNED:
-            return
-        _PROFILE_STALE_WARNED.add(key)
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "[CALIB] Camera profile for %s may no longer match this decode: %s "
-            "(still applied)",
-            key,
-            reason,
-        )
-    except Exception:
-        pass
 
 
 def wb_reference_temperature(adj: Dict[str, float] | None) -> float:
@@ -1064,12 +1363,21 @@ def is_default_adjustments(adj: Dict[str, float] | None) -> bool:
         return False
     if str(adj.get(HEAL_MASK_KEY, "") or "").strip():
         return False
+    from raw_mask_layers import MASK_LAYERS_KEY
+
+    if str(adj.get(MASK_LAYERS_KEY, "") or "").strip():
+        return False
     # Live paint injects mask objects without a PNG serial yet — still non-default.
     try:
         from raw_dodge_burn import MASK_OBJ_KEY
         from raw_spot_heal import MASK_OBJ_KEY as HEAL_MASK_OBJ_KEY
+        from raw_mask_layers import MASK_LAYERS_OBJ_KEY
 
-        if adj.get(MASK_OBJ_KEY) is not None or adj.get(HEAL_MASK_OBJ_KEY) is not None:
+        if (
+            adj.get(MASK_OBJ_KEY) is not None
+            or adj.get(HEAL_MASK_OBJ_KEY) is not None
+            or adj.get(MASK_LAYERS_OBJ_KEY) is not None
+        ):
             return False
     except Exception:
         pass
@@ -1109,10 +1417,13 @@ def is_default_adjustments_for_sidecar(adj: Dict[str, float] | None) -> bool:
     is_default_adjustments() deliberately skips DenoiseDetail (it's an
     export-only knob invisible to the always-shown preview, so it
     shouldn't mark a file "edited" for the gallery badge or skip the
-    pixel-pipeline shortcut). But write_xmp_adjustments reused that SAME
-    check to decide whether to write or clear the sidecar -- so a
-    DenoiseDetail-only change was treated as "no edit" and silently
-    dropped. Callers that persist the sidecar must use this variant.
+    pixel-pipeline shortcut in raw_edit_pipeline/unified_image_processor).
+    But write_xmp_adjustments reused that SAME check to decide whether to
+    write or clear the sidecar -- so a DenoiseDetail-only change (every
+    other slider left at default) was treated as "no edit" and the value
+    was silently dropped on save, reverting to 50 on next load. Callers
+    that decide whether to persist/keep the sidecar (or report an "edits
+    cleared" status) must use this variant instead.
     """
     if not is_default_adjustments(adj):
         return False
@@ -1155,9 +1466,10 @@ def parse_xmp_adjustments(xmp_path: str) -> dict[str, float]:
     """Parse Lightroom-compatible crs adjustment sliders from an XMP sidecar file."""
     adjustments = {}
     try:
-        tree = ET.parse(xmp_path)
-        root = tree.getroot()
-        
+        root = _cached_xmp_root(xmp_path)
+        if root is None:
+            return adjustments
+
         ns = {
             'rdf': 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
             'x': 'adobe:ns:meta/',
@@ -1251,6 +1563,7 @@ _OUR_CRS_CHILD_LOCALS = frozenset(
         "ToneCurvePV2012Blue",
         "DodgeBurnMask",
         "SpotHealMask",
+        "RVMaskLayers",
         "CreativeLUTName",
         "CreativeLUTWorkingSpace",
     }
@@ -1372,6 +1685,7 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
     ET.register_namespace("rdf", RDF_NS)
     ET.register_namespace("crs", CRS_NS)
     ET.register_namespace("xmp", XMP_NS)
+    ET.register_namespace("dc", DC_NS)
 
     root = None
     if os.path.isfile(xmp_path):
@@ -1478,6 +1792,13 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
         heal = ET.SubElement(desc, f"{{{CRS_NS}}}SpotHealMask")
         heal.text = heal_serial
 
+    from raw_mask_layers import MASK_LAYERS_KEY
+
+    mask_layers_serial = str(merged.get(MASK_LAYERS_KEY, "") or "")
+    if mask_layers_serial:
+        mask_layers_el = ET.SubElement(desc, f"{{{CRS_NS}}}RVMaskLayers")
+        mask_layers_el.text = mask_layers_serial
+
     from raw_lut import (
         LUT_AMOUNT_KEY,
         LUT_NAME_KEY,
@@ -1578,7 +1899,13 @@ def apply_adjustments_to_linear_uint16(rgb_image: np.ndarray, adj: dict[str, flo
 
 
 def _apply_adjustments_to_srgb(rgb_image: np.ndarray, adj: dict[str, float]) -> np.ndarray:
-    """Legacy gamma-space path for 8-bit sRGB buffers (cached previews / JPEG)."""
+    """Legacy gamma-space core — not the product preview/export path.
+
+    Browse, Adjust, and ``apply_adjustments_to_rgb`` (including uint8 JPEG /
+    cached display buffers) decode to linear and run
+    ``process_linear_edit_buffer``. This function remains for banded
+    detail-enhance unit tests that pin the old gamma-space core.
+    """
     if rgb_image is None or not adj:
         return rgb_image
     merged = dict(DEFAULT_ADJUSTMENTS)
@@ -1586,10 +1913,9 @@ def _apply_adjustments_to_srgb(rgb_image: np.ndarray, adj: dict[str, float]) -> 
     if is_default_adjustments(merged):
         return rgb_image
 
-    # Geometry first (straighten/perspective/crop, raw_transform.py) so the
-    # gamma path -- gallery tiles, fit previews, cached uint8 redisplay --
-    # shows the same framing as the linear edit pipeline. Must run before the
-    # row-band split below: it changes the buffer's shape.
+    # Geometry first (straighten/perspective/crop, raw_transform.py) so this
+    # legacy core matches the linear pipeline's framing when tests call it.
+    # Must run before the row-band split below: it changes the buffer's shape.
     from raw_transform import apply_geometry
 
     rgb_image = apply_geometry(rgb_image, merged)
@@ -1622,7 +1948,22 @@ def banded_worker_count(height: int) -> int:
     # Thread-pool overhead isn't worth it below a few hundred rows.
     if height < 512:
         return 1
-    return min(8, os.cpu_count() or 1)
+    cores = os.cpu_count() or 1
+    explicit = os.environ.get("RAWVIEWER_BANDED_WORKERS", "").strip()
+    if explicit:
+        try:
+            return max(1, min(int(explicit), cores, 8))
+        except ValueError:
+            pass
+    omp = os.environ.get("OMP_NUM_THREADS", "").strip()
+    omp_n = cores
+    if omp:
+        try:
+            omp_n = max(1, int(omp))
+        except ValueError:
+            pass
+    # More than 4 bands on a laptop fights gallery ILM + OpenCV's own pool.
+    return max(1, min(4, cores, omp_n))
 
 
 # Back-compat alias (older call sites/tests reference the private name).
@@ -1745,11 +2086,9 @@ def _apply_adjustments_to_srgb_core(img: np.ndarray, merged: dict[str, float]) -
     if abs(exp_val) > 1e-4:
         img *= 2.0 ** exp_val
 
-    # 2b. Dodge & burn (see raw_dodge_burn.py). This legacy gamma-space path
-    # is used for cached uint8 full-image redisplay (browse revisit/zoom of
-    # an edited photo, not the live Adjust-panel preview) -- applying the
-    # mask here too keeps that path visually consistent with the scene-
-    # linear pipeline's result (process_linear_edit_buffer).
+    # 2b. Dodge & burn (see raw_dodge_burn.py). Kept so the legacy gamma
+    # core stays complete; product uint8 redisplay uses
+    # process_linear_edit_buffer via apply_adjustments_to_rgb.
     from raw_dodge_burn import MASK_KEY as _db_mask_key
 
     mask_serial = str(merged.get(_db_mask_key, "") or "")
@@ -1782,7 +2121,8 @@ def _apply_adjustments_to_srgb_core(img: np.ndarray, merged: dict[str, float]) -
         factor = (259.0 * (c * 100.0 + 255.0)) / (255.0 * (259.0 - c * 100.0))
         img = factor * (img - 0.5) + 0.5
 
-    # 4. Highlights & Shadows — luminance-weighted (hue-preserving, PaintFE-style)
+    # 4. Highlights & Shadows — legacy gamma-space luminance mask.
+    # Live Adjust / export use scene-linear apply_regional_linear_exposure.
     hi_val = float(merged.get("Highlights2012", 0.0))
     sh_val = float(merged.get("Shadows2012", 0.0))
     if abs(hi_val) > 1e-4 or abs(sh_val) > 1e-4:
@@ -1991,3 +2331,31 @@ def _kelvin_to_rgb(k: float) -> tuple[float, float, float]:
             b = max(0.0, min(255.0, b))
             
     return r / 255.0, g / 255.0, b / 255.0
+
+
+EXCLUDED_BURST_GROUP_KEYS = frozenset({
+    "CropAngle",
+    "PerspectiveVertical",
+    "PerspectiveHorizontal",
+    "CropLeft",
+    "CropRight",
+    "CropTop",
+    "CropBottom",
+    "AnamorphicRatio",
+    "Distortion",
+    "LensCorrectionEnabled",
+    "DodgeBurnStrength",
+})
+
+
+def fundamental_adjustments_for_burst(adj: dict) -> dict:
+    """Return a copy of adj containing only fundamental/basic parameters.
+
+    Excludes geometry, straighten, keystone, crop insets, anamorphic desqueeze,
+    lens correction, and local brush/heal mask properties so burst-group
+    batch application does not overwrite individual photo framing or strokes.
+    """
+    if not adj:
+        return {}
+    return {k: v for k, v in adj.items() if k not in EXCLUDED_BURST_GROUP_KEYS}
+

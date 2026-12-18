@@ -20,8 +20,9 @@ slider-based -- no corner-drag UI needed):
   CropLeft/Right/Top/Bottom  additional user crop, inset fraction per edge
   AnamorphicRatio        desqueeze factor (1.0 = none)
 
-Order: distortion first (a capture property), then straighten/keystone,
-then crop insets, then anamorphic desqueeze.
+Order matters: distortion is undone FIRST, because it is a property of the
+capture. Straightening a frame whose lines are still bowed leaves the horizon
+fighting the curve.
 """
 
 from __future__ import annotations
@@ -43,7 +44,10 @@ TRANSFORM_KEYS = (
 # Keystone strength at slider 100: the far edge shrinks by this fraction.
 _KEYSTONE_MAX = 0.35
 
-# Radial k1 at slider +/-100.
+# Radial k1 at slider +/-100. 0.30 covers the pincushion of a consumer
+# telephoto zoom and the barrel of a wide prime with headroom to spare; past
+# that, corner resampling softens enough that the cure shows more than the
+# disease did.
 _DISTORTION_MAX = 0.30
 
 
@@ -51,18 +55,15 @@ def has_geometry(adj: dict | None) -> bool:
     if not adj:
         return False
     try:
-        if any(
-            abs(float(adj.get(k, 0.0) or 0.0)) > 1e-4
-            for k in (
-                "CropAngle",
-                "PerspectiveVertical",
-                "PerspectiveHorizontal",
-                "CropLeft",
-                "CropRight",
-                "CropTop",
-                "CropBottom",
-            )
-        ):
+        if any(abs(float(adj.get(k, 0.0) or 0.0)) > 1e-4 for k in (
+            "CropAngle",
+            "PerspectiveVertical",
+            "PerspectiveHorizontal",
+            "CropLeft",
+            "CropRight",
+            "CropTop",
+            "CropBottom",
+        )):
             return True
         if abs(float(adj.get("Distortion", 0.0) or 0.0)) > 1e-4:
             return True
@@ -73,7 +74,18 @@ def has_geometry(adj: dict | None) -> bool:
 
 
 def _distortion_valid_scale(k: float) -> float:
-    """Largest centred fraction of the frame that samples only real pixels."""
+    """Largest centred fraction of the frame that samples only real pixels.
+
+    With k > 0 an output pixel samples *outward* of itself, so the corners
+    reach past the frame and would come back as border fill. This module's
+    hard rule is that output never contains pixels the source did not have, so
+    the corrected frame is cropped to the region that stays inside.
+
+    The corner is the worst case: a centred box scaled by s has corner radius s
+    in normalised units, and samples at s*(1 + k*s^2). Solve s*(1 + k*s^2) = 1
+    by bisection -- three lines and exact, versus a cubic root's sign analysis.
+    k <= 0 samples inward everywhere, so nothing needs cropping.
+    """
     if k <= 0.0:
         return 1.0
     lo, hi = 0.0, 1.0
@@ -87,7 +99,20 @@ def _distortion_valid_scale(k: float) -> float:
 
 
 def _apply_distortion(img: np.ndarray, k: float, *, preview: bool) -> np.ndarray:
-    """Radial k1 correction. k>0 pincushion, k<0 barrel. Never invents pixels."""
+    """Radial distortion correction, single k1 term, in place of a full profile.
+
+    Output pixel at normalised radius r samples the source at r*(1 + k*r^2)
+    (Brown-Conrady with one term, which is what a single slider can honestly
+    express):
+
+    * k > 0 samples outward, pulling the corners in -- corrects PINCUSHION,
+      where a telephoto bows straight lines inward.
+    * k < 0 samples inward, pushing the corners out -- corrects BARREL, the
+      wide-angle bulge.
+
+    Radius is normalised so the corner is 1.0, which keeps the slider's effect
+    the same on any aspect ratio rather than depending on frame shape.
+    """
     import cv2
 
     h, w = img.shape[:2]
@@ -110,6 +135,9 @@ def _apply_distortion(img: np.ndarray, k: float, *, preview: bool) -> np.ndarray
     map_y = np.float32(cy) + dy_1d * factor * np.float32(norm)
     del factor
 
+    # BORDER_REPLICATE, not CONSTANT: any out-of-frame sample that survives the
+    # crop below (rounding at the boundary) should smear the edge pixel rather
+    # than introduce a black line the crop was meant to prevent.
     out = cv2.remap(
         img,
         map_x,
@@ -233,8 +261,10 @@ def apply_geometry(
         ph = max(-1.0, min(1.0, ph))
 
         out = img
-        # Lens distortion first: it is how the frame was captured, so it
-        # must be undone before straighten/keystone measure against it.
+        # Lens distortion first: it is a property of how the frame was
+        # captured, so it has to be undone before straighten/keystone measure
+        # anything against it. Correcting after rotation would straighten lines
+        # that are still bowed and leave the horizon fighting the curve.
         dist = float(adj.get("Distortion", 0.0) or 0.0) / 100.0
         dist = max(-1.0, min(1.0, dist))
         if abs(dist) > 1e-4:
@@ -272,18 +302,25 @@ def apply_geometry(
             if x1 - x0 >= 8 and y1 - y0 >= 8:
                 out = out[y0:y1, x0:x1]
 
+        # Anamorphic lens desqueeze: stretch width by ratio (1.33x, 1.5x, 1.6x, 2.0x).
         ratio = float(adj.get("AnamorphicRatio", 1.0) or 1.0)
         if abs(ratio - 1.0) > 1e-4 and ratio > 0.1:
             ch, cw = out.shape[:2]
             new_w = max(1, int(round(cw * ratio)))
-            interp = (
-                cv2.INTER_NEAREST
-                if preview
-                else (cv2.INTER_AREA if ratio < 1.0 else cv2.INTER_CUBIC)
-            )
+            interp = cv2.INTER_NEAREST if preview else (cv2.INTER_AREA if ratio < 1.0 else cv2.INTER_CUBIC)
             out = cv2.resize(out, (new_w, ch), interpolation=interp)
+
         return np.ascontiguousarray(out)
     except Exception:
+        # Same reasoning as unified_image_processor's apply fallback: an
+        # untransformed frame is indistinguishable from an uncropped one, so
+        # say why rather than letting a geometry failure look like intent.
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "[TRANSFORM] geometry stage failed; returning the untransformed "
+            "image", exc_info=True,
+        )
         return img
 
 

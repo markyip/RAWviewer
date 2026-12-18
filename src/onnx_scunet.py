@@ -23,29 +23,6 @@ DENOISE_MODEL_SHA256 = "d426f34a1b71670e43e6219161a3258fe65b03ece946467ae842737a
 LEGACY_DENOISE_MODEL_URL = "https://github.com/markyip/RAWviewer/releases/download/denoise-model-v1/restormer.onnx"
 LEGACY_DENOISE_MODEL_SHA256 = "fa43b07d631d61f084fb95e5e4942e188a4a0b51e905b651de2f4187f54b4f09"
 
-_SESSION_LOCK = threading.Lock()
-_SHARED_SESSIONS = {}
-_SHARED_IO = {}
-
-
-def _session_key(model_path: str) -> str:
-    return os.path.normcase(os.path.abspath(model_path))
-
-
-def release_scunet_sessions() -> None:
-    """Close cached denoise sessions (call when leaving Adjust / shutting down)."""
-    with _SESSION_LOCK:
-        sessions = list(_SHARED_SESSIONS.values())
-        _SHARED_SESSIONS.clear()
-        _SHARED_IO.clear()
-    for session in sessions:
-        closer = getattr(session, "close", None)
-        if callable(closer):
-            try:
-                closer()
-            except Exception:
-                pass
-
 
 def _sha256_of_file(path: str) -> str:
     import hashlib
@@ -167,6 +144,31 @@ def ensure_scunet_model_downloaded(cancel_check=None) -> bool:
             "[DENOISE] Failed to download AI denoise model from %s", _model_candidates()[0][1], exc_info=True
         )
         return False
+
+
+
+_SESSION_LOCK = threading.Lock()
+_SHARED_SESSIONS = {}
+_SHARED_IO = {}
+
+
+def _session_key(model_path: str) -> str:
+    return os.path.normcase(os.path.abspath(model_path))
+
+
+def release_scunet_sessions() -> None:
+    """Close cached denoise sessions (call when leaving Adjust / shutting down)."""
+    with _SESSION_LOCK:
+        sessions = list(_SHARED_SESSIONS.values())
+        _SHARED_SESSIONS.clear()
+        _SHARED_IO.clear()
+    for session in sessions:
+        closer = getattr(session, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:
+                pass
 
 
 class SCUNetONNX:

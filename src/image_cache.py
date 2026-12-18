@@ -699,7 +699,15 @@ class PersistentEXIFCache:
             return None
 
         storage_path = _exif_cache_path_key(file_path)
-        exif_blob = _encode_exif_blob(exif_info.get("exif_data", {}))
+        inner = exif_info.get("exif_data", {})
+        inner = dict(inner) if isinstance(inner, dict) else {}
+        # Catalog fields live on the top-level put() dict (same shape as
+        # get()/rate/label/keywords writers) but the SQLite row only stores
+        # nested exif_data. Copy them into the blob so restart can promote.
+        for key in ("rating", "color_label", "keywords"):
+            if key in exif_info:
+                inner[key] = exif_info[key]
+        exif_blob = _encode_exif_blob(inner)
 
         capture_time = exif_info.get('capture_time')
         if not capture_time:
@@ -923,7 +931,9 @@ class PersistentEXIFCache:
                     'original_width': result_width if result_width else exif_data.get('original_width'),
                     'original_height': result_height if result_height else exif_data.get('original_height'),
                     'raw_exif_sensor_meta_ver': int(sensor_meta_ver),
-                    'rating': rating_val,
+                    'rating': rating_val if rating_val else exif_data.get('rating', 0),
+                    'color_label': exif_data.get('color_label', '') or '',
+                    'keywords': exif_data.get('keywords', []) or [],
                 }
                 if verified_orient:
                     result_dict['verified_orientation'] = True
@@ -1187,7 +1197,9 @@ class PersistentEXIFCache:
                         "original_width": result_width,
                         "original_height": result_height,
                         "raw_exif_sensor_meta_ver": sensor_meta_ver,
-                        "rating": rating_val,
+                        "rating": rating_val if rating_val else (exif_data.get("rating", 0) if exif_data else 0),
+                        "color_label": (exif_data.get("color_label") or "") if exif_data else "",
+                        "keywords": (exif_data.get("keywords") or []) if exif_data else [],
                     }
                     if row_verified:
                         row_dict["verified_orientation"] = True
@@ -1314,7 +1326,7 @@ class PersistentEXIFCache:
                     if ct_col and str(ct_col).strip():
                         out[nk] = str(ct_col)
             if not out:
-                # Rare: capture_time only inside pickled blob
+                # Rare: capture_time only inside the exif_data blob
                 for pattern in patterns:
                     with self.lock:
                         rows = conn.execute(
@@ -1388,7 +1400,13 @@ class PersistentThumbnailCache:
         self._file_stats_cache = {}
         self._file_stats_cache_lock = threading.RLock()
         self._file_stats_cache_max_size = 1000
-        
+
+        # Paths whose moved-entry recovery already came up empty; see
+        # _rekey_moved_entry. Keeps the scroll path to one extra query per
+        # uncached file, ever.
+        self._rekey_misses: set = set()
+        self._rekey_lock = threading.RLock()
+
         self._init_db()
     
     def _get_connection(self):
@@ -1425,10 +1443,76 @@ class PersistentThumbnailCache:
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_file_path ON thumbnail_cache(file_path)
                 """)
+                self._ensure_identity_index(conn)
                 conn.commit()
             except Exception:
                 pass
-    
+
+    @staticmethod
+    def _ensure_identity_index(conn) -> None:
+        """Index the (size, mtime) identity used to recognise a moved file."""
+        try:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_file_identity "
+                "ON thumbnail_cache(file_size, file_mtime)"
+            )
+        except Exception:
+            pass
+
+    def _rekey_moved_entry(self, file_path: str, key: str, file_size: int, file_mtime: float):
+        """Recover this file's cache entry from its old path after a move.
+
+        Entries are keyed by path, so moving or renaming a folder in Finder or
+        Explorer orphans every thumbnail, grid tile and preview in it and the
+        whole folder is decoded again from the RAW. The size and mtime a move
+        preserves are already stored, so the entry can be found and re-pointed.
+
+        Returns the row's ``cache_file`` on success, else None.
+
+        This runs ONLY after the path lookup missed, and a path that finds
+        nothing is remembered so a genuinely-uncached file pays one indexed
+        empty SELECT once and never again -- this is the gallery scroll path,
+        where an unconditional second query per tile would be felt.
+        """
+        with self._rekey_lock:
+            if key in self._rekey_misses:
+                return None
+        try:
+            conn = self._get_connection()
+            rows = conn.execute(
+                "SELECT file_path, cache_file FROM thumbnail_cache "
+                "WHERE file_size = ? AND file_mtime = ?",
+                (file_size, file_mtime),
+            ).fetchall()
+            basename = os.path.basename(file_path).lower()
+            for old_path, cache_file in rows:
+                if os.path.basename(str(old_path)).lower() != basename:
+                    continue
+                # Both present means this is a COPY, not a move; stealing the
+                # original's entry would evict a cache that is still in use.
+                if os.path.exists(str(old_path)):
+                    continue
+                jailed = self._jailed_cache_file(cache_file)
+                if not jailed or not os.path.exists(jailed):
+                    continue
+                with self.lock:
+                    try:
+                        conn.execute(
+                            "UPDATE thumbnail_cache SET file_path = ? WHERE file_path = ?",
+                            (key, old_path),
+                        )
+                        conn.commit()
+                    except sqlite3.IntegrityError:
+                        continue
+                return jailed
+        except Exception:
+            pass
+        with self._rekey_lock:
+            if len(self._rekey_misses) > 20000:
+                self._rekey_misses.clear()
+            self._rekey_misses.add(key)
+        return None
+
     def _get_file_hash(self, file_path: str) -> Tuple[int, float]:
         """Get file size and modification time for cache validation."""
         # Check cache first to avoid repeated os.stat() calls
@@ -1479,6 +1563,8 @@ class PersistentThumbnailCache:
             if row and row[0] == file_size and row[1] == file_mtime:
                 cache_file = self._jailed_cache_file(row[2])
                 return bool(cache_file) and os.path.exists(cache_file)
+            if row is None:
+                return bool(self._rekey_moved_entry(file_path, key, file_size, file_mtime))
         except Exception:
             pass
         return False
@@ -1508,9 +1594,15 @@ class PersistentThumbnailCache:
                 else:
                     # Cache file missing, remove from database
                     self.remove(file_path)
+            elif row is None:
+                # No row for this path -- the file may have been moved here.
+                recovered = self._rekey_moved_entry(file_path, key, file_size, file_mtime)
+                if recovered:
+                    with open(recovered, 'rb') as f:
+                        return f.read()
         except Exception:
             pass
-        
+
         return None
     
     def put(self, file_path: str, jpeg_data: bytes) -> bool:
@@ -1734,6 +1826,7 @@ class PersistentGridCache(PersistentThumbnailCache):
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_file_path ON thumbnail_cache(file_path)
                 """)
+                self._ensure_identity_index(conn)
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.commit()
             except Exception:
@@ -1778,6 +1871,7 @@ class PersistentPreviewCache(PersistentThumbnailCache):
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_file_path ON thumbnail_cache(file_path)
                 """)
+                self._ensure_identity_index(conn)
                 conn.commit()
             except Exception:
                 pass

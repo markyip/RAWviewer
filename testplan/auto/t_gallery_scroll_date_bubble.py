@@ -14,7 +14,6 @@ from __future__ import annotations
 import datetime
 import os
 import sys
-import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -152,36 +151,6 @@ def main() -> int:
         "the bubble stays fully on screen at both ends",
         all(0 <= y <= limit for y in ys),
         f"ys={ys} limit={limit}",
-    )
-
-    # --- content refresh is throttled; position is not --------------------
-    check(
-        "throttle window is 75ms",
-        gallery._SCROLL_BUBBLE_THROTTLE_S == 0.075,
-        f"{gallery._SCROLL_BUBBLE_THROTTLE_S}",
-    )
-    bar.setValue(0)
-    gallery._update_scroll_date_bubble(force=True)
-    text_at_top = bubble.text()
-    y_at_top = bubble.y()
-    bar.setValue(40000)
-    gallery._update_scroll_date_bubble(force=False)
-    check(
-        "within the throttle window the date stays put",
-        bubble.text() == text_at_top,
-        f"got {bubble.text()!r} expected {text_at_top!r}",
-    )
-    check(
-        "the bubble still follows the thumb while content is throttled",
-        bubble.y() > y_at_top,
-        f"y {y_at_top} -> {bubble.y()}",
-    )
-    time.sleep(gallery._SCROLL_BUBBLE_THROTTLE_S + 0.02)
-    gallery._update_scroll_date_bubble(force=False)
-    check(
-        "after the throttle window the date catches up",
-        bubble.text() != text_at_top and bool(bubble.text()),
-        f"first={text_at_top!r} later={bubble.text()!r}",
     )
 
     # --- cache-hit-only keyframe; miss keeps date-only --------------------

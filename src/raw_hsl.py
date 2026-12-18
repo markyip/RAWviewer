@@ -46,7 +46,6 @@ def _cv2_packs_hsv_as_uint8() -> bool:
     if _HSV_PACKING_PROBE is None:
         try:
             import cv2
-            import numpy as np
 
             probe = np.array(
                 [[[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],

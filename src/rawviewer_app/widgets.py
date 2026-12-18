@@ -227,7 +227,7 @@ class CustomTitleBar(QFrame):
                 color: {theme.INK};
                 border-radius: 12px;
                 font-weight: bold;
-                font-size: 14px;
+                font-size: 15px;
             """)
         layout.addWidget(self.icon_label)
 
@@ -246,7 +246,7 @@ class CustomTitleBar(QFrame):
         )
         self.metadata_label.setStyleSheet(f"""
             color: {theme.INK_MUTED};
-            font-size: 12px;
+            font-size: 13px;
             font-weight: 500;
             padding: 0px 8px;
             letter-spacing: 0.15px;
@@ -406,7 +406,7 @@ class TopMetadataBar(QFrame):
         )
         self.metadata_label.setStyleSheet(f"""
             color: {theme.INK_MUTED};
-            font-size: 12px;
+            font-size: 13px;
             font-weight: 500;
             padding: 0px 8px;
             letter-spacing: 0.15px;
@@ -511,9 +511,8 @@ class CustomConfirmDialog(QDialog):
         self._message_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme.INK};
-                font-size: 16px;
+                font-size: 17px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px;
                 margin: 0px;
             }}
@@ -533,8 +532,7 @@ class CustomConfirmDialog(QDialog):
             self._info_label.setStyleSheet(f"""
                 QLabel {{
                     color: {theme.INK_MUTED};
-                    font-size: 14px;
-                    font-family: 'Roboto', 'Segoe UI', sans-serif;
+                    font-size: 15px;
                     padding: 0px;
                     margin: 0px;
                 }}
@@ -563,9 +561,8 @@ class CustomConfirmDialog(QDialog):
                 color: {theme.INK};
                 border: 1px solid {theme.LINE};
                 border-radius: 20px;
-                font-size: 14px;
+                font-size: 15px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px 24px;
                 outline: none;
             }}
@@ -599,9 +596,8 @@ class CustomConfirmDialog(QDialog):
                 color: {theme.INK};
                 border: 1px solid {theme.LINE};
                 border-radius: 20px;
-                font-size: 14px;
+                font-size: 15px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px 24px;
                 outline: none;
             }}
@@ -630,9 +626,8 @@ class CustomConfirmDialog(QDialog):
                 color: {theme.INK};
                 border: 1px solid {theme.LINE};
                 border-radius: 20px;
-                font-size: 14px;
+                font-size: 15px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px 24px;
                 outline: none;
             }}
@@ -863,9 +858,8 @@ class ExportProgressDialog(QDialog):
         self._message_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme.INK};
-                font-size: 14px;
+                font-size: 15px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px;
                 margin: 0px;
             }}
@@ -900,8 +894,7 @@ class ExportProgressDialog(QDialog):
         self._percent_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme.INK_MUTED};
-                font-size: 12px;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
+                font-size: 13px;
             }}
         """)
         bar_row.addWidget(self._percent_label)
@@ -924,9 +917,8 @@ class ExportProgressDialog(QDialog):
                 color: {theme.INK};
                 border: 1px solid {theme.LINE};
                 border-radius: 18px;
-                font-size: 13px;
+                font-size: 14px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px 20px;
                 outline: none;
             }}
@@ -977,8 +969,24 @@ class ExportProgressDialog(QDialog):
 
     def set_progress(self, percent: int) -> None:
         percent = max(0, min(100, int(percent)))
+        self._bar.setRange(0, 100)
         self._bar.setValue(percent)
         self._percent_label.setText(f"{percent}%")
+        self._percent_label.setVisible(True)
+
+    def set_indeterminate(self, on: bool = True) -> None:
+        """Marquee instead of a percentage.
+
+        For work whose length is not knowable in advance -- a segmentation
+        model on an image of unknown size. A determinate bar would have to
+        invent the number, and an invented percentage that stalls at 80% is
+        worse than an honest one that only says "still working".
+        """
+        if on:
+            self._bar.setRange(0, 0)
+            self._percent_label.setVisible(False)
+        else:
+            self.set_progress(0)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1090,9 +1098,8 @@ class CustomWarningDialog(QDialog):
         self._message_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme.INK};
-                font-size: 16px;
+                font-size: 17px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px;
                 margin: 0px;
             }}
@@ -1112,8 +1119,7 @@ class CustomWarningDialog(QDialog):
             self._info_label.setStyleSheet(f"""
                 QLabel {{
                     color: {theme.INK_MUTED};
-                    font-size: 14px;
-                    font-family: 'Roboto', 'Segoe UI', sans-serif;
+                    font-size: 15px;
                     padding: 0px;
                     margin: 0px;
                 }}
@@ -1142,9 +1148,8 @@ class CustomWarningDialog(QDialog):
                 color: {theme.INK};
                 border: 1px solid {theme.LINE};
                 border-radius: 20px;
-                font-size: 14px;
+                font-size: 15px;
                 font-weight: 500;
-                font-family: 'Roboto', 'Segoe UI', sans-serif;
                 padding: 0px 24px;
                 outline: none;
             }}
@@ -1346,7 +1351,7 @@ class SingleImageViewOverlay(QWidget):
             QLabel {{
                 background-color: {theme.rgba(theme.BURN_RGB, 200)};
                 color: {theme.INK};
-                font-size: 12px;
+                font-size: 13px;
                 font-weight: 600;
                 border-radius: 4px;
                 padding: 5px 10px;
@@ -1366,7 +1371,7 @@ class SingleImageViewOverlay(QWidget):
                 text = "Recovery preview"
                 if detail:
                     text = f"{text}{detail}"
-                text = f"{text} · fit only · P to exit"
+                text = f"{text} · Reconstruct, not HS sliders · fit only · P to exit"
             badge.setText(text)
             badge.adjustSize()
             badge.show()
@@ -1750,7 +1755,17 @@ class SingleImageViewOverlay(QWidget):
         if pw < 1 or ph < 1:
             return
         if not self._adj_user_placed:
-            x = max(self._HIST_MARGIN, pw - aw - self._HIST_MARGIN)
+            dock = "right"
+            viewer = getattr(self, "_viewer", None)
+            if viewer is not None and hasattr(viewer, "_adjust_panel_dock_side"):
+                try:
+                    dock = str(viewer._adjust_panel_dock_side() or "right").lower()
+                except Exception:
+                    dock = "right"
+            if dock == "left":
+                x = self._HIST_MARGIN
+            else:
+                x = max(self._HIST_MARGIN, pw - aw - self._HIST_MARGIN)
             y = max(self._HIST_MARGIN, (ph - ah) // 2)
             x = min(max(0, x), max(0, pw - aw))
             y = min(max(0, y), max(0, ph - ah))

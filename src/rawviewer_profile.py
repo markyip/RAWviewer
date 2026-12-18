@@ -93,11 +93,16 @@ MEMORY_TIER_DEFAULTS: dict[str, dict[str, str]] = {
         "RAWVIEWER_GALLERY_ACTIVE_CAP_FAST": "16",
         "RAWVIEWER_GALLERY_MAX_TASKS": "24",
         "RAWVIEWER_GALLERY_MAX_WIDGETS": "28",
+        # Hover full-res decode steals both RAW slots from tile fill.
         "RAWVIEWER_GALLERY_HOVER_PREFETCH": "0",
+        # Working Adjust base (not export): half-sensor 24MP is still ~70 MB+
+        # plus stage-cache copies. Cap the long edge so settle/masks stay light.
         "RAWVIEWER_EDIT_BASE_MAX_EDGE": "1600",
         "RAWVIEWER_EDIT_BASE_LRU_MAX": "1",
         "RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE": "480",
+        "RAWVIEWER_MASK_LAYERS_RAM_FRAC": "0.08",
         "RAWVIEWER_BG_POOL_THREADS": "2",
+        "RAWVIEWER_BANDED_WORKERS": "2",
     },
     # 10–12 GB unified memory
     "medium": {
@@ -126,7 +131,9 @@ MEMORY_TIER_DEFAULTS: dict[str, dict[str, str]] = {
         "RAWVIEWER_EDIT_BASE_MAX_EDGE": "2048",
         "RAWVIEWER_EDIT_BASE_LRU_MAX": "1",
         "RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE": "560",
+        "RAWVIEWER_MASK_LAYERS_RAM_FRAC": "0.10",
         "RAWVIEWER_BG_POOL_THREADS": "2",
+        "RAWVIEWER_BANDED_WORKERS": "2",
     },
     # 16 GB — conservative index workers to avoid jetsam during semantic + face
     "balanced": {
@@ -155,6 +162,7 @@ MEMORY_TIER_DEFAULTS: dict[str, dict[str, str]] = {
         "RAWVIEWER_EDIT_BASE_MAX_EDGE": "2560",
         "RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE": "640",
         "RAWVIEWER_BG_POOL_THREADS": "3",
+        "RAWVIEWER_BANDED_WORKERS": "3",
     },
     # 24 GB — near stock full defaults
     "high": {
@@ -208,13 +216,25 @@ def is_plus_build() -> bool:
     return resolved_profile() == "full"
 
 
-def ai_export_enabled() -> bool:
-    """False in Standard, where AI denoise is not offered.
+def edition_display_name() -> str:
+    """User-facing edition name: Standard or Plus."""
+    return "Standard" if is_lite_build() else "Plus"
 
-    The export menu used to decide this on model presence alone, which is
-    not an edition check. On any machine where the files exist for another
-    reason (previously ran Plus, dev checkout, downgrade), Standard then
-    offered Plus features. Mirrors Plus-when-unknown for dev checkouts.
+
+def ai_export_enabled() -> bool:
+    """False in Standard, where AI denoise and AI upscale are not offered.
+
+    The export menu used to decide this on model presence alone -- "is the
+    file on disk" -- which is not an edition check at all. It only looked
+    right because a Standard user has no way to fetch those models. It stops
+    looking right the moment the files exist for another reason: a machine
+    that has run Plus, a dev checkout, a downgrade, or a manual copy.
+    Standard then offered Plus features, and since neither onnx_scunet nor
+    onnx_realesrgan has an edition check of its own, they ran.
+
+    Mirrors raw_ai_masks.ai_masks_enabled, including behaving like Plus when
+    the profile is unknown (dev checkout, tests) rather than silently
+    removing working features.
     """
     if os.environ.get("RAWVIEWER_FORCE_AI_EXPORT", "").strip().lower() in (
         "1",
@@ -227,11 +247,6 @@ def ai_export_enabled() -> bool:
         return not is_lite_build()
     except Exception:
         return True
-
-
-def edition_display_name() -> str:
-    """User-facing edition name: Standard or Plus."""
-    return "Standard" if is_lite_build() else "Plus"
 
 
 _USER_RAWVIEWER_ENV: frozenset[str] | None = None
