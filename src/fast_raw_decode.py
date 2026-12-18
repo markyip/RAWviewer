@@ -51,13 +51,47 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+_STRIP_POOL_LOCK = threading.Lock()
+_STRIP_POOL: Optional[ThreadPoolExecutor] = None
+_STRIP_POOL_WORKERS: int = 0
+
+
+def _fast_raw_worker_count() -> int:
+    """Thread count for strip-fused CPU RAW decode (1..8).
+
+    Override via ``RAWVIEWER_FAST_RAW_WORKERS``. Default uses up to 8 logical
+    cores so scale + EA demosaic + color matrix + BT.709 LUT stay L2/L3-cache
+    resident in 256-row strips across cores without mutating global cv2 threads.
+    """
+    raw = str(os.environ.get("RAWVIEWER_FAST_RAW_WORKERS", "")).strip()
+    if raw:
+        try:
+            return max(1, min(16, int(raw)))
+        except ValueError:
+            pass
+    return max(1, min(8, os.cpu_count() or 4))
+
+
+def _strip_executor(workers: int) -> ThreadPoolExecutor:
+    global _STRIP_POOL, _STRIP_POOL_WORKERS
+    with _STRIP_POOL_LOCK:
+        if _STRIP_POOL is None or _STRIP_POOL_WORKERS != workers:
+            _STRIP_POOL = ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="fast-raw"
+            )
+            _STRIP_POOL_WORKERS = workers
+        return _STRIP_POOL
 
 
 class DecodeCancelled(Exception):
@@ -231,8 +265,11 @@ def wb_sanity_enabled() -> bool:
 # bodies score <= 0.21, the misparsed EOS R6 Mark III files score >= 1.12 --
 # threshold 0.5 sits in the middle of a >5x gap.
 _WB_SANITY_THRESHOLD = 0.5
+# Session caches are bounded LRU structures so long sessions don't grow them
+# without limit; 4096 entries covers many times a typical folder size.
+_SESSION_CACHE_LIMIT = 4096
 # key: normcase(abspath). Value: corrected cam_mul list, or None = checked, OK.
-_WB_CORRECTION_CACHE: Dict[str, Optional[list]] = {}
+_WB_CORRECTION_CACHE: "OrderedDict[str, Optional[list]]" = OrderedDict()
 # Per-MODEL verdict: the WB misparse is a parser-vs-model property, so once
 # one file of a model measures clean, later files of that model skip the
 # embedded-JPEG check entirely -- it costs ~38ms of thumb extract + decode +
@@ -250,9 +287,18 @@ _WB_MODEL_VERDICT: Dict[bytes, bool] = {}
 
 # Files whose fast-path unpack came back None this session, keyed on
 # (normcase path, mtime_ns, size) -- see unpack_raw. Re-probes if the file
-# changes on disk. Bounded by the number of distinct undecodable files a
-# session touches, which is tiny; a corrupt/exotic file is the exception.
-_UNPACK_UNSUPPORTED: set = set()
+# changes on disk. Stored as an OrderedDict used as a bounded LRU set (values
+# are None): a corrupt/exotic file is the exception, but a session scanning
+# thousands of bad files must not grow it without limit.
+_UNPACK_UNSUPPORTED: "OrderedDict[tuple, None]" = OrderedDict()
+
+
+def _session_cache_put(cache: OrderedDict, key, value) -> None:
+    """Bounded LRU insert for the session caches above."""
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > _SESSION_CACHE_LIMIT:
+        cache.popitem(last=False)
 
 
 def _wb_model_key(
@@ -478,6 +524,7 @@ class UnpackedRaw:
     black: np.ndarray  # per-channel black levels, shape (4,)
     scale_mul: np.ndarray  # dcraw scale_colors multipliers, shape (4,)
     rgb_cam: np.ndarray  # float32 3x3 camera->sRGB matrix
+    white: float = 65535.0  # sensor saturation level (for true RAW sensor histogram)
 
 
 def params_supported(params: Dict[str, Any], return_linear: bool = False) -> bool:
@@ -517,7 +564,9 @@ def params_supported(params: Dict[str, Any], return_linear: bool = False) -> boo
     if return_linear:
         if int(params.get("output_bps", 16)) != 16:
             return False
-        # Linear adjustments use highlight_mode > 0 (usually 2 for blend)
+        # This replica implements clip / unclip / blend (0–2) only.
+        # edit_base_decode_params requests Reconstruct(5); reject that so
+        # the caller falls through to LibRaw instead of silently clipping.
         hm = params.get("highlight_mode", 0)
         if getattr(hm, "value", hm) not in (0, 1, 2):
             return False
@@ -706,7 +755,7 @@ def _unpack_identity(file_path: str) -> Optional[tuple]:
 def _note_unpack_unsupported(file_path: str) -> None:
     ident = _unpack_identity(file_path)
     if ident is not None:
-        _UNPACK_UNSUPPORTED.add(ident)
+        _session_cache_put(_UNPACK_UNSUPPORTED, ident, None)
 
 
 def unpack_raw(
@@ -750,52 +799,62 @@ def _unpack_raw_impl(
 
     _t_unpack = time.perf_counter()
     try:
+        from contextlib import nullcontext
         import rawpy
+        from rawpy_gil import warm_file_head
 
-        if rawpy_lock is not None:
-            with rawpy_lock:
-                raw_ctx = rawpy.imread(file_path)
-        else:
-            raw_ctx = rawpy.imread(file_path)
-        with raw_ctx as raw:
-            if getattr(raw, "num_colors", 0) != 3:
-                return None
-            pattern = _visible_pattern(raw)
-            if pattern is None:
-                return None
-            pat_str = _pattern_string(pattern)
-            if pat_str is None:
-                return None
-            mosaic = raw.raw_image_visible
-            if mosaic is None or mosaic.ndim != 2 or mosaic.dtype != np.uint16:
-                return None  # linear/float DNG, monochrome, sRAW
-            # Copy while the rawpy handle is open (visible view borrows its
-            # buffer). Chunked like the gathers below to bound GIL holds.
-            mosaic = _chunked_copy(mosaic)
-            black = np.asarray(raw.black_level_per_channel, dtype=np.float64)
-            black = _resolve_black(raw, black)
-            white = float(raw.white_level)
-            cam_mul = np.asarray(raw.camera_whitebalance, dtype=np.float64).copy()
-            rgb_cam = _rgb_cam_from_cam_xyz(raw.rgb_xyz_matrix)
-            # WB sanity needs the embedded JPEG; extract while the handle is
-            # open, but only on this file's first unpack this session, and
-            # only when the camera model isn't already verified clean (the
-            # per-model verdict skips the ~38ms thumb+metric cost for every
-            # subsequent file from a well-parsed body).
-            thumb_bytes = None
-            wb_key = os.path.normcase(os.path.abspath(file_path))
-            model_key = _wb_model_key(rgb_cam, mosaic, black, white)
-            if (
-                wb_sanity_enabled()
-                and wb_key not in _WB_CORRECTION_CACHE
-                and _WB_MODEL_VERDICT.get(model_key) is not False
-            ):
-                try:
-                    t = raw.extract_thumb()
-                    if getattr(t, "format", None) == rawpy.ThumbFormat.JPEG:
-                        thumb_bytes = t.data
-                except Exception:
-                    thumb_bytes = None
+        # Warm the OS page cache outside the unpack semaphore so slow
+        # external-volume header I/O does not block sibling workers, while
+        # keeping macOS's GIL-held open_file() fast.
+        warm_file_head(file_path)
+
+        # Gate open_file() + lazy unpack() (raw_colors_visible /
+        # raw_image_visible) + mosaic copy under rawpy_lock. rawpy.imread()
+        # only opens the container — the actual LibRaw OpenMP unpack and
+        # ~2 B/px uint16 allocation happen lazily on raw_image_visible, so
+        # releasing the lock after imread() bypassed _UNPACK_CONCURRENCY and
+        # memory-pressure backoff.
+        lock_ctx = rawpy_lock if rawpy_lock is not None else nullcontext()
+        with lock_ctx:
+            with rawpy.imread(file_path) as raw:
+                if getattr(raw, "num_colors", 0) != 3:
+                    return None
+                pattern = _visible_pattern(raw)
+                if pattern is None:
+                    return None
+                pat_str = _pattern_string(pattern)
+                if pat_str is None:
+                    return None
+                mosaic = raw.raw_image_visible
+                if mosaic is None or mosaic.ndim != 2 or mosaic.dtype != np.uint16:
+                    return None  # linear/float DNG, monochrome, sRAW, NEFX, JXL DNG
+                # Copy while the rawpy handle is open (visible view borrows its
+                # buffer). Chunked like the gathers below to bound GIL holds.
+                mosaic = _chunked_copy(mosaic)
+                black = np.asarray(raw.black_level_per_channel, dtype=np.float64)
+                black = _resolve_black(raw, black)
+                white = float(raw.white_level)
+                cam_mul = np.asarray(raw.camera_whitebalance, dtype=np.float64).copy()
+                rgb_cam = _rgb_cam_from_cam_xyz(raw.rgb_xyz_matrix)
+                # WB sanity needs the embedded JPEG; extract while the handle is
+                # open, but only on this file's first unpack this session, and
+                # only when the camera model isn't already verified clean (the
+                # per-model verdict skips the ~38ms thumb+metric cost for every
+                # subsequent file from a well-parsed body).
+                thumb_bytes = None
+                wb_key = os.path.normcase(os.path.abspath(file_path))
+                model_key = _wb_model_key(rgb_cam, mosaic, black, white)
+                if (
+                    wb_sanity_enabled()
+                    and wb_key not in _WB_CORRECTION_CACHE
+                    and _WB_MODEL_VERDICT.get(model_key) is not False
+                ):
+                    try:
+                        t = raw.extract_thumb()
+                        if getattr(t, "format", None) == rawpy.ThumbFormat.JPEG:
+                            thumb_bytes = t.data
+                    except Exception:
+                        thumb_bytes = None
         if rgb_cam is None or black.shape[0] < 4 or cam_mul.shape[0] < 4:
             return None
         if cam_mul[0] <= 0 or cam_mul[1] <= 0 or cam_mul[2] <= 0:
@@ -831,13 +890,13 @@ def _unpack_raw_impl(
             if wb_key not in _WB_CORRECTION_CACHE:
                 if _WB_MODEL_VERDICT.get(model_key) is False:
                     # Model already verified clean this session -- skip.
-                    _WB_CORRECTION_CACHE[wb_key] = None
+                    _session_cache_put(_WB_CORRECTION_CACHE, wb_key, None)
                 else:
                     result = _wb_correction_from_jpeg(
                         file_path, thumb_bytes, mosaic, pattern, black,
                         scale_mul, rgb_cam, cam_mul,
                     )
-                    _WB_CORRECTION_CACHE[wb_key] = result
+                    _session_cache_put(_WB_CORRECTION_CACHE, wb_key, result)
                     # Record the model verdict only from a real measurement:
                     # a missing/undecodable thumb must not mark a potentially
                     # misparsed model as clean for the whole session.
@@ -856,7 +915,7 @@ def _unpack_raw_impl(
             file_path,
             mp=mosaic.shape[0] * mosaic.shape[1] / 1e6,
         )
-        return UnpackedRaw(
+        unpacked_obj = UnpackedRaw(
             file_path=file_path,
             mosaic=mosaic,
             pattern=pattern,
@@ -864,7 +923,15 @@ def _unpack_raw_impl(
             black=black,
             scale_mul=scale_mul,
             rgb_cam=rgb_cam,
+            white=white,
         )
+        try:
+            from raw_sensor_histogram import cache_raw_sensor_histogram_from_unpacked
+
+            cache_raw_sensor_histogram_from_unpacked(unpacked_obj)
+        except Exception:
+            pass
+        return unpacked_obj
     except Exception as e:
         logger.warning("[FAST_RAW] unpack failed for %s: %s", file_path, e)
         return None
@@ -939,49 +1006,92 @@ def finish_full_decode(
         if cancel_check is not None and cancel_check():
             raise DecodeCancelled(unpacked.file_path)
 
-    # The numpy LUT gathers below hold the GIL (unlike cv2 calls and
-    # rawpy's postprocess, which release it) -- a single full-frame
-    # gather is a 60-120ms GIL stall that visibly freezes the Qt event
-    # loop when this runs on an in-process worker thread (the default on
-    # macOS, where the LibRaw process pool is off). Chunking rows bounds
-    # each GIL hold to a few ms; the interpreter can schedule the GUI
-    # thread between chunks. Output is byte-identical to the unchunked
-    # version. Chunk height must stay even to preserve the CFA phase.
-    chunk = 256
+    # Strip-fused parallel pipeline: process even-aligned 256-row strips with a
+    # 4-row even overlap so cv2 EA demosaicing borders match a full-frame pass
+    # bit-for-bit, then trim the overlap before in-place cv2.transform and
+    # BT.709 LUT lookup. Keeping each strip small keeps scaled/rgb16/srgb16 hot
+    # in L2/L3 cache (cutting peak intermediate RAM ~40x on 45MP frames: ~650MB
+    # -> ~15MB) and runs ~3-3.5x faster across cores with fast per-strip cancel
+    # responsiveness and without mutating global cv2.setNumThreads().
+    strip_h = 256  # must stay even to preserve CFA phase
+    pad = 4  # even overlap >= EA demosaic kernel radius
     mosaic, pattern = unpacked.mosaic, unpacked.pattern
     luts = _scale_luts(unpacked)
-    h = mosaic.shape[0]
-    scaled = np.empty_like(mosaic)
-    for y0 in range(0, h, chunk):
-        _abort_if_cancelled()
-        src = mosaic[y0 : y0 + chunk]
-        dst = scaled[y0 : y0 + chunk]
-        for (dy, dx), ci in np.ndenumerate(pattern):
-            dst[dy::2, dx::2] = luts[ci][src[dy::2, dx::2]]
-
-    _abort_if_cancelled()
+    h, w = mosaic.shape
     code = getattr(cv2, f"COLOR_Bayer{_BAYER_TO_CV2[unpacked.pat_str]}2RGB_EA")
-    rgb16 = cv2.demosaicing(scaled, code)
-    _abort_if_cancelled()
-    # uint16 in/out: cv2.transform saturates to [0, 65535] for free
-    # (within 1 LSB of the float path on ~0.001% of pixels).
-    srgb16 = cv2.transform(rgb16, unpacked.rgb_cam)
-    if return_linear:
-        perf_mark(
-            "decode_full_cpu_linear",
-            (time.perf_counter() - _t0) * 1000.0,
-            unpacked.file_path,
-            mp=srgb16.shape[0] * srgb16.shape[1] / 1e6,
+    rgb_cam = unpacked.rgb_cam
+    glut = None if return_linear else _gamma_lut8()
+    out = np.empty((h, w, 3), dtype=np.uint16 if return_linear else np.uint8)
+    pat_items = tuple(((dy, dx), int(ci)) for (dy, dx), ci in np.ndenumerate(pattern))
+    try:
+        from rawviewer_core_bridge import (
+            rust_core_available,
+            rust_gamma_u16_to_u8,
+            rust_scale_bayer_u16,
         )
-        return srgb16
 
-    glut = _gamma_lut8()
-    out = np.empty(srgb16.shape, dtype=np.uint8)
-    for y0 in range(0, srgb16.shape[0], chunk):
-        _abort_if_cancelled()
-        out[y0 : y0 + chunk] = glut[srgb16[y0 : y0 + chunk]]
+        use_rust = rust_core_available()
+    except Exception:
+        use_rust = False
+        rust_scale_bayer_u16 = None  # type: ignore[assignment]
+        rust_gamma_u16_to_u8 = None  # type: ignore[assignment]
+
+    _abort_if_cancelled()
+    cancelled = False
+
+    def _process_strip(y0: int) -> None:
+        nonlocal cancelled
+        if cancelled or (cancel_check is not None and cancel_check()):
+            cancelled = True
+            return
+        y1 = min(h, y0 + strip_h)
+        sy0 = max(0, y0 - pad)
+        sy1 = min(h, y1 + pad)
+        src = mosaic[sy0:sy1]
+        sc_strip = np.empty_like(src)
+        if use_rust and rust_scale_bayer_u16 is not None:
+            if rust_scale_bayer_u16(src, pattern, luts, dst=sc_strip, n_threads=1) is None:
+                for (dy, dx), ci in pat_items:
+                    sc_strip[dy::2, dx::2] = luts[ci][src[dy::2, dx::2]]
+        else:
+            for (dy, dx), ci in pat_items:
+                sc_strip[dy::2, dx::2] = luts[ci][src[dy::2, dx::2]]
+        if cancelled or (cancel_check is not None and cancel_check()):
+            cancelled = True
+            return
+        rgb = cv2.demosaicing(sc_strip, code)
+        top_trim = y0 - sy0
+        rgb = rgb[top_trim : top_trim + (y1 - y0)]
+        if return_linear:
+            # uint16 in/out: cv2.transform saturates to [0, 65535] for free
+            # (within 1 LSB of the float path on ~0.001% of pixels).
+            cv2.transform(rgb, rgb_cam, dst=out[y0:y1])
+        else:
+            cv2.transform(rgb, rgb_cam, dst=rgb)
+            if use_rust and rust_gamma_u16_to_u8 is not None:
+                if rust_gamma_u16_to_u8(rgb, glut, dst=out[y0:y1], n_threads=1) is None:
+                    out[y0:y1] = glut[rgb]
+            else:
+                out[y0:y1] = glut[rgb]
+
+    ys = list(range(0, h, strip_h))
+    workers = _fast_raw_worker_count()
+    if len(ys) > 1 and workers > 1:
+        pool = _strip_executor(workers)
+        futures = [pool.submit(_process_strip, y0) for y0 in ys]
+        for fut in futures:
+            fut.result()
+    else:
+        for y0 in ys:
+            _process_strip(y0)
+            if cancelled:
+                break
+
+    if cancelled or (cancel_check is not None and cancel_check()):
+        raise DecodeCancelled(unpacked.file_path)
+
     perf_mark(
-        "decode_full_cpu",
+        "decode_full_cpu_linear" if return_linear else "decode_full_cpu",
         (time.perf_counter() - _t0) * 1000.0,
         unpacked.file_path,
         mp=out.shape[0] * out.shape[1] / 1e6,
@@ -1025,6 +1135,30 @@ def _decode_half_from_unpacked_impl(
         if cancel_check is not None and cancel_check():
             raise DecodeCancelled(unpacked.file_path)
 
+    _abort_if_cancelled()
+    # Hybrid Rust fused half-size decode (~4.7x faster, single cache-resident
+    # pass across cores, GIL-free).
+    try:
+        from rawviewer_core_bridge import rust_bayer_half_decode
+
+        rust_out = rust_bayer_half_decode(
+            unpacked.mosaic,
+            unpacked.pattern,
+            unpacked.black,
+            unpacked.scale_mul,
+            unpacked.rgb_cam,
+            None if return_linear else _gamma_lut8(),
+            return_linear=return_linear,
+            n_threads=_fast_raw_worker_count(),
+        )
+        if rust_out is not None:
+            _abort_if_cancelled()
+            return rust_out
+    except DecodeCancelled:
+        raise
+    except Exception:
+        pass
+
     mosaic = unpacked.mosaic
     h, w = mosaic.shape
     if h % 2 or w % 2:
@@ -1032,38 +1166,78 @@ def _decode_half_from_unpacked_impl(
         # (raw 0 -> clips to black after black-subtract, greens average the
         # zero in) -- parity-verified against rawpy on a 5463x8191 CR3.
         mosaic = np.pad(mosaic, ((0, h % 2), (0, w % 2)), mode="constant")
-    acc = {"R": None, "B": None}
-    greens = []
+        h, w = mosaic.shape
+
+    r_pos = None
+    b_pos = None
+    g_pos: list = []
     for (dy, dx), ci in np.ndenumerate(unpacked.pattern):
-        _abort_if_cancelled()
-        # dcraw scale_colors as one saturating SIMD op: uint16 saturation
-        # is exactly the camera-space [0, 65535] clip (the step that keeps
-        # clipped highlights neutral). ~7x faster than the numpy float
-        # equivalent; quantization is <=0.5 LSB16 pre-matrix, parity-gated.
-        plane = np.ascontiguousarray(mosaic[dy::2, dx::2])
-        sc = float(unpacked.scale_mul[ci])
-        scaled = cv2.addWeighted(plane, sc, plane, 0.0, -float(unpacked.black[ci]) * sc)
+        entry = (int(dy), int(dx), float(unpacked.scale_mul[ci]), -float(unpacked.black[ci]) * float(unpacked.scale_mul[ci]))
         if ci == 0:
-            acc["R"] = scaled
+            r_pos = entry
         elif ci == 2:
-            acc["B"] = scaled
+            b_pos = entry
         else:
-            greens.append(scaled)
-    if acc["R"] is None or acc["B"] is None or not greens:
+            g_pos.append(entry)
+    if r_pos is None or b_pos is None or not g_pos:
         return None
-    green = (
-        greens[0]
-        if len(greens) == 1
-        else cv2.addWeighted(greens[0], 0.5, greens[1], 0.5, 0.0)
-    )
+
+    h2, w2 = h // 2, w // 2
+    rgb_cam = unpacked.rgb_cam
+    glut = None if return_linear else _gamma_lut8()
+    out = np.empty((h2, w2, 3), dtype=np.uint16 if return_linear else np.uint8)
+
     _abort_if_cancelled()
-    cam3 = cv2.merge([acc["R"], green, acc["B"]])
-    # uint16 in/out: saturates to [0, 65535], same as the full-res path.
-    srgb16 = cv2.transform(cam3, unpacked.rgb_cam)
-    _abort_if_cancelled()
-    if return_linear:
-        return srgb16
-    return _gamma_lut8()[srgb16]
+    cancelled = False
+    strip_h2 = 256  # 256 half-res rows = 512 mosaic rows
+
+    def _scale_plane(src_rows: np.ndarray, entry: tuple) -> np.ndarray:
+        dy, dx, sc, beta = entry
+        plane = np.ascontiguousarray(src_rows[dy::2, dx::2])
+        return cv2.addWeighted(plane, sc, plane, 0.0, beta)
+
+    def _process_half_strip(y0: int) -> None:
+        nonlocal cancelled
+        if cancelled or (cancel_check is not None and cancel_check()):
+            cancelled = True
+            return
+        y1 = min(h2, y0 + strip_h2)
+        src_rows = mosaic[y0 * 2 : y1 * 2]
+        r = _scale_plane(src_rows, r_pos)
+        b = _scale_plane(src_rows, b_pos)
+        if len(g_pos) == 1:
+            g = _scale_plane(src_rows, g_pos[0])
+        else:
+            g = cv2.addWeighted(
+                _scale_plane(src_rows, g_pos[0]),
+                0.5,
+                _scale_plane(src_rows, g_pos[1]),
+                0.5,
+                0.0,
+            )
+        cam3 = cv2.merge([r, g, b])
+        if return_linear:
+            cv2.transform(cam3, rgb_cam, dst=out[y0:y1])
+        else:
+            cv2.transform(cam3, rgb_cam, dst=cam3)
+            out[y0:y1] = glut[cam3]
+
+    ys = list(range(0, h2, strip_h2))
+    workers = _fast_raw_worker_count()
+    if len(ys) > 1 and workers > 1:
+        pool = _strip_executor(workers)
+        futures = [pool.submit(_process_half_strip, y0) for y0 in ys]
+        for fut in futures:
+            fut.result()
+    else:
+        for y0 in ys:
+            _process_half_strip(y0)
+            if cancelled:
+                break
+
+    if cancelled or (cancel_check is not None and cancel_check()):
+        raise DecodeCancelled(unpacked.file_path)
+    return out
 
 
 def try_fast_raw_decode(

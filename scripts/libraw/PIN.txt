@@ -1,22 +1,28 @@
-# Pinned LibRaw used for RAWviewer packaging (new Sony ARW6 / A7 V support).
+# Pinned LibRaw used for RAWviewer packaging (Sony ARW6 + LibRaw 202611 Nikon HE/HE*).
+#
+# Target release: LibRaw 202611 snapshot (master / tag 202611, Nov 2026+)
+#   - Adds native Nikon HE / HE* decoding (Z6 III, Z8, Z9, Zf) with OpenMP
+#     3-pass parallelism (nikonhe_decode_loop1..3).
+#   - Adds Canon EOS R6 Mark III / V1, Sony A7 V / A7R VI, Nikon Z5 II,
+#     Fujifilm GFX 100RF / X-E5 / X-M5, Panasonic S1 II, OM-3.
+#   - Fixes CVE-2026-150718 (CR3 NULL deref) and CVE-2026-135177 (Pentax 4-shot OOB).
+#   - ABI note: LibRaw 202611 introduces LIBRAW_ABI_VERSION in
+#     LibRaw::LibRaw(flags, caller_abi). build_libraw_openmp.sh and
+#     build_libraw_windows.ps1 detect LIBRAW_ABI_VERSION automatically and
+#     rebuild rawpy against the 202611 headers when present so ABI matches.
+#
+# To advance the submodule to LibRaw 202611 when online:
+#   git -C third_party/LibRaw fetch --tags origin
+#   git -C third_party/LibRaw checkout origin/master   # or tag/commit >= 202611
+#   git add third_party/LibRaw
+#   # Then update LibRaw=<commit> below and run:
+#   #   macOS:   RAWVIEWER_LIBRAW_FORCE=1 bash scripts/libraw/build_libraw_openmp.sh
+#   #   Windows: $env:RAWVIEWER_LIBRAW_FORCE="1"; powershell -File scripts\libraw\build_libraw_windows.ps1
 #
 # LibRaw (third_party/LibRaw)
-#   commit:  df226ea4178ccd74245f4f13c23adddfa01411c9
-#   date:    2026-08-18
-#   note:    master tip that includes sony_arw6 (PR #824) and follow-ups.
-#            Version macros still say 0.22.0-Release; SHLIB_CURRENT is 26.
-#            We keep installing as rawpy's expected names:
-#              Windows: raw_r.dll
-#              macOS:   libraw_r.25.dylib  (stock rawpy 0.27 soname)
-#
+#   target:  202611 (master; current offline checkout 7a212a01d3c027b01cde0e9e726b61a8bdd1a234)
 # LibRaw-cmake (third_party/LibRaw-cmake)
-#   commit:  eb98e43 (master; JasPer optional / unused for 0.22+)
-#
-# Verified locally against Sony ILCE-7M5 _DSC6131.ARW (2026-08-22):
-#   stock rawpy/LibRaw 0.22.1 → LibRawFileUnsupportedError
-#   this pin → open + postprocess + decode_raw_edit_base OK
-#
-# Bump: update both submodule gitlinks, this file, and re-run packaging smoke
-# on an A7 V (or newer) ARW before merging.
-LibRaw=df226ea4178ccd74245f4f13c23adddfa01411c9
+#   commit:  eb98e43
+LibRawTarget=202611
+LibRaw=7a212a01d3c027b01cde0e9e726b61a8bdd1a234
 LibRaw-cmake=eb98e43

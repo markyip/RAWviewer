@@ -1,11 +1,14 @@
-"""One-shot automatic adjustments: Auto WB, Auto Tone, and Auto straighten.
+"""One-shot automatic adjustments: Auto (WB + tone + straighten).
 
-Estimators feed the existing manual controls. Auto WB produces a neutral-gray
-sample for raw_adjustments.solve_white_balance_from_sample (the same solver the
-WB dropper uses). Auto Tone overwrites the six PV2012 Light sliders from the
-unedited edit base. Auto straighten produces a CropAngle for the Transform
-slider. The Adjust panel also has a combined Auto that runs all three. Nothing
-here writes pixels or sidecars itself.
+The Adjust panel has a single Auto button. The host runs the three ESTIMATORS
+in this module and writes Temperature/Tint, the six PV2012 Light sliders, and
+CropAngle in one save — so Ctrl+Z undoes the lot. Saturation, Vibrance and HSL
+are never written; colour after Auto is hand-graded in Color / WB and HSL.
+
+Each estimator still exists on its own for tests and for the WB dropper
+(which is not Auto). Nothing here writes pixels or sidecars itself; that is
+the whole reason this module exists rather than reusing raw_tone_recovery.
+
 """
 
 from __future__ import annotations

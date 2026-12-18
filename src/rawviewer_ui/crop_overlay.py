@@ -43,7 +43,35 @@ class CropOverlayItem(QGraphicsObject):
         self._drag_origin = QPointF()
         self._drag_start_insets = (0.0, 0.0, 0.0, 0.0)
         self._hover_mode = ""
+        self._interactive = True
         self.hide()
+
+    def set_interactive(self, enabled: bool) -> None:
+        """Allow or forbid edge/corner drags.
+
+        Geometry-overlay preview reuses this item to SHOW the crop frame while
+        straighten/perspective is live, but those edges must not be editable --
+        otherwise dragging near the photo boundary silently crops and looks
+        like the image itself is resizing. Explicit Crop mode turns this on.
+        """
+        enabled = bool(enabled)
+        self._interactive = enabled
+        if enabled:
+            self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+            self.setAcceptHoverEvents(True)
+        else:
+            self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            self.setAcceptHoverEvents(False)
+            self._drag_mode = None
+            self._apply_hover_cursor("")
+        # Interactivity now decides what paint() draws (handles and thirds
+        # guides), so a change to it is a visual change and has to repaint.
+        # Without this the item keeps whatever it last drew until something
+        # else happens to dirty it.
+        self.update()
+
+    def is_interactive(self) -> bool:
+        return bool(getattr(self, "_interactive", True))
 
     def boundingRect(self) -> QRectF:
         return QRectF(0, 0, max(1, self._img_w), max(1, self._img_h))
@@ -108,6 +136,20 @@ class CropOverlayItem(QGraphicsObject):
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(crop)
+
+        if not self._interactive:
+            # Preview-only: the frame alone, showing what the geometry will cut.
+            #
+            # No rule-of-thirds guides here, and this early-out has to stay
+            # ABOVE them. This item is reused for the passive geometry-overlay
+            # preview, which stays on for as long as straighten/perspective is
+            # non-zero -- so drawing the guides unconditionally left a 3x3 grid
+            # over the photo from the moment the frame was straightened until
+            # the rotation was set back to zero, with nothing on screen
+            # explaining it or offering to turn it off. Thirds guides are a
+            # framing aid for someone actively dragging a crop; passive
+            # geometry preview is not that.
+            return
 
         # Rule-of-thirds guides inside the crop.
         guide = QPen(QColor(*theme.INK_RGB, 90))
@@ -223,14 +265,23 @@ class CropOverlayItem(QGraphicsObject):
             pass
 
     def hoverMoveEvent(self, event) -> None:
+        if not self._interactive:
+            event.ignore()
+            return
         self._apply_hover_cursor(self._hit_test(event.pos()))
         super().hoverMoveEvent(event)
 
     def hoverLeaveEvent(self, event) -> None:
+        if not self._interactive:
+            event.ignore()
+            return
         self._apply_hover_cursor("")
         super().hoverLeaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
+        if not self._interactive:
+            event.ignore()
+            return
         mode = self._hit_test(event.pos())
         if not mode:
             event.ignore()
@@ -241,7 +292,7 @@ class CropOverlayItem(QGraphicsObject):
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:
-        if not self._drag_mode or self._img_w <= 0 or self._img_h <= 0:
+        if not self._interactive or not self._drag_mode or self._img_w <= 0 or self._img_h <= 0:
             event.ignore()
             return
         dx = (event.pos().x() - self._drag_origin.x()) / self._img_w

@@ -60,7 +60,7 @@ def main() -> int:
         img[..., 2] = 0.1
         out = apply_cube_lut(img, lut, amount=100.0)
         check(
-            "identity LUT ~= input",
+            "identity LUT ≈ input",
             float(np.max(np.abs(out - img))) < 0.02,
             f"max_delta={float(np.max(np.abs(out - img))):.4f}",
         )
@@ -113,7 +113,7 @@ def main() -> int:
         big[..., 2] = 40
         tiny = downscale_rgb_for_lut_preview(big, long_edge=80)
         check(
-            "preview long edge <= 80",
+            "preview long edge ≤ 80",
             max(int(tiny.shape[0]), int(tiny.shape[1])) <= 80,
             f"shape={tiny.shape}",
         )

@@ -85,30 +85,16 @@ def main() -> int:
         or "LibRawFileUnsupportedError" in impl,
     )
 
-    # --- _nef_he_compressed helper still works for browse detection ---
-    class FakeCache:
-        def __init__(self, row):
-            self._row = row
-
-        def get_exif(self, file_path):
-            return self._row
-
-    def evaluate(file_path, cached_row):
-        m = type("M", (), {})()
-        m.image_cache = FakeCache(cached_row)
-        return mainmod.RAWImageViewer._nef_he_compressed(m, file_path)
+    # --- Nikon HE/HE* proactive special handling has been removed ---
+    import enhanced_raw_processor as erp
 
     check(
-        "HE-compressed NEF (cached flag True) -> True",
-        evaluate("photo.NEF", {"nef_he_compressed": True}) is True,
+        "proactive _nef_he_compressed helper removed from RAWImageViewer",
+        not hasattr(mainmod.RAWImageViewer, "_nef_he_compressed"),
     )
     check(
-        "non-HE NEF (cached flag False) -> False",
-        evaluate("photo.NEF", {"nef_he_compressed": False}) is False,
-    )
-    check(
-        "non-NEF file is never treated as HE-compressed",
-        evaluate("photo.ARW", {"nef_he_compressed": True}) is False,
+        "proactive _detect_nef_he_compression helper removed from enhanced_raw_processor",
+        not hasattr(erp, "_detect_nef_he_compression"),
     )
 
     print(f"\n{len(FAILURES)} failure(s)")

@@ -3,10 +3,57 @@
 **Language / 語言：** [English](RELEASE_NOTES.md) · 繁體中文
 
 
-## 🚀 版本 3.1.0
-**狀態：尚未合進 `main` — 落地車次是 `release/3.1.0`（PR #10）。GitHub Releases 目前仍是已打 tag 的 3.0.2。**
+## 🚀 版本 3.2.0
+**狀態：已合併至 `main`（經由 `3.1-followups`，整合 `development` 與 v3.2 升級於 `v3.1.0` 之上）。**
 
-**3.1.0 不是功能清單。** 相對於 **3.0.2**，重點是記憶體、圖庫載入／捲動、快取、匯出可靠度、當機／取消路徑、新 Sony 機身的 LibRaw，以及 Plus AI 降噪速度。測試：[`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md)。
+### AI 遮罩、智慧分割與互動式編輯升級
+
+- **macOS Apple Vision 主體分離與多主體挑選器（`apple_vision_masks.py`）：** 原生 `VNGenerateForegroundInstanceMaskRequest` 約 25 ms 完成且 0 MB 下載；偵測到 2 個以上前景主體時，跳出縮圖挑選器讓使用者一次遮罩全部或挑選單一主體（Windows／Linux 自動回退 BiRefNet 連通元件分群）。
+- **Depth Anything 3 Small（`DA3-SMALL`）與 SAM 2.1 Hiera-Tiny＋負向點擊：** 升級景深估算（含 DA2 回退）與點擊選取（含 MobileSAM 回退），新增**右鍵／Alt+點擊**負向排除點（`label=0`）。
+- **零額外空間純 OpenCV Guided Filter 邊緣吸附：** 將低解析度 AI 遮罩（主體、天空、SAM、景深）吸附至全解析度 RAW 亮度邊緣，大幅改善髮絲、樹葉與地平線邊界。
+- **遮罩互動與可靠度修正：** 修正群組遮罩與反轉遮罩（如 Blur background）的 Add／Erase 筆刷；新增 **重做（`Cmd+Shift+Z`／`Ctrl+Shift+Z`／`Ctrl+Y`）**；復原／刪除／SAM 微調時同步更新紅色遮罩疊圖並清除過期 SAM 座標；新增群組元件複製／刪除／跨群組拖曳與右鍵 Add (`+`)／Subtract (`−`) 切換；放大檢視且筆刷啟用時支援按住 `Space`＋拖曳平移。
+
+### 工作流程、分享、地圖與多語系
+
+- **MCP 即時重載（`QFileSystemWatcher`）：** 自動偵測外部 `.xmp` sidecar 變更（如 Headless MCP 伺服器寫入），即時重載 Adjust 滑桿／遮罩／預覽並於背景重建圖庫與底片列縮圖。
+- **App 內語言切換（`i18n.py`）：** `File → Language` 即時切換（English、繁體中文、日本語、系統預設），並於開啟 `ExportOptionsDialog`、`PeopleDialog`、`HDRPanoramaDialog`、`AlbumMapDialog` 時自動套用翻譯。
+- **Windows 無邊框標題列選單（`☰`）：** 於隱藏原生選單列時，從 `CustomTitleBar` 一鍵存取所有 `File`／工具／語言／快捷鍵項目。
+- **具名人物（`Shift+P`）與 `person:<name>` 搜尋：** 熟面孔分群、命名、合併與圖庫篩選（`people_clustering.py`、`people_dialog.py`）。
+- **AI 2× 放大強度滑桿（0–100%）與冷資料夾已編輯縮圖重生：** 於 AI 放大匯出選項與匯出佇列提供 Real-ESRGAN 混合強度滑桿，並於背景為既有 XMP 編輯資料夾重建圖庫縮圖。
+- **升級版 macOS 分享與純 Qt 地圖：** 跨程序 delegate AirDrop（JPEG＋RAW）、訊息、自動偵測 WhatsApp／LINE／Signal／Telegram／WeChat（套用方向與編輯的 JPEG＋雙型別剪貼簿），以及 LocateIt 風格純 Qt 互動地圖與相簿地點地圖（`Shift+M`）。
+
+---
+
+## 🚀 版本 3.1.0（含後續更新）
+**狀態：`3.1-followups` 分支（建基於 `v3.1.0`）。**
+
+**3.1.0 與後續更新**相對於 **3.0.2**，聚焦於記憶體與低階機可靠度、圖庫載入／捲動、快取正確性、匯出可靠度、**Rust 混合運算核心**、**LibRaw 202611** 支援與實用篩片／匯入工具。測試：[`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md)。
+
+### Rust 混合運算核心與 RAW 管線最佳化
+
+- **零相依原生 Rust 核心（`rust/rawviewer_core`）**：透過自動釋放 GIL 的 `ctypes` 載入（`src/rawviewer_core_bridge.py`，可用 `RAWVIEWER_RUST_CORE=0` 關閉；未編譯時自動回退 Python/OpenCV）。以 `pixi run build-rust` 或 `bash scripts/build_rust_core.sh`／`scripts\build_rust_core.ps1` 建置。
+- **分帶融合平行 CPU RAW 解碼（`fast_raw_decode.py`）：** 256 列快取常駐分帶讓 45 MP 峰值中介記憶體**降低約 40×**（~650 MB → ~15 MB），同時大幅加速：
+  - 45 MP 全解析度 sRGB8 解碼：**397.7 ms → 67.5 ms（約 5.9× 加速）**，位元完全一致（`maxdiff = 0`）。
+  - 45 MP 全解析度線性 uint16 解碼：**189.5 ms → 44.0 ms（約 4.3× 加速）**，位元完全一致。
+  - 45 MP 半解析度解碼：**103.5 ms → 21.2 ms（約 4.9× 加速）**。
+- **編輯與匯出加速：** Rust 加速 BT.709 抖動 8-bit 編碼（**約 4.7× 加速**，位元一致）、分帶 16-bit TIFF 匯出（`linear_to_export_uint16_srgb`，**約 1.9× 加速**），以及色度／亮度降噪 YCbCr 改用 SIMD `cv2.transform`（**約 2.1× 加速**）。
+- **LibRaw 202611 與格式支援：** `scripts/libraw/` 已更新支援 **LibRaw 202611**（原生 Nikon HE/HE\*、Canon R6 Mark III、Sony A7 V／A7R VI 與自動 `LIBRAW_ABI_VERSION` 偵測重建）；新增 `nefx` 與 `crn` 副檔名支援。
+
+### 新篩片與記憶卡匯入功能
+
+- **真實 RAW 感光元件直方圖（`raw_sensor_histogram.py`）：** 在已解碼 RAW 上雙擊直方圖卡片（**H**），可切換 12-EV log2 R/G/B 感測器直方圖與各色版真實高光／陰影裁切百分比。
+- **對焦峰值疊圖（`V`）：** 單張檢視與比較模式即時顯示 Sobel 銳利邊緣（青色高亮，Rust 核心 1.5 MP 約 3.8 ms），可與裁切疊圖（`J`）並存。
+- **快速 ±1 EV 曝光檢查（`[`／`]`／`\`）：** 單張瀏覽時即時加減 1–2 EV（僅預覽、不寫 XMP），方便判斷暗部／亮部可救回空間。
+- **連拍清晰度自動排序（`File → Rank Burst by Sharpness`）：** 依對焦框／中央區域 Tenengrad 清晰度為連拍或比較清單評分，並自動設最銳利幀為封面。
+- **SHA-256 驗證記憶卡匯入（`File → Ingest from Card…`，`Ctrl+Shift+I`）：** 複製 RAW／JPEG 與同名 XMP 至日期資料夾（`{date}`），逐檔 SHA-256 驗證並自動跳過已存在的相同檔案。
+
+### 審查與可靠度修正
+
+- **星級與 `verified_orientation` 重開後保留：** `exif_cache` 新增 SQLite 獨立 `rating` 與 `verified_orientation` 欄位（自動遷移、`fast_mode=True` 亦可讀取）、評分即時寫盤，單張檢視亦讀取 Lightroom XMP 星級。
+- **修正 HE/HE\* NEF／內嵌 JPEG 的 Adjust 與匯出泛白：** `_linear_float_from_buffer` 改用精確反 BT.709 LUT 還原 `uint8` 基底，消除先前 +52 階雙重 gamma 泛白。
+- **修正分帶 Dodge & Burn 匯出：** `apply_dodge_burn` 支援 `row_offset`／`full_height` 與執行緒安全快取鎖，陰影分帶重疊提高至 24 px。
+- **Plus AI 降噪首次下載與 Git LFS 驗證：** 拒絕 134 位元組 Git LFS 指標檔、Plus 在未下載前亦顯示 `AI Denoise` 子選單，並於匯出時按需下載與驗證模型。
+- **Adjust 互動細節修正：** `Esc` 優先取消白平衡滴管再關閉 Adjust；自動色調與自動拉直正確線性化 `uint8` 底圖；ColorChecker 校正完整套用 WB＋HSL＋復原＋XMP（且僅套用於同機身）；恢復 8 條滑桿的 `ClickFocus`、數值標籤點擊重設、`#adjust_auto_btn` 樣式、貼上 `LensCorrectionEnabled` 重新解碼，以及未編輯關閉 Adjust 時不再誤彈儲存提示。
 
 **沒有**使用者可見的記憶體分級選單；RAM 上限維持自動。**生成式編輯仍暫緩。**
 
@@ -20,7 +67,7 @@
 - **低階機器上 Adjust settle 維持輕量。** 拖曳滑桿本來就是約 640 px；放開後的 settle 仍用半幅感光元件（常達約 1200 萬像素）。≤16 GB 時工作底圖長邊現有上限（`RAWVIEWER_EDIT_BASE_MAX_EDGE`：low／medium／balanced 為 1600／2048／2560），即時預覽邊長也可縮小（480／560／640）。low／medium 的 edit-base LRU 為 1。**匯出仍以全解析度解碼。**
 - **圖庫縮圖 RAM 改為位元組預算**，不是無限堆 QPixmap：依分級 128／256／384／512／768 MiB（low → ultra）。超出就 LRU 淘汰。
 - **完整影像快取改以位元組預算為上限**（約快取記憶體上限的 55%），不是固定 8 張，較小的檔可保留更多張。
-- **OS 記憶體壓力退避** *（未提交）*：可用 RAM 持續偏低（或 Windows `dwMemoryLoad`／macOS jetsam 餘裕不足）連續數次閒置取樣後，本 session 縮小縮圖／全圖預算、暫停 idle 預載、並限制 unpack 並行。**不會**依目前可用量重分級，**不會**在拖 Adjust 時改 `RAWVIEWER_EDIT_BASE_MAX_EDGE`，也不會在下次啟動前自動加回預算。關閉：`RAWVIEWER_MEMORY_PRESSURE_BACKOFF=0`。
+- **OS 記憶體壓力退避**：可用 RAM 持續偏低（或 Windows `dwMemoryLoad`／macOS jetsam 餘裕不足）連續數次閒置取樣後，本 session 縮小縮圖／全圖預算、暫停 idle 預載、並限制 unpack 並行。**不會**依目前可用量重分級，**不會**在拖 Adjust 時改 `RAWVIEWER_EDIT_BASE_MAX_EDGE`，也不會在下次啟動前自動加回預算。關閉：`RAWVIEWER_MEMORY_PRESSURE_BACKOFF=0`。
 - **預覽長邊與 unpack 重疊**跟隨同一分級（例如 low：預覽最長邊 1280 px、unpack 並行 1）。Fast RAW／GPU demosaic 後備仍是 3.0 路徑；GPU 同時解碼數跟隨 **VRAM**，不是這層 RAM 覆寫。
 - **不在 3.1.0：** RAM 分級的 `RAWVIEWER_BANDED_WORKERS`，以及 OpenBLAS／Accelerate 跟隨同一上限。那些在 `development`（3.2+）。3.1 仍和 3.0.2 一樣，把 `OMP_NUM_THREADS` setdefault 成核心數的一半（2–8）。
 
@@ -31,13 +78,13 @@
 - **自動色調（一鍵 AUTO）** 在 Light 區段：從未經編輯的底圖估算白平衡＋曝光／對比／高光／陰影／白色／黑色＋拉直。不移動飽和度、自然飽和度或 HSL。Color / WB 仍有自動白平衡；Transform 仍有自動拉直。不是 P 鍵 RAW 復原預覽。Ctrl+Z 一次還原全部。
 - **Adjust 可停在左或右。** 標題列箭頭在水平分割器兩側切換；位置會記住。
 - **Looks 清單顯示 LUT 縮圖**（目前這張相片的 as-shot，不是即時滑桿結果）。編輯底圖就緒前只顯示名稱。
-- **Global 區段可重排。** Histogram 固定在最上。在區段標題按右鍵：上移／下移／重設順序。重開後仍在（QSettings，不是影像快取）。
+- **Global 區段可重排。** Histogram 固定在最上。拖曳區段把手（`⣿`）可重排，在區段標題按右鍵可**重設順序**（Reset Order）。重開後仍在（QSettings，不是影像快取）。
 - **Windows：開啟 Adjust 時提高顯示器亮度**（與 macOS 相同）。對最靠近視窗的螢幕走 DDC/CI，再試 `\\.\LCD`，再試 WMI `WmiMonitorBrightness`。絕不用 `SetDeviceGammaRamp`。可用 `RAWVIEWER_ADJUST_MAX_BRIGHTNESS=0` 關閉。
 - **Heal（H）大洞改走 NS+Telea。** 灰塵仍用快速 Telea；較大筆畫先跑 Navier–Stokes 再輕做一次 Telea 收尾。Inpaint 快取以來源緩衝的 weakref 為鍵（曝光／白平衡拖曳不會套用過期填補）。分帶匯出會傳 `row_offset`，修復戳記對齊塗到的列。（3.0.2 出貨時僅 Telea。）
 - **啟動 splash（包裝／安裝版）：** 品牌卡片含版本 · 版本類型與狀態列。frozen 與 Windows 安裝啟動會顯示；裸跑 `python src/main.py` 預設不顯示（除非 `RAWVIEWER_SHOW_SPLASH=1`）。主視窗就緒即關閉（macOS 若 Qt 延遲會重試隱藏）。
 - **ColorChecker 校正：** Color 區段 **Calibrate…** 開啟四角色卡對話框（可搜尋 DPReview 樣本）。儲存的相機設定檔會自動套用到之後同機身、尚無 XMP 的照片；橫幅＋Remove。
 
-### 圖庫捲動與載入 *（氣泡節流仍未提交）*
+### 圖庫捲動與載入
 
 - **載入佇列對準你正在看的畫面**，不是請求順序。跳轉不必等先前捲過的內容。畫面外已取消的縮圖不再卡住可視範圍（先前低階機器上要重開資料夾）。
 - **一開始就被取消的載入只收尾一次**，不會做兩次。
@@ -46,13 +93,13 @@
 - **切換資料夾不再清空縮圖快取**（3000 檔資料夾曾要約 27 秒）。
 - **開啟 Adjust 再離開、未做任何編輯，不再丟掉該相片的每一層快取。**
 - **已編輯相片的圖庫縮圖會在造訪後更新**，不再永遠停在內嵌 JPEG。
-- **捲軸日期氣泡不會每 tick 閃爍或解碼** *(未提交)*：內容有節流；預覽只吃記憶體快取命中，絕不碰磁碟。
+- **捲軸日期氣泡不會每 tick 閃爍或解碼**：內容有節流；預覽只吃記憶體快取命中，絕不碰磁碟。
 
 ### EXIF／sidecar 快取
 
 - **磁碟上的 EXIF blob 只走 JSON。** 3.1.0 不再 unpickle 舊列（快取目錄可寫入時等於任意程式碼執行）。非 JSON 列會 miss 一次，再寫成 JSON。寫 JSON 已是 3.0.2；停掉 pickle 才是 3.1 的安全差異。
 - **使用中 sidecar XML 只解析一次並共用** **不在** 3.1.0 *（仍與 3.2 遮罩 XMP 一起在 `development`）*。開 3.1 Adjust 不依賴它。
-- **EXIF 磁碟快取可保存先前只活在 RAM 的欄位** *(未提交)*，讓圖庫中繼資料（目前是星級）重開後仍在，不必等到重掃。這是快取正確性，不是新的目錄產品。
+- **EXIF 磁碟快取以獨立 SQLite 欄位保存星級與方向驗證狀態**，即使走 `fast_mode=True` 批次讀取，重開後星級也不再遺失。
 
 ### 匯出與 Plus AI 降噪 *（修 3.0.2 路徑上的問題）*
 

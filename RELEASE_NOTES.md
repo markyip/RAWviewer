@@ -3,10 +3,57 @@
 **Language / 語言：** English · [繁體中文](RELEASE_NOTES.zh-TW.md)
 
 
-## 🚀 Version 3.1.0
-**Status: not yet on `main` — landing train is `release/3.1.0` (PR #10). GitHub Releases still ship tagged 3.0.2.**
+## 🚀 Version 3.2.0
+**Status: merged onto `main` (via `3.1-followups`, uniting `development` + v3.2 upgrades on top of `v3.1.0`).**
 
-**3.1.0 is not a feature dump.** It is the next patch for memory, gallery load/scroll, cache, export reliability, crash/cancel paths, LibRaw for new Sony bodies, and Plus AI denoise speed relative to **3.0.2**. Testers: [`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md).
+### AI Masking, Segmentation & Interactive Editing Upgrades
+
+- **macOS Apple Vision Subject Separation & Multi-Instance Picker (`apple_vision_masks.py`):** Native `VNGenerateForegroundInstanceMaskRequest` runs in ~25 ms at 0 MB download; when 2+ subjects are detected, a thumbnail picker lets you mask All Subjects or pick any single subject individually (with BiRefNet connected-components fallback on Windows/Linux).
+- **Depth Anything 3 Small (`DA3-SMALL`) & SAM 2.1 Hiera-Tiny + Negative Clicks:** Upgraded Depth estimation (with DA2 fallback) and click segmentation (with MobileSAM fallback), plus **Right-click / Alt+click** negative exclusion points (`label=0`).
+- **Zero-MB Pure-OpenCV Guided Filter Edge-Snap:** Snaps upsampled AI masks (Subject, Sky, SAM, Depth) onto full-resolution RAW luminance edges for cleaner hair, foliage, and horizon boundaries.
+- **Masking UX & Reliability Fixes:** Fixed painting/erasing on grouped masks and inverted masks (e.g. Blur background); added **Redo (`Ctrl+Shift+Z` / `Ctrl+Y`)** alongside Undo (`Ctrl+Z`); synced mask overlay & cleared stale SAM state on Undo, Delete, and SAM refinement; added component-level Duplicate/Delete/Move-across-groups and right-click Add/Subtract (`+`/`−`) blend toggle; added `Space`+drag temporary pan while zoomed in with a mask tool armed.
+
+### Workflow, Sharing, Maps & Localization
+
+- **MCP Live-Reload (`QFileSystemWatcher`):** Automatically detects external `.xmp` sidecar edits (e.g. from the headless MCP server), reloads active Adjust sliders/masks/preview live, and rebakes gallery/filmstrip thumbnails.
+- **In-App UI Language Switcher (`i18n.py`):** Live `File → Language` switching (`English`, `繁體中文`, `日本語`, System Default) with automatic retranslation of dynamically opened dialogs (`ExportOptionsDialog`, `PeopleDialog`, `HDRPanoramaDialog`, `AlbumMapDialog`).
+- **Windows Frameless Titlebar Menu (`☰`):** Exposes all `File` / `Tools` / `Language` / `Keyboard Shortcuts` actions directly from `CustomTitleBar` when the native menu bar is hidden.
+- **Named People (`Shift+P`) & `person:<name>` Search:** Familiar-face clustering, naming, merging, and gallery filtering (`people_clustering.py`, `people_dialog.py`).
+- **AI Upscale Strength Slider (0–100%) & Cold-Folder Edited Tile Regen:** Context-aware Real-ESRGAN blend slider in Export Options & Export Queue, plus background tile baking for cold folders with existing XMP edits.
+- **Upgraded macOS Share & Pure-Qt Maps:** Out-of-process delegate AirDrop (JPEG + RAW), Messages, auto-detected WhatsApp/LINE/Signal/Telegram/WeChat with oriented edit-baked JPEG + dual-type pasteboard, and LocateIt-style pure-Qt slippy maps + Album Location Map (`Shift+M`).
+
+---
+
+## 🚀 Version 3.1.0 (+ Follow-ups)
+**Status: `3.1-followups` branch (built on top of `v3.1.0`).**
+
+**3.1.0 + follow-ups** focus on memory/low-RAM reliability, gallery load/scroll, cache correctness, export reliability, a **hybrid Rust compute core**, **LibRaw 202611** readiness, and high-impact culling & ingest tools relative to **3.0.2**. Testers: [`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md).
+
+### Hybrid Rust Compute Core & RAW Pipeline Optimizations
+
+- **Zero-dependency Rust native core (`rust/rawviewer_core`)** loaded automatically via GIL-free `ctypes` (`src/rawviewer_core_bridge.py`, opt-out `RAWVIEWER_RUST_CORE=0`; automatic Python/OpenCV fallback). Build with `pixi run build-rust` or `bash scripts/build_rust_core.sh` / `scripts\build_rust_core.ps1`.
+- **Strip-fused parallel CPU RAW decode (`fast_raw_decode.py`):** 256-row cache-resident strips cut peak intermediate RAM on 45 MP frames **~40×** (~650 MB → ~15 MB) while speeding up:
+  - 45 MP full-res sRGB8 decode: **397.7 ms → 67.5 ms (~5.9× faster)**, bit-identical (`maxdiff = 0`).
+  - 45 MP full-res linear uint16 decode: **189.5 ms → 44.0 ms (~4.3× faster)**, bit-identical.
+  - 45 MP half-res decode: **103.5 ms → 21.2 ms (~4.9× faster)**.
+- **Faster editing & export:** Rust-accelerated BT.709 dithered uint8 encode (**~4.7× faster**, bit-identical), banded 16-bit TIFF export (`linear_to_export_uint16_srgb`, **~1.9× faster**), and SIMD `cv2.transform` YCbCr conversion in chroma/luma NR (**~2.1× faster**).
+- **LibRaw 202611 readiness & formats:** `scripts/libraw/` updated for **LibRaw 202611** (native Nikon HE/HE\*, Canon R6 Mark III, Sony A7 V / A7R VI, and automatic `LIBRAW_ABI_VERSION` rawpy rebuild detection); added `nefx` and `crn` format support.
+
+### New Culling & Ingest Tools
+
+- **True RAW Sensor Histogram (`raw_sensor_histogram.py`):** Double-click the Histogram card (**H**) on a decoded RAW to toggle a 12-EV log2 R/G/B sensor histogram with exact per-channel highlight/shadow clipping %.
+- **Focus Peaking Overlay (`V`):** Real-time Sobel sharp-edge highlight (Rust kernel ~3.8 ms at 1.5 MP) in Single View and Compare mode; composes cleanly alongside Clipping (`J`).
+- **Quick ±1 EV Exposure Check (`[` / `]` / `\`):** Browse-only linear stop shift (−2 to +2 EV) in Single View to inspect shadow/highlight headroom without opening Adjust or writing XMP.
+- **Auto-Rank Burst by Sharpness (`File → Rank Burst by Sharpness`):** Scores active burst or Compare frames via AF-box/center Tenengrad sharpness and promotes the sharpest frame as cover.
+- **Verified Memory-Card Ingest (`File → Ingest from Card…`, `Ctrl+Shift+I`):** Copies RAW/JPEG + companion XMP files into optional `{date}` subfolders with byte-for-byte SHA-256 verification and automatic duplicate skip.
+
+### Audit & Reliability Fixes
+
+- **Star ratings & `verified_orientation` survive restart:** Dedicated SQLite `rating` + `verified_orientation` columns in `exif_cache` (auto-migrated, read even in `fast_mode=True`), immediate commit on rating, plus Lightroom XMP star read (`read_rating_for_file`) in single view.
+- **HE/HE\* NEF / embedded-JPEG Adjust & export fixed:** `_linear_float_from_buffer` now decodes display `uint8` via exact inverse BT.709 instead of `/255`, eliminating the +52-code double-gamma washout.
+- **Banded Dodge & Burn export fixed:** `apply_dodge_burn` now honors `row_offset` / `full_height` with a thread-safe gain cache lock, and banded shadow-damp overlap bumped to 24 px.
+- **Plus AI Denoise download & Git LFS safety:** Rejects 134-byte Git LFS pointer stubs, shows the Plus `AI Denoise` menu before first download, and downloads/verifies weights on demand with cancel/progress.
+- **Adjust UX polish:** `Esc` cancels an armed WB dropper before closing Adjust; Auto Tone & Auto Straighten linearize `uint8` bases; ColorChecker apply updates WB + HSL + undo + XMP only for matching cameras; restored `ClickFocus` on 8 sliders, value-label click-resets, `#adjust_auto_btn` styling, Paste `LensCorrectionEnabled` re-decode, and suppressed no-edit save status flashes.
 
 There is **no** user-facing memory-tier picker; RAM caps stay automatic. **Generative editing stays shelved.**
 
@@ -20,7 +67,7 @@ There is **no** user-facing memory-tier picker; RAM caps stay automatic. **Gener
 - **Adjust settle stays light.** Live-drag was already ~640 px; settle still used a half-sensor frame (often ~12 MP). On ≤16 GB the working Adjust base is now long-edge capped (`RAWVIEWER_EDIT_BASE_MAX_EDGE`: 1600 / 2048 / 2560 on low / medium / balanced) and live-drag may shrink (480 / 560 / 640). Edit-base LRU is 1 on low/medium. **Export still decodes at full resolution.**
 - **Gallery thumbnail RAM is a byte budget**, not an unbounded QPixmap pile: 128 / 256 / 384 / 512 / 768 MiB by tier (low → ultra). LRU eviction when the budget is exceeded.
 - **Full-image cache is a byte budget** (~55% of the cache memory cap), not a hard count of 8, so smaller files keep more of them.
-- **OS memory-pressure backoff** *(uncommitted)*: if available RAM stays low (or Windows `dwMemoryLoad` / macOS jetsam headroom is tight) for several idle samples, shrink thumbnail / full-image budgets, pause idle preload, and cap unpack concurrency for the rest of the session. Does **not** re-tier from installed RAM, does **not** change `RAWVIEWER_EDIT_BASE_MAX_EDGE` mid-Adjust, and does not auto-upgrade budgets until the next launch. Opt out: `RAWVIEWER_MEMORY_PRESSURE_BACKOFF=0`.
+- **OS memory-pressure backoff**: if available RAM stays low (or Windows `dwMemoryLoad` / macOS jetsam headroom is tight) for several idle samples, shrink thumbnail / full-image budgets, pause idle preload, and cap unpack concurrency for the rest of the session. Does **not** re-tier from installed RAM, does **not** change `RAWVIEWER_EDIT_BASE_MAX_EDGE` mid-Adjust, and does not auto-upgrade budgets until the next launch. Opt out: `RAWVIEWER_MEMORY_PRESSURE_BACKOFF=0`.
 - **Preview long-edge and unpack overlap** follow the same tiers (e.g. low: preview max 1280 px, unpack concurrency 1). Fast RAW / GPU demosaic fallbacks are unchanged 3.0 paths; GPU in-flight count still follows **VRAM**, not this RAM overlay.
 - **Not in 3.1.0:** RAM-tiered `RAWVIEWER_BANDED_WORKERS` and OpenBLAS / Accelerate following the same cap. Those live on `development` (3.2+). 3.1 still setdefaults `OMP_NUM_THREADS` to half the cores (2–8), as 3.0.2 already did.
 
@@ -31,13 +78,13 @@ These are editor UX / performance on the **existing 3.0 Adjust** — not 3.2 pro
 - **Auto Tone (one AUTO)** on the Light section: white balance + Exposure / Contrast / Highlights / Shadows / Whites / Blacks + straighten from the unedited photo. Does not move Saturation, Vibrance, or HSL. Color / WB still has Auto WB; Transform still has Auto straighten. Not the P-key RAW recovery preview. Ctrl+Z undoes the lot.
 - **Adjust docks left or right.** Header arrow flips the panel across a horizontal splitter; the side is remembered.
 - **Looks list shows LUT thumbs** of the current photo (as-shot, not live sliders). Names-only until the edit base is ready.
-- **Global sections can be reordered.** Histogram stays pinned at the top. Right-click a section header: Move Up / Move Down / Reset Order. Survives restart (QSettings, not the image cache).
+- **Global sections can be reordered.** Histogram stays pinned at the top. Drag the section grip (`⣿`) to reorder; right-click a section header for **Reset Order**. Survives restart (QSettings, not the image cache).
 - **Windows: raise display brightness while Adjust is open** (same as macOS). Uses DDC/CI on the monitor nearest the window, then `\\.\LCD`, then WMI `WmiMonitorBrightness`. Never `SetDeviceGammaRamp`. Disable with `RAWVIEWER_ADJUST_MAX_BRIGHTNESS=0`.
 - **Heal (H) uses NS+Telea on large holes.** Dust stays on fast Telea; bigger strokes run Navier–Stokes then a light Telea clean-up. Inpaint cache is keyed with a weakref to the source buffer (so Exposure/WB ticks cannot reuse a stale fill). Banded export passes `row_offset` so a heal stamp stays on the painted rows. (3.0.2 shipped Telea-only.)
 - **Startup splash (packaged / installed):** branded card with version · edition and a status footer. Shown for frozen and Windows-installed launches; skipped for bare `python src/main.py` unless `RAWVIEWER_SHOW_SPLASH=1`. Dismisses when the main window is ready (macOS retries hide if Qt lags).
 - **ColorChecker calibration:** Color section **Calibrate…** opens a four-corner chart dialog (optional DPReview sample search). Saved camera profile auto-applies to later photos from that body with no XMP; banner + Remove.
 
-### Gallery scroll and load *(bubble throttle still uncommitted)*
+### Gallery scroll and load
 
 - **The load queue aims at the viewport**, not enqueue order. Jumping no longer waits behind everything you scrolled past. Cancelled off-screen thumbs no longer block visible ones (a stall that needed a folder reload).
 - **A cancelled-at-start load finishes once**, not twice.
@@ -46,13 +93,13 @@ These are editor UX / performance on the **existing 3.0 Adjust** — not 3.2 pro
 - **Changing folder no longer wipes the thumbnail cache** (was ~27 s on a 3000-file folder).
 - **Opening Adjust and leaving without an edit no longer drops every cache tier** for that photo.
 - **An edited photo's gallery tile refreshes** after you visit it, instead of staying on the embedded JPEG.
-- **Scrollbar date bubble does not flash or decode on every tick** *(uncommitted)*: content is throttled; preview is an in-memory cache hit only, never disk.
+- **Scrollbar date bubble does not flash or decode on every tick**: content is throttled; preview is an in-memory cache hit only, never disk.
 
 ### EXIF / sidecar cache
 
 - **EXIF blobs on disk are JSON only.** 3.1.0 no longer unpickles leftover cache rows (that was arbitrary code execution if the cache directory was writable). Non-JSON rows miss once and are rewritten as JSON. Writing JSON was already 3.0.2; stopping pickle is the 3.1 safety delta.
 - **Shared sidecar XML parse** while a photo is in use is **not** in 3.1.0 *(still on `development` with 3.2 mask XMP)*. Opening Adjust in 3.1 does not depend on it.
-- **EXIF disk cache can persist fields that previously lived only in RAM** *(uncommitted)* so gallery metadata (stars today) survives restart instead of vanishing until a rescan. This is a cache-correctness fix, not a new catalog product.
+- **EXIF disk cache persists ratings and verified orientation** in dedicated SQLite columns so stars and orientation verification survive restart even in `fast_mode=True` bulk scans.
 
 ### Export and Plus AI denoise *(fixes on the 3.0.2 path)*
 

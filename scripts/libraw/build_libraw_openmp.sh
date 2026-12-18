@@ -41,9 +41,11 @@ LIBRAW_SRC="$REPO_ROOT/third_party/LibRaw"
 PIN_FILE="$REPO_ROOT/scripts/libraw/PIN.txt"
 ENV="$REPO_ROOT/.pixi/envs/default"
 CACHE_DIR="$REPO_ROOT/.cache/libraw_openmp"
-RAWPY_DIR=$(find "$ENV/lib" -path "*/site-packages/rawpy" -maxdepth 5 | head -1)
+RAWPY_DIR=$("$ENV/bin/python3" -c "import os, importlib.util; s = importlib.util.find_spec('rawpy'); print(os.path.dirname(s.origin) if s and s.origin else '')" 2>/dev/null || true)
+[ -n "$RAWPY_DIR" ] || RAWPY_DIR=$(find "$ENV/lib" -path "*/site-packages/rawpy" -maxdepth 5 | sort -r | head -1)
 STANDALONE="${RAWVIEWER_LIBRAW_OPENMP_STANDALONE:-0}"
 SKIP_COMPILE="${RAWVIEWER_LIBRAW_OPENMP_SKIP_COMPILE:-0}"
+HOST_ARCH="${RAWVIEWER_LIBRAW_ARCH:-$(uname -m)}"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -121,7 +123,13 @@ _ensure_rawpy_importable
 _ensure_libraw_submodule
 
 mkdir -p "$CACHE_DIR"
-CACHED_DYLIB="$CACHE_DIR/libraw_r.25.dylib"
+# Detect rawpy's active libraw_r.*.dylib soname (supports rawpy 0.27/0.28 + LibRaw 0.22/202611).
+RAWPY_LIBRAW_NAME=$(basename "$(ls "$RAWPY_DIR"/libraw_r.[0-9]*.dylib 2>/dev/null | grep -v '\.[0-9]\+\.[0-9]\+\.dylib$' | head -1)" 2>/dev/null || echo "libraw_r.25.dylib")
+[ -n "$RAWPY_LIBRAW_NAME" ] || RAWPY_LIBRAW_NAME="libraw_r.25.dylib"
+RAWPY_SONAME_VER=$(echo "$RAWPY_LIBRAW_NAME" | sed -E 's/^libraw_r\.([0-9]+)\.dylib$/\1/')
+[ -n "$RAWPY_SONAME_VER" ] || RAWPY_SONAME_VER="25"
+
+CACHED_DYLIB="$CACHE_DIR/$RAWPY_LIBRAW_NAME"
 CACHED_COMMIT_FILE="$CACHE_DIR/SOURCE_COMMIT.txt"
 PINNED="$(_pinned_libraw)"
 CACHED_COMMIT=""
@@ -132,7 +140,7 @@ CACHED_COMMIT=""
 if [ "$STANDALONE" = "1" ] && [ -f "$CACHED_DYLIB" ] && [ -f "$RAWPY_DIR/libomp.dylib" ] \
    && [ "${RAWVIEWER_LIBRAW_FORCE:-0}" != "1" ] \
    && { [ -z "$PINNED" ] || [ "$PINNED" = "$CACHED_COMMIT" ]; }; then
-  if otool -L "$RAWPY_DIR/libraw_r.25.dylib" 2>/dev/null | grep -q '@loader_path/libomp.dylib'; then
+  if otool -L "$RAWPY_DIR/$RAWPY_LIBRAW_NAME" 2>/dev/null | grep -q '@loader_path/libomp.dylib'; then
     if _rawpy_import_ok; then
       echo "[OK] OpenMP LibRaw already installed (standalone); skipping rebuild."
       exit 0
@@ -140,12 +148,26 @@ if [ "$STANDALONE" = "1" ] && [ -f "$CACHED_DYLIB" ] && [ -f "$RAWPY_DIR/libomp.
   fi
 fi
 
-# Sanity: only swap into the LibRaw major.minor rawpy expects.
 "$ENV/bin/python3" - << EOF
 import rawpy
 v = rawpy.libraw_version
-assert v[:2] == (0, 22), f"rawpy links LibRaw {v}; update soname / pin in scripts/libraw/"
+assert v[:2] in ((0, 22), (0, 23)) or v[0] >= 2026, (
+    f"rawpy links LibRaw {v}; update soname / pin in scripts/libraw/"
+)
 EOF
+
+# LibRaw 202611 snapshot detection: checks for native Nikon HE/HE* decoder and
+# LIBRAW_ABI_VERSION constructor enforcement.
+HAS_LIBRAW_202611_ABI=0
+if grep -q "LIBRAW_ABI_VERSION" "$LIBRAW_SRC/libraw/libraw_version.h" 2>/dev/null; then
+  HAS_LIBRAW_202611_ABI=1
+  echo "[libraw] Detected LibRaw 202611+ (LIBRAW_ABI_VERSION present)."
+fi
+HAS_NIKON_HE=0
+if find "$LIBRAW_SRC/src" -name '*nikon*he*' 2>/dev/null | grep -q .; then
+  HAS_NIKON_HE=1
+  echo "[libraw] Detected native Nikon HE/HE* decoder in third_party/LibRaw."
+fi
 
 build_libraw() {
   # Git checkout has configure.ac but not a generated ./configure.
@@ -165,10 +187,12 @@ build_libraw() {
   }
 
   export CXX=clang++ CC=clang
-  export CXXFLAGS="-O3 -arch arm64 -Xpreprocessor -fopenmp -DLIBRAW_USE_OPENMP -I$ENV/include"
-  export CFLAGS="-O3 -arch arm64 -I$ENV/include"
+  # Match stock rawpy + Windows CMake capabilities: OpenMP + ZLIB + JPEG + X3FTOOLS + 6BY9RPI.
+  export CPPFLAGS="-DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
+  export CXXFLAGS="-O3 -arch $HOST_ARCH -Xpreprocessor -fopenmp -DLIBRAW_USE_OPENMP -DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
+  export CFLAGS="-O3 -arch $HOST_ARCH -DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
   export LDFLAGS="-L$ENV/lib -lomp -Wl,-rpath,$ENV/lib"
-  ./configure --disable-examples --disable-static --disable-lcms --enable-jpeg > configure.log
+  ./configure --disable-examples --disable-static --disable-lcms --enable-jpeg --enable-zlib > configure.log
 
   # libtool strips -Xpreprocessor and Apple clang rejects bare -fopenmp at link,
   # so `make` fails at the final link step -- compile objects, then link by hand.
@@ -176,25 +200,39 @@ build_libraw() {
   find src -path '*/.libs/*.o' > objs.txt
   # Master has more decoder objects than 0.22.1; require a sane floor.
   [ "$(wc -l < objs.txt)" -ge 70 ] || { echo "compile incomplete:"; tail -40 build.log; exit 1; }
-  # Must include the ARW6 decoder object.
+  # Must include the ARW6 decoder object (and Nikon HE when building LibRaw 202611+).
   grep -q 'sony_arw6' objs.txt || {
     echo "[ERROR] sony_arw6.o missing from build — submodule pin may be wrong."
     cat objs.txt
     exit 1
   }
+  if [ "$HAS_NIKON_HE" = "1" ]; then
+    grep -qi 'nikon.*he' objs.txt || {
+      echo "[ERROR] Nikon HE decoder object missing from LibRaw 202611 build."
+      cat objs.txt
+      exit 1
+    }
+  fi
 
-  # Keep stock rawpy's libraw_r.25.dylib soname (upstream SHLIB_CURRENT may be 26).
+  # Match rawpy's expected soname (libraw_r.25.dylib or libraw_r.26.dylib).
   # shellcheck disable=SC2046
-  clang++ -dynamiclib -o libraw_r.25.dylib $(tr '\n' ' ' < objs.txt) \
-    -L"$ENV/lib" -lomp -ljpeg -lz -lm -O3 -arch arm64 \
-    -install_name @loader_path/libraw_r.25.dylib \
-    -compatibility_version 25 -current_version 25.0
+  clang++ -dynamiclib -o "$RAWPY_LIBRAW_NAME" $(tr '\n' ' ' < objs.txt) \
+    -L"$ENV/lib" -lomp -ljpeg -lz -lm -O3 -arch "$HOST_ARCH" \
+    -install_name "@loader_path/$RAWPY_LIBRAW_NAME" \
+    -compatibility_version "$RAWPY_SONAME_VER" -current_version "${RAWPY_SONAME_VER}.0"
 
-  cp -f libraw_r.25.dylib "$CACHED_DYLIB"
+  cp -f "$RAWPY_LIBRAW_NAME" "$CACHED_DYLIB"
+  # Also stage headers + unversioned lib for rawpy source rebuilds (LibRaw 202611 ABI).
+  mkdir -p "$CACHE_DIR/prefix/include" "$CACHE_DIR/prefix/lib"
+  rsync -a "$SRC_COPY/libraw/" "$CACHE_DIR/prefix/include/libraw/"
+  cp -f "$RAWPY_LIBRAW_NAME" "$CACHE_DIR/prefix/lib/$RAWPY_LIBRAW_NAME"
+  ln -sf "$RAWPY_LIBRAW_NAME" "$CACHE_DIR/prefix/lib/libraw_r.dylib"
   if [ -n "$PINNED" ]; then
     printf '%s\n' "$PINNED" > "$CACHED_COMMIT_FILE"
   fi
-  echo "Cached OpenMP LibRaw (ARW6) → $CACHED_DYLIB"
+  local _he_tag=""
+  [ "$HAS_NIKON_HE" = "1" ] && _he_tag=", Nikon HE"
+  echo "Cached OpenMP LibRaw (ARW6${_he_tag}) → $CACHED_DYLIB"
 }
 
 NEED_COMPILE=1
@@ -203,9 +241,9 @@ if [ "${RAWVIEWER_LIBRAW_FORCE:-0}" = "1" ]; then
 elif [ "$SKIP_COMPILE" = "1" ] && [ -f "$CACHED_DYLIB" ]; then
   echo "Reusing cached OpenMP LibRaw: $CACHED_DYLIB"
   NEED_COMPILE=0
-elif [ "$SKIP_COMPILE" = "1" ] && [ -f "$RAWPY_DIR/libraw_r.25.dylib.omp" ]; then
-  echo "Reusing previous OpenMP build: $RAWPY_DIR/libraw_r.25.dylib.omp"
-  cp -f "$RAWPY_DIR/libraw_r.25.dylib.omp" "$CACHED_DYLIB"
+elif [ "$SKIP_COMPILE" = "1" ] && [ -f "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp" ]; then
+  echo "Reusing previous OpenMP build: $RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp"
+  cp -f "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp" "$CACHED_DYLIB"
   NEED_COMPILE=0
 elif [ -f "$CACHED_DYLIB" ] && { [ -z "$PINNED" ] || [ "$PINNED" = "$CACHED_COMMIT" ]; }; then
   echo "Using cached OpenMP LibRaw: $CACHED_DYLIB (pin=$CACHED_COMMIT)"
@@ -218,14 +256,14 @@ fi
 
 STAGE="$WORK/stage"
 mkdir -p "$STAGE"
-cp -f "$CACHED_DYLIB" "$STAGE/libraw_r.25.dylib"
+cp -f "$CACHED_DYLIB" "$STAGE/$RAWPY_LIBRAW_NAME"
 
 # Self-contain: runtime deps live beside the dylib via @loader_path.
 cp -f "$ENV/lib/libjpeg.8.dylib" "$RAWPY_DIR/libjpeg.8.dylib"
 install_name_tool -id @loader_path/libjpeg.8.dylib "$RAWPY_DIR/libjpeg.8.dylib"
-JPEG_DEP=$(otool -L "$STAGE/libraw_r.25.dylib" | awk '/libjpeg/ {print $1; exit}')
+JPEG_DEP=$(otool -L "$STAGE/$RAWPY_LIBRAW_NAME" | awk '/libjpeg/ {print $1; exit}')
 if [ -n "$JPEG_DEP" ]; then
-  install_name_tool -change "$JPEG_DEP" @loader_path/libjpeg.8.dylib "$STAGE/libraw_r.25.dylib"
+  install_name_tool -change "$JPEG_DEP" @loader_path/libjpeg.8.dylib "$STAGE/$RAWPY_LIBRAW_NAME"
 fi
 
 # OpenMP runtime: exactly ONE libomp may load per process. Official macOS
@@ -238,44 +276,62 @@ if [ "$STANDALONE" != "1" ] && [ -n "$TORCH_OMP" ] && [ -f "$TORCH_OMP" ]; then
 fi
 
 # Clear any previous OpenMP install-name before rewriting.
-for dep in $(otool -L "$STAGE/libraw_r.25.dylib" | awk '/libomp/ {print $1}'); do
-  install_name_tool -change "$dep" @rpath/libomp.dylib "$STAGE/libraw_r.25.dylib" 2>/dev/null || true
+for dep in $(otool -L "$STAGE/$RAWPY_LIBRAW_NAME" | awk '/libomp/ {print $1}'); do
+  install_name_tool -change "$dep" @rpath/libomp.dylib "$STAGE/$RAWPY_LIBRAW_NAME" 2>/dev/null || true
 done
 
 if [ "$USE_TORCH_OMP" = "1" ]; then
   echo "Unifying OpenMP runtime with torch: $TORCH_OMP"
-  install_name_tool -change @rpath/libomp.dylib @loader_path/../torch/lib/libomp.dylib "$STAGE/libraw_r.25.dylib"
+  install_name_tool -change @rpath/libomp.dylib @loader_path/../torch/lib/libomp.dylib "$STAGE/$RAWPY_LIBRAW_NAME"
   rm -f "$RAWPY_DIR/libomp.dylib"
 else
   echo "Bundling standalone OpenMP runtime beside rawpy (release-safe)"
   cp -f "$ENV/lib/libomp.dylib" "$RAWPY_DIR/libomp.dylib"
   install_name_tool -id @loader_path/libomp.dylib "$RAWPY_DIR/libomp.dylib"
-  install_name_tool -change @rpath/libomp.dylib @loader_path/libomp.dylib "$STAGE/libraw_r.25.dylib"
+  install_name_tool -change @rpath/libomp.dylib @loader_path/libomp.dylib "$STAGE/$RAWPY_LIBRAW_NAME"
 fi
 
-if [ ! -f "$RAWPY_DIR/libraw_r.25.dylib.orig" ]; then
-  cp -f "$RAWPY_DIR/libraw_r.25.dylib" "$RAWPY_DIR/libraw_r.25.dylib.orig"
+if [ ! -f "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.orig" ]; then
+  cp -f "$RAWPY_DIR/$RAWPY_LIBRAW_NAME" "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.orig"
 fi
 # Keep a copy of the OpenMP-built dylib (pre-install-name finalization) for
 # SKIP_COMPILE / packaging retargets.
-cp -f "$CACHED_DYLIB" "$RAWPY_DIR/libraw_r.25.dylib.omp"
-cp -f "$STAGE/libraw_r.25.dylib" "$RAWPY_DIR/libraw_r.25.dylib"
+cp -f "$CACHED_DYLIB" "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp"
+cp -f "$STAGE/$RAWPY_LIBRAW_NAME" "$RAWPY_DIR/$RAWPY_LIBRAW_NAME"
 
-codesign -f -s - "$RAWPY_DIR/libraw_r.25.dylib" "$RAWPY_DIR/libjpeg.8.dylib" >/dev/null 2>&1 || true
+codesign -f -s - "$RAWPY_DIR/$RAWPY_LIBRAW_NAME" "$RAWPY_DIR/libjpeg.8.dylib" >/dev/null 2>&1 || true
 [ -f "$RAWPY_DIR/libomp.dylib" ] && codesign -f -s - "$RAWPY_DIR/libomp.dylib" >/dev/null 2>&1 || true
 # Cover sibling sonames macOS may load (unsigned → Killed: 9 on next import).
 _resign_rawpy_dylibs
 
-if ! "$ENV/bin/python3" - << 'EOF'
-import rawpy
-print("rawpy loads OK, libraw", rawpy.libraw_version)
+if [ "$HAS_LIBRAW_202611_ABI" = "1" ] || [ "${RAWVIEWER_LIBRAW_REBUILD_RAWPY:-0}" = "1" ]; then
+  echo "[libraw] LibRaw 202611 ABI detected — rebuilding rawpy Cython extension against $CACHE_DIR/prefix ..."
+  CFLAGS="-I$CACHE_DIR/prefix/include -I$ENV/include" \
+  CXXFLAGS="-I$CACHE_DIR/prefix/include -I$ENV/include" \
+  LDFLAGS="-L$CACHE_DIR/prefix/lib -L$ENV/lib" \
+  RAWPY_USE_SYSTEM_LIBRAW=1 \
+    "$ENV/bin/python3" -m pip install --no-binary rawpy --no-deps --force-reinstall "rawpy>=0.28.0" || {
+      echo "[WARNING] Source rebuild of rawpy against LibRaw 202611 failed (offline or missing Cython); falling back to dylib swap."
+    }
+fi
+
+if ! "$ENV/bin/python3" - << EOF
+import ctypes, os, rawpy
+p = os.path.join(os.path.dirname(rawpy.__file__), "$RAWPY_LIBRAW_NAME")
+lib = ctypes.CDLL(p)
+lib.libraw_version.restype = ctypes.c_char_p
+lib.libraw_capabilities.restype = ctypes.c_uint
+ver = lib.libraw_version().decode("utf-8", errors="replace")
+caps = int(lib.libraw_capabilities())
+print(f"rawpy loads OK, runtime libraw={ver}, caps=0x{caps:x} (X3F={bool(caps & 0x10)}, RPI={bool(caps & 0x20)}, ZLIB={bool(caps & 0x40)}, JPEG={bool(caps & 0x80)})")
+assert (caps & 0xf0) == 0xf0, f"Expected X3F|RPI|ZLIB|JPEG (0xf0), got 0x{caps:x}"
 EOF
 then
-  echo "[ERROR] rawpy failed to import after OpenMP LibRaw install (exit $?)."
+  echo "[ERROR] rawpy failed to import or missed capabilities after OpenMP LibRaw install (exit $?)."
   echo "  Re-sign: codesign -f -s - $RAWPY_DIR/*.dylib"
   exit 1
 fi
 
 echo "LibRaw OpenMP install names:"
-otool -L "$RAWPY_DIR/libraw_r.25.dylib" | sed 's/^/  /'
-echo "Done. Restore stock wheel: cp $RAWPY_DIR/libraw_r.25.dylib.orig $RAWPY_DIR/libraw_r.25.dylib"
+otool -L "$RAWPY_DIR/$RAWPY_LIBRAW_NAME" | sed 's/^/  /'
+echo "Done. Restore stock wheel: cp $RAWPY_DIR/${RAWPY_LIBRAW_NAME}.orig $RAWPY_DIR/$RAWPY_LIBRAW_NAME"

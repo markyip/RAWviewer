@@ -6,13 +6,10 @@ Design:
       (same framing as dodge/burn). Positive coverage = region to remove.
     - Painting stamps a soft circular brush (reuses dodge/burn falloff).
     - Applied in the scene-linear pipeline after dodge/burn: encode to
-      8-bit gamma, ``cv2.inpaint`` (Telea, or NS+Telea for larger holes),
-      decode, soft-composite with the coverage mask so feathered brush
-      edges blend cleanly.
+      8-bit gamma, ``cv2.inpaint`` (Telea), decode, soft-composite with
+      the coverage mask so feathered brush edges blend cleanly.
     - Inpaint result is cached on the mask instance keyed by
-      (version, H, W, radius, method, source identity) so slider ticks
-      do not re-run OpenCV. Geometry is memoised separately so a cache
-      hit skips the full-frame prelude.
+      (version, H, W, radius) so slider ticks do not re-run OpenCV.
     - Persisted in XMP as a private base64 PNG (``SpotHealMask``), same
       pattern as DodgeBurnMask — not a Lightroom-compatible schema.
 """
@@ -20,48 +17,19 @@ Design:
 from __future__ import annotations
 
 import base64
-import inspect
 import threading
 from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
 
-try:
-    from raw_dodge_burn import DEFAULT_BRUSH_FEATHER
-except ImportError:
-    DEFAULT_BRUSH_FEATHER = 0.70
+from raw_dodge_burn import DEFAULT_BRUSH_FEATHER
 
 MASK_KEY = "_spot_heal_mask_v1"
 MASK_OBJ_KEY = "_spot_heal_mask_obj"  # live HealMask; never write to XMP
 INPAINT_RADIUS = 5  # OpenCV inpaint neighborhood radius (pixels at buffer res)
 # Area (pixels) above which Navier-Stokes tends to keep edges better than Telea.
 _INPAINT_NS_AREA = 900
-
-_FALLOFF_HAS_FEATHER: Optional[bool] = None
-
-
-def _heal_brush_falloff(
-    y0: int,
-    y1: int,
-    x0: int,
-    x1: int,
-    cx: float,
-    cy: float,
-    r: float,
-    feather: float,
-) -> np.ndarray:
-    """Call dodge/burn falloff; pass ``feather`` only when that API exists."""
-    from raw_dodge_burn import circular_brush_falloff
-
-    global _FALLOFF_HAS_FEATHER
-    if _FALLOFF_HAS_FEATHER is None:
-        _FALLOFF_HAS_FEATHER = "feather" in inspect.signature(
-            circular_brush_falloff
-        ).parameters
-    if _FALLOFF_HAS_FEATHER:
-        return circular_brush_falloff(y0, y1, x0, x1, cx, cy, r, feather)
-    return circular_brush_falloff(y0, y1, x0, x1, cx, cy, r)
 
 
 def mask_stage_fingerprint(mask: "HealMask") -> str:
@@ -125,6 +93,8 @@ def stamp_heal_brush(
     feather: float = DEFAULT_BRUSH_FEATHER,
 ) -> tuple[int, int, int, int]:
     """Accumulate soft coverage into ``mask`` (max-blend). Returns bbox."""
+    from raw_dodge_burn import circular_brush_falloff
+
     h, w = mask.data.shape
     r = max(1.0, float(radius))
     x0 = max(0, int(cx - r - 1))
@@ -134,7 +104,7 @@ def stamp_heal_brush(
     if x1 <= x0 or y1 <= y0:
         return (x0, y0, x1, y1)
 
-    falloff = _heal_brush_falloff(y0, y1, x0, x1, cx, cy, r, feather)
+    falloff = circular_brush_falloff(y0, y1, x0, x1, cx, cy, r, feather)
     # Heal stamps need a strong single-click presence; max-blend with a
     # boosted center so a short dab covers the defect for Telea.
     amt = falloff * min(1.0, float(strength) * 1.35)
@@ -154,6 +124,8 @@ def erase_heal_brush(
     feather: float = DEFAULT_BRUSH_FEATHER,
 ) -> tuple[int, int, int, int]:
     """Pull heal coverage toward zero under a soft brush."""
+    from raw_dodge_burn import circular_brush_falloff
+
     h, w = mask.data.shape
     r = max(1.0, float(radius))
     x0 = max(0, int(cx - r - 1))
@@ -163,7 +135,7 @@ def erase_heal_brush(
     if x1 <= x0 or y1 <= y0:
         return (x0, y0, x1, y1)
 
-    falloff = _heal_brush_falloff(y0, y1, x0, x1, cx, cy, r, feather)
+    falloff = circular_brush_falloff(y0, y1, x0, x1, cx, cy, r, feather)
     region = mask.data[y0:y1, x0:x1]
     region *= np.clip(1.0 - falloff * float(strength), 0.0, 1.0)
     mask.touch()

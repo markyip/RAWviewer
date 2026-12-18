@@ -125,6 +125,16 @@ def libraw_runtime_stamp() -> str:
     except Exception:
         ver_s = "unknown"
     try:
+        from rawpy_gil import libraw_runtime_info
+
+        rt = libraw_runtime_info()
+        rt_ver = rt.get("version") or ""
+        rt_caps = int(rt.get("capabilities") or 0)
+        if rt_ver:
+            ver_s = f"{rt_ver}:0x{rt_caps:x}"
+    except Exception:
+        pass
+    try:
         lib_s = _libraw_native_fingerprint()
     except Exception:
         lib_s = "nolib"
@@ -689,7 +699,15 @@ class PersistentEXIFCache:
             return None
 
         storage_path = _exif_cache_path_key(file_path)
-        exif_blob = _encode_exif_blob(exif_info.get("exif_data", {}))
+        inner = exif_info.get("exif_data", {})
+        inner = dict(inner) if isinstance(inner, dict) else {}
+        # Catalog fields live on the top-level put() dict (same shape as
+        # get()/rate/label/keywords writers) but the SQLite row only stores
+        # nested exif_data. Copy them into the blob so restart can promote.
+        for key in ("rating", "color_label", "keywords"):
+            if key in exif_info:
+                inner[key] = exif_info[key]
+        exif_blob = _encode_exif_blob(inner)
 
         capture_time = exif_info.get('capture_time')
         if not capture_time:
@@ -727,6 +745,18 @@ class PersistentEXIFCache:
         if sensor_meta_ver is None:
             sensor_meta_ver = 0
 
+        raw_rating = exif_info.get('rating')
+        if raw_rating is None:
+            exif_dict = exif_info.get('exif_data', {})
+            if isinstance(exif_dict, dict):
+                raw_rating = exif_dict.get('rating', 0)
+        try:
+            rating_val = max(0, min(5, int(raw_rating or 0)))
+        except (TypeError, ValueError):
+            rating_val = 0
+
+        verified_orient = 1 if exif_info.get('verified_orientation') else 0
+
         return (
             storage_path,
             file_size,
@@ -740,6 +770,8 @@ class PersistentEXIFCache:
             width,
             height,
             int(sensor_meta_ver),
+            rating_val,
+            verified_orient,
         )
 
     def _flush_pending_writes(self) -> None:
@@ -749,8 +781,9 @@ class PersistentEXIFCache:
         writer.executemany(
             "INSERT OR REPLACE INTO exif_cache "
             "(file_path, file_size, file_mtime, orientation, camera_make, camera_model, exif_data, "
-            "cached_time, capture_time, original_width, original_height, sensor_meta_ver) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "cached_time, capture_time, original_width, original_height, sensor_meta_ver, "
+            "rating, verified_orientation) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             self._pending_writes,
         )
         writer.commit()
@@ -803,6 +836,19 @@ class PersistentEXIFCache:
                     conn.execute(
                         "ALTER TABLE exif_cache ADD COLUMN sensor_meta_ver INTEGER DEFAULT 0"
                     )
+
+                if 'rating' not in columns:
+                    # Leave NULL on pre-migration rows so get_multiple() can
+                    # distinguish legacy rows (fall back to JSON blob once)
+                    # from explicitly cleared 0-star ratings.
+                    print("[CACHE] Migrating database: adding rating column")
+                    conn.execute("ALTER TABLE exif_cache ADD COLUMN rating INTEGER")
+
+                if 'verified_orientation' not in columns:
+                    print("[CACHE] Migrating database: adding verified_orientation column")
+                    conn.execute(
+                        "ALTER TABLE exif_cache ADD COLUMN verified_orientation INTEGER DEFAULT 0"
+                    )
                     
             except Exception as e:
                 print(f"[CACHE] Error checking/migrating schema: {e}")
@@ -843,7 +889,8 @@ class PersistentEXIFCache:
             conn = self._get_connection()
             cursor = conn.execute(
                 "SELECT file_size, file_mtime, orientation, camera_make, camera_model, exif_data, "
-                "capture_time, original_width, original_height, sensor_meta_ver "
+                "capture_time, original_width, original_height, sensor_meta_ver, "
+                "rating, verified_orientation "
                 "FROM exif_cache WHERE file_path = ?",
                 (cache_key,),
             )
@@ -866,7 +913,16 @@ class PersistentEXIFCache:
                 if result_width: exif_data['original_width'] = result_width
                 if result_height: exif_data['original_height'] = result_height
 
-                return {
+                row_rating = row[10] if len(row) > 10 else None
+                rating_val = (
+                    int(row_rating)
+                    if row_rating is not None
+                    else int(exif_data.get('rating', 0) or 0)
+                )
+                rating_val = max(0, min(5, rating_val))
+                verified_orient = bool(row[11]) if len(row) > 11 and row[11] else False
+
+                result_dict = {
                     'orientation': row[2],
                     'camera_make': row[3],
                     'camera_model': row[4],
@@ -875,15 +931,13 @@ class PersistentEXIFCache:
                     'original_width': result_width if result_width else exif_data.get('original_width'),
                     'original_height': result_height if result_height else exif_data.get('original_height'),
                     'raw_exif_sensor_meta_ver': int(sensor_meta_ver),
-                    # rating is stored inside the pickled exif_data blob (see
-                    # _prepare_put_row/rate_current_image), not its own column --
-                    # promote it to the top level so callers doing exif.get('rating')
-                    # (the same shape put_exif() was called with) see it. Without
-                    # this a rating survived to disk fine but read back as 0 on
-                    # every app restart, since only the in-memory cache (which
-                    # stores the dict as-passed) ever had the top-level key.
-                    'rating': exif_data.get('rating', 0),
+                    'rating': rating_val if rating_val else exif_data.get('rating', 0),
+                    'color_label': exif_data.get('color_label', '') or '',
+                    'keywords': exif_data.get('keywords', []) or [],
                 }
+                if verified_orient:
+                    result_dict['verified_orientation'] = True
+                return result_dict
         except Exception:
             pass
 
@@ -1011,7 +1065,8 @@ class PersistentEXIFCache:
 
                 query = (
                     f"SELECT file_path, file_size, file_mtime, orientation, camera_make, camera_model, "
-                    f"exif_data, capture_time, original_width, original_height, sensor_meta_ver "
+                    f"exif_data, capture_time, original_width, original_height, sensor_meta_ver, "
+                    f"rating, verified_orientation "
                     f"FROM exif_cache WHERE file_path IN ({placeholders})"
                 )
                 cursor = conn.execute(query, norm_keys)
@@ -1106,7 +1161,34 @@ class PersistentEXIFCache:
                         result_width = row[8]
                         result_height = row[9]
 
-                    results[req_path] = {
+                    row_rating = row[11] if len(row) > 11 else None
+                    if row_rating is not None:
+                        rating_val = max(0, min(5, int(row_rating)))
+                    elif exif_data:
+                        rating_val = max(0, min(5, int(exif_data.get("rating", 0) or 0)))
+                    elif row[6]:
+                        # Legacy pre-migration row (rating column NULL): only
+                        # decode the JSON blob if "rating" appears in it so
+                        # bulk fast_mode scans stay O(1) on unrated folders.
+                        raw_blob = row[6]
+                        has_rating_key = (
+                            (isinstance(raw_blob, (bytes, bytearray)) and b'"rating"' in raw_blob)
+                            or (isinstance(raw_blob, str) and '"rating"' in raw_blob)
+                        )
+                        if has_rating_key:
+                            try:
+                                blob_dict = _decode_exif_blob(raw_blob)
+                                rating_val = max(0, min(5, int(blob_dict.get("rating", 0) or 0)))
+                            except Exception:
+                                rating_val = 0
+                        else:
+                            rating_val = 0
+                    else:
+                        rating_val = 0
+
+                    row_verified = bool(row[12]) if len(row) > 12 and row[12] else False
+
+                    row_dict = {
                         "orientation": row[3] if row[3] is not None else 1,
                         "camera_make": row[4] or "",
                         "camera_model": row[5] or "",
@@ -1115,11 +1197,13 @@ class PersistentEXIFCache:
                         "original_width": result_width,
                         "original_height": result_height,
                         "raw_exif_sensor_meta_ver": sensor_meta_ver,
-                        # See get()'s 'rating' comment -- only recoverable when the
-                        # blob was actually unpickled (not the fast_mode/has_fast_data
-                        # shortcut above, which skips it for bulk-scan speed).
-                        "rating": exif_data.get("rating", 0) if exif_data else 0,
+                        "rating": rating_val if rating_val else (exif_data.get("rating", 0) if exif_data else 0),
+                        "color_label": (exif_data.get("color_label") or "") if exif_data else "",
+                        "keywords": (exif_data.get("keywords") or []) if exif_data else [],
                     }
+                    if row_verified:
+                        row_dict["verified_orientation"] = True
+                    results[req_path] = row_dict
         except Exception:
             pass
         return results
@@ -1242,7 +1326,7 @@ class PersistentEXIFCache:
                     if ct_col and str(ct_col).strip():
                         out[nk] = str(ct_col)
             if not out:
-                # Rare: capture_time only inside pickled blob
+                # Rare: capture_time only inside the exif_data blob
                 for pattern in patterns:
                     with self.lock:
                         rows = conn.execute(
@@ -1316,7 +1400,13 @@ class PersistentThumbnailCache:
         self._file_stats_cache = {}
         self._file_stats_cache_lock = threading.RLock()
         self._file_stats_cache_max_size = 1000
-        
+
+        # Paths whose moved-entry recovery already came up empty; see
+        # _rekey_moved_entry. Keeps the scroll path to one extra query per
+        # uncached file, ever.
+        self._rekey_misses: set = set()
+        self._rekey_lock = threading.RLock()
+
         self._init_db()
     
     def _get_connection(self):
@@ -1353,10 +1443,76 @@ class PersistentThumbnailCache:
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_file_path ON thumbnail_cache(file_path)
                 """)
+                self._ensure_identity_index(conn)
                 conn.commit()
             except Exception:
                 pass
-    
+
+    @staticmethod
+    def _ensure_identity_index(conn) -> None:
+        """Index the (size, mtime) identity used to recognise a moved file."""
+        try:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_file_identity "
+                "ON thumbnail_cache(file_size, file_mtime)"
+            )
+        except Exception:
+            pass
+
+    def _rekey_moved_entry(self, file_path: str, key: str, file_size: int, file_mtime: float):
+        """Recover this file's cache entry from its old path after a move.
+
+        Entries are keyed by path, so moving or renaming a folder in Finder or
+        Explorer orphans every thumbnail, grid tile and preview in it and the
+        whole folder is decoded again from the RAW. The size and mtime a move
+        preserves are already stored, so the entry can be found and re-pointed.
+
+        Returns the row's ``cache_file`` on success, else None.
+
+        This runs ONLY after the path lookup missed, and a path that finds
+        nothing is remembered so a genuinely-uncached file pays one indexed
+        empty SELECT once and never again -- this is the gallery scroll path,
+        where an unconditional second query per tile would be felt.
+        """
+        with self._rekey_lock:
+            if key in self._rekey_misses:
+                return None
+        try:
+            conn = self._get_connection()
+            rows = conn.execute(
+                "SELECT file_path, cache_file FROM thumbnail_cache "
+                "WHERE file_size = ? AND file_mtime = ?",
+                (file_size, file_mtime),
+            ).fetchall()
+            basename = os.path.basename(file_path).lower()
+            for old_path, cache_file in rows:
+                if os.path.basename(str(old_path)).lower() != basename:
+                    continue
+                # Both present means this is a COPY, not a move; stealing the
+                # original's entry would evict a cache that is still in use.
+                if os.path.exists(str(old_path)):
+                    continue
+                jailed = self._jailed_cache_file(cache_file)
+                if not jailed or not os.path.exists(jailed):
+                    continue
+                with self.lock:
+                    try:
+                        conn.execute(
+                            "UPDATE thumbnail_cache SET file_path = ? WHERE file_path = ?",
+                            (key, old_path),
+                        )
+                        conn.commit()
+                    except sqlite3.IntegrityError:
+                        continue
+                return jailed
+        except Exception:
+            pass
+        with self._rekey_lock:
+            if len(self._rekey_misses) > 20000:
+                self._rekey_misses.clear()
+            self._rekey_misses.add(key)
+        return None
+
     def _get_file_hash(self, file_path: str) -> Tuple[int, float]:
         """Get file size and modification time for cache validation."""
         # Check cache first to avoid repeated os.stat() calls
@@ -1407,6 +1563,8 @@ class PersistentThumbnailCache:
             if row and row[0] == file_size and row[1] == file_mtime:
                 cache_file = self._jailed_cache_file(row[2])
                 return bool(cache_file) and os.path.exists(cache_file)
+            if row is None:
+                return bool(self._rekey_moved_entry(file_path, key, file_size, file_mtime))
         except Exception:
             pass
         return False
@@ -1436,9 +1594,15 @@ class PersistentThumbnailCache:
                 else:
                     # Cache file missing, remove from database
                     self.remove(file_path)
+            elif row is None:
+                # No row for this path -- the file may have been moved here.
+                recovered = self._rekey_moved_entry(file_path, key, file_size, file_mtime)
+                if recovered:
+                    with open(recovered, 'rb') as f:
+                        return f.read()
         except Exception:
             pass
-        
+
         return None
     
     def put(self, file_path: str, jpeg_data: bytes) -> bool:
@@ -1662,6 +1826,7 @@ class PersistentGridCache(PersistentThumbnailCache):
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_file_path ON thumbnail_cache(file_path)
                 """)
+                self._ensure_identity_index(conn)
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.commit()
             except Exception:
@@ -1706,6 +1871,7 @@ class PersistentPreviewCache(PersistentThumbnailCache):
                 conn.execute("""
                     CREATE INDEX IF NOT EXISTS idx_file_path ON thumbnail_cache(file_path)
                 """)
+                self._ensure_identity_index(conn)
                 conn.commit()
             except Exception:
                 pass
@@ -3208,6 +3374,7 @@ class ImageCache(QObject):
         file_size: Optional[int] = None,
         file_mtime: Optional[float] = None,
         persist_disk: bool = True,
+        commit: bool = False,
     ) -> None:
         """Cache EXIF data (memory always; disk optional for preview-first minimal stubs)."""
         if exif_data:
@@ -3218,6 +3385,7 @@ class ImageCache(QObject):
                     exif_data,
                     file_size=file_size,
                     file_mtime=file_mtime,
+                    commit=commit,
                 )
 
     def flush_exif_disk_cache(self) -> None:

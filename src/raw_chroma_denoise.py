@@ -15,29 +15,48 @@ from __future__ import annotations
 
 import os
 
+import cv2
 import numpy as np
 
 
+_RGB_TO_YCBCR_MAT = np.array(
+    [
+        [0.2126, 0.7152, 0.0722],
+        [-0.1146, -0.3854, 0.5000],
+        [0.5000, -0.4542, -0.0458],
+    ],
+    dtype=np.float32,
+)
+_YCBCR_TO_RGB_MAT = np.array(
+    [
+        [1.0, 0.0, 1.5748],
+        [1.0, -0.1873, -0.4681],
+        [1.0, 1.8556, 0.0],
+    ],
+    dtype=np.float32,
+)
+
+
 def _rgb_to_ycbcr(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
-    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    cb = -0.1146 * r - 0.3854 * g + 0.5000 * b + 0.5
-    cr = 0.5000 * r - 0.4542 * g - 0.0458 * b + 0.5
+    import cv2
+
+    ycc = cv2.transform(np.ascontiguousarray(rgb, dtype=np.float32), _RGB_TO_YCBCR_MAT)
+    y, cb, cr = cv2.split(ycc)
+    cb += np.float32(0.5)
+    cr += np.float32(0.5)
     return y, cb, cr
 
 
 def _ycbcr_to_rgb(y: np.ndarray, cb: np.ndarray, cr: np.ndarray) -> np.ndarray:
-    cb0 = cb - 0.5
-    cr0 = cr - 0.5
-    r = y + 1.5748 * cr0
-    g = y - 0.1873 * cb0 - 0.4681 * cr0
-    b = y + 1.8556 * cb0
-    return np.stack([r, g, b], axis=-1)
+    import cv2
+
+    cb0 = np.ascontiguousarray(cb, dtype=np.float32) - np.float32(0.5)
+    cr0 = np.ascontiguousarray(cr, dtype=np.float32) - np.float32(0.5)
+    y0 = np.ascontiguousarray(y, dtype=np.float32)
+    return cv2.transform(cv2.merge([y0, cb0, cr0]), _YCBCR_TO_RGB_MAT)
 
 
 def _bilateral_channel(channel: np.ndarray, sigma_color: float, *, preview: bool) -> np.ndarray:
-    import cv2
-
     d = 5 if preview else 7
     return cv2.bilateralFilter(
         np.ascontiguousarray(channel, dtype=np.float32),
@@ -51,23 +70,34 @@ def apply_guided_filter(guide: np.ndarray, src: np.ndarray, r: int, eps: float) 
     """
     Fast O(N) Guided Filter using float32 cv2.boxFilter.
     """
-    import cv2
-    
     r = int(round(r))
     if r < 1:
         return src
         
-    g_f32 = guide.astype(np.float32)
-    s_f32 = src.astype(np.float32)
-    
+    # Inputs are only read below, so skip the copy when they're already
+    # contiguous float32 (the common case).
+    g_f32 = np.ascontiguousarray(guide, dtype=np.float32)
     ksize = (2 * r + 1, 2 * r + 1)
-    mean_I = cv2.boxFilter(g_f32, -1, ksize)
-    mean_p = cv2.boxFilter(s_f32, -1, ksize)
-    mean_Ip = cv2.boxFilter(g_f32 * s_f32, -1, ksize)
-    cov_Ip = mean_Ip - mean_I * mean_p
-    
-    mean_II = cv2.boxFilter(g_f32 * g_f32, -1, ksize)
-    var_I = mean_II - mean_I * mean_I
+
+    if src is guide:
+        # Self-guided (every PV2012 / chroma-NR call site): mean_p == mean_I
+        # and mean_Ip == mean_II, so 2 of the 6 box filters and one full-frame
+        # product were recomputing identical values. Same ops on the same
+        # data -> bit-identical output.
+        mean_I = cv2.boxFilter(g_f32, -1, ksize)
+        mean_p = mean_I
+        mean_II = cv2.boxFilter(g_f32 * g_f32, -1, ksize)
+        var_I = mean_II - mean_I * mean_I
+        cov_Ip = var_I
+    else:
+        s_f32 = np.ascontiguousarray(src, dtype=np.float32)
+        mean_I = cv2.boxFilter(g_f32, -1, ksize)
+        mean_p = cv2.boxFilter(s_f32, -1, ksize)
+        mean_Ip = cv2.boxFilter(g_f32 * s_f32, -1, ksize)
+        cov_Ip = mean_Ip - mean_I * mean_p
+
+        mean_II = cv2.boxFilter(g_f32 * g_f32, -1, ksize)
+        var_I = mean_II - mean_I * mean_I
     
     a = cov_Ip / (var_I + eps)
     b = mean_p - a * mean_I
@@ -105,8 +135,6 @@ def _downsample_blur_upsample(channel: np.ndarray, factor: int, blur_sigma: floa
     color at far lower spatial resolution than luminance (the same premise
     JPEG/video 4:2:0 chroma subsampling relies on).
     """
-    import cv2
-
     h, w = channel.shape
     sh, sw = max(1, h // factor), max(1, w // factor)
     small = cv2.resize(
@@ -119,9 +147,7 @@ def _downsample_blur_upsample(channel: np.ndarray, factor: int, blur_sigma: floa
 
 def _luma_edge_weight(y: np.ndarray, *, soft: float = 0.04) -> np.ndarray:
     """0 in flat regions, -> 1 near a real luminance edge (Sobel gradient, soft-knee)."""
-    import cv2
-
-    yf = np.ascontiguousarray(y, dtype=np.float32)
+    yf = y.astype(np.float32, copy=False)
     gx = cv2.Sobel(yf, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(yf, cv2.CV_32F, 0, 1, ksize=3)
     grad = np.sqrt(gx * gx + gy * gy)
@@ -135,7 +161,7 @@ def _shadow_weight(y: np.ndarray, *, mid: float = 0.12) -> np.ndarray:
     blotches that live in these dark regions, so the coarse chroma pass
     should lean harder there than on well-exposed flats.
     """
-    yf = np.maximum(y.astype(np.float32, copy=False), 0.0)
+    yf = y.astype(np.float32, copy=False)
     return mid / (mid + yf)
 
 

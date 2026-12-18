@@ -581,140 +581,6 @@ def extract_previews_via_tiff_parse(file_path: str, max_size: int = 0) -> list[b
     return []
 
 
-def _detect_nef_he_compression(file_path: str) -> Optional[bool]:
-    """True if this NEF's NEFCompression value says High Efficiency (13) or
-    High Efficiency* (14) -- the Nikon Z8/Z9/Z6III/Z50II codec LibRaw cannot
-    decode (no upstream ETA). False if a compression value is found and it's
-    something else. None if undetectable (non-Nikon, older maker-note
-    format, parse failure) -- callers should treat that as "unknown, try the
-    normal decode path," never as a hard error.
-
-    Hand-rolled rather than using the `exifread` library's full maker-note
-    parse (already a dependency, used elsewhere for AF regions) because
-    that path was benchmarked at ~136ms/file -- too slow to run on every
-    NEF. This walks IFD0 -> Exif IFD pointer 0x8769 -> MakerNote tag 0x927C
-    -> Nikon's inner "TIFF-within-TIFF" (magic `Nikon\\0` + 2 version bytes
-    + 2 padding bytes, then a second TIFF header at makernote_offset+10
-    whose own IFD offsets are relative to that +10 base -- a well-
-    documented Nikon quirk, not guesswork), then checks two locations for
-    the compression value, in order:
-
-    1. Tag 0x0093 (NEFCompression), a plain top-level int16u -- used by
-       older/non-Z9-generation bodies.
-    2. Tag 0x0051 (an opaque binary sub-block Nikon introduced for the
-       Z8/Z9/Z6III generation, "MakerNotes0x51" per exiftool's Nikon.pm),
-       byte offset 10 within that block's own data, also an int16u --
-       exiftool's source notes NEFCompression was "relocated to
-       MakerNotes_0x51 at offset x'0a (Z9)". Verified against 21 real
-       Z8/Z9/Z6III NEF files (13 HE/HE*, 8 Lossless): matches LibRaw's own
-       decode success/failure on every file, cross-checked directly against
-       rawpy (HE/HE* raise LibRawFileUnsupportedError, Lossless decodes).
-
-    Benchmarked at ~0.05ms/file (tag 0x0093 path) / ~0.1ms/file (tag 0x0051
-    path) against real files -- both cheap enough to run unconditionally.
-    """
-    import struct
-
-    try:
-        with open(file_path, "rb") as f:
-            header = f.read(8)
-            if len(header) < 8:
-                return None
-            if header[:2] == b"II":
-                e = "<"
-            elif header[:2] == b"MM":
-                e = ">"
-            else:
-                return None
-            if struct.unpack(e + "H", header[2:4])[0] != 42:
-                return None
-            ifd0_offset = struct.unpack(e + "I", header[4:8])[0]
-
-            def read_ifd(offset):
-                f.seek(offset)
-                n = struct.unpack(e + "H", f.read(2))[0]
-                return n, f.read(n * 12)
-
-            n, entries = read_ifd(ifd0_offset)
-            if len(entries) < n * 12:
-                return None
-            exif_ifd_offset = None
-            for i in range(n):
-                ent = entries[i * 12:(i + 1) * 12]
-                if struct.unpack(e + "H", ent[0:2])[0] == 0x8769:  # Exif IFD pointer
-                    exif_ifd_offset = struct.unpack(e + "I", ent[8:12])[0]
-                    break
-            if exif_ifd_offset is None:
-                return None
-
-            n, entries = read_ifd(exif_ifd_offset)
-            if len(entries) < n * 12:
-                return None
-            mn_offset = None
-            for i in range(n):
-                ent = entries[i * 12:(i + 1) * 12]
-                if struct.unpack(e + "H", ent[0:2])[0] == 0x927C:  # MakerNote
-                    mn_offset = struct.unpack(e + "I", ent[8:12])[0]
-                    break
-            if mn_offset is None:
-                return None
-
-            f.seek(mn_offset)
-            blob_header = f.read(10)
-            if len(blob_header) < 10 or blob_header[:6] != b"Nikon\x00":
-                return None  # older-format maker note, not our concern
-
-            inner_base = mn_offset + 10
-            f.seek(inner_base)
-            inner_hdr = f.read(8)
-            if len(inner_hdr) < 8:
-                return None
-            if inner_hdr[:2] == b"II":
-                ie = "<"
-            elif inner_hdr[:2] == b"MM":
-                ie = ">"
-            else:
-                return None
-            if struct.unpack(ie + "H", inner_hdr[2:4])[0] != 42:
-                return None
-            inner_ifd_rel = struct.unpack(ie + "I", inner_hdr[4:8])[0]
-
-            f.seek(inner_base + inner_ifd_rel)
-            n2_bytes = f.read(2)
-            if len(n2_bytes) < 2:
-                return None
-            n2 = struct.unpack(ie + "H", n2_bytes)[0]
-            entries2 = f.read(n2 * 12)
-            if len(entries2) < n2 * 12:
-                return None
-
-            tag51_value_offset = None
-            tag51_count = None
-            for i in range(n2):
-                ent = entries2[i * 12:(i + 1) * 12]
-                tag = struct.unpack(ie + "H", ent[0:2])[0]
-                if tag == 0x0093:  # NEFCompression (older/non-Z9-gen bodies)
-                    val = struct.unpack(ie + "H", ent[8:10])[0]
-                    return val in (13, 14)
-                if tag == 0x0051:  # MakerNotes0x51 (Z8/Z9/Z6III-gen bodies)
-                    tag51_count = struct.unpack(ie + "I", ent[4:8])[0]
-                    tag51_value_offset = struct.unpack(ie + "I", ent[8:12])[0]
-
-            if tag51_value_offset is not None and tag51_count is not None and tag51_count > 4:
-                # Compression int16u lives at byte offset 10 within this
-                # sub-block's own data (see docstring); the block itself is
-                # large enough that its value is stored via offset, not inline.
-                f.seek(inner_base + tag51_value_offset + 10)
-                val_bytes = f.read(2)
-                if len(val_bytes) == 2:
-                    val = struct.unpack(ie + "H", val_bytes)[0]
-                    return val in (13, 14)
-
-            return None
-    except Exception:
-        return None
-
-
 def extract_embedded_jpeg_by_scan(file_path: str, max_size: int) -> Optional[np.ndarray]:
     """
     Scan for embedded JPEG (SOI … EOI) by first parsing TIFF directories,
@@ -1406,13 +1272,18 @@ class EXIFExtractor(QObject):
                             break
                     except Exception:
                         pass
-            if not rating:
-                try:
-                    from raw_adjustments import load_rating_for_file
+            color_label = ""
+            keywords: list = []
+            try:
+                from raw_adjustments import load_catalog_for_file
 
-                    rating = load_rating_for_file(file_path)
-                except Exception:
-                    pass
+                cat_rating, color_label, keywords = load_catalog_for_file(file_path)
+                if not rating:
+                    rating = cat_rating
+                color_label = color_label or ""
+                keywords = keywords or []
+            except Exception:
+                pass
 
             # Build return dict
             result = {
@@ -1433,15 +1304,11 @@ class EXIFExtractor(QObject):
                 'aperture': aperture,
                 'iso': iso,
                 'rating': rating,
+                'color_label': color_label,
+                'keywords': keywords,
                 'verified_orientation': True,
                 'raw_exif_sensor_meta_ver': RAW_EXIF_SENSOR_META_VER,
             }
-
-            if file_path.lower().endswith(".nef"):
-                # Proactive Nikon HE/HE* detection (see _detect_nef_he_compression):
-                # lets callers route straight to the embedded-JPEG fallback instead
-                # of paying for one failed LibRaw decode attempt per file.
-                result['nef_he_compressed'] = _detect_nef_he_compression(file_path)
             
             if os.environ.get("RAWVIEWER_VERBOSE_ORIENTATION_LOGS") == "1":
                 # print(f"[ORIENTATION] EXIFExtractor: Successfully returning metadata with orientation={orientation} for {os.path.basename(file_path)}")
@@ -1650,7 +1517,7 @@ class EnhancedRAWProcessor(QThread):
         self.is_raw_file = self._is_raw_file(file_path)
 
         # Processing state
-        self._should_stop = False
+        self._should_stop = threading.Event()
 
     def _is_raw_file(self, file_path: str) -> bool:
         """Check if file is a RAW format."""
@@ -1659,7 +1526,7 @@ class EnhancedRAWProcessor(QThread):
 
     def stop_processing(self):
         """Stop the processing thread."""
-        self._should_stop = True
+        self._should_stop.set()
 
     def run(self):
         """Main processing loop with progressive loading."""
@@ -1670,18 +1537,18 @@ class EnhancedRAWProcessor(QThread):
 
             # Step 1: Check cache for full image first
             cached_image = self.cache.get_full_image(self.file_path)
-            if cached_image is not None and not self._should_stop:
+            if cached_image is not None and not self._should_stop.is_set():
                 self.processing_progress.emit("Loaded from cache")
                 self.image_processed.emit(cached_image)
                 return
 
             # Step 2: Extract and emit thumbnail immediately
-            if not self._should_stop:
+            if not self._should_stop.is_set():
                 self._process_thumbnail()
 
             # Step 3: Extract EXIF data
             exif_data = None
-            if not self._should_stop:
+            if not self._should_stop.is_set():
                 self.processing_progress.emit("Reading metadata...")
                 exif_data = self.exif_extractor.extract_exif_data(
                     self.file_path)
@@ -1691,11 +1558,11 @@ class EnhancedRAWProcessor(QThread):
                     self.exif_data_ready.emit(exif_data)
 
             # Step 4: Process full image
-            if not self._should_stop:
+            if not self._should_stop.is_set():
                 self._process_full_image(exif_data)
 
         except Exception as e:
-            if not self._should_stop:
+            if not self._should_stop.is_set():
                 self.error_occurred.emit(f"Processing error: {str(e)}")
 
     def _process_thumbnail(self):
@@ -1848,6 +1715,10 @@ class PreloadManager(QObject):
         super().__init__()
         self.max_preload_threads = max_preload_threads
         self.active_threads = {}
+        # Threads that were asked to stop but didn't finish in time. Keep them
+        # referenced until they finish so their QThread wrapper is never
+        # destroyed while still running (we never call QThread.terminate()).
+        self._lingering_threads = []
         self.cache = get_image_cache()
         # Accept processor class as parameter to avoid circular imports
         # If None, will use EnhancedRAWProcessor as fallback
@@ -1951,9 +1822,16 @@ class PreloadManager(QObject):
                             additional_wait = thread.wait(200)  # Additional 200ms for rawpy operations
                             logger.debug(f"cancel_all_preloads(): Additional wait(200) returned {additional_wait} for {file_basename}")
                             if not additional_wait and thread.isRunning():
-                                logger.debug(f"cancel_all_preloads(): Terminating thread for {file_basename}")
-                                thread.terminate()
-                                thread.wait(50)  # Short wait after terminate
+                                # Never terminate(): killing a thread inside rawpy/LibRaw
+                                # native code can corrupt the heap or deadlock. Leave the
+                                # thread to finish on its own and keep it referenced so the
+                                # QThread wrapper isn't destroyed while running.
+                                logger.debug(f"cancel_all_preloads(): Thread for {file_basename} still running; leaving it to finish")
+                                self._lingering_threads.append(thread)
+                                try:
+                                    thread.finished.connect(lambda t=thread: self._discard_lingering(t))
+                                except Exception:
+                                    pass
             except Exception as e:
                 logger.warning(f"cancel_all_preloads(): Error cleaning up thread for {os.path.basename(file_path)}: {e}", exc_info=True)
         
@@ -1964,3 +1842,10 @@ class PreloadManager(QObject):
         """Clean up finished thread."""
         if file_path in self.active_threads:
             del self.active_threads[file_path]
+
+    def _discard_lingering(self, thread):
+        """Drop a finished lingering thread (safe: it is no longer running)."""
+        try:
+            self._lingering_threads.remove(thread)
+        except ValueError:
+            pass

@@ -75,6 +75,11 @@ test_*.py
 !testplan/**
 !testplan/auto/
 !testplan/auto/**
+# ...but not their bytecode. The un-ignore above is broad enough to override
+# the __pycache__/ and *.pyc rules at the top of this file, so running the
+# suite left a dozen .pyc files staged-ready in every status.
+testplan/**/__pycache__/
+testplan/**/*.pyc
 
 # Debug and development files
 debug_*.py
@@ -130,6 +135,25 @@ models/mobileclip2_coreml/**
 # Bundled MobileCLIP2 ONNX (large); download with scripts/models/download_mobileclip_onnx.py
 models/mobileclip_onnx/
 !models/mobileclip_onnx/.gitkeep
+
+# SCUNet denoise checkpoint + its ONNX export (large); export with scripts/models/export_scunet_onnx.py
+# models/scunet.onnx IS tracked via Git LFS (it is the shipped denoise model).
+models/scunet_color_real_psnr.pth
+models/restormer.onnx
+
+# Real-ESRGAN x2 upscale checkpoint (large); export with scripts/models/export_realesrgan_onnx.py
+# models/realesrgan_x2.onnx IS tracked via Git LFS (it is the shipped upscale model).
+models/RealESRGAN_x2plus.pth
+
+# NAFNet denoise checkpoint(s) + ONNX export(s) (large); export with scripts/models/export_nafnet_onnx.py
+# models/nafnet.onnx IS tracked via Git LFS (preferred denoise model on CPU platforms).
+models/NAFNet-SIDD-width32.pth
+models/NAFNet-SIDD-width64.pth
+models/nafnet_width64.onnx
+
+# Restormer denoise checkpoint + its ONNX export (large); export with scripts/models/export_restormer_onnx.py
+models/restormer_real_denoising.pth
+models/restormer_true.onnx
 
 # Test RAW files
 !DSC00738.ARW
@@ -216,3 +240,19 @@ UPCOMING_FEATURES.md
 # Local perf bench artifacts
 bench/
 
+
+# AI mask weights (large); fetch with scripts/fetch_ai_mask_models.py
+models/birefnet.onnx
+models/skyseg.onnx
+models/depth_anything_v2_vits.onnx
+models/depth_anything_3_small.onnx
+models/mobilesam_encoder.onnx
+models/mobilesam_decoder.onnx
+models/sam2.1_hiera_tiny_encoder.onnx
+models/sam2.1_hiera_tiny_decoder.onnx
+
+# Rust hybrid compute core build artifacts & compiled native libraries
+rust/*/target/
+src/_native/*.dylib
+src/_native/*.so
+src/_native/*.dll
