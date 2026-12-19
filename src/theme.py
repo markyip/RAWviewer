@@ -64,6 +64,17 @@ def rgba(rgb: tuple[int, int, int], alpha: int) -> str:
     return f"rgba({r}, {g}, {b}, {alpha})"
 
 
+# Translucent darkroom smoked-glass tokens for floating overlays (top gallery
+# search pill, smart facets drawer, Google Photos-style timeline scrubber).
+# Always warm-neutral (SURFACE_RGB / INK_RGB) so photo white balance is never skewed.
+GLASS_BG = rgba(SURFACE_RGB, 214)
+GLASS_BG_STRONG = rgba(SURFACE_RGB, 238)
+GLASS_BG_HOVER = rgba(RAISED_RGB, 232)
+GLASS_RIM = rgba(INK_RGB, 28)
+GLASS_RIM_HI = rgba(INK_RGB, 54)
+GLASS_PILL_RADIUS = 18
+
+
 # --- Type ------------------------------------------------------------------
 #
 # ONE font stack for the whole app, for the same reason there is one palette:

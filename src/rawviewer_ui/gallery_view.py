@@ -3458,7 +3458,7 @@ class JustifiedGallery(QWidget):
                     if bulk_fetched:
                         self._metadata_cache.update(bulk_fetched)
 
-            current_y = 10
+            current_y = int(getattr(self, "TOP_HEADER_PADDING", 58))
             left_margin = 24
             row = []
             aspect_sum = 0

@@ -10436,6 +10436,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         left_buttons_layout.setSpacing(8)
 
         import qtawesome as qta
+        from rawviewer_ui.animated_controls import install_smooth_hover
         bottom_icon_only_btn_style = f"""
             QPushButton,
             QPushButton:flat {{
@@ -10448,7 +10449,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 max-width: 28px;
                 min-height: 28px;
                 max-height: 28px;
-                border-radius: 4px;
+                border-radius: 8px;
             }}
             QPushButton:hover,
             QPushButton:flat:hover,
@@ -10457,13 +10458,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 color: {theme.INK};
                 padding: 0px;
                 margin: 0px;
-                background-color: rgba(255, 255, 255, 0.05);
+                background: transparent;
             }}
             QPushButton:pressed,
             QPushButton:flat:pressed {{
                 padding: 0px;
                 margin: 0px;
-                background-color: rgba(255, 255, 255, 0.1);
+                background: transparent;
             }}
         """
         bottom_icon_btn_style = bottom_icon_only_btn_style
@@ -10476,6 +10477,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             btn.setIconSize(QSize(20, 20))
             btn.setStyleSheet(bottom_icon_only_btn_style)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            install_smooth_hover(btn, radius=8)
 
         # Open button (left side) - Using qtawesome for reliability
         self.open_button = QPushButton()
@@ -14236,6 +14238,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._sync_gallery_search_input_editable()
 
     def _on_search_bottom_clicked(self):
+        # In Gallery mode, focus and toggle the floating top translucent Search & Smart Facets bar!
+        ov = getattr(self, "gallery_search_overlay", None)
+        if ov is not None and getattr(self, "view_mode", "") == "gallery":
+            if ov.is_expanded():
+                ov.set_expanded(False, animate=True)
+                ov.search_input.clearFocus()
+            else:
+                ov.show()
+                ov.reposition_in_parent()
+                ov.set_expanded(True, animate=True)
+                ov.search_input.setFocus()
+                self._refresh_gallery_search_facets_and_timeline(facets_only=True)
+            return
+
         logger = logging.getLogger(__name__)
         safe_print(
             f"[SEARCH_DEBUG] Search button clicked. Current expansion state: {getattr(self, '_search_panel_expanded', False)}"
@@ -16595,6 +16611,44 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         v_scrollbar.setMouseTracking(True)
         v_scrollbar.installEventFilter(self)
         gallery_container.installEventFilter(self)
+
+        # ---- Floating Top Translucent Search Bar & Smart Facets Drawer ----
+        from rawviewer_ui.gallery_search_overlay import GallerySearchOverlay
+        from rawviewer_ui.gallery_timeline_scrubber import GalleryTimelineScrubber
+
+        self.gallery_search_overlay = GallerySearchOverlay(gallery_container)
+        self.gallery_search_overlay.search_submitted.connect(
+            self._on_top_search_overlay_submitted
+        )
+        self.gallery_search_overlay.search_text_changed.connect(
+            self._on_top_search_overlay_text_changed
+        )
+        self.gallery_search_overlay.scan_faces_requested.connect(
+            self._scan_faces_for_search_overlay
+        )
+        self.gallery_search_overlay.person_selected.connect(
+            self._on_top_search_person_selected
+        )
+        self.gallery_search_overlay.place_toggled.connect(
+            self._on_top_search_place_toggled
+        )
+        self.gallery_search_overlay.custom_label_toggled.connect(
+            self._on_top_search_custom_label_toggled
+        )
+        self.gallery_search_overlay.quick_filter_toggled.connect(
+            self._on_top_search_quick_filter_toggled
+        )
+        self.gallery_search_overlay.clear_all_requested.connect(
+            self._on_top_search_clear_all
+        )
+
+        # ---- Google Photos-Style Interactive Gallery Timeline Scrubber ----
+        self.gallery_timeline_scrubber = GalleryTimelineScrubber(gallery_container)
+        self.gallery_timeline_scrubber.scrub_requested.connect(
+            self._on_gallery_timeline_scrub
+        )
+        v_scrollbar.valueChanged.connect(self._on_gallery_timeline_scroll)
+
         self._position_gallery_frame_grip()
         self._setup_file_drop_targets()
 
@@ -16960,6 +17014,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 # Avoid forced rebuild loops; set_images() already schedules build/layout.
                 # Only nudge visible-load passes after initial layout is expected ready.
                 self._warm_gallery_from_filmstrip_cache()
+                if hasattr(self, "_refresh_gallery_search_facets_and_timeline"):
+                    QTimer.singleShot(40, self._refresh_gallery_search_facets_and_timeline)
                 if hasattr(self.gallery_justified, "sync_visual_rotations"):
                     # Fast path: layout already built (same folder/order). Full rebuild path
                     # syncs at end of build_gallery() once _path_to_indices exists.
@@ -38815,6 +38871,374 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         overlay.show()
         overlay.raise_()
 
+        # Keep top translucent Search & Smart Facets pill + right Timeline Scrubber anchored cleanly.
+        search_ov = getattr(self, "gallery_search_overlay", None)
+        if search_ov is not None:
+            search_ov.show()
+            search_ov.reposition_in_parent()
+        timeline = getattr(self, "gallery_timeline_scrubber", None)
+        if timeline is not None:
+            timeline.reposition_in_parent()
+
+    # ------------------------------------------------------------------
+    # Top Floating Search Overlay, Smart Facets & Google Photos Timeline
+    # ------------------------------------------------------------------
+
+    def _on_gallery_timeline_scroll(self, value: int) -> None:
+        scrubber = getattr(self, "gallery_timeline_scrubber", None)
+        gs = getattr(self, "gallery_scroll", None)
+        if scrubber is None or gs is None:
+            return
+        sb = gs.verticalScrollBar()
+        mx = int(sb.maximum()) if sb is not None else 0
+        if mx <= 0:
+            return
+        if getattr(self, "_timeline_scrubbing_internal", False):
+            return
+        scrubber.set_scroll_fraction(float(value) / float(mx), reveal=True)
+
+    def _on_gallery_timeline_scrub(self, fraction: float) -> None:
+        gs = getattr(self, "gallery_scroll", None)
+        if gs is None:
+            return
+        sb = gs.verticalScrollBar()
+        if sb is None or sb.maximum() <= 0:
+            return
+        self._timeline_scrubbing_internal = True
+        try:
+            sb.setValue(int(round(max(0.0, min(1.0, float(fraction))) * sb.maximum())))
+        finally:
+            self._timeline_scrubbing_internal = False
+
+    def _on_top_search_overlay_submitted(self, text: str) -> None:
+        inp = getattr(self, "gallery_search_input", None)
+        if inp is not None:
+            old = inp.blockSignals(True)
+            inp.setText(text)
+            inp.blockSignals(old)
+        q = (text or "").strip()
+        if not q:
+            self._apply_combined_gallery_facets()
+            return
+        self._run_semantic_search_query(q)
+
+    def _on_top_search_overlay_text_changed(self, text: str) -> None:
+        inp = getattr(self, "gallery_search_input", None)
+        if inp is not None and inp.text() != text:
+            old = inp.blockSignals(True)
+            inp.setText(text)
+            inp.blockSignals(old)
+        if not (text or "").strip():
+            # Restore full or facet-filtered list when text is cleared
+            self._apply_combined_gallery_facets()
+
+    def _on_top_search_person_selected(self, person_id: str, name: str, photo_paths: list) -> None:
+        self._top_facet_person = (person_id, name, list(photo_paths or [])) if person_id else None
+        self._apply_combined_gallery_facets()
+
+    def _on_top_search_place_toggled(self, place: str, active: bool) -> None:
+        self._top_facet_place = place if active else None
+        self._apply_combined_gallery_facets()
+
+    def _on_top_search_custom_label_toggled(self, label: str, active: bool) -> None:
+        self._top_facet_custom_label = label if active else None
+        self._apply_combined_gallery_facets()
+
+    def _on_top_search_quick_filter_toggled(self, key: str, active: bool) -> None:
+        qf = getattr(self, "_top_facet_quick", None)
+        if qf is None:
+            qf = set()
+            self._top_facet_quick = qf
+        if active:
+            qf.add(key)
+        else:
+            qf.discard(key)
+        self._apply_combined_gallery_facets()
+
+    def _on_top_search_clear_all(self) -> None:
+        self._top_facet_person = None
+        self._top_facet_place = None
+        self._top_facet_custom_label = None
+        self._top_facet_quick = set()
+        self._last_semantic_query = ""
+        backup = getattr(self, "_semantic_search_backup_files", None)
+        if backup is not None:
+            self.image_files = list(backup)
+            self._semantic_search_backup_files = None
+        if getattr(self, "view_mode", "") == "gallery":
+            self._update_gallery_view()
+        self._show_status("Cleared search and filters", 2000)
+
+    def _apply_combined_gallery_facets(self) -> None:
+        """Apply any active People / Place / Custom Label / Quick Filters cleanly."""
+        base_files = list(
+            getattr(self, "_semantic_search_backup_files", None)
+            or getattr(self, "image_files", None)
+            or []
+        )
+        if not base_files:
+            return
+        person_state = getattr(self, "_top_facet_person", None)
+        place = getattr(self, "_top_facet_place", None)
+        custom_lbl = getattr(self, "_top_facet_custom_label", None)
+        quick = set(getattr(self, "_top_facet_quick", None) or ())
+        ov = getattr(self, "gallery_search_overlay", None)
+        text_q = (ov.search_input.text() if ov is not None else "").strip()
+
+        if not (person_state or place or custom_lbl or quick or text_q):
+            if getattr(self, "_semantic_search_backup_files", None) is not None:
+                self.image_files = list(self._semantic_search_backup_files)
+                self._semantic_search_backup_files = None
+                self._last_semantic_query = ""
+                if getattr(self, "view_mode", "") == "gallery":
+                    self._update_gallery_view()
+            return
+
+        if self._semantic_search_backup_files is None:
+            self._semantic_search_backup_files = list(base_files)
+
+        filtered = list(base_files)
+
+        # 1) Person face cluster filter
+        if person_state:
+            _pid, _pname, p_paths = person_state
+            wanted = {os.path.normcase(os.path.abspath(p)) for p in p_paths}
+            filtered = [p for p in filtered if os.path.normcase(os.path.abspath(p)) in wanted]
+
+        # 2) Build metadata filter query for Place / Custom Label / Quick Filters
+        meta_tokens: list[str] = []
+        if place:
+            tok = "_".join(place.split())
+            meta_tokens.append(f"city:{tok}")
+        if custom_lbl:
+            tok = "_".join(custom_lbl.split())
+            meta_tokens.append(f"label:{tok}")
+        if "raw" in quick:
+            meta_tokens.append("format:raw")
+        if "gps" in quick:
+            meta_tokens.append("has:gps")
+        if "blink" in quick:
+            meta_tokens.append("has:blink")
+
+        if meta_tokens and filtered:
+            try:
+                idx = self._get_semantic_index()
+                hits, _rem = idx.search_metadata_text(" ".join(meta_tokens), filtered, top_k=len(filtered))
+                hit_set = {os.path.normcase(os.path.abspath(h.file_path)) for h in hits}
+                # If city:<place> had 0 matches, try country:<place>
+                if not hit_set and place:
+                    alt = [t.replace("city:", "country:") if t.startswith("city:") else t for t in meta_tokens]
+                    hits2, _rem2 = idx.search_metadata_text(" ".join(alt), filtered, top_k=len(filtered))
+                    hit_set = {os.path.normcase(os.path.abspath(h.file_path)) for h in hits2}
+                filtered = [p for p in filtered if os.path.normcase(os.path.abspath(p)) in hit_set]
+            except Exception:
+                pass
+
+        # 3) Local fast filters (Rated / Edited)
+        if "rated" in quick and filtered:
+            bulk = getattr(self, "_gallery_bulk_metadata", None) or {}
+            filtered = [p for p in filtered if int((bulk.get(p) or {}).get("rating") or 0) > 0]
+        if "edited" in quick and filtered:
+            try:
+                from xmp_sidecar import xmp_has_adjustments
+
+                filtered = [p for p in filtered if xmp_has_adjustments(p)]
+            except Exception:
+                pass
+
+        self._last_semantic_query = text_q or "facet_filter"
+        self.image_files = filtered
+        if getattr(self, "view_mode", "") == "gallery":
+            self._update_gallery_view()
+        self._show_status(f"Showing {len(filtered)} of {len(base_files)} photos", 3000)
+
+    def _avatar_pixmap_for_cluster(self, cluster) -> Optional[QPixmap]:
+        """Crop a clean 48px face thumbnail for a PersonCluster avatar chip."""
+        try:
+            photo = getattr(cluster, "representative_photo", "")
+            bbox = getattr(cluster, "representative_bbox", None)
+            if not photo or not bbox or not os.path.isfile(photo):
+                return None
+            im = None
+            try:
+                from semantic_search import _load_index_source_image
+
+                im = _load_index_source_image(photo, max_size=480)
+            except Exception:
+                im = None
+            if im is None:
+                from PIL import Image as _PilImg
+
+                with _PilImg.open(photo) as opened:
+                    im = opened.convert("RGB")
+                    im.thumbnail((480, 480))
+            if im is None:
+                return None
+            w, h = im.size
+            bx, by, bw, bh = bbox
+            pad = 0.25
+            x0 = max(0, int(round((bx - bw * pad) * w)))
+            y0 = max(0, int(round((by - bh * pad) * h)))
+            x1 = min(w, int(round((bx + bw * (1.0 + pad)) * w)))
+            y1 = min(h, int(round((by + bh * (1.0 + pad)) * h)))
+            if x1 <= x0 or y1 <= y0:
+                return None
+            crop = np.ascontiguousarray(np.asarray(im.crop((x0, y0, x1, y1)).convert("RGB"), dtype=np.uint8))
+            qimg = QImage(
+                crop.data, crop.shape[1], crop.shape[0], crop.strides[0], QImage.Format.Format_RGB888
+            ).copy()
+            return QPixmap.fromImage(qimg)
+        except Exception:
+            return None
+
+    def _scan_faces_for_search_overlay(self) -> None:
+        """1-click 'Scan Faces in Folder' inside the floating top Search Drawer."""
+        ov = getattr(self, "gallery_search_overlay", None)
+        if getattr(self, "_overlay_face_scan_busy", False):
+            return
+        corpus = list(
+            getattr(self, "_semantic_search_backup_files", None)
+            or getattr(self, "image_files", None)
+            or []
+        )
+        if not corpus:
+            self._show_status("Open a folder of photos first.", 2500)
+            return
+
+        self._overlay_face_scan_busy = True
+        if ov is not None:
+            ov.set_scanning_faces(True, f"0/{len(corpus)}")
+
+        class _FaceOverlaySignals(QObject):
+            progress = pyqtSignal(int, int)
+            finished = pyqtSignal(list)
+
+        sigs = _FaceOverlaySignals()
+        self._overlay_face_scan_signals = sigs
+
+        def _on_prog(done: int, total: int) -> None:
+            if ov is not None:
+                ov.set_scanning_faces(True, f"{done}/{total}")
+
+        def _on_done(clusters: list) -> None:
+            self._overlay_face_scan_busy = False
+            if ov is not None:
+                ov.set_scanning_faces(False)
+                ov.set_people_clusters(clusters, avatar_fn=self._avatar_pixmap_for_cluster)
+            if clusters:
+                self._show_status(
+                    f"Detected {len(clusters)} person cluster(s) — click any face to filter.",
+                    4000,
+                )
+            else:
+                self._show_status("No faces detected in this folder.", 3000)
+
+        sigs.progress.connect(_on_prog)
+        sigs.finished.connect(_on_done)
+
+        class _FaceOverlayTask(QRunnable):
+            def __init__(self, paths, signals):
+                super().__init__()
+                self._paths = paths
+                self._signals = signals
+
+            def run(self):
+                try:
+                    from people_clustering import PeopleStore
+
+                    store = PeopleStore()
+                    clusters = store.scan_and_cluster(
+                        self._paths,
+                        progress_cb=lambda d, t: self._signals.progress.emit(d, t),
+                    )
+                    self._signals.finished.emit(clusters)
+                except Exception:
+                    self._signals.finished.emit([])
+
+        _get_bg_thread_pool().start(_FaceOverlayTask(corpus, sigs))
+
+    def _refresh_gallery_search_facets_and_timeline(self, *, facets_only: bool = False) -> None:
+        """Populate Smart Facets (People, Places, Custom Labels, Blinks) & Timeline dates."""
+        if getattr(self, "view_mode", "") != "gallery":
+            return
+        corpus = list(
+            getattr(self, "_semantic_search_backup_files", None)
+            or getattr(self, "image_files", None)
+            or []
+        )
+        display_files = list(getattr(self, "image_files", None) or [])
+
+        # 1) Google Photos-style Timeline Scrubber dates (ordered to match display_files)
+        timeline = getattr(self, "gallery_timeline_scrubber", None)
+        if not facets_only and timeline is not None:
+            dates = []
+            bulk = getattr(self, "_gallery_bulk_metadata", None) or {}
+            for fp in display_files:
+                dt_val = None
+                meta = bulk.get(fp)
+                if isinstance(meta, dict):
+                    dt_val = meta.get("capture_time") or meta.get("date_taken")
+                if dt_val is None and hasattr(self, "_gallery_capture_date"):
+                    try:
+                        dt_val = self._gallery_capture_date(fp)
+                    except Exception:
+                        dt_val = None
+                if dt_val is None:
+                    try:
+                        dt_val = os.path.getmtime(fp)
+                    except OSError:
+                        dt_val = None
+                dates.append(dt_val)
+            timeline.set_items_dates(dates)
+            timeline.reposition_in_parent()
+
+        # 2) Smart Facets in Floating Top Search Overlay
+        ov = getattr(self, "gallery_search_overlay", None)
+        if ov is None or not corpus:
+            return
+        ov.show()
+        ov.reposition_in_parent()
+
+        # Places, Custom Model Labels, and Blinks from semantic_index.db (fast SQL read)
+        place_counts: dict[str, int] = {}
+        label_counts: dict[str, int] = {}
+        blink_total = 0
+        try:
+            idx = self._get_semantic_index()
+            rows = idx._fetch_rows_for_paths(corpus)
+            for r in rows:
+                city = str(r["city"] or "").strip() if "city" in r.keys() else ""
+                country = str(r["country"] or "").strip() if "country" in r.keys() else ""
+                place = city.split(",")[0].strip() if city else country
+                if place:
+                    place_counts[place] = place_counts.get(place, 0) + 1
+            preds = idx.get_custom_predictions_for_paths(corpus)
+            for pmap in preds.values():
+                for lbl, _conf in pmap.values():
+                    if lbl:
+                        label_counts[lbl] = label_counts.get(lbl, 0) + 1
+            bmap = idx.get_blink_status_for_paths(corpus)
+            blink_total = sum(1 for _fc, bc, _me in bmap.values() if bc > 0)
+        except Exception:
+            pass
+
+        ov.set_places(sorted(place_counts.items(), key=lambda kv: (-kv[1], kv[0])))
+        ov.set_custom_labels(sorted(label_counts.items(), key=lambda kv: (-kv[1], kv[0])))
+        ov.set_blink_count(blink_total)
+
+        # Already-scanned People clusters for this folder (no blocking scan — user clicks Scan Faces!)
+        try:
+            from people_clustering import PeopleStore
+
+            store = PeopleStore()
+            existing_clusters = store.list_clusters(photo_paths=corpus)
+            if existing_clusters:
+                ov.set_people_clusters(
+                    existing_clusters, avatar_fn=self._avatar_pixmap_for_cluster
+                )
+        except Exception:
+            pass
+
     def _position_resize_grip(self) -> None:
         grip = getattr(self, "_resize_grip", None)
         if grip is None:
@@ -40446,6 +40870,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 else:
                     event.ignore()
                 return True
+
+        if et == QEvent.Type.MouseButtonPress and getattr(self, "view_mode", "") == "gallery":
+            ov = getattr(self, "gallery_search_overlay", None)
+            if ov is not None and ov.is_expanded():
+                gs = getattr(self, "gallery_scroll", None)
+                if obj is getattr(self, "gallery_justified", None) or (
+                    gs is not None and obj is gs.viewport()
+                ):
+                    ov.set_expanded(False, animate=True)
+                    ov.search_input.clearFocus()
 
         if event.type() in (QEvent.Type.MouseMove, QEvent.Type.Enter) and getattr(self, "view_mode", "single") == "single":
             if self._is_status_bar_chrome_widget(obj):
