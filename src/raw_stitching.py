@@ -568,6 +568,172 @@ def default_recovery_weights(ev_offsets: List[float]) -> Tuple[List[float], List
     return shadow, highlight
 
 
+def _estimate_bracket_gain(ref_gray: np.ndarray, mov_gray: np.ndarray) -> float:
+    """Robust exposure gain mapping ``mov_gray`` onto ``ref_gray`` over unclipped midtones."""
+    valid = (
+        (ref_gray > 0.08)
+        & (ref_gray < 0.92)
+        & (mov_gray > 0.04)
+        & (mov_gray < 0.96)
+    )
+    if int(np.count_nonzero(valid)) > 64:
+        gain = float(np.median(ref_gray[valid] / mov_gray[valid]))
+        return float(np.clip(gain, 0.15, 6.0))
+    return 1.0
+
+
+def _motion_compensate_hdr_bracket(
+    ref_rgb: np.ndarray,
+    ref_gray: np.ndarray,
+    mov_rgb: np.ndarray,
+    mov_gray: np.ndarray,
+    *,
+    flow_max_dim: int = 768,
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Video-codec-inspired motion compensation for an HDR bracket.
+
+    Uses multi-scale Dense Inverse Search (``cv2.DISOpticalFlow``, a fast
+    coarse-to-fine patch-matching pyramid analogous to video ME/MC) on
+    exposure-normalized brackets to warp moving subjects in ``mov_rgb`` onto
+    ``ref_rgb``, followed by a bidirectional forward–backward flow consistency
+    check (analogous to video B-frame / Intra-block occlusion fallback).
+
+    Returns ``(compensated_rgb, flow_confidence)`` where ``flow_confidence`` is
+    a float32 ``[0, 1]`` map (``None`` when the frame is static and skipped).
+    """
+    h, w = ref_gray.shape[:2]
+    if min(h, w) < 32 or not hasattr(cv2, "DISOpticalFlow_create"):
+        return mov_rgb, None
+
+    gain = _estimate_bracket_gain(ref_gray, mov_gray)
+
+    # Downsample to a fast pyramid working size for motion estimation.
+    scale = min(1.0, float(flow_max_dim) / float(max(h, w)))
+    sw = max(32, int(round(w * scale)))
+    sh = max(32, int(round(h * scale)))
+
+    # Exposure-normalized luminance proxies (clamped to [0, 0.98] so clipped
+    # areas stay quiet during block matching).
+    ref_proxy = np.clip(ref_gray, 0.0, 0.98)
+    mov_proxy = np.clip(mov_gray * np.float32(gain), 0.0, 0.98)
+    if scale < 1.0:
+        ref_s = cv2.resize(ref_proxy, (sw, sh), interpolation=cv2.INTER_AREA)
+        mov_s = cv2.resize(mov_proxy, (sw, sh), interpolation=cv2.INTER_AREA)
+    else:
+        ref_s = ref_proxy
+        mov_s = mov_proxy
+
+    ref_u8 = np.clip(ref_s * 255.0, 0.0, 255.0).astype(np.uint8)
+    mov_u8 = np.clip(mov_s * 255.0, 0.0, 255.0).astype(np.uint8)
+
+    try:
+        dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+        # Forward flow: for each pixel x in ref, mov matches at x + flow_fwd(x).
+        flow_fwd = dis.calc(ref_u8, mov_u8, None)
+        # Backward flow: for each pixel y in mov, ref matches at y + flow_bwd(y).
+        flow_bwd = dis.calc(mov_u8, ref_u8, None)
+    except cv2.error:
+        return mov_rgb, None
+
+    # Scale flow magnitude check: if the scene is effectively static, avoid any
+    # resampling so tripod shots keep 100% un-interpolated sharpness.
+    sx = float(w) / float(sw)
+    sy = float(h) / float(sh)
+    mag_full_est = np.hypot(flow_fwd[:, :, 0] * sx, flow_fwd[:, :, 1] * sy)
+    if float(np.percentile(mag_full_est, 99.0)) < 0.6:
+        return mov_rgb, None
+
+    # Bidirectional forward–backward consistency check (occlusion detector):
+    # consistent motion satisfies flow_fwd(x) + flow_bwd(x + flow_fwd(x)) ≈ 0.
+    grid_x, grid_y = np.meshgrid(
+        np.arange(sw, dtype=np.float32),
+        np.arange(sh, dtype=np.float32),
+    )
+    bwd_warped = cv2.remap(
+        flow_bwd,
+        grid_x + flow_fwd[:, :, 0],
+        grid_y + flow_fwd[:, :, 1],
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    fb_err = np.hypot(
+        flow_fwd[:, :, 0] + bwd_warped[:, :, 0],
+        flow_fwd[:, :, 1] + bwd_warped[:, :, 1],
+    ).astype(np.float32)
+
+    # Reject implausibly huge jumps (> 12% of frame) and out-of-bounds pulls.
+    max_disp_s = max(8.0, 0.12 * float(max(sh, sw)))
+    mag_s = np.hypot(flow_fwd[:, :, 0], flow_fwd[:, :, 1])
+    dest_x = grid_x + flow_fwd[:, :, 0]
+    dest_y = grid_y + flow_fwd[:, :, 1]
+    in_bounds = (
+        (dest_x >= 0.0)
+        & (dest_x <= float(sw - 1))
+        & (dest_y >= 0.0)
+        & (dest_y <= float(sh - 1))
+        & (mag_s <= max_disp_s)
+    )
+
+    # Confidence in [0, 1]: high where forward/backward motion vectors agree,
+    # low at disocclusions or chaotic motion (triggers reference fallback).
+    fb_thresh = max(1.75, 0.004 * float(max(sh, sw)))
+    conf_s = np.exp(-0.5 * (fb_err / fb_thresh) ** 2).astype(np.float32)
+    conf_s = np.where(in_bounds, conf_s, 0.0).astype(np.float32)
+    conf_s = cv2.GaussianBlur(conf_s, (0, 0), 1.5)
+
+    # Upsample smooth flow and confidence to full resolution.
+    if scale < 1.0:
+        fx = cv2.resize(flow_fwd[:, :, 0], (w, h), interpolation=cv2.INTER_LINEAR) * np.float32(sx)
+        fy = cv2.resize(flow_fwd[:, :, 1], (w, h), interpolation=cv2.INTER_LINEAR) * np.float32(sy)
+        conf = cv2.resize(conf_s, (w, h), interpolation=cv2.INTER_LINEAR)
+    else:
+        fx = flow_fwd[:, :, 0].astype(np.float32)
+        fy = flow_fwd[:, :, 1].astype(np.float32)
+        conf = conf_s
+
+    # Smooth deadzone under 0.75 px so stationary background stays bit-sharp.
+    mag_full = np.hypot(fx, fy)
+    deadzone = np.clip((mag_full - 0.25) / 0.50, 0.0, 1.0).astype(np.float32)
+    fx = fx * deadzone
+    fy = fy * deadzone
+
+    # Warp mov_rgb onto ref coordinates.
+    full_x, full_y = np.meshgrid(
+        np.arange(w, dtype=np.float32),
+        np.arange(h, dtype=np.float32),
+    )
+    warped_rgb = cv2.remap(
+        mov_rgb,
+        full_x + fx,
+        full_y + fy,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REFLECT,
+    )
+
+    # Guard against unnecessary or harmful warping:
+    # - On unclipped reference pixels, ONLY accept the warped pixel when it
+    #   genuinely improves alignment over the unwarped pixel (zero regression
+    #   on static backgrounds or disoccluded edges).
+    # - On clipped reference pixels (where highlight/shadow recovery lives),
+    #   accept the warped pixel when bidirectional flow confidence is high.
+    orig_mapped = np.clip(mov_rgb * np.float32(gain), 0.0, 1.0)
+    warp_mapped = np.clip(warped_rgb * np.float32(gain), 0.0, 1.0)
+    orig_err = np.max(np.abs(orig_mapped - ref_rgb), axis=-1)
+    warp_err = np.max(np.abs(warp_mapped - ref_rgb), axis=-1)
+    unclipped_ref = (ref_gray > 0.06) & (ref_gray < 0.94)
+    use_warp = (
+        ((~unclipped_ref) & (conf >= 0.35))
+        | (unclipped_ref & (warp_err + 0.015 < orig_err) & (conf >= 0.25))
+    )
+    blend_m = cv2.GaussianBlur(use_warp.astype(np.float32), (0, 0), 1.0)[..., None]
+    out_rgb = warped_rgb * blend_m + mov_rgb * (1.0 - blend_m)
+    # Confidence only penalizes pixels that were actually warped (or had large
+    # unresolved motion); static unwarped pixels keep conf=1.0 and rely on the
+    # standard post-warp RGB residual check.
+    effective_conf = np.where(blend_m[:, :, 0] > 0.1, conf, 1.0).astype(np.float32)
+    return np.clip(out_rgb, 0.0, 1.0).astype(np.float32), effective_conf
+
+
 def merge_hdr_exposure_fusion(
     images: List[np.ndarray],
     highlight_weight: float = 1.0,
@@ -580,6 +746,7 @@ def merge_hdr_exposure_fusion(
     shadow_weights: Optional[List[float]] = None,
     return_weight_maps: bool = False,
     deghost: bool = False,
+    motion_compensate: bool = True,
 ):
     """Mertens Exposure Fusion with custom Highlight, Shadow, Midtone & Per-Image weights.
 
@@ -639,18 +806,39 @@ def merge_hdr_exposure_fusion(
         0.299 * im[:, :, 0] + 0.587 * im[:, :, 1] + 0.114 * im[:, :, 2]
         for im in norm_imgs
     ]
-    # Scene-level reference luminance (per-pixel median across brackets):
-    # identifies which regions are truly scene highlights (ref_gray ~ 0.85)
-    # vs scene shadows (ref_gray ~ 0.15), independent of each bracket's EV.
-    ref_gray = np.median(np.stack(grays, axis=0), axis=0).astype(np.float32)
-    scene_hl = np.exp(-0.5 * ((ref_gray - 0.85) ** 2) / (0.25 ** 2)).astype(np.float32)
-    scene_sh = np.exp(-0.5 * ((ref_gray - 0.15) ** 2) / (0.25 ** 2)).astype(np.float32)
-
     # Reference frame index for deghosting: middle-luminance bracket.
     mean_lumas = [float(g.mean()) for g in grays]
     ref_idx = int(np.argsort(mean_lumas)[n // 2])
     ref_frame_gray = grays[ref_idx]
     ref_frame_rgb = norm_imgs[ref_idx]
+
+    # Video-codec-inspired motion compensation pass: warp moving subjects in
+    # non-reference brackets onto the reference bracket before weight/pyramid
+    # fusion so moving objects keep full HDR highlight/shadow recovery instead
+    # of falling back to a single bracket. Occlusions are flagged in flow_confs.
+    flow_confs: List[Optional[np.ndarray]] = [None] * n
+    if deghost and motion_compensate:
+        for idx in range(n):
+            if idx == ref_idx or max(0.0, float(image_weights[idx])) < 1e-4:
+                continue
+            comp_rgb, conf_map = _motion_compensate_hdr_bracket(
+                ref_frame_rgb, ref_frame_gray, norm_imgs[idx], grays[idx]
+            )
+            if conf_map is not None:
+                norm_imgs[idx] = comp_rgb
+                grays[idx] = (
+                    0.299 * comp_rgb[:, :, 0]
+                    + 0.587 * comp_rgb[:, :, 1]
+                    + 0.114 * comp_rgb[:, :, 2]
+                ).astype(np.float32)
+                flow_confs[idx] = conf_map
+
+    # Scene-level reference luminance (per-pixel median across aligned brackets):
+    # identifies which regions are truly scene highlights (ref_gray ~ 0.85)
+    # vs scene shadows (ref_gray ~ 0.15), independent of each bracket's EV.
+    ref_gray = np.median(np.stack(grays, axis=0), axis=0).astype(np.float32)
+    scene_hl = np.exp(-0.5 * ((ref_gray - 0.85) ** 2) / (0.25 ** 2)).astype(np.float32)
+    scene_sh = np.exp(-0.5 * ((ref_gray - 0.15) ** 2) / (0.25 ** 2)).astype(np.float32)
 
     weights_maps = []
     for idx, img in enumerate(norm_imgs):
@@ -707,23 +895,13 @@ def merge_hdr_exposure_fusion(
 
         w_combined = (exp_w * contrast_w * sat_w * user_w) + 1e-12
 
-        # Exposure-normalized motion deghosting: align this frame's global
-        # exposure to the reference bracket using the robust median gain
-        # (immune to moving objects covering up to ~40% of the frame), then
-        # attenuate pixels whose RGB still disagrees with the unclipped
-        # reference (catches both luma and isoluminant colored motion).
+        # Exposure-normalized motion deghosting (post-warp residual + occlusion
+        # fallback): align this frame's global exposure to the reference bracket
+        # using the robust median gain, then attenuate pixels whose RGB still
+        # disagrees with the unclipped reference OR whose forward–backward flow
+        # flagged an occlusion (video-codec Intra fallback).
         if deghost and idx != ref_idx:
-            valid = (
-                (ref_frame_gray > 0.08)
-                & (ref_frame_gray < 0.92)
-                & (gray > 0.04)
-                & (gray < 0.96)
-            )
-            if int(np.count_nonzero(valid)) > 64:
-                gain = float(np.median(ref_frame_gray[valid] / gray[valid]))
-                gain = float(np.clip(gain, 0.15, 6.0))
-            else:
-                gain = 1.0
+            gain = _estimate_bracket_gain(ref_frame_gray, gray)
             mapped_rgb = np.clip(img * np.float32(gain), 0.0, 1.0)
             diff = np.max(np.abs(mapped_rgb - ref_frame_rgb), axis=-1).astype(np.float32)
             # Only skip penalty where the REFERENCE frame is clipped (preserve
@@ -731,8 +909,20 @@ def merge_hdr_exposure_fusion(
             unclipped = (ref_frame_gray > 0.06) & (ref_frame_gray < 0.94)
             diff = np.where(unclipped, diff, 0.0).astype(np.float32)
             diff = cv2.GaussianBlur(diff, (0, 0), 2.0)
-            ghost_keep = np.exp(-0.5 * (diff / 0.12) ** 2).astype(np.float32)
-            w_combined = w_combined * np.maximum(ghost_keep, 1e-4)
+            # Tight sigma (0.065) ensures highly saturated moving intruders
+            # (which get a large Mertens saturation weight) cannot outvote the
+            # reference bracket, while static noise (diff < 0.03) stays > 0.90.
+            ghost_keep = np.exp(-0.5 * (diff / 0.065) ** 2).astype(np.float32)
+            fconf = flow_confs[idx]
+            if fconf is not None:
+                ghost_keep = ghost_keep * np.maximum(fconf * fconf, 1e-3)
+            # Suppress rejected ghost pixels inside norm_imgs[idx] as well so
+            # coarse Laplacian pyramid levels cannot bleed a rejected intruder's
+            # low-frequency color blob across the zero-weight hole.
+            ref_at_mov_ev = np.clip(ref_frame_rgb / np.float32(max(gain, 1e-3)), 0.0, 1.0)
+            gk3 = ghost_keep[..., None]
+            norm_imgs[idx] = (img * gk3 + ref_at_mov_ev * (1.0 - gk3)).astype(np.float32)
+            w_combined = w_combined * np.maximum(ghost_keep, 1e-5)
 
         weights_maps.append(w_combined.astype(np.float32))
 

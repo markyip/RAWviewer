@@ -330,6 +330,24 @@ def retranslate_widget_tree(root) -> int:
             continue
         _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
         _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
+        _retranslate_prop(obj, "windowTitle", "setWindowTitle", "_i18n_en_window_title")
         _retranslate_prop(obj, "placeholderText", "setPlaceholderText", "_i18n_en_placeholder")
         _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")
+        # QTabWidget tab titles
+        if hasattr(obj, "count") and hasattr(obj, "tabText") and hasattr(obj, "setTabText"):
+            try:
+                en_tabs = obj.property("_i18n_en_tabs")
+                n = int(obj.count())
+                if not isinstance(en_tabs, list) or len(en_tabs) != n:
+                    en_tabs = [str(obj.tabText(i)) for i in range(n)]
+                    obj.setProperty("_i18n_en_tabs", en_tabs)
+                for i, orig in enumerate(en_tabs):
+                    lookup = orig.replace("&&", "&")
+                    new_txt = translate_en_text(lookup)
+                    if "&&" in orig and "&" in new_txt and "&&" not in new_txt:
+                        new_txt = new_txt.replace("&", "&&")
+                    if new_txt != obj.tabText(i):
+                        obj.setTabText(i, new_txt)
+            except Exception:
+                pass
     return count

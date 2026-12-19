@@ -1333,6 +1333,7 @@ def main():
             f'--add-data "src{os.sep}icons{os.sep}folder_open_md3.svg{add_data_sep}icons"',
             f'--add-data "src{os.sep}icons{os.sep}cities500.csv.gz{add_data_sep}icons"',
             f'--add-data "src{os.sep}icons{os.sep}landmarks.csv.gz{add_data_sep}icons"',
+            f'--add-data "i18n{os.sep}catalog.json{add_data_sep}i18n"',
         ]
     else:
         add_data_args = [
@@ -1342,6 +1343,7 @@ def main():
             f'--add-data "src{os.sep}icons{os.sep}folder_open_md3.svg{add_data_sep}icons"',
             f'--add-data "src{os.sep}icons{os.sep}cities500.csv.gz{add_data_sep}icons"',
             f'--add-data "src{os.sep}icons{os.sep}landmarks.csv.gz{add_data_sep}icons"',
+            f'--add-data "i18n{os.sep}catalog.json{add_data_sep}i18n"',
         ]
     app_bundle_name = _macos_app_bundle_name(args.profile)
     windows_pixi_manifest = None
@@ -1388,6 +1390,24 @@ def main():
         "--hidden-import", "rawviewer_ui.gallery_view",
         "--hidden-import", "rawviewer_ui.widgets",
         "--hidden-import", "rawviewer_ui.mobileclip_download_dialog",
+        "--hidden-import", "rawviewer_ui.settings_dialog",
+        "--hidden-import", "rawviewer_ui.people_dialog",
+        "--hidden-import", "rawviewer_ui.hdr_panorama_dialog",
+        "--hidden-import", "rawviewer_ui.location_map_overlay",
+        "--hidden-import", "rawviewer_ui.export_options_dialog",
+        "--hidden-import", "app_settings",
+        "--hidden-import", "apple_vision_masks",
+        "--hidden-import", "cold_edited_tile_regen",
+        "--hidden-import", "i18n",
+        "--hidden-import", "people_clustering",
+        "--hidden-import", "rawviewer_core_bridge",
+        "--hidden-import", "focus_peaking",
+        "--hidden-import", "quick_ev_preview",
+        "--hidden-import", "raw_sensor_histogram",
+        "--hidden-import", "burst_sharpness",
+        "--hidden-import", "card_ingest",
+        "--hidden-import", "macos_share",
+        "--hidden-import", "share_payload",
         "--hidden-import", "natsort",
         "--hidden-import", "send2trash",
         "--hidden-import", "metadata_backend",
@@ -1397,6 +1417,16 @@ def main():
         "--hidden-import", "app_version",
         "--name", app_bundle_name
     ]
+    # Bundle compiled Rust hybrid compute core (src/_native/librawviewer_core.*) if present.
+    _rust_lib_name = (
+        "librawviewer_core.dylib"
+        if platform.system() == "Darwin"
+        else ("rawviewer_core.dll" if platform.system() == "Windows" else "librawviewer_core.so")
+    )
+    _rust_lib_path = os.path.join(src_path, "_native", _rust_lib_name)
+    if os.path.isfile(_rust_lib_path):
+        cmd_base.extend(["--add-binary", f"{_rust_lib_path}{add_data_sep}_native"])
+        print(f"[INFO] PyInstaller: bundling Rust native core {_rust_lib_path}")
     try:
         import pyexiv2  # noqa: F401
 

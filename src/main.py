@@ -3269,6 +3269,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._gallery_search_placeholder_saved = ""
         self._gallery_search_index_session_key = None
 
+        # Load and apply persisted non-editing application settings at startup
+        # (explicitly exported RAWVIEWER_* environment variables still win).
+        try:
+            from app_settings import apply_app_settings_to_runtime, load_app_settings
+
+            _startup_prefs = load_app_settings(self.get_settings())
+            apply_app_settings_to_runtime(_startup_prefs, respect_user_env=True)
+            self._mcp_live_reload_enabled = bool(_startup_prefs.get("mcp_live_reload", True))
+            self._default_map_style = str(_startup_prefs.get("default_map_style", "osm") or "osm")
+        except Exception:
+            self._mcp_live_reload_enabled = True
+            self._default_map_style = "osm"
+
         # Focus-area dashed outline from EXIF / maker AF (toggle with F)
         self._focus_subject_outline_active = False
         # Composition guide overlay (toggle with G): off → 3×3 → diagonal → both → phi grid
@@ -10906,6 +10919,38 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._defer_semantic_after_metadata = False
         self._semantic_index_pass_kind = None  # silent_metadata | user_semantic
 
+        self.settings_bottom_button = QPushButton()
+        self.settings_bottom_button.setObjectName("settings_bottom_button")
+        self.settings_bottom_button.setFlat(True)
+        self.settings_bottom_button.setIcon(_qta_icon("fa5s.cog", color=theme.INK_FAINT))
+        self.settings_bottom_button.setIconSize(QSize(14, 14))
+        self.settings_bottom_button.setFixedSize(28, 28)
+        self.settings_bottom_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.settings_bottom_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.settings_bottom_button.setToolTip(
+            "Settings (⌘,)" if sys.platform == "darwin" else "Settings (Ctrl+,)"
+        )
+        self.settings_bottom_button.setStyleSheet(f"""
+            QPushButton {{
+                color: {theme.INK_FAINT};
+                padding: 0px;
+                border: none;
+                background: transparent;
+                border-radius: 14px;
+                min-width: 28px;
+                max-width: 28px;
+                min-height: 28px;
+                max-height: 28px;
+            }}
+            QPushButton:hover {{
+                background-color: rgba(255, 255, 255, 0.08);
+            }}
+            QPushButton:pressed {{
+                background-color: rgba(255, 255, 255, 0.12);
+            }}
+        """)
+        self.settings_bottom_button.clicked.connect(self._open_settings_dialog)
+
         self.shortcuts_hint_button = QPushButton("i")
         self.shortcuts_hint_button.setFlat(True)
         # Clicking it opens the full cheat sheet. The tooltip stays for a
@@ -10979,6 +11024,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_view_rating_stars, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         right_status_actions_layout.addWidget(
             self.share_bottom_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
+        right_status_actions_layout.addWidget(
+            self.settings_bottom_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         right_status_actions_layout.addWidget(
             self.shortcuts_hint_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
 
@@ -11242,12 +11289,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         QTimer.singleShot(0, self._restore_keyboard_focus)
 
     def create_menu_bar(self):
-        """Create the menu bar with File and Keyboard Shortcuts action"""
+        """Create the menu bar with File, Tools, and Keyboard Shortcuts."""
         menubar = self.menuBar()
         if menubar is None:
             return
 
-        # File menu
+        # File menu (File I/O, Export Queue, Language, Settings, Exit)
         file_menu = menubar.addMenu('File')
 
         # Open action
@@ -11269,23 +11316,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ingest_action.setStatusTip('Copy photos from a memory card with SHA-256 verification')
         ingest_action.triggered.connect(self._open_card_ingest_dialog)
         file_menu.addAction(ingest_action)
-
-        rank_burst_action = QAction('Rank Burst by Sharpness', self)
-        rank_burst_action.setStatusTip('Score active burst/compare frames and set the sharpest as cover')
-        rank_burst_action.triggered.connect(self._rank_current_burst_by_sharpness)
-        file_menu.addAction(rank_burst_action)
-
-        album_map_action = QAction('Album Location Map…', self)
-        album_map_action.setShortcut('Shift+M')
-        album_map_action.setStatusTip('Show all geotagged photos in the current folder on an interactive map')
-        album_map_action.triggered.connect(self._open_album_location_map)
-        file_menu.addAction(album_map_action)
-
-        people_action = QAction('People…', self)
-        people_action.setShortcut('Shift+P')
-        people_action.setStatusTip('Detect, cluster, and name familiar people in the current folder')
-        people_action.triggered.connect(self._open_people_dialog)
-        file_menu.addAction(people_action)
 
         file_menu.addSeparator()
 
@@ -11311,27 +11341,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         export_queue_action.triggered.connect(self._run_export_queue_dialog)
         file_menu.addAction(export_queue_action)
         self._export_queue_action = export_queue_action
-
-        keywords_action = QAction("Keywords…", self)
-        keywords_action.setStatusTip("Edit XMP keywords (dc:subject)")
-        keywords_action.triggered.connect(self._prompt_keywords_for_current)
-        file_menu.addAction(keywords_action)
-
-        share_ai_action = QAction("Share to AI agent", self)
-        share_ai_action.setStatusTip(
-            "Send a preview JPEG and paths to an AI agent (MCP / XMP edits)"
-        )
-        share_ai_action.triggered.connect(self._share_current_to_ai_agent)
-        file_menu.addAction(share_ai_action)
-        self._share_ai_action = share_ai_action
-
-        style_brief_action = QAction("AI description template…", self)
-        style_brief_action.setStatusTip(
-            "Optional starter text you can insert when sharing to an AI agent"
-        )
-        style_brief_action.triggered.connect(self._edit_ai_style_brief)
-        file_menu.addAction(style_brief_action)
-        self._style_brief_action = style_brief_action
 
         file_menu.addSeparator()
 
@@ -11361,6 +11370,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             lang_menu.addAction(act)
             self._language_actions[lang_code] = act
 
+        settings_action = QAction("Settings…", self)
+        settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
+        settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
+        settings_action.setStatusTip("Configure general preferences, memory, caches, and AI models")
+        settings_action.triggered.connect(self._open_settings_dialog)
+        file_menu.addAction(settings_action)
+        self._settings_action = settings_action
+
         file_menu.addSeparator()
 
         # Exit action
@@ -11369,6 +11386,50 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         exit_action.setStatusTip('Exit application')
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
+
+        # Tools menu (Organization, Maps, Burst Analysis, AI Agent)
+        tools_menu = menubar.addMenu('Tools')
+        self._tools_menu = tools_menu
+
+        people_action = QAction('People…', self)
+        people_action.setShortcut('Shift+P')
+        people_action.setStatusTip('Detect, cluster, and name familiar people in the current folder')
+        people_action.triggered.connect(self._open_people_dialog)
+        tools_menu.addAction(people_action)
+
+        album_map_action = QAction('Album Location Map…', self)
+        album_map_action.setShortcut('Shift+M')
+        album_map_action.setStatusTip('Show all geotagged photos in the current folder on an interactive map')
+        album_map_action.triggered.connect(self._open_album_location_map)
+        tools_menu.addAction(album_map_action)
+
+        rank_burst_action = QAction('Rank Burst by Sharpness', self)
+        rank_burst_action.setStatusTip('Score active burst/compare frames and set the sharpest as cover')
+        rank_burst_action.triggered.connect(self._rank_current_burst_by_sharpness)
+        tools_menu.addAction(rank_burst_action)
+
+        keywords_action = QAction("Keywords…", self)
+        keywords_action.setStatusTip("Edit XMP keywords (dc:subject)")
+        keywords_action.triggered.connect(self._prompt_keywords_for_current)
+        tools_menu.addAction(keywords_action)
+
+        tools_menu.addSeparator()
+
+        share_ai_action = QAction("Share to AI agent", self)
+        share_ai_action.setStatusTip(
+            "Send a preview JPEG and paths to an AI agent (MCP / XMP edits)"
+        )
+        share_ai_action.triggered.connect(self._share_current_to_ai_agent)
+        tools_menu.addAction(share_ai_action)
+        self._share_ai_action = share_ai_action
+
+        style_brief_action = QAction("AI description template…", self)
+        style_brief_action.setStatusTip(
+            "Optional starter text you can insert when sharing to an AI agent"
+        )
+        style_brief_action.triggered.connect(self._edit_ai_style_brief)
+        tools_menu.addAction(style_brief_action)
+        self._style_brief_action = style_brief_action
 
         # Keyboard Shortcuts action (direct in menu bar)
         shortcuts_action = QAction('Keyboard Shortcuts', self)
@@ -11383,21 +11444,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.addAction(album_map_action)
         self.addAction(people_action)
         self.addAction(self.reveal_action)
+        self.addAction(settings_action)
         self.addAction(exit_action)
         self.addAction(shortcuts_action)
 
-        # Frameless custom title bar (Windows): expose File + Keyboard Shortcuts
-        # via a clickable hamburger button on CustomTitleBar so Language, People,
-        # Album Map, Card Ingest, Export Queue, etc. are always accessible.
+        # Frameless custom title bar (Windows): expose File + Tools + Settings +
+        # Keyboard Shortcuts via a clickable hamburger button on CustomTitleBar.
         self._file_menu = file_menu
         self._shortcuts_action = shortcuts_action
         tb = getattr(self, "title_bar", None)
         if tb is not None and hasattr(tb, "set_app_menu"):
             app_menu = QMenu(self)
             for act in file_menu.actions():
+                if act is exit_action:
+                    app_menu.addMenu(tools_menu)
+                    app_menu.addAction(shortcuts_action)
+                    app_menu.addSeparator()
                 app_menu.addAction(act)
-            app_menu.addSeparator()
-            app_menu.addAction(shortcuts_action)
             self._titlebar_app_menu = app_menu
             tb.set_app_menu(app_menu)
             if hasattr(tb, "menu_btn"):
@@ -11409,6 +11472,83 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             QTimer.singleShot(
                 0, lambda c=current_lang_pref: _i18n_set_language(c, root_widget=self)
             )
+
+    def _open_settings_dialog(self) -> None:
+        """Open the in-app Settings dialog (Cmd+, / Ctrl+,)."""
+        from app_settings import load_app_settings
+        from rawviewer_ui.settings_dialog import SettingsDialog
+
+        prefs = load_app_settings(self.get_settings())
+        dlg = SettingsDialog(
+            self,
+            prefs=prefs,
+            viewer=self,
+            on_open_ai_template=self._edit_ai_style_brief,
+        )
+        dlg.settings_applied.connect(self._apply_user_settings)
+        dlg.exec()
+
+    def _apply_user_settings(self, prefs: dict) -> None:
+        """Persist and live-apply preferences changed in SettingsDialog."""
+        from app_settings import (
+            apply_app_settings_to_runtime,
+            load_app_settings,
+            save_app_settings,
+        )
+
+        prev = load_app_settings(self.get_settings())
+        saved = save_app_settings(self.get_settings(), prefs)
+        apply_app_settings_to_runtime(saved, respect_user_env=False)
+
+        # 1) Language
+        if saved.get("ui_language") != prev.get("ui_language"):
+            self._switch_ui_language(str(saved["ui_language"]))
+
+        # 2) Single-view workflow toggle (Embedded JPEG vs RAW)
+        want_embedded = bool(saved.get("use_embedded_jpeg_workflow", True))
+        if hasattr(self, "use_embedded_jpeg_workflow") and bool(self.use_embedded_jpeg_workflow) != want_embedded:
+            self.use_embedded_jpeg_workflow = want_embedded
+            if hasattr(self, "_update_raw_toggle_button"):
+                try:
+                    self._update_raw_toggle_button()
+                except Exception:
+                    pass
+
+        # 3) Composition grid
+        grid_mode = str(saved.get("composition_grid_mode", "off") or "off")
+        if grid_mode != getattr(self, "_composition_grid_mode", "off"):
+            self._composition_grid_mode = grid_mode
+            if hasattr(self, "_sync_composition_grid_mode"):
+                try:
+                    self._sync_composition_grid_mode()
+                except Exception:
+                    pass
+
+        # 4) MCP Live-Reload flag
+        self._mcp_live_reload_enabled = bool(saved.get("mcp_live_reload", True))
+
+        # 5) Default map style
+        new_map_style = str(saved.get("default_map_style", "osm") or "osm")
+        self._default_map_style = new_map_style
+        map_w = getattr(self, "single_image_location_map", None)
+        if map_w is not None and hasattr(map_w, "_set_style"):
+            try:
+                map_w._set_style(new_map_style)
+            except Exception:
+                pass
+
+        # 6) Recompute burst groups if gap threshold changed while burst grouping is active
+        if (
+            abs(float(saved.get("burst_gap_seconds", 1.0)) - float(prev.get("burst_gap_seconds", 1.0))) > 1e-4
+            and getattr(self, "burst_grouping_enabled", False)
+            and hasattr(self, "_refresh_burst_groups_in_gallery")
+        ):
+            try:
+                self._refresh_burst_groups_in_gallery()
+            except Exception:
+                pass
+
+        self._show_status("Settings saved", 2500)
 
     def _open_people_dialog(self) -> None:
         """Open the Named People / familiar-face clustering dialog for the current folder."""
@@ -28112,6 +28252,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _handle_external_xmp_changes(self) -> None:
         """Detect externally modified XMP sidecars (e.g. MCP edits) and live-reload."""
+        if not getattr(self, "_mcp_live_reload_enabled", True):
+            return
         folder = getattr(self, "_xmp_watched_folder", None)
         if not folder or not os.path.isdir(folder):
             return

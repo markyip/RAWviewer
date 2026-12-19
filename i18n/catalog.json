@@ -289,6 +289,21 @@
     "splash.interface": {"en": "Loading interface…", "zh_TW": "載入介面…", "ja": "インターフェイスを読み込み中…", "ref": ""},
     "splash.cache": {"en": "Preparing cache…", "zh_TW": "準備快取…", "ja": "キャッシュを準備中…", "ref": ""},
     "splash.preparing_ui": {"en": "Preparing interface…", "zh_TW": "準備介面…", "ja": "画面を準備中…", "ref": ""},
-    "splash.opening": {"en": "Opening…", "zh_TW": "開啟中…", "ja": "起動しています…", "ref": ""}
+    "splash.opening": {"en": "Opening…", "zh_TW": "開啟中…", "ja": "起動しています…", "ref": ""},
+
+    "menu.tools": {"en": "Tools", "zh_TW": "工具", "ja": "ツール", "ref": ""},
+    "menu.settings": {"en": "Settings…", "zh_TW": "設定…", "ja": "設定…", "ref": ""},
+    "settings.title": {"en": "Settings", "zh_TW": "設定", "ja": "設定", "ref": ""},
+    "settings.tab_general": {"en": "General", "zh_TW": "一般", "ja": "一般", "ref": ""},
+    "settings.tab_gallery": {"en": "Gallery & Workflow", "zh_TW": "圖庫與工作流程", "ja": "ギャラリーとワークフロー", "ref": ""},
+    "settings.tab_memory": {"en": "Memory & Storage", "zh_TW": "記憶體與儲存空間", "ja": "メモリとストレージ", "ref": ""},
+    "settings.tab_ai": {"en": "AI & Models", "zh_TW": "AI 與模型", "ja": "AI とモデル", "ref": ""},
+    "settings.free_ram": {"en": "Free RAM Now", "zh_TW": "立即釋放記憶體", "ja": "今すぐメモリ解放", "ref": ""},
+    "settings.clear_cache": {"en": "Clear Cache", "zh_TW": "清除快取", "ja": "キャッシュをクリア", "ref": ""},
+    "settings.clear_tiles": {"en": "Clear Tiles", "zh_TW": "清除圖磚", "ja": "タイルをクリア", "ref": ""},
+    "settings.reset_people": {"en": "Reset People DB", "zh_TW": "重設人物資料庫", "ja": "人物DBをリセット", "ref": ""},
+    "settings.reset_defaults": {"en": "Reset Defaults", "zh_TW": "恢復預設值", "ja": "デフォルトに戻す", "ref": ""},
+    "settings.apply": {"en": "Apply", "zh_TW": "套用", "ja": "適用", "ref": ""},
+    "settings.refresh": {"en": "Refresh", "zh_TW": "重新整理", "ja": "更新", "ref": ""}
   }
 }
