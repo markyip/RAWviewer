@@ -12009,7 +12009,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             except Exception as exc:
                 raise RuntimeError(
                     "Semantic search module is unavailable. "
-                    "Please ensure Plus-edition dependencies are installed."
+                    "Check Settings → AI & Models or install required AI dependencies."
                 ) from exc
         if self._semantic_index is None:
             self._semantic_index = SemanticImageIndex()
@@ -13999,14 +13999,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             lite = False
         if lite:
             return (
-                "Standard: EXIF, filename & place search — no AI",
-                "Standard searches EXIF metadata, filenames, and GPS places.\n"
-                "Install Plus for AI semantic search.",
+                "EXIF, filename & place search — AI off",
+                "Searches EXIF metadata, filenames, and GPS places.\n"
+                "Enable Semantic Search in Settings → AI & Models for AI search.",
             )
         return (
             "EXIF, filename & place search — AI off",
             "Queries match EXIF metadata, filenames, and GPS places.\n"
-            "Enable RAWVIEWER_ENABLE_SEMANTIC_SEARCH=1 for AI search.",
+            "Enable Semantic Search in Settings → AI & Models for AI search.",
         )
 
     def _notify_semantic_embeddings_disabled(self) -> None:

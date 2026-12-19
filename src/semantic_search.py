@@ -3041,7 +3041,7 @@ class SemanticImageIndex:
         # (ONNX / Core ML) only. Keep a clear error if model_name is non-mobileclip.
         raise RuntimeError(
             f"Semantic search model {self.model_name!r} is not supported. "
-            "Install MobileCLIP ONNX/Core ML assets (Plus edition)."
+            "Install MobileCLIP ONNX/Core ML assets via Settings → AI & Models."
         )
 
     @staticmethod
@@ -3056,7 +3056,7 @@ class SemanticImageIndex:
             return backend.availability_error()
         return (
             f"Semantic search model {self.model_name!r} is not supported. "
-            "Plus edition requires MobileCLIP ONNX/Core ML assets."
+            "Semantic search requires MobileCLIP ONNX/Core ML assets."
         )
 
     def mobileclip_supports_hub_download(self) -> bool:
