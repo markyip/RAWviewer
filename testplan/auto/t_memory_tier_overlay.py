@@ -90,7 +90,7 @@ def main() -> int:
         )
         check(
             "low tier shrinks live-drag preview edge",
-            os.environ.get("RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE") == "480",
+            os.environ.get("RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE") == "800",
             os.environ.get("RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE"),
         )
         check(

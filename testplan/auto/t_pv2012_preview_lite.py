@@ -116,8 +116,8 @@ def main() -> int:
     with open(main_py, "r", encoding="utf-8") as f:
         main_src = f.read()
     check(
-        "_ADJUST_FAST_PREVIEW_MAX_EDGE is 640",
-        "_ADJUST_FAST_PREVIEW_MAX_EDGE = 640" in main_src,
+        "_ADJUST_FAST_PREVIEW_MAX_EDGE is 1280",
+        "_ADJUST_FAST_PREVIEW_MAX_EDGE = 1280" in main_src,
     )
 
     print(f"\n{len(FAILURES)} failure(s)")

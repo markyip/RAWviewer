@@ -2446,12 +2446,11 @@ class _AdjustCompareOriginalWorker(QRunnable):
         self.signals.finished.emit(self.file_path, out)
 
 
-# Live-drag max edge. Was 1000 (~55ms Contrast tick at half-res base); 640
-# cuts pixel count ~2.4x so upstream PV2012 ticks stay nearer the 80ms
-# throttle. Settle uses the (possibly RAM-tier-capped) edit base; Compare
-# drag uses lite too (overlay scales original to match). Low-RAM overlay
-# may set RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE smaller (e.g. 480).
-_ADJUST_FAST_PREVIEW_MAX_EDGE = 640
+# Live-drag max edge. Raised from 640 -> 1280 now that the Rust hybrid core and
+# PreviewStageCache keep 1280px live ticks under ~30-60ms (well within the 80ms
+# slider throttle) without stretching a blurry 640px thumbnail across HiDPI
+# Retina displays. Low-RAM overlay caps smaller (800 / 1024).
+_ADJUST_FAST_PREVIEW_MAX_EDGE = 1280
 
 
 def _adjust_fast_preview_max_edge() -> int:

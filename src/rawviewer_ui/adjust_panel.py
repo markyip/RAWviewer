@@ -1761,6 +1761,14 @@ class ImageAdjustPanelWidget(QWidget):
                 background: {theme.rgba(theme.INK_RGB, 12)};
                 padding: 0px;
             }}
+            QPushButton#adjust_compare_btn::menu-indicator {{
+                image: none;
+                width: 0px;
+                height: 0px;
+                padding: 0px;
+                margin: 0px;
+                border: none;
+            }}
             QPushButton#adjust_compare_btn:checked {{
                 border-color: {theme.rgba(theme.EMBER_RGB, 90)};
                 background: {theme.rgba(theme.EMBER_RGB, 30)};
@@ -2795,8 +2803,17 @@ class ImageAdjustPanelWidget(QWidget):
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.setToolTip("Export baked image — same formats as the Export button on Global.")
         _apply_tool_icon(btn, "fa5s.file-export", color=theme.INK_MUTED, size=13)
+        btn.clicked.connect(self._on_header_export_clicked)
         row.addWidget(btn)
         self._header_export_btn = btn
+        self._header_export_menu = None
+
+    def _on_header_export_clicked(self) -> None:
+        btn = getattr(self, "_header_export_btn", None)
+        menu = getattr(self, "_header_export_menu", None)
+        if btn is None or menu is None:
+            return
+        menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
 
     def _build_header_dock_button(self, row: QHBoxLayout) -> None:
         """Move the panel to the other splitter edge (left ↔ right)."""
@@ -6762,6 +6779,32 @@ class ImageAdjustPanelWidget(QWidget):
             return
         if not self._preview_timer.isActive():
             self._preview_timer.start(self._PREVIEW_THROTTLE_MS)
+        # Auto-settle fallback for non-drag edits (mouse wheel / keyboard arrows /
+        # track click where sliderReleased may not fire): once no slider is held
+        # down, settle to full quality so the canvas never stays on the fast tier.
+        settle = getattr(self, "_slider_settle_timer", None)
+        if settle is None:
+            settle = QTimer(self)
+            settle.setSingleShot(True)
+            settle.timeout.connect(self._on_auto_slider_settle)
+            self._slider_settle_timer = settle
+        settle.start(320)
+
+    def _on_auto_slider_settle(self) -> None:
+        if self._block_emit:
+            return
+        # If the user is still actively dragging a slider thumb, defer settle
+        # until sliderReleased fires.
+        for sl in list(getattr(self, "_sliders", {}).values()) + list(
+            getattr(self, "_mask_sliders", {}).values()
+        ):
+            try:
+                if sl.isSliderDown():
+                    return
+            except Exception:
+                pass
+        self._preview_timer.stop()
+        self.editing_finished.emit(self.get_adjustments())
 
     def _on_tone_curve_changed(self) -> None:
         if self._block_emit:
@@ -6884,7 +6927,12 @@ class ImageAdjustPanelWidget(QWidget):
         if self._block_emit:
             return
         self._preview_timer.stop()
-        self._emit_live_preview()
+        settle = getattr(self, "_slider_settle_timer", None)
+        if settle is not None:
+            settle.stop()
+        # Go straight to full-quality settle via editing_finished rather than
+        # firing a redundant downsized fast-preview right before it (which
+        # flashed a blurry low-res frame and delayed the sharp settle render).
         self.editing_finished.emit(self.get_adjustments())
 
     def _on_slider_released(self) -> None:
@@ -7154,7 +7202,10 @@ class ImageAdjustPanelWidget(QWidget):
         export_btn.setMenu(export_menu)
         header_export = getattr(self, "_header_export_btn", None)
         if header_export is not None:
-            header_export.setMenu(export_menu)
+            # Open the shared menu on click instead of setMenu() so macOS
+            # QMacStyle never reserves dropdown-caret space or draws a white
+            # triangle that shifts the 13px icon off-center inside the 22x22 box.
+            self._header_export_menu = export_menu
             header_export.setEnabled(export_btn.isEnabled())
             header_export.setToolTip(export_btn.toolTip())
         if is_raw:
