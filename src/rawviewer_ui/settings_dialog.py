@@ -22,14 +22,18 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QSlider,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -55,10 +59,285 @@ from app_settings import (
 import theme
 
 
+class CustomModelEditorDialog(QDialog):
+    """Add or configure a custom ONNX classification model (SkySpotter-compatible)."""
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        existing_spec: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self._existing = existing_spec
+        self._result_spec = None
+        is_edit = existing_spec is not None
+
+        self.setWindowTitle("Edit Custom Model" if is_edit else "Add Custom Classification Model")
+        self.setModal(True)
+        self.setMinimumSize(520, 420)
+        self.setStyleSheet(theme.form_dialog_stylesheet())
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        if not is_edit:
+            src_row = QHBoxLayout()
+            src_row.setSpacing(6)
+            self.source_edit = QLineEdit(self)
+            self.source_edit.setPlaceholderText(
+                "Select .onnx file, SkySpotter model folder, or .zip archive…"
+            )
+            src_row.addWidget(self.source_edit, 1)
+
+            btn_file = QPushButton("File / Zip…", self)
+            btn_file.setFixedHeight(26)
+            btn_file.setStyleSheet(theme.form_secondary_button_stylesheet())
+            btn_file.clicked.connect(self._browse_file)
+            src_row.addWidget(btn_file)
+
+            btn_dir = QPushButton("Folder…", self)
+            btn_dir.setFixedHeight(26)
+            btn_dir.setStyleSheet(theme.form_secondary_button_stylesheet())
+            btn_dir.clicked.connect(self._browse_folder)
+            src_row.addWidget(btn_dir)
+
+            src_wrap = QWidget(self)
+            src_wrap.setLayout(src_row)
+            form.addRow("Model source", src_wrap)
+
+            lbl_row = QHBoxLayout()
+            lbl_row.setSpacing(6)
+            self.labels_file_edit = QLineEdit(self)
+            self.labels_file_edit.setPlaceholderText(
+                "Optional — auto-detected from sibling labels.txt or config.json"
+            )
+            lbl_row.addWidget(self.labels_file_edit, 1)
+            btn_lbl = QPushButton("Browse…", self)
+            btn_lbl.setFixedHeight(26)
+            btn_lbl.setStyleSheet(theme.form_secondary_button_stylesheet())
+            btn_lbl.clicked.connect(self._browse_labels)
+            lbl_row.addWidget(btn_lbl)
+            lbl_wrap = QWidget(self)
+            lbl_wrap.setLayout(lbl_row)
+            form.addRow("Labels file", lbl_wrap)
+
+            self.inspect_lbl = QLabel("Pick a model file, folder, or zip to inspect.", self)
+            self.inspect_lbl.setWordWrap(True)
+            self.inspect_lbl.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 11px;")
+            form.addRow("", self.inspect_lbl)
+        else:
+            self.source_edit = None
+            self.labels_file_edit = None
+            self.inspect_lbl = QLabel(
+                f"{len(existing_spec.labels)} classes · {existing_spec.onnx_file}", self
+            )
+            self.inspect_lbl.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 11px;")
+            form.addRow("Model info", self.inspect_lbl)
+
+        self.name_edit = QLineEdit(self)
+        self.name_edit.setPlaceholderText("e.g. SkySpotter Military Aircraft")
+        form.addRow("Display name", self.name_edit)
+
+        self.input_size_spin = QSpinBox(self)
+        self.input_size_spin.setRange(64, 1024)
+        self.input_size_spin.setSingleStep(32)
+        self.input_size_spin.setValue(384)
+        self.input_size_spin.setSuffix(" px")
+        form.addRow("Input size", self.input_size_spin)
+
+        from custom_models import NORM_CHOICES, RESIZE_CHOICES
+
+        self.norm_combo = QComboBox(self)
+        for code, lbl in NORM_CHOICES:
+            self.norm_combo.addItem(lbl, code)
+        form.addRow("Normalization", self.norm_combo)
+
+        self.resize_combo = QComboBox(self)
+        for code, lbl in RESIZE_CHOICES:
+            self.resize_combo.addItem(lbl, code)
+        form.addRow("Resize mode", self.resize_combo)
+
+        self.conf_spin = QDoubleSpinBox(self)
+        self.conf_spin.setRange(0.05, 0.99)
+        self.conf_spin.setSingleStep(0.05)
+        self.conf_spin.setDecimals(2)
+        self.conf_spin.setValue(0.40)
+        form.addRow("Min confidence", self.conf_spin)
+
+        self.enabled_cb = QCheckBox("Enabled", self)
+        self.enabled_cb.setChecked(True)
+        form.addRow("Status", self.enabled_cb)
+
+        self.crop_subject_cb = QCheckBox(
+            "Isolate & crop subject (AF focus biased — recommended for planes / birds)", self
+        )
+        self.crop_subject_cb.setChecked(True)
+        form.addRow("Preprocess", self.crop_subject_cb)
+
+        self.auto_run_cb = QCheckBox(
+            "Auto-run during folder indexing (off = manual Tools trigger only)", self
+        )
+        self.auto_run_cb.setChecked(False)
+        form.addRow("Trigger", self.auto_run_cb)
+
+        self.write_xmp_cb = QCheckBox(
+            "Also write detected label to XMP keywords (dc:subject)", self
+        )
+        self.write_xmp_cb.setChecked(False)
+        form.addRow("Sidecars", self.write_xmp_cb)
+
+        root.addLayout(form)
+        root.addStretch(1)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = QPushButton("Cancel", self)
+        cancel_btn.setFixedHeight(30)
+        cancel_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(cancel_btn)
+
+        save_btn = QPushButton("Save Changes" if is_edit else "Import Model", self)
+        save_btn.setFixedHeight(30)
+        save_btn.setDefault(True)
+        save_btn.setStyleSheet(theme.form_primary_button_stylesheet())
+        save_btn.clicked.connect(self._on_submit)
+        btns.addWidget(save_btn)
+        root.addLayout(btns)
+
+        if is_edit:
+            self.name_edit.setText(existing_spec.name)
+            self.input_size_spin.setValue(int(existing_spec.input_size))
+            idx = self.norm_combo.findData(existing_spec.norm_mode)
+            self.norm_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            idx = self.resize_combo.findData(existing_spec.resize_mode)
+            self.resize_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            self.conf_spin.setValue(float(existing_spec.confidence_threshold))
+            self.enabled_cb.setChecked(bool(existing_spec.enabled))
+            self.crop_subject_cb.setChecked(bool(existing_spec.crop_subject))
+            self.auto_run_cb.setChecked(bool(existing_spec.auto_run_on_index))
+            self.write_xmp_cb.setChecked(bool(existing_spec.write_xmp_keywords))
+
+    def result_spec(self):
+        return self._result_spec
+
+    def _browse_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select ONNX Model or Zip Archive",
+            "",
+            "ONNX / Model Archive (*.onnx *.zip);;All Files (*)",
+        )
+        if path and self.source_edit is not None:
+            self.source_edit.setText(path)
+            self._inspect_source(path)
+
+    def _browse_folder(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Select Custom Model Folder")
+        if path and self.source_edit is not None:
+            self.source_edit.setText(path)
+            self._inspect_source(path)
+
+    def _browse_labels(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Labels File",
+            "",
+            "Labels (*.txt *.json);;All Files (*)",
+        )
+        if path and self.labels_file_edit is not None:
+            self.labels_file_edit.setText(path)
+
+    def _inspect_source(self, path: str) -> None:
+        from custom_models import CustomModelImportError, inspect_model_source
+
+        try:
+            info = inspect_model_source(path)
+        except CustomModelImportError as exc:
+            self.inspect_lbl.setText(f"⚠ {exc}")
+            return
+        if not self.name_edit.text().strip():
+            self.name_edit.setText(str(info.get("suggested_name") or ""))
+        self.input_size_spin.setValue(int(info.get("input_size") or 384))
+        n_cls = int(info.get("num_classes") or len(info.get("labels") or []))
+        if info.get("onnx_found"):
+            lbl_note = f"{len(info.get('labels') or [])} labels detected" if info.get("labels") else "no labels.txt/config.json found — pick a Labels file above"
+            self.inspect_lbl.setText(
+                f"✓ ONNX ready · input {info.get('input_size')} px · {n_cls} classes ({lbl_note})"
+            )
+        elif info.get("has_safetensors"):
+            self.inspect_lbl.setText(
+                "PyTorch checkpoint detected (model.safetensors). Will auto-export if PyTorch is installed, otherwise export to .onnx first."
+            )
+
+    def _on_submit(self) -> None:
+        from custom_models import CustomModelImportError, import_custom_model, update_custom_model
+
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Missing Name", "Please enter a display name for the model.")
+            return
+
+        if self._existing is not None:
+            self._result_spec = update_custom_model(
+                self._existing.id,
+                name=name,
+                input_size=int(self.input_size_spin.value()),
+                norm_mode=str(self.norm_combo.currentData() or "auto"),
+                resize_mode=str(self.resize_combo.currentData() or "letterbox"),
+                crop_subject=bool(self.crop_subject_cb.isChecked()),
+                confidence_threshold=round(float(self.conf_spin.value()), 2),
+                enabled=bool(self.enabled_cb.isChecked()),
+                auto_run_on_index=bool(self.auto_run_cb.isChecked()),
+                write_xmp_keywords=bool(self.write_xmp_cb.isChecked()),
+            )
+            self.accept()
+            return
+
+        src_path = self.source_edit.text().strip() if self.source_edit is not None else ""
+        if not src_path:
+            QMessageBox.warning(
+                self, "Missing Model", "Please select an .onnx file, model folder, or .zip archive."
+            )
+            return
+        lbl_path = (
+            self.labels_file_edit.text().strip() if self.labels_file_edit is not None else ""
+        )
+        try:
+            self._result_spec = import_custom_model(
+                src_path,
+                name=name,
+                labels_file=lbl_path or None,
+                input_size=int(self.input_size_spin.value()),
+                norm_mode=str(self.norm_combo.currentData() or "auto"),
+                resize_mode=str(self.resize_combo.currentData() or "letterbox"),
+                crop_subject=bool(self.crop_subject_cb.isChecked()),
+                confidence_threshold=round(float(self.conf_spin.value()), 2),
+                enabled=bool(self.enabled_cb.isChecked()),
+                auto_run_on_index=bool(self.auto_run_cb.isChecked()),
+                write_xmp_keywords=bool(self.write_xmp_cb.isChecked()),
+            )
+        except CustomModelImportError as exc:
+            QMessageBox.warning(self, "Could Not Import Model", str(exc))
+            return
+        except Exception as exc:
+            QMessageBox.warning(self, "Import Failed", str(exc))
+            return
+        self.accept()
+
+
 class SettingsDialog(QDialog):
     """Tabbed in-app Settings dialog for non-editing preferences and memory/cache controls."""
 
     settings_applied = pyqtSignal(dict)
+    custom_models_changed = pyqtSignal()
+    run_custom_models_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -67,18 +346,20 @@ class SettingsDialog(QDialog):
         prefs: Optional[Dict[str, Any]] = None,
         viewer: Any = None,
         on_open_ai_template: Optional[Callable[[], None]] = None,
+        on_custom_model_removed: Optional[Callable[[str], None]] = None,
     ) -> None:
         super().__init__(parent)
         self._viewer = viewer
         self._on_open_ai_template = on_open_ai_template
+        self._on_custom_model_removed = on_custom_model_removed
         self._initial_prefs = dict(DEFAULT_APP_SETTINGS)
         if prefs:
             self._initial_prefs.update(prefs)
 
         self.setWindowTitle("Settings")
         self.setModal(True)
-        self.setMinimumSize(640, 540)
-        self.resize(680, 580)
+        self.setMinimumSize(680, 580)
+        self.resize(740, 650)
         self.setStyleSheet(
             theme.form_dialog_stylesheet()
             + f"""
@@ -414,40 +695,43 @@ class SettingsDialog(QDialog):
     def _build_ai_tab(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
 
-        try:
-            from rawviewer_profile import is_plus_build
+        # ---- Built-in AI Feature Toggles (Unified RAWviewer — toggle off any unwanted AI) ----
+        feat_card = QFrame(page)
+        feat_card.setObjectName("settings_card")
+        fc_lay = QVBoxLayout(feat_card)
+        fc_lay.setContentsMargins(12, 9, 12, 9)
+        fc_lay.setSpacing(6)
 
-            plus = bool(is_plus_build())
-        except Exception:
-            plus = True
+        fc_hdr = QLabel("Built-in AI Features (toggle off any you don't need)", feat_card)
+        fc_hdr.setStyleSheet(f"font-weight: 600; color: {theme.INK}; border: none;")
+        fc_lay.addWidget(fc_hdr)
 
-        if not plus:
-            note = QLabel(
-                "You are running Standard edition (no bundled ML models). "
-                "Upgrade to Plus for AI Masks, AI Denoise, and AI Upscale 2×.",
-                page,
-            )
-            note.setWordWrap(True)
-            note.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
-            lay.addWidget(note)
-
-        self.edge_snap_cb = QCheckBox(
-            "Guided Filter edge-snap post-pass on AI masks (sharper hair/horizon edges, 0 MB)",
-            page,
-        )
-        lay.addWidget(self.edge_snap_cb)
-
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        self.ai_semantic_cb = QCheckBox("Semantic Search (MobileCLIP)", feat_card)
+        self.ai_face_cb = QCheckBox("Face Detection & People", feat_card)
+        self.ai_masks_cb = QCheckBox("AI Masks (Object / Sky / Depth / SAM)", feat_card)
+        self.ai_export_cb = QCheckBox("AI Export Enhance (Denoise & Upscale)", feat_card)
+        self.edge_snap_cb = QCheckBox("Guided Filter edge-snap on AI masks (0 MB)", feat_card)
         self.apple_vision_cb = QCheckBox(
-            "Prefer macOS Apple Vision for Smart Object (~25 ms, 0 MB download)", page
+            "Prefer Apple Vision for Smart Object (0 MB)", feat_card
         )
         self.apple_vision_cb.setVisible(sys.platform == "darwin")
-        lay.addWidget(self.apple_vision_cb)
+        grid.addWidget(self.ai_semantic_cb, 0, 0)
+        grid.addWidget(self.ai_face_cb, 0, 1)
+        grid.addWidget(self.ai_masks_cb, 1, 0)
+        grid.addWidget(self.ai_export_cb, 1, 1)
+        grid.addWidget(self.edge_snap_cb, 2, 0)
+        grid.addWidget(self.apple_vision_cb, 2, 1)
+        fc_lay.addLayout(grid)
+        lay.addWidget(feat_card)
 
+        # ---- Built-in Local AI Models ----
         hdr_row = QHBoxLayout()
-        self.models_hdr_lbl = QLabel("Local AI Models", page)
+        self.models_hdr_lbl = QLabel("Built-in AI Models", page)
         self.models_hdr_lbl.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
         hdr_row.addWidget(self.models_hdr_lbl)
         hdr_row.addStretch(1)
@@ -473,6 +757,7 @@ class SettingsDialog(QDialog):
         self.models_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.models_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.models_table.verticalHeader().setVisible(False)
+        self.models_table.setMaximumHeight(165)
         hdr = self.models_table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -480,6 +765,46 @@ class SettingsDialog(QDialog):
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.models_table.setColumnWidth(3, 84)
         lay.addWidget(self.models_table, 1)
+
+        # ---- Custom Classification Models (SkySpotter / User ONNX) ----
+        c_hdr = QHBoxLayout()
+        self.custom_models_hdr_lbl = QLabel("Custom Classification Models (SkySpotter / ONNX)", page)
+        self.custom_models_hdr_lbl.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
+        c_hdr.addWidget(self.custom_models_hdr_lbl)
+        c_hdr.addStretch(1)
+
+        self.run_custom_btn = QPushButton("Run on Folder", page)
+        self.run_custom_btn.setFixedHeight(26)
+        self.run_custom_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.run_custom_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+        self.run_custom_btn.setToolTip("Run enabled custom classifiers on the active folder now.")
+        self.run_custom_btn.clicked.connect(self._on_run_custom_models)
+        c_hdr.addWidget(self.run_custom_btn)
+
+        self.add_custom_model_btn = QPushButton("+ Add Model…", page)
+        self.add_custom_model_btn.setFixedHeight(26)
+        self.add_custom_model_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.add_custom_model_btn.setStyleSheet(theme.form_primary_button_stylesheet())
+        self.add_custom_model_btn.clicked.connect(self._on_add_custom_model)
+        c_hdr.addWidget(self.add_custom_model_btn)
+        lay.addLayout(c_hdr)
+
+        self.custom_models_table = QTableWidget(0, 5, page)
+        self.custom_models_table.setHorizontalHeaderLabels(
+            ["On", "Model", "Classes & Trigger", "Size", "Actions"]
+        )
+        self.custom_models_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.custom_models_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.custom_models_table.verticalHeader().setVisible(False)
+        chdr = self.custom_models_table.horizontalHeader()
+        chdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        chdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        chdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        chdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        chdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.custom_models_table.setColumnWidth(0, 38)
+        self.custom_models_table.setColumnWidth(4, 134)
+        lay.addWidget(self.custom_models_table, 1)
 
         return page
 
@@ -519,6 +844,10 @@ class SettingsDialog(QDialog):
         self.rust_core_cb.setChecked(bool(p["use_rust_core"]))
         self._set_combo_data(self.gpu_decode_combo, str(p["gpu_decode_mode"]))
 
+        self.ai_semantic_cb.setChecked(bool(p["ai_semantic_search_enabled"]))
+        self.ai_face_cb.setChecked(bool(p["ai_face_scan_enabled"]))
+        self.ai_masks_cb.setChecked(bool(p["ai_masks_enabled"]))
+        self.ai_export_cb.setChecked(bool(p["ai_export_enabled"]))
         self.edge_snap_cb.setChecked(bool(p["ai_mask_edge_snap"]))
         self.apple_vision_cb.setChecked(bool(p["prefer_apple_vision"]))
 
@@ -539,6 +868,10 @@ class SettingsDialog(QDialog):
             "disk_cache_max_mb": int(self.disk_cache_slider.value()),
             "use_rust_core": bool(self.rust_core_cb.isChecked()),
             "gpu_decode_mode": str(self.gpu_decode_combo.currentData() or "auto"),
+            "ai_semantic_search_enabled": bool(self.ai_semantic_cb.isChecked()),
+            "ai_face_scan_enabled": bool(self.ai_face_cb.isChecked()),
+            "ai_masks_enabled": bool(self.ai_masks_cb.isChecked()),
+            "ai_export_enabled": bool(self.ai_export_cb.isChecked()),
             "ai_mask_edge_snap": bool(self.edge_snap_cb.isChecked()),
             "prefer_apple_vision": bool(self.apple_vision_cb.isChecked()),
         }
@@ -598,7 +931,7 @@ class SettingsDialog(QDialog):
             size_txt = "0 MB" if m.status == "native" else (format_bytes(m.size_bytes) if m.status == "installed" else "—")
             self.models_table.setItem(row, 2, QTableWidgetItem(size_txt))
             if m.can_delete:
-                btn = QPushButton("Delete", self.models_table)
+                btn = QPushButton("Remove", self.models_table)
                 btn.setFixedHeight(24)
                 btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
                 btn.setStyleSheet(theme.form_secondary_button_stylesheet())
@@ -608,7 +941,108 @@ class SettingsDialog(QDialog):
                 self.models_table.setCellWidget(row, 3, btn)
             else:
                 self.models_table.setItem(row, 3, QTableWidgetItem("—"))
-            self.models_table.setRowHeight(row, 32)
+            self.models_table.setRowHeight(row, 30)
+        self.refresh_custom_models()
+
+    def refresh_custom_models(self) -> None:
+        from custom_models import list_custom_models, model_disk_size_bytes
+
+        specs = list_custom_models()
+        self.custom_models_table.setRowCount(len(specs))
+        total_bytes = sum(model_disk_size_bytes(s.id) for s in specs)
+        if specs:
+            self.custom_models_hdr_lbl.setText(
+                f"Custom Classification Models ({len(specs)} · {format_bytes(total_bytes)})"
+            )
+        else:
+            self.custom_models_hdr_lbl.setText(
+                "Custom Classification Models (SkySpotter / ONNX — none installed)"
+            )
+        has_enabled = any(s.enabled for s in specs)
+        self.run_custom_btn.setEnabled(has_enabled)
+
+        for row, spec in enumerate(specs):
+            cb_wrap = QWidget(self.custom_models_table)
+            cb_lay = QHBoxLayout(cb_wrap)
+            cb_lay.setContentsMargins(0, 0, 0, 0)
+            cb_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cb = QCheckBox(cb_wrap)
+            cb.setChecked(bool(spec.enabled))
+            cb.toggled.connect(
+                lambda on, mid=spec.id: self._on_toggle_custom_model(mid, on)
+            )
+            cb_lay.addWidget(cb)
+            self.custom_models_table.setCellWidget(row, 0, cb_wrap)
+
+            self.custom_models_table.setItem(row, 1, QTableWidgetItem(spec.name))
+            trig = "Auto" if spec.auto_run_on_index else "Manual"
+            crop = "Crop" if spec.crop_subject else "Full"
+            meta = f"{len(spec.labels)} cls · {crop} · {trig} (≥{spec.confidence_threshold:.2f})"
+            self.custom_models_table.setItem(row, 2, QTableWidgetItem(meta))
+            self.custom_models_table.setItem(
+                row, 3, QTableWidgetItem(format_bytes(model_disk_size_bytes(spec.id)))
+            )
+
+            act_wrap = QWidget(self.custom_models_table)
+            act_lay = QHBoxLayout(act_wrap)
+            act_lay.setContentsMargins(2, 2, 2, 2)
+            act_lay.setSpacing(4)
+            edit_btn = QPushButton("Edit", act_wrap)
+            edit_btn.setFixedHeight(24)
+            edit_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+            edit_btn.clicked.connect(lambda _c=False, s=spec: self._on_edit_custom_model(s))
+            rem_btn = QPushButton("Remove", act_wrap)
+            rem_btn.setFixedHeight(24)
+            rem_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+            rem_btn.clicked.connect(
+                lambda _c=False, mid=spec.id, nm=spec.name: self._on_remove_custom_model(mid, nm)
+            )
+            act_lay.addWidget(edit_btn)
+            act_lay.addWidget(rem_btn)
+            self.custom_models_table.setCellWidget(row, 4, act_wrap)
+            self.custom_models_table.setRowHeight(row, 32)
+
+    def _on_toggle_custom_model(self, model_id: str, enabled: bool) -> None:
+        from custom_models import update_custom_model
+
+        update_custom_model(model_id, enabled=bool(enabled))
+        self.refresh_custom_models()
+        self.custom_models_changed.emit()
+
+    def _on_add_custom_model(self) -> None:
+        dlg = CustomModelEditorDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_spec() is not None:
+            self.refresh_custom_models()
+            self.custom_models_changed.emit()
+
+    def _on_edit_custom_model(self, spec) -> None:
+        dlg = CustomModelEditorDialog(self, existing_spec=spec)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.refresh_custom_models()
+            self.custom_models_changed.emit()
+
+    def _on_remove_custom_model(self, model_id: str, name: str) -> None:
+        ans = QMessageBox.question(
+            self,
+            "Remove Custom Model",
+            f"Remove custom model “{name}”, delete its local ONNX weights, and clear its saved predictions?",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        from custom_models import remove_custom_model
+
+        remove_custom_model(model_id, delete_files=True)
+        if callable(self._on_custom_model_removed):
+            try:
+                self._on_custom_model_removed(model_id)
+            except Exception:
+                pass
+        self.refresh_custom_models()
+        self.refresh_memory_stats()
+        self.custom_models_changed.emit()
+
+    def _on_run_custom_models(self) -> None:
+        self.run_custom_models_requested.emit()
 
     def _on_free_ram(self) -> None:
         msg = free_ram_now(self._viewer)

@@ -38,7 +38,11 @@ DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     "disk_cache_max_mb": 2048,
     "use_rust_core": True,
     "gpu_decode_mode": "auto",  # "auto" | "cpu"
-    # AI & Models
+    # AI & Models (unified edition — every AI capability can be toggled off)
+    "ai_semantic_search_enabled": True,
+    "ai_face_scan_enabled": True,
+    "ai_masks_enabled": True,
+    "ai_export_enabled": True,
     "ai_mask_edge_snap": True,
     "prefer_apple_vision": True,
 }
@@ -158,6 +162,14 @@ def load_app_settings(settings) -> Dict[str, Any]:
     out["gpu_decode_mode"] = gmode if gmode in ("auto", "cpu") else "auto"
 
     # AI & Models
+    out["ai_semantic_search_enabled"] = _to_bool(
+        _get("prefs/ai_semantic_search_enabled", True), True
+    )
+    out["ai_face_scan_enabled"] = _to_bool(
+        _get("prefs/ai_face_scan_enabled", True), True
+    )
+    out["ai_masks_enabled"] = _to_bool(_get("prefs/ai_masks_enabled", True), True)
+    out["ai_export_enabled"] = _to_bool(_get("prefs/ai_export_enabled", True), True)
     out["ai_mask_edge_snap"] = _to_bool(_get("prefs/ai_mask_edge_snap", True), True)
     out["prefer_apple_vision"] = _to_bool(_get("prefs/prefer_apple_vision", True), True)
 
@@ -190,6 +202,12 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
         merged["disk_cache_max_mb"], 2048, lo=500, hi=10240
     )
     merged["use_rust_core"] = _to_bool(merged["use_rust_core"], True)
+    merged["ai_semantic_search_enabled"] = _to_bool(
+        merged["ai_semantic_search_enabled"], True
+    )
+    merged["ai_face_scan_enabled"] = _to_bool(merged["ai_face_scan_enabled"], True)
+    merged["ai_masks_enabled"] = _to_bool(merged["ai_masks_enabled"], True)
+    merged["ai_export_enabled"] = _to_bool(merged["ai_export_enabled"], True)
     merged["ai_mask_edge_snap"] = _to_bool(merged["ai_mask_edge_snap"], True)
     merged["prefer_apple_vision"] = _to_bool(merged["prefer_apple_vision"], True)
     if merged["memory_mode"] not in {k for k, _ in MEMORY_MODES}:
@@ -232,6 +250,12 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
         settings.setValue("prefs/use_rust_core", merged["use_rust_core"])
         settings.setValue("prefs/gpu_decode_mode", merged["gpu_decode_mode"])
 
+        settings.setValue(
+            "prefs/ai_semantic_search_enabled", merged["ai_semantic_search_enabled"]
+        )
+        settings.setValue("prefs/ai_face_scan_enabled", merged["ai_face_scan_enabled"])
+        settings.setValue("prefs/ai_masks_enabled", merged["ai_masks_enabled"])
+        settings.setValue("prefs/ai_export_enabled", merged["ai_export_enabled"])
         settings.setValue("prefs/ai_mask_edge_snap", merged["ai_mask_edge_snap"])
         settings.setValue("prefs/prefer_apple_vision", merged["prefer_apple_vision"])
         try:
@@ -283,6 +307,22 @@ def apply_app_settings_to_runtime(
         _set_env("RAWVIEWER_PREFER_GPU_DECODE", "0")
     else:
         _unset_env("RAWVIEWER_PREFER_GPU_DECODE")
+    _set_env(
+        "RAWVIEWER_ENABLE_SEMANTIC_SEARCH",
+        "1" if prefs.get("ai_semantic_search_enabled", True) else "0",
+    )
+    _set_env(
+        "RAWVIEWER_ENABLE_FACE_SCAN",
+        "1" if prefs.get("ai_face_scan_enabled", True) else "0",
+    )
+    _set_env(
+        "RAWVIEWER_ENABLE_AI_MASKS",
+        "1" if prefs.get("ai_masks_enabled", True) else "0",
+    )
+    _set_env(
+        "RAWVIEWER_ENABLE_AI_EXPORT",
+        "1" if prefs.get("ai_export_enabled", True) else "0",
+    )
     _set_env("RAWVIEWER_AI_MASK_EDGE_SNAP", "1" if prefs.get("ai_mask_edge_snap", True) else "0")
     _set_env(
         "RAWVIEWER_DISABLE_APPLE_VISION",
@@ -495,6 +535,12 @@ def free_ram_now(viewer: Any = None) -> str:
         from onnx_realesrgan import release_realesrgan_sessions
 
         release_realesrgan_sessions()
+    except Exception:
+        pass
+    try:
+        from custom_models import release_custom_model_sessions
+
+        release_custom_model_sessions()
     except Exception:
         pass
     gc.collect()
@@ -711,14 +757,61 @@ def inspect_ai_models() -> List[AIModelInfo]:
     except Exception:
         pass
 
+    # 5. Semantic Search (MobileCLIP CoreML / ONNX)
+    try:
+        from semantic_search import MobileCLIPCoreMLBackend, MobileCLIPONNXBackend
+
+        clip_path = ""
+        clip_label = "Semantic Search (MobileCLIP)"
+        for cls, lbl in (
+            (MobileCLIPCoreMLBackend, "Semantic Search (MobileCLIP Core ML)"),
+            (MobileCLIPONNXBackend, "Semantic Search (MobileCLIP ONNX)"),
+        ):
+            try:
+                cand = cls._default_model_dir()
+                if cand and os.path.isdir(cand) and _dir_size_bytes(cand) > 1024 * 1024:
+                    clip_path = cand
+                    clip_label = lbl
+                    break
+            except Exception:
+                pass
+        if clip_path:
+            rows.append(
+                AIModelInfo(
+                    "mobileclip",
+                    clip_label,
+                    os.path.basename(clip_path),
+                    clip_path,
+                    "installed",
+                    _dir_size_bytes(clip_path),
+                    True,
+                    False,
+                )
+            )
+        else:
+            rows.append(
+                AIModelInfo(
+                    "mobileclip",
+                    "Semantic Search (MobileCLIP)",
+                    "mobileclip",
+                    "",
+                    "missing",
+                    0,
+                    False,
+                    False,
+                )
+            )
+    except Exception:
+        pass
+
     return rows
 
 
 def delete_ai_model(path: str) -> bool:
-    """Safely delete an installed ONNX model file from disk."""
-    if not path or not os.path.isfile(path):
+    """Safely delete an installed ONNX model file or model directory from disk."""
+    if not path or not os.path.exists(path):
         return False
-    if _is_lfs_pointer(path):
+    if os.path.isfile(path) and _is_lfs_pointer(path):
         return False
     try:
         # Release sessions first so Windows file locks don't block deletion.
@@ -729,7 +822,28 @@ def delete_ai_model(path: str) -> bool:
     except Exception:
         pass
     try:
-        os.remove(path)
+        from onnx_scunet import release_scunet_sessions
+
+        release_scunet_sessions()
+    except Exception:
+        pass
+    try:
+        from onnx_realesrgan import release_realesrgan_sessions
+
+        release_realesrgan_sessions()
+    except Exception:
+        pass
+    try:
+        from custom_models import release_custom_model_sessions
+
+        release_custom_model_sessions()
+    except Exception:
+        pass
+    try:
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
         return True
     except OSError:
         return False

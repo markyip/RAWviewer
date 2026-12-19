@@ -156,7 +156,7 @@ def test_main_wiring_present() -> None:
     assert "menubar.addMenu('Tools')" in src, "Tools menu missing"
     assert 'QAction("Settings…", self)' in src, "Settings menu action missing"
     assert "self.settings_bottom_button = QPushButton()" in src, "Bottom bar Settings gear button missing"
-    assert "def _open_settings_dialog(self)" in src, "_open_settings_dialog missing"
+    assert "def _open_settings_dialog(self" in src, "_open_settings_dialog missing"
     assert "def _apply_user_settings(self, prefs: dict)" in src, "_apply_user_settings missing"
     print("  PASS  main.py File/Tools menu cleanup, Settings action, and gear button wired")
 

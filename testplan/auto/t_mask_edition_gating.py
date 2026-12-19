@@ -94,7 +94,7 @@ def main() -> int:
     plus = probe("full")
     std = probe("lite")
 
-    check("full resolves to Plus", plus["edition"] == "Plus", plus["edition"])
+    check("full resolves to unified RAWviewer (no Plus suffix)", plus["edition"] == "", plus["edition"])
     check("lite resolves to Standard", std["edition"] == "Standard", std["edition"])
 
     # --- Plus keeps everything ---

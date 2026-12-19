@@ -18,7 +18,6 @@ class SplashCopyTests(unittest.TestCase):
         self.assertEqual(app_version_for_splash(), APP_VERSION)
         sub = splash_subtitle()
         self.assertIn(APP_VERSION, sub)
-        self.assertTrue("Plus" in sub or "Standard" in sub)
 
     def test_status_helper_tolerates_none(self):
         from startup_splash import splash_show_status

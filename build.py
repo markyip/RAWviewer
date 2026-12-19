@@ -287,7 +287,7 @@ def update_macos_plist(app_path, profile: str = "full"):
             'com.markyip.rawviewer.lite' if is_standard else 'com.markyip.rawviewer'
         )
         plist['CFBundleName'] = bundle_name
-        plist['CFBundleDisplayName'] = 'RAWviewer' if is_standard else 'RAWviewer Plus'
+        plist['CFBundleDisplayName'] = 'RAWviewer'
         plist['CFBundleExecutable'] = bundle_name
         plist['CFBundlePackageType'] = 'APPL'
         plist['CFBundleShortVersionString'] = VERSION
@@ -1396,6 +1396,7 @@ def main():
         "--hidden-import", "rawviewer_ui.location_map_overlay",
         "--hidden-import", "rawviewer_ui.export_options_dialog",
         "--hidden-import", "app_settings",
+        "--hidden-import", "custom_models",
         "--hidden-import", "apple_vision_masks",
         "--hidden-import", "cold_edited_tile_regen",
         "--hidden-import", "i18n",

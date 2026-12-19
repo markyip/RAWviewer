@@ -318,6 +318,10 @@
     "settings.reset_people": {"en": "Reset People DB", "zh_TW": "重設人物資料庫", "ja": "人物DBをリセット", "ref": ""},
     "settings.reset_defaults": {"en": "Reset Defaults", "zh_TW": "恢復預設值", "ja": "デフォルトに戻す", "ref": ""},
     "settings.apply": {"en": "Apply", "zh_TW": "套用", "ja": "適用", "ref": ""},
-    "settings.refresh": {"en": "Refresh", "zh_TW": "重新整理", "ja": "更新", "ref": ""}
+    "settings.refresh": {"en": "Refresh", "zh_TW": "重新整理", "ja": "更新", "ref": ""},
+    "tools.run_custom_models": {"en": "Run Custom Models on Folder", "zh_TW": "對資料夾執行自訂模型", "ja": "フォルダーにカスタムモデルを実行", "ref": ""},
+    "tools.auto_sort_models": {"en": "Auto-Sort Folder by Model Labels…", "zh_TW": "依模型標籤自動分類資料夾…", "ja": "モデルラベルでフォルダーを自動整理…", "ref": ""},
+    "settings.add_custom_model": {"en": "+ Add Model…", "zh_TW": "+ 新增模型…", "ja": "+ モデルを追加…", "ref": ""},
+    "settings.run_on_folder": {"en": "Run on Folder", "zh_TW": "執行分類", "ja": "フォルダーで実行", "ref": ""}
   }
 }

@@ -217,25 +217,18 @@ def is_plus_build() -> bool:
 
 
 def edition_display_name() -> str:
-    """User-facing edition name: Standard or Plus."""
-    return "Standard" if is_lite_build() else "Plus"
+    """User-facing edition label.
+
+    RAWviewer is consolidated into one unified edition where every AI feature
+    and model can be toggled on/off or removed in Settings -> AI & Models.
+    Returns "" for the unified build (or "Standard" only if an explicit legacy
+    RAWVIEWER_BUILD_PROFILE=lite override is set).
+    """
+    return "Standard" if is_lite_build() else ""
 
 
 def ai_export_enabled() -> bool:
-    """False in Standard, where AI denoise and AI upscale are not offered.
-
-    The export menu used to decide this on model presence alone -- "is the
-    file on disk" -- which is not an edition check at all. It only looked
-    right because a Standard user has no way to fetch those models. It stops
-    looking right the moment the files exist for another reason: a machine
-    that has run Plus, a dev checkout, a downgrade, or a manual copy.
-    Standard then offered Plus features, and since neither onnx_scunet nor
-    onnx_realesrgan has an edition check of its own, they ran.
-
-    Mirrors raw_ai_masks.ai_masks_enabled, including behaving like Plus when
-    the profile is unknown (dev checkout, tests) rather than silently
-    removing working features.
-    """
+    """True unless disabled in Settings (AI & Models) or legacy lite profile."""
     if os.environ.get("RAWVIEWER_FORCE_AI_EXPORT", "").strip().lower() in (
         "1",
         "true",
@@ -243,6 +236,13 @@ def ai_export_enabled() -> bool:
         "on",
     ):
         return True
+    if os.environ.get("RAWVIEWER_ENABLE_AI_EXPORT", "").strip().lower() in (
+        "0",
+        "false",
+        "no",
+        "off",
+    ):
+        return False
     try:
         return not is_lite_build()
     except Exception:

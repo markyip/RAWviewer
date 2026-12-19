@@ -351,12 +351,19 @@ def ai_masks_enabled() -> bool:
         "on",
     ):
         return True
+    if os.environ.get("RAWVIEWER_ENABLE_AI_MASKS", "").strip().lower() in (
+        "0",
+        "false",
+        "no",
+        "off",
+    ):
+        return False
     try:
         from rawviewer_profile import is_lite_build
 
         return not is_lite_build()
     except Exception:
-        # Unknown profile (dev checkout, tests): behave like Plus rather than
+        # Unknown profile (dev checkout, tests): behave enabled rather than
         # silently removing working features.
         return True
 

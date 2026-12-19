@@ -6203,6 +6203,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         btn.setVisible(show)
         if show:
             self._sync_burst_grouping_button_icon()
+        if hasattr(self, "_sync_magic_wand_visibility"):
+            self._sync_magic_wand_visibility()
 
     def _on_burst_grouping_toggled(self, checked: bool) -> None:
         self._burst_grouping_enabled = bool(checked)
@@ -10923,6 +10925,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.raw_jpeg_pairing_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.raw_jpeg_pairing_button.toggled.connect(self._on_raw_jpeg_pairing_toggled)
         self._sync_raw_jpeg_pairing_button_icon()
+
+        # Magic Wand (Custom Classification Models: Run + Auto-Sort into Subfolders)
+        self.magic_wand_button = QPushButton()
+        self.magic_wand_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.magic_wand_button.setToolTip(
+            "Custom Models — classify folder or auto-sort photos into label subfolders"
+        )
+        _style_bottom_icon_button(self.magic_wand_button)
+        self.magic_wand_button.setStyleSheet(bottom_icon_only_btn_style)
+        self.magic_wand_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        try:
+            self.magic_wand_button.setIcon(qta.icon("fa5s.magic", color=theme.INK_MUTED))
+            self.magic_wand_button.setIconSize(QSize(14, 14))
+        except Exception:
+            self.magic_wand_button.setText("✦")
+        self.magic_wand_button.clicked.connect(self._on_magic_wand_clicked)
+        self.magic_wand_button.hide()
         self.raw_jpeg_pairing_button.hide()
 
         self.compare_bottom_button = QPushButton()
@@ -11044,6 +11063,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.burst_grouping_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         right_status_actions_layout.addWidget(
             self.raw_jpeg_pairing_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
+        right_status_actions_layout.addWidget(
+            self.magic_wand_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         right_status_actions_layout.addWidget(
             self.compare_bottom_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         right_status_actions_layout.addWidget(
@@ -11445,6 +11466,24 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         tools_menu.addSeparator()
 
+        run_custom_models_action = QAction("Run Custom Models on Folder", self)
+        run_custom_models_action.setStatusTip(
+            "Run enabled custom ONNX classifiers (e.g. SkySpotter) on photos in the current folder"
+        )
+        run_custom_models_action.triggered.connect(self._run_custom_models_on_current_folder)
+        tools_menu.addAction(run_custom_models_action)
+        self._run_custom_models_action = run_custom_models_action
+
+        auto_sort_models_action = QAction("Auto-Sort Folder by Model Labels…", self)
+        auto_sort_models_action.setStatusTip(
+            "Move classified photos (and their XMP sidecars) into label subfolders"
+        )
+        auto_sort_models_action.triggered.connect(self._auto_sort_folder_by_custom_model)
+        tools_menu.addAction(auto_sort_models_action)
+        self._auto_sort_models_action = auto_sort_models_action
+
+        tools_menu.addSeparator()
+
         share_ai_action = QAction("Share to AI agent", self)
         share_ai_action.setStatusTip(
             "Send a preview JPEG and paths to an AI agent (MCP / XMP edits)"
@@ -11503,7 +11542,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 0, lambda c=current_lang_pref: _i18n_set_language(c, root_widget=self)
             )
 
-    def _open_settings_dialog(self) -> None:
+    def _open_settings_dialog(self, initial_tab: int = 0) -> None:
         """Open the in-app Settings dialog (Cmd+, / Ctrl+,)."""
         from app_settings import load_app_settings
         from rawviewer_ui.settings_dialog import SettingsDialog
@@ -11514,9 +11553,247 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             prefs=prefs,
             viewer=self,
             on_open_ai_template=self._edit_ai_style_brief,
+            on_custom_model_removed=self._on_custom_model_removed,
         )
+        if isinstance(initial_tab, int) and 0 <= initial_tab < dlg.tabs.count():
+            dlg.tabs.setCurrentIndex(initial_tab)
         dlg.settings_applied.connect(self._apply_user_settings)
+        dlg.custom_models_changed.connect(self._sync_magic_wand_visibility)
+        dlg.run_custom_models_requested.connect(self._run_custom_models_on_current_folder)
         dlg.exec()
+
+    # ------------------------------------------------------------------
+    # Custom Classification Models (SkySpotter / User ONNX) + Magic Wand
+    # ------------------------------------------------------------------
+
+    def _sync_magic_wand_visibility(self) -> None:
+        btn = getattr(self, "magic_wand_button", None)
+        if btn is None:
+            return
+        vm = getattr(self, "view_mode", "single")
+        has_files = bool(getattr(self, "image_files", None))
+        has_models = False
+        try:
+            from custom_models import enabled_custom_models
+
+            has_models = bool(enabled_custom_models(auto_only=False))
+        except Exception:
+            has_models = False
+        show = vm == "gallery" and has_files and has_models
+        btn.setVisible(show)
+        busy = bool(getattr(self, "_custom_models_busy", False))
+        btn.setEnabled(not busy)
+
+    def _on_custom_model_removed(self, model_id: str) -> None:
+        try:
+            index = self._get_semantic_index()
+            if index is not None and hasattr(index, "delete_custom_model_predictions"):
+                index.delete_custom_model_predictions(model_id)
+        except Exception:
+            pass
+        self._sync_magic_wand_visibility()
+
+    def _on_magic_wand_clicked(self) -> None:
+        btn = getattr(self, "magic_wand_button", None)
+        menu = QMenu(self)
+        act_run = menu.addAction("Run Custom Models on Folder")
+        act_run.triggered.connect(self._run_custom_models_on_current_folder)
+        act_sort = menu.addAction("Auto-Sort Folder by Model Labels…")
+        act_sort.triggered.connect(self._auto_sort_folder_by_custom_model)
+        menu.addSeparator()
+        act_mgr = menu.addAction("Manage Custom Models…")
+        act_mgr.triggered.connect(lambda: self._open_settings_dialog(initial_tab=3))
+        if btn is not None:
+            menu.exec(btn.mapToGlobal(btn.rect().topLeft()))
+        else:
+            menu.exec(QCursor.pos())
+
+    def _run_custom_models_on_current_folder(self) -> None:
+        """Manually run enabled custom classifiers on the active folder in background."""
+        if getattr(self, "_custom_models_busy", False):
+            self._show_status("Custom model classification is already running…", 2500)
+            return
+        from custom_models import enabled_custom_models
+
+        models = enabled_custom_models(auto_only=False)
+        if not models:
+            reply = QMessageBox.question(
+                self,
+                "No Custom Models Enabled",
+                "No custom ONNX classification models are installed or enabled yet.\n\n"
+                "Open Settings → AI & Models to add one?",
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self._open_settings_dialog(initial_tab=3)
+            return
+
+        corpus = list(
+            getattr(self, "_semantic_search_corpus_files", None)
+            or getattr(self, "image_files", None)
+            or []
+        )
+        if not corpus:
+            self._show_status("Open a folder of images first.", 3000)
+            return
+
+        self._custom_models_busy = True
+        self._sync_magic_wand_visibility()
+        names = ", ".join(m.name for m in models[:2]) + (
+            f" (+{len(models) - 2})" if len(models) > 2 else ""
+        )
+        self._show_status(f"Running {names} on {len(corpus)} photos…", 0)
+
+        class _CustomRunSignals(QObject):
+            progress = pyqtSignal(int, int, str)
+            finished = pyqtSignal(dict)
+
+        signals = _CustomRunSignals()
+        self._custom_model_run_signals = signals
+
+        def _on_prog(done: int, total: int, msg: str) -> None:
+            self._show_status(f"Classifying… {msg}", 0)
+
+        def _on_done(stats: dict) -> None:
+            self._custom_models_busy = False
+            self._sync_magic_wand_visibility()
+            if stats.get("error"):
+                self._show_status(f"Custom models error: {stats['error']}", 5000)
+                return
+            labeled = int(stats.get("labeled", 0))
+            classified = int(stats.get("classified", 0))
+            skipped = int(stats.get("skipped", 0))
+            self._show_status(
+                f"Custom models done: {classified} classified ({labeled} labeled, {skipped} cached). "
+                "Search by label or use Magic Wand to auto-sort.",
+                5000,
+            )
+
+        signals.progress.connect(_on_prog)
+        signals.finished.connect(_on_done)
+
+        class _CustomRunTask(QRunnable):
+            def __init__(self, viewer, paths, sigs):
+                super().__init__()
+                self._viewer = viewer
+                self._paths = paths
+                self._sigs = sigs
+
+            def run(self):
+                try:
+                    idx = self._viewer._get_semantic_index()
+                    res = idx.run_custom_models_on_paths(
+                        self._paths,
+                        auto_only=False,
+                        force=False,
+                        progress_callback=lambda d, t, m: self._sigs.progress.emit(d, t, m),
+                    )
+                    self._sigs.finished.emit(res)
+                except Exception as exc:
+                    self._sigs.finished.emit({"error": str(exc)})
+
+        _get_bg_thread_pool().start(_CustomRunTask(self, corpus, signals))
+
+    def _auto_sort_folder_by_custom_model(self) -> None:
+        """Magic Wand: move classified photos (and XMP sidecars) into `<Label>/` subfolders."""
+        if getattr(self, "_custom_models_busy", False):
+            self._show_status("Wait for custom model classification to finish first.", 3500)
+            return
+        folder = getattr(self, "current_folder", None)
+        corpus = list(
+            getattr(self, "_semantic_search_corpus_files", None)
+            or getattr(self, "image_files", None)
+            or []
+        )
+        if not folder or not os.path.isdir(folder) or not corpus:
+            self._show_status("Open a folder of photos first.", 3000)
+            return
+
+        from custom_models import (
+            execute_auto_sort_by_labels,
+            list_custom_models,
+            plan_auto_sort_by_labels,
+        )
+
+        models = [m for m in list_custom_models() if m.enabled]
+        if not models:
+            self._show_status(
+                "No custom models enabled. Add one in Settings → AI & Models.", 4000
+            )
+            return
+
+        chosen = models[0]
+        if len(models) > 1:
+            from PyQt6.QtWidgets import QInputDialog
+
+            items = [m.name for m in models]
+            picked, ok = QInputDialog.getItem(
+                self,
+                "Auto-Sort by Custom Model",
+                "Choose which custom model's labels to sort this folder by:",
+                items,
+                0,
+                False,
+            )
+            if not ok or not picked:
+                return
+            chosen = next((m for m in models if m.name == picked), models[0])
+
+        try:
+            index = self._get_semantic_index()
+            labels_map = index.get_custom_predictions_for_paths(corpus, model_id=chosen.id)
+        except Exception as exc:
+            QMessageBox.warning(self, "Auto-Sort", f"Could not read predictions:\n{exc}")
+            return
+
+        moves, counts = plan_auto_sort_by_labels(folder, labels_map)
+        if not moves:
+            reply = QMessageBox.question(
+                self,
+                "No Labels Ready",
+                f"No photos in this folder have labels from “{chosen.name}” yet.\n\n"
+                "Run custom models on this folder now?",
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self._run_custom_models_on_current_folder()
+            return
+
+        top_lines = [
+            f"  • {lbl}: {cnt} photo{'s' if cnt != 1 else ''}"
+            for lbl, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:12]
+        ]
+        if len(counts) > 12:
+            top_lines.append(f"  … and {len(counts) - 12} more label folders")
+        summary = "\n".join(top_lines)
+        ans = QMessageBox.question(
+            self,
+            f"Auto-Sort by {chosen.name}",
+            f"Move {len(moves)} photo(s) (and their XMP sidecars) into {len(counts)} subfolder(s) inside:\n"
+            f"{folder}\n\n{summary}\n\nContinue?",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        res = execute_auto_sort_by_labels(folder, labels_map)
+        moved_map = res.get("moved_map") or {}
+        if moved_map:
+            try:
+                index.move_custom_prediction_paths(moved_map)
+            except Exception:
+                pass
+        moved = int(res.get("moved", 0))
+        failed = int(res.get("failed", 0))
+        self._show_status(
+            f"Auto-sorted {moved} photo(s) into {len(counts)} folder(s)"
+            + (f" ({failed} failed)" if failed else "")
+            + ".",
+            5000,
+        )
+        # Reload active folder so gallery reflects moved files cleanly
+        if moved > 0 and hasattr(self, "load_folder"):
+            try:
+                self.load_folder(folder)
+            except Exception:
+                pass
 
     def _apply_user_settings(self, prefs: dict) -> None:
         """Persist and live-apply preferences changed in SettingsDialog."""
@@ -11578,6 +11855,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             except Exception:
                 pass
 
+        # 7) Live-sync Adjust panel AI mask create buttons when AI Masks toggle changes
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if panel is not None and hasattr(panel, "_mask_create_buttons"):
+            ai_on = bool(saved.get("ai_masks_enabled", True))
+            for kind, _lbl, _hint, is_ai in getattr(panel, "_MASK_CREATE_ITEMS", ()):
+                if is_ai:
+                    btn = panel._mask_create_buttons.get(kind)
+                    if btn is not None:
+                        btn.setVisible(ai_on)
+            if not ai_on and hasattr(panel, "mask_layer_mode") and panel.mask_layer_mode() == "ai_click":
+                panel.disarm_mask_layer_tools()
+
+        self._sync_magic_wand_visibility()
         self._show_status("Settings saved", 2500)
 
     def _open_people_dialog(self) -> None:

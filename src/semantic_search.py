@@ -2965,6 +2965,22 @@ class SemanticImageIndex:
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_semantic_camera_model ON semantic_index(camera_model)"
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS custom_model_predictions (
+                file_path TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0.0,
+                updated_at REAL NOT NULL,
+                PRIMARY KEY (file_path, model_id)
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_custom_pred_model_label "
+            "ON custom_model_predictions(model_id, label)"
+        )
         # Backward-compatible migration for existing DBs created before GPS fields.
         cols = {
             r[1]
@@ -5637,6 +5653,21 @@ class SemanticImageIndex:
                     progress_album_total=progress_album_total,
                     progress_indexed_base=progress_indexed_base,
                 )
+
+            # Phase 4: per-model opt-in custom classifiers (manual trigger by default).
+            try:
+                from custom_models import enabled_custom_models
+
+                auto_models = enabled_custom_models(auto_only=True)
+            except Exception:
+                auto_models = []
+            if auto_models and file_paths:
+                self.run_custom_models_on_paths(
+                    list(file_paths),
+                    model_ids=[m.id for m in auto_models],
+                    force=False,
+                    progress_callback=progress_callback,
+                )
         except IndexAborted:
             logger.info("[INDEX] Indexing aborted (folder scope changed)")
         finally:
@@ -6343,6 +6374,16 @@ class SemanticImageIndex:
                     filtered = [r for r in filtered if self._contains_loose(str(r["lens_model"] or ""), needle)]
                 continue
 
+            if low.startswith(("label:", "tag:", "class:", "model:")):
+                matched = True
+                needle = t.split(":", 1)[1].strip().lower()
+                if needle:
+                    filtered = [
+                        r for r in filtered
+                        if self._contains_loose(str(self._row_value(r, "custom_labels") or ""), needle)
+                    ]
+                continue
+
             if low.startswith("date:"):
                 matched = True
                 pref = t.split(":", 1)[1].strip()
@@ -6529,6 +6570,22 @@ class SemanticImageIndex:
                 semantic_terms.append(t)
 
         filtered, semantic_terms = self._auto_match_metadata_keywords(filtered, semantic_terms)
+        # Auto-match bare search terms against installed custom model labels
+        # (e.g. typing "F-35" or "Typhoon" works instantly even without MobileCLIP).
+        if semantic_terms and filtered:
+            remaining_terms: List[str] = []
+            for term in semantic_terms:
+                needle = (term or "").strip().lower()
+                if len(needle) >= 2:
+                    label_hits = [
+                        r for r in filtered
+                        if self._contains_loose(str(self._row_value(r, "custom_labels") or ""), needle)
+                    ]
+                    if label_hits:
+                        filtered = label_hits
+                        continue
+                remaining_terms.append(term)
+            semantic_terms = remaining_terms
         metadata_stopwords = {
             "a",
             "an",
@@ -7109,6 +7166,21 @@ class SemanticImageIndex:
                 ]
                 if still_missing:
                     self._enqueue_metadata_backfill(still_missing)
+        # Enrich rows with any stored custom classifier labels for search matching.
+        try:
+            all_preds = self.get_custom_predictions_for_paths(
+                [str(r["file_path"]) for r in rows if r.get("file_path")]
+            )
+            if all_preds:
+                for r in rows:
+                    fp = str(r.get("file_path") or "")
+                    pmap = all_preds.get(fp)
+                    if pmap:
+                        r["custom_labels"] = " | ".join(
+                            lbl for lbl, _conf in pmap.values() if lbl
+                        )
+        except Exception:
+            pass
         return rows
 
     def _metadata_rows_from_exif_cache(
@@ -7195,4 +7267,203 @@ class SemanticImageIndex:
                 flags=re.I,
             )
         )
+
+    # ------------------------------------------------------------------
+    # Custom classifier predictions (custom_models.py)
+    # ------------------------------------------------------------------
+
+    def set_custom_model_prediction(
+        self,
+        file_path: str,
+        model_id: str,
+        label: str,
+        confidence: float = 0.0,
+        conn: Optional[sqlite3.Connection] = None,
+        *,
+        commit: bool = True,
+    ) -> None:
+        self._init_db_if_needed()
+        db = conn if conn is not None else self._conn
+        canonical = self._canonical_path(file_path)
+        db.execute(
+            """
+            INSERT INTO custom_model_predictions (file_path, model_id, label, confidence, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(file_path, model_id) DO UPDATE SET
+                label = excluded.label,
+                confidence = excluded.confidence,
+                updated_at = excluded.updated_at
+            """,
+            (canonical, str(model_id), str(label or "").strip(), float(confidence), float(time.time())),
+        )
+        if commit:
+            db.commit()
+
+    def get_custom_predictions_for_paths(
+        self,
+        paths: Sequence[str],
+        model_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Return stored custom model predictions for ``paths``.
+
+        - When ``model_id`` is given: returns ``{original_path: label}`` (non-empty labels only).
+        - When ``model_id`` is None: returns ``{original_path: {model_id: (label, confidence)}}``.
+        """
+        self._init_db_if_needed()
+        if not paths:
+            return {}
+        canon_to_orig: Dict[str, str] = {}
+        canon_list: List[str] = []
+        for p in paths:
+            if not p:
+                continue
+            c = self._canonical_path(p)
+            canon_to_orig[c] = p
+            canon_list.append(c)
+        if not canon_list:
+            return {}
+
+        out: Dict[str, Any] = {}
+        chunk = 800
+        for i in range(0, len(canon_list), chunk):
+            part = canon_list[i : i + chunk]
+            qs = ",".join("?" for _ in part)
+            if model_id is not None:
+                rows = self._conn.execute(
+                    f"SELECT file_path, label FROM custom_model_predictions "
+                    f"WHERE model_id = ? AND file_path IN ({qs})",
+                    [str(model_id), *part],
+                ).fetchall()
+                for fp, lbl in rows:
+                    s_lbl = str(lbl or "").strip()
+                    if s_lbl:
+                        orig = canon_to_orig.get(str(fp), str(fp))
+                        out[orig] = s_lbl
+            else:
+                rows = self._conn.execute(
+                    f"SELECT file_path, model_id, label, confidence FROM custom_model_predictions "
+                    f"WHERE file_path IN ({qs})",
+                    part,
+                ).fetchall()
+                for fp, mid, lbl, conf in rows:
+                    s_lbl = str(lbl or "").strip()
+                    if not s_lbl:
+                        continue
+                    orig = canon_to_orig.get(str(fp), str(fp))
+                    out.setdefault(orig, {})[str(mid)] = (s_lbl, float(conf or 0.0))
+        return out
+
+    def delete_custom_model_predictions(self, model_id: str) -> int:
+        """Delete all cached predictions belonging to a removed custom model."""
+        self._init_db_if_needed()
+        cur = self._conn.execute(
+            "DELETE FROM custom_model_predictions WHERE model_id = ?",
+            (str(model_id),),
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+
+    def move_custom_prediction_paths(self, moved_map: Dict[str, str]) -> None:
+        """Update stored prediction file paths after Magic Wand auto-sort."""
+        if not moved_map:
+            return
+        self._init_db_if_needed()
+        for old_p, new_p in moved_map.items():
+            old_c = self._canonical_path(old_p)
+            new_c = self._canonical_path(new_p)
+            if old_c == new_c:
+                continue
+            try:
+                self._conn.execute(
+                    "UPDATE OR REPLACE custom_model_predictions SET file_path = ? WHERE file_path = ?",
+                    (new_c, old_c),
+                )
+            except Exception:
+                pass
+        self._conn.commit()
+
+    def run_custom_models_on_paths(
+        self,
+        file_paths: Sequence[str],
+        model_ids: Optional[Sequence[str]] = None,
+        *,
+        auto_only: bool = False,
+        force: bool = False,
+        progress_callback=None,
+    ) -> Dict[str, Any]:
+        """Run enabled custom classifiers on ``file_paths`` and persist predictions."""
+        from custom_models import (
+            classify_file_path,
+            enabled_custom_models,
+            get_custom_model,
+        )
+
+        if model_ids is not None:
+            models = [m for mid in model_ids if (m := get_custom_model(mid)) is not None and m.enabled]
+        else:
+            models = enabled_custom_models(auto_only=auto_only)
+
+        if not models or not file_paths:
+            return {"classified": 0, "labeled": 0, "skipped": 0, "failed": 0, "models": 0}
+
+        self._init_db_if_needed()
+        conn = sqlite3.connect(self.db_path, timeout=60.0)
+        conn.execute("PRAGMA busy_timeout=60000")
+        classified = 0
+        labeled = 0
+        skipped = 0
+        failed = 0
+        total_steps = len(models) * len(file_paths)
+        done_steps = 0
+
+        try:
+            for spec in models:
+                existing: Dict[str, str] = {}
+                if not force:
+                    existing = self.get_custom_predictions_for_paths(file_paths, model_id=spec.id)
+                for fp in file_paths:
+                    done_steps += 1
+                    if not force and fp in existing:
+                        skipped += 1
+                        if progress_callback and (done_steps == total_steps or done_steps % 10 == 0):
+                            progress_callback(done_steps, total_steps, f"{spec.name}: {done_steps}/{total_steps}")
+                        continue
+                    try:
+                        lbl, conf = classify_file_path(fp, spec)
+                        self.set_custom_model_prediction(
+                            fp, spec.id, lbl, conf, conn=conn, commit=False
+                        )
+                        classified += 1
+                        if lbl:
+                            labeled += 1
+                            if spec.write_xmp_keywords:
+                                try:
+                                    from xmp_catalog import read_xmp_catalog, write_xmp_catalog
+
+                                    cat = read_xmp_catalog(fp) or {}
+                                    kws = list(cat.get("keywords") or [])
+                                    if lbl not in kws:
+                                        kws.append(lbl)
+                                        write_xmp_catalog(fp, keywords=kws)
+                                except Exception:
+                                    pass
+                    except Exception as exc:
+                        logger.debug("Custom model %s failed on %s: %s", spec.id, fp, exc)
+                        failed += 1
+                    if classified % 20 == 0:
+                        conn.commit()
+                    if progress_callback and (done_steps <= 2 or done_steps == total_steps or done_steps % 5 == 0):
+                        progress_callback(done_steps, total_steps, f"{spec.name}: {done_steps}/{total_steps}")
+                conn.commit()
+        finally:
+            conn.close()
+
+        return {
+            "classified": classified,
+            "labeled": labeled,
+            "skipped": skipped,
+            "failed": failed,
+            "models": len(models),
+        }
+
 
