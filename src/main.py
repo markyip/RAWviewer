@@ -10174,6 +10174,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.mask_component_blend_toggled.connect(
                 self._on_mask_component_blend_toggle
             )
+            self.single_image_adjust_panel.mask_component_blend_set.connect(
+                self._on_mask_component_blend_set
+            )
+            self.single_image_adjust_panel.mask_component_add_requested.connect(
+                self._on_mask_component_add_requested
+            )
             self.single_image_adjust_panel.mask_component_duplicate_requested.connect(
                 self._on_mask_component_duplicate
             )
@@ -10185,6 +10191,27 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             self.single_image_adjust_panel.mask_duplicate_requested.connect(
                 self._on_mask_layer_duplicate
+            )
+            self.single_image_adjust_panel.mask_duplicate_invert_requested.connect(
+                self._on_mask_layer_duplicate_invert
+            )
+            self.single_image_adjust_panel.mask_reset_requested.connect(
+                self._on_mask_layer_reset
+            )
+            self.single_image_adjust_panel.mask_copy_requested.connect(
+                self._on_mask_copy_requested
+            )
+            self.single_image_adjust_panel.mask_paste_requested.connect(
+                self._on_mask_paste_requested
+            )
+            self.single_image_adjust_panel.mask_overlay_mode_changed.connect(
+                self._on_mask_overlay_mode_changed
+            )
+            self.single_image_adjust_panel.mask_overlay_color_changed.connect(
+                self._on_mask_overlay_color_changed
+            )
+            self.single_image_adjust_panel.mask_row_hovered.connect(
+                self._on_mask_row_hovered
             )
             self.single_image_adjust_panel.mask_selection_changed.connect(
                 self._on_mask_selection_changed
@@ -10295,6 +10322,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 if editing_features_enabled():
                     self.gpu_view.colorPickRequested.connect(self._on_wb_color_picked)
                     self.gpu_view.dodgeBurnStroke.connect(self._on_dodge_burn_stroke)
+                    if hasattr(self.gpu_view, "gradientMaskDragged"):
+                        self.gpu_view.gradientMaskDragged.connect(
+                            self._on_mask_gradient_dragged
+                        )
                     if hasattr(self.gpu_view, "aiNegativeClick"):
                         self.gpu_view.aiNegativeClick.connect(
                             lambda pt: self._on_mask_ai_click(pt, label=0)
@@ -24422,6 +24453,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if mode is not None and hasattr(gv, "set_click_tool_mode"):
                 gv.set_click_tool_mode(False)
             if mode is not None:
+                if hasattr(gv, "set_gradient_tool_mode"):
+                    gv.set_gradient_tool_mode(None)
+                if hasattr(gv, "set_brush_cursor_mode"):
+                    gv.set_brush_cursor_mode("erase" if mode == "erase" else "add")
                 self._sync_dodge_burn_brush_cursor()
             elif not self._any_brush_tool_armed() and hasattr(gv, "end_key_paint"):
                 # Disarmed by any route -- Esc, the toolbar, a file switch,
@@ -24437,7 +24472,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if panel.dodge_burn_mode() is not None:
             return True
         mode_fn = getattr(panel, "mask_layer_mode", None)
-        return mode_fn is not None and mode_fn() is not None
+        if mode_fn is None:
+            return False
+        m = mode_fn()
+        return m is not None and m not in ("linear", "radial")
 
     # ------------------------------------------------------------------
     # Mask layers (Masks section -- raw_mask_layers.MaskLayerStack)
@@ -24732,6 +24770,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             enabled=src.enabled,
             invert=src.invert,
             blend=src.blend,
+            amount=float(getattr(src, "amount", 1.0)),
+            gradient_params=dict(src.gradient_params) if getattr(src, "gradient_params", None) else None,
         )
         # kind/source and components still matter on a duplicate: kind keeps
         # the row semantics and source preserves one-shot AI availability.
@@ -24748,6 +24788,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     enabled=c.enabled,
                     invert=c.invert,
                     blend=c.blend,
+                    gradient_params=dict(c.gradient_params) if getattr(c, "gradient_params", None) else None,
                 )
                 for c in src.components
             ]
@@ -24761,6 +24802,140 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         panel.select_mask_index(index + 1)
         self._sync_mask_layer_overlay()
         self._on_adjust_panel_editing_finished(panel.get_adjustments())
+
+    def _on_mask_layer_duplicate_invert(self, index: int) -> None:
+        """Lightroom-style Duplicate & Invert Mask (e.g. subject -> background)."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        stack = getattr(self, "_mask_layer_stack", None)
+        if panel is None or stack is None or not (0 <= index < len(stack.layers)):
+            return
+        from mask_layers_xmp import max_mask_layers
+        from raw_mask_layers import MaskLayer
+
+        shape = self._dodge_burn_mask_shape()
+        px = int(shape[0]) * int(shape[1]) if shape is not None else None
+        cap = max_mask_layers(frame_pixels=px)
+        if len(stack.layers) >= cap:
+            self._show_status(
+                f"Mask limit reached ({cap}). Delete one to duplicate.",
+                4000,
+            )
+            return
+        src = stack.layers[index]
+        copy = MaskLayer(
+            src.alpha.copy(),
+            adjustments=dict(src.adjustments),
+            name=(src.name or f"Mask {index + 1}") + " (inverted copy)",
+            enabled=src.enabled,
+            invert=not bool(src.invert),
+            blend=src.blend,
+            amount=float(getattr(src, "amount", 1.0)),
+            gradient_params=dict(src.gradient_params) if getattr(src, "gradient_params", None) else None,
+        )
+        copy.kind = src.kind
+        copy.source = src.source
+        if getattr(src, "is_group", False):
+            copy.components = [
+                MaskLayer(
+                    c.alpha.copy(),
+                    name=c.name,
+                    enabled=c.enabled,
+                    invert=c.invert,
+                    blend=c.blend,
+                    gradient_params=dict(c.gradient_params) if getattr(c, "gradient_params", None) else None,
+                )
+                for c in src.components
+            ]
+            for dst_c, src_c in zip(copy.components, src.components):
+                dst_c.kind = src_c.kind
+                dst_c.source = src_c.source
+                dst_c.touch()
+        copy.touch()
+        stack.layers.insert(index + 1, copy)
+        panel.set_mask_layer_stack(stack)
+        panel.select_mask_index(index + 1)
+        if hasattr(panel, "force_mask_overlay_visible"):
+            panel.force_mask_overlay_visible()
+        self._sync_mask_layer_overlay()
+        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+
+    def _on_mask_layer_reset(self, index: int) -> None:
+        """Reset all adjustment sliders and Master Amount on mask ``index``."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        stack = getattr(self, "_mask_layer_stack", None)
+        if panel is None or stack is None or not (0 <= index < len(stack.layers)):
+            return
+        layer = stack.layers[index]
+        layer.adjustments.clear()
+        layer.amount = 1.0
+        layer.touch()
+        if hasattr(panel, "_sync_mask_sliders_from_active"):
+            panel._sync_mask_sliders_from_active()
+        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+        self._show_status(f"Reset adjustments on '{layer.name or f'Mask {index + 1}'}'.", 2500)
+
+    def _on_mask_copy_requested(self) -> None:
+        """Copy all masks on the current photo to an in-memory clipboard."""
+        stack = getattr(self, "_mask_layer_stack", None)
+        if stack is None or not getattr(stack, "layers", None):
+            self._show_status("No masks to copy.", 2500)
+            return
+        from mask_layers_xmp import serialize_stack
+
+        serial = serialize_stack(stack)
+        if not serial:
+            self._show_status("No masks to copy.", 2500)
+            return
+        self._copied_mask_stack_serial = serial
+        n = len(stack.layers)
+        self._show_status(f"Copied {n} mask{'s' if n != 1 else ''}.", 2500)
+
+    def _on_mask_paste_requested(self) -> None:
+        """Paste copied masks onto the current photo, resizing to its frame."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        serial = getattr(self, "_copied_mask_stack_serial", None)
+        shape = self._dodge_burn_mask_shape()
+        if panel is None or shape is None:
+            return
+        if not serial:
+            self._show_status("No copied masks to paste.", 2500)
+            return
+        from mask_layers_xmp import deserialize_stack, max_mask_layers
+        from raw_mask_layers import MaskLayerStack, resize_alpha_to
+
+        mh, mw = int(shape[0]), int(shape[1])
+        pasted = deserialize_stack(serial)
+        if pasted is None or not getattr(pasted, "layers", None):
+            self._show_status("Could not paste masks.", 2500)
+            return
+        stack = getattr(self, "_mask_layer_stack", None)
+        if stack is None:
+            stack = MaskLayerStack()
+            self._mask_layer_stack = stack
+        cap = max_mask_layers(frame_pixels=mh * mw)
+        room = max(0, cap - len(stack.layers))
+        if room <= 0:
+            self._show_status(f"Mask limit reached ({cap}).", 3500)
+            return
+
+        def _fit_layer(lyr):
+            if getattr(lyr, "is_group", False):
+                for c in lyr.components:
+                    _fit_layer(c)
+            elif getattr(lyr, "alpha", None) is not None and tuple(lyr.alpha.shape[:2]) != (mh, mw):
+                lyr.alpha = resize_alpha_to(lyr.alpha, mh, mw).copy()
+            lyr.touch()
+
+        added_layers = pasted.layers[:room]
+        for lyr in added_layers:
+            _fit_layer(lyr)
+            stack.layers.append(lyr)
+        panel.set_mask_layer_stack(stack)
+        panel.select_mask_index(len(stack.layers) - 1)
+        self._sync_mask_layer_overlay()
+        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+        n = len(added_layers)
+        self._show_status(f"Pasted {n} mask{'s' if n != 1 else ''}.", 2500)
 
     def _on_mask_component_delete(self, group_index: int, comp_index: int) -> None:
         """Delete a single component inside a mask group (or remove the group if emptied)."""
@@ -24827,6 +25002,231 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         panel.set_mask_layer_stack(stack)
         self._sync_mask_layer_overlay()
         self._on_adjust_panel_editing_finished(panel.get_adjustments())
+
+    def _on_mask_component_blend_set(
+        self, group_index: int, comp_index: int, blend: str
+    ) -> None:
+        """Set a group component's blend mode: 'add', 'subtract', or 'intersect'."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        stack = getattr(self, "_mask_layer_stack", None)
+        if panel is None or stack is None or not (0 <= group_index < len(stack.layers)):
+            return
+        if blend not in ("add", "subtract", "intersect"):
+            return
+        grp = stack.layers[group_index]
+        if not getattr(grp, "is_group", False) or not (0 <= comp_index < len(grp.components)):
+            return
+        comp = grp.components[comp_index]
+        comp.blend = blend
+        comp.touch()
+        grp.touch()
+        panel.set_mask_layer_stack(stack)
+        if hasattr(panel, "select_mask_component"):
+            panel.select_mask_component(group_index, comp_index)
+        self._sync_mask_layer_overlay()
+        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+
+    def _on_mask_component_add_requested(
+        self, mask_idx: int, blend: str, tool_kind: str
+    ) -> None:
+        """Lightroom '+ Add / − Subtract / ∩ Intersect' component workflow."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        stack = getattr(self, "_mask_layer_stack", None)
+        mask_shape = self._dodge_burn_mask_shape()
+        if (
+            panel is None
+            or stack is None
+            or mask_shape is None
+            or not (0 <= mask_idx < len(stack.layers))
+            or blend not in ("add", "subtract", "intersect")
+        ):
+            return
+        import numpy as np
+        from raw_mask_layers import MaskLayer
+
+        mh, mw = int(mask_shape[0]), int(mask_shape[1])
+        if tool_kind == "brush":
+            self._pending_mask_component_target = None
+            dst = stack.layers[mask_idx]
+            if not getattr(dst, "is_group", False):
+                orig = MaskLayer(
+                    dst.alpha.copy(),
+                    name=dst.name or f"Mask {mask_idx + 1}",
+                    enabled=True,
+                    invert=dst.invert,
+                    blend="add",
+                    gradient_params=dict(dst.gradient_params) if getattr(dst, "gradient_params", None) else None,
+                )
+                orig.kind = dst.kind
+                orig.source = dst.source
+                orig.touch()
+                dst.components = [orig]
+                dst.invert = False
+            comp = MaskLayer(
+                np.zeros((mh, mw), dtype=np.float32),
+                name="Brush",
+                blend=blend,
+                kind="brush",
+            )
+            comp.touch()
+            dst.components.append(comp)
+            dst.touch()
+            panel.set_mask_layer_stack(stack)
+            if hasattr(panel, "select_mask_component"):
+                panel.select_mask_component(mask_idx, len(dst.components) - 1)
+            if hasattr(panel, "force_mask_overlay_visible"):
+                panel.force_mask_overlay_visible()
+            panel.set_mask_layer_mode("paint")
+            self._sync_mask_layer_overlay()
+            blend_verb = {"add": "Add", "subtract": "Subtract", "intersect": "Intersect"}[blend]
+            self._show_status(f"{blend_verb} with Brush — paint on the photo.", 3000)
+            return
+
+        # Interactive & AI tools: arm them with a pending target so completion
+        # appends the resulting component with `blend` into mask `mask_idx`.
+        self._pending_mask_component_target = (int(mask_idx), str(blend))
+        blend_verb = {"add": "Add", "subtract": "Subtract", "intersect": "Intersect"}[blend]
+        if tool_kind in ("linear", "radial", "luma", "color", "ai_click"):
+            if tool_kind == "ai_click":
+                self._sam_layer = None
+                self._sam_points = []
+                self._sam_labels = []
+            panel.set_mask_layer_mode(tool_kind)
+            tool_lbl = {
+                "linear": "Linear Gradient — drag across the photo",
+                "radial": "Radial Gradient — drag from center outward",
+                "luma": "Luminance Range — click a tone",
+                "color": "Color Range — click a color",
+                "ai_click": "AI Selection — click an object",
+            }[tool_kind]
+            self._show_status(f"{blend_verb} with {tool_lbl}.", 3500)
+        elif tool_kind in ("subject", "sky", "depth"):
+            self._on_mask_ai_requested(tool_kind)
+
+    def _on_mask_overlay_mode_changed(self, mode: str) -> None:
+        gv = getattr(self, "gpu_view", None)
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if gv is not None and hasattr(gv, "set_mask_overlay_mode"):
+            gv.set_mask_overlay_mode(mode)
+        if panel is not None and not panel.dodge_burn_show_mask():
+            if hasattr(panel, "force_mask_overlay_visible"):
+                panel.force_mask_overlay_visible()
+        self._sync_mask_layer_overlay()
+
+    def _on_mask_overlay_color_changed(self, color: str) -> None:
+        gv = getattr(self, "gpu_view", None)
+        if gv is not None and hasattr(gv, "set_mask_overlay_color"):
+            gv.set_mask_overlay_color(color)
+        self._sync_mask_layer_overlay()
+
+    def _on_mask_row_hovered(self, row_idx: int) -> None:
+        """Lightroom Hover-to-Peek: preview hovered mask's overlay without mutating state."""
+        gv = getattr(self, "gpu_view", None)
+        panel = getattr(self, "single_image_adjust_panel", None)
+        stack = getattr(self, "_mask_layer_stack", None)
+        if gv is None or panel is None:
+            return
+        layers = list(getattr(stack, "layers", []) or [])
+        if row_idx >= 0 and row_idx < len(layers):
+            target = layers[row_idx]
+            prev_hidden = bool(getattr(target, "overlay_hidden", False))
+            try:
+                target.overlay_hidden = False
+                if hasattr(gv, "update_mask_layer_overlay"):
+                    gv.update_mask_layer_overlay(
+                        [target], 0, max_dim=self._MASK_OVERLAY_STROKE_MAX_DIM
+                    )
+            except Exception:
+                pass
+            finally:
+                target.overlay_hidden = prev_hidden
+            return
+        # Mouse left the list — restore persistent overlay state.
+        if panel.dodge_burn_show_mask():
+            self._sync_mask_layer_overlay()
+        elif hasattr(gv, "hide_mask_overlay"):
+            gv.hide_mask_overlay()
+
+    def _on_mask_gradient_dragged(self, kind: str, params: dict, is_end: bool) -> None:
+        """Interactive Linear / Radial Gradient drag on the canvas."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        mask_shape = self._dodge_burn_mask_shape()
+        if panel is None or mask_shape is None:
+            return
+        from raw_range_masks import linear_gradient_alpha, radial_gradient_alpha
+
+        mh, mw = int(mask_shape[0]), int(mask_shape[1])
+        if kind == "linear":
+            alpha = linear_gradient_alpha(
+                mh,
+                mw,
+                x0=float(params.get("x0", 0.5)),
+                y0=float(params.get("y0", 0.0)),
+                x1=float(params.get("x1", 0.5)),
+                y1=float(params.get("y1", 1.0)),
+            )
+            label = "Linear Gradient"
+        else:
+            alpha = radial_gradient_alpha(
+                mh,
+                mw,
+                cx=float(params.get("cx", 0.5)),
+                cy=float(params.get("cy", 0.5)),
+                rx=float(params.get("rx", 0.25)),
+                ry=float(params.get("ry", 0.25)),
+                feather=float(params.get("feather", 0.5)),
+                invert=bool(params.get("invert", False)),
+            )
+            label = "Radial Gradient"
+
+        active_layer = getattr(self, "_active_gradient_layer", None)
+        active_parent = getattr(self, "_active_gradient_parent", None)
+        if active_layer is None:
+            added = self._add_mask_layer_from_alpha(
+                alpha,
+                name=label,
+                source=kind,
+                kind=kind,
+                gradient_params=dict(params),
+                commit=False,
+            )
+            if added is None:
+                return
+            self._active_gradient_layer = added
+            # Track parent group if added as a component so parent.touch() fires.
+            stack = getattr(self, "_mask_layer_stack", None)
+            parent_grp = None
+            for lyr in getattr(stack, "layers", []) or []:
+                if getattr(lyr, "is_group", False) and any(
+                    c is added for c in lyr.components
+                ):
+                    parent_grp = lyr
+                    break
+            self._active_gradient_parent = parent_grp
+        else:
+            import numpy as np
+
+            active_layer.alpha = np.ascontiguousarray(alpha, dtype=np.float32)
+            active_layer.gradient_params = dict(params)
+            active_layer.touch()
+            if active_parent is not None:
+                active_parent.touch()
+
+        if hasattr(panel, "force_mask_overlay_visible"):
+            panel.force_mask_overlay_visible()
+        if not is_end:
+            self._sync_mask_layer_overlay(max_dim=self._MASK_OVERLAY_STROKE_MAX_DIM)
+            return
+
+        # Finalize gradient drag.
+        self._active_gradient_layer = None
+        self._active_gradient_parent = None
+        panel.disarm_mask_layer_tools()
+        if hasattr(panel, "refresh_mask_row_icon"):
+            panel.refresh_mask_row_icon()
+        self._sync_mask_layer_overlay()
+        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+        self._show_status(f"{label} mask placed. Use Add / Erase to refine.", 3000)
 
     def _on_mask_component_move(
         self, src_group_index: int, comp_index: int, dst_top_index: int
@@ -25391,12 +25791,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         source: str = "",
         invert: bool = False,
         adjustments: Optional[dict] = None,
+        kind: str = "brush",
+        gradient_params: Optional[dict] = None,
+        commit: bool = True,
     ):
-        """Wrap a model-produced alpha in a MaskLayer and push it on the stack.
+        """Wrap a model- or tool-produced alpha in a MaskLayer and push it on the stack.
 
-        The layer is an ordinary MaskLayer from here on -- brushable,
-        erasable, invertible, and serialized by mask_layers_xmp like any
-        hand-painted one. Nothing downstream knows it came from a model.
+        If ``self._pending_mask_component_target`` is set (from '+ Add / − Subtract /
+        ∩ Intersect'), the new alpha is appended as a component with that blend mode
+        inside the targeted mask (promoting it to a group if needed).
         """
         panel = getattr(self, "single_image_adjust_panel", None)
         if panel is None:
@@ -25411,6 +25814,50 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             stack = MaskLayerStack()
             self._mask_layer_stack = stack
 
+        pending = getattr(self, "_pending_mask_component_target", None)
+        if pending is not None:
+            self._pending_mask_component_target = None
+            target_idx, blend = pending
+            if 0 <= target_idx < len(stack.layers) and blend in ("add", "subtract", "intersect"):
+                dst = stack.layers[target_idx]
+                if not getattr(dst, "is_group", False):
+                    orig = MaskLayer(
+                        dst.alpha.copy(),
+                        name=dst.name or f"Mask {target_idx + 1}",
+                        enabled=True,
+                        invert=dst.invert,
+                        blend="add",
+                        gradient_params=dict(dst.gradient_params) if getattr(dst, "gradient_params", None) else None,
+                    )
+                    orig.kind = dst.kind
+                    orig.source = dst.source
+                    orig.touch()
+                    dst.components = [orig]
+                    dst.invert = False
+                comp = MaskLayer(
+                    np.ascontiguousarray(alpha, dtype=np.float32),
+                    name=name,
+                    source=source,
+                    invert=invert,
+                    blend=blend,
+                    kind=kind,
+                    gradient_params=dict(gradient_params) if gradient_params else None,
+                )
+                comp.touch()
+                dst.components.append(comp)
+                dst.touch()
+                if hasattr(panel, "force_mask_overlay_visible"):
+                    panel.force_mask_overlay_visible()
+                elif hasattr(panel, "request_mask_overlay_visible"):
+                    panel.request_mask_overlay_visible()
+                panel.set_mask_layer_stack(stack)
+                if select and hasattr(panel, "select_mask_component"):
+                    panel.select_mask_component(target_idx, len(dst.components) - 1)
+                self._sync_mask_layer_overlay()
+                if commit:
+                    self._on_adjust_panel_editing_finished(panel.get_adjustments())
+                return comp
+
         h, w = int(alpha.shape[0]), int(alpha.shape[1])
         cap = max_mask_layers(frame_pixels=h * w)
         if len(stack.layers) >= cap:
@@ -25421,7 +25868,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return None
 
         layer = MaskLayer(
-            np.ascontiguousarray(alpha, dtype=np.float32), name=name, source=source
+            np.ascontiguousarray(alpha, dtype=np.float32),
+            name=name,
+            source=source,
+            kind=kind,
+            gradient_params=dict(gradient_params) if gradient_params else None,
         )
         if invert:
             layer.invert = True
@@ -25444,7 +25895,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # Unlike Add Mask (which arms Paint because an empty mask renders
         # nothing), an AI mask already has coverage -- the useful next
         # action is moving a slider, so leave the brushes disarmed.
-        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+        if commit:
+            self._on_adjust_panel_editing_finished(panel.get_adjustments())
         return layer
 
     def _bokeh_reuse_subject_alpha(self):
@@ -25806,8 +26258,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._sync_ai_tool_availability()
 
     def _on_mask_layer_mode_changed(self, mode) -> None:
+        if mode not in ("linear", "radial"):
+            self._active_gradient_layer = None
+            self._active_gradient_parent = None
+        if mode is None:
+            self._pending_mask_component_target = None
         gv = getattr(self, "gpu_view", None)
         if gv is not None:
+            if hasattr(gv, "set_gradient_tool_mode"):
+                gv.set_gradient_tool_mode(mode if mode in ("linear", "radial") else None)
+            if hasattr(gv, "set_brush_cursor_mode"):
+                gv.set_brush_cursor_mode("erase" if mode == "erase" else "add")
             gv.set_dodge_burn_mode(self._any_brush_tool_armed())
             # AI Selection routes its click through the same stroke path a
             # brush uses, so the mode above has to stay on -- but it takes a
@@ -25821,7 +26282,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 # the blank cursor appears but only mouse-down paints.
                 if hasattr(gv, "begin_latched_paint"):
                     gv.begin_latched_paint()
-            elif mode is not None:
+            elif mode is not None and mode not in ("linear", "radial"):
                 self._sync_dodge_burn_brush_cursor()
             elif not self._any_brush_tool_armed() and hasattr(gv, "end_key_paint"):
                 # Disarmed by any route -- Esc, the toolbar, a file switch,
@@ -26043,7 +26504,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                         feather=feather,
                     )
 
-            want_add_visible = mode != "erase"
+            # Lightroom Alt/Option-hold temporary Paint <-> Erase flip.
+            alt_held = bool(
+                QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier
+            )
+            want_add_visible = (mode != "erase") ^ alt_held
+            gv = getattr(self, "gpu_view", None)
+            if gv is not None and hasattr(gv, "set_brush_cursor_mode"):
+                gv.set_brush_cursor_mode("add" if want_add_visible else "erase")
             created_group_comp = False
             if getattr(layer, "is_group", False):
                 comp_idx = (
@@ -26642,12 +27110,26 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             panel.set_crop_insets(0.0, 0.0, 0.0, 0.0, emit=not panel.is_crop_mode())
 
     def _on_dodge_burn_mask_toggled(self, show: bool) -> None:
-        # Route to whichever overlay this photo actually has. Mask layers were
-        # falling through to the dodge/burn sync, which knows nothing about
-        # them, so the Mask button did nothing while masking.
+        # Route to whichever overlay the user is currently working on:
+        # - Global Dodge/Burn/Heal tool armed, OR Global tab forward with a
+        #   Dodge/Burn/Heal mask present → show/hide the Dodge/Burn/Heal overlay
+        #   even if the photo also has Mask Layers on the Masks tab!
+        # - Otherwise, if Mask Layers exist → show/hide the Mask Layers overlay.
+        panel = getattr(self, "single_image_adjust_panel", None)
+        gv = getattr(self, "gpu_view", None)
+        db_armed = panel is not None and panel.dodge_burn_mode() is not None
+        has_db_data = (
+            getattr(self, "_dodge_burn_mask", None) is not None
+            or getattr(self, "_spot_heal_mask", None) is not None
+        )
+        if db_armed or (not self._masks_tab_is_forward() and has_db_data):
+            if not show and gv is not None and hasattr(gv, "hide_mask_overlay"):
+                gv.hide_mask_overlay()
+                return
+            self._sync_dodge_burn_mask_overlay()
+            return
         stack = getattr(self, "_mask_layer_stack", None)
         if getattr(stack, "layers", None):
-            gv = getattr(self, "gpu_view", None)
             if not show and gv is not None and hasattr(gv, "hide_mask_overlay"):
                 gv.hide_mask_overlay()
                 return
@@ -36501,6 +36983,35 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 if panel is not None:
                     panel.toggle_dodge_burn_show_mask()
                     return True
+            if key == Qt.Key.Key_O and not ctrl_or_cmd:
+                if panel is not None:
+                    shift_held = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+                    if shift_held:
+                        gv = getattr(self, "gpu_view", None)
+                        if gv is not None and hasattr(gv, "cycle_mask_overlay_mode"):
+                            new_mode = gv.cycle_mask_overlay_mode()
+                            if hasattr(panel, "set_mask_overlay_mode_ui"):
+                                panel.set_mask_overlay_mode_ui(new_mode)
+                            if not panel.dodge_burn_show_mask() and hasattr(
+                                panel, "force_mask_overlay_visible"
+                            ):
+                                panel.force_mask_overlay_visible()
+                            self._sync_mask_layer_overlay()
+                            mode_names = {
+                                "color": "Color Overlay",
+                                "color_bw": "Color on B&W",
+                                "white_on_black": "White on Black",
+                                "image_on_black": "Image on Black",
+                                "image_on_white": "Image on White",
+                            }
+                            self._show_status(
+                                f"Mask overlay: {mode_names.get(new_mode, new_mode)}",
+                                2200,
+                            )
+                            return True
+                    else:
+                        panel.toggle_dodge_burn_show_mask()
+                        return True
             brush_mode = {
                 Qt.Key.Key_D: "dodge",
                 Qt.Key.Key_B: "burn",

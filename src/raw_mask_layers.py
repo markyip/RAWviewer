@@ -250,8 +250,14 @@ class MaskLayer:
     # rendered photo, so folding it into the cache key would discard a correct
     # composite and re-render the frame to produce identical pixels.
     overlay_hidden: bool = False
-    blend: str = "add"  # "add" | "subtract" -- reserved for Phase 2 stack composability
-    kind: str = "brush"
+    blend: str = "add"  # "add" | "subtract" | "intersect"
+    kind: str = "brush"  # "brush" | "linear" | "radial" | "luma" | "color" | ...
+    # Master Amount multiplier (Lightroom-style 0.0..2.0, default 1.0 = 100%).
+    # Scales every delta slider on this mask proportionally in one drag.
+    amount: float = 1.0
+    # Optional parametric gradient geometry (normalized 0..1 coordinates) for
+    # linear/radial gradient layers & components.
+    gradient_params: Optional[dict] = None
     # What produced this layer: "" (hand-painted), "subject", "sky", "depth",
     # "sam", "bokeh".
     # Distinct from ``kind``, which is how the alpha is *stored*. Used to stop
@@ -318,6 +324,8 @@ class MaskLayer:
                 continue
             if comp.blend == "subtract":
                 out *= 1.0 - a
+            elif comp.blend == "intersect":
+                np.minimum(out, a, out=out)
             else:
                 np.maximum(out, a, out=out)
         if out is None:
@@ -404,13 +412,19 @@ class MaskLayer:
         overlay want. The compositor wants ``effective_bbox()``.
         """
         if self.is_group:
-            # Union of the ADDING components. A subtracting one can only
-            # remove coverage, so it never widens where the group applies.
-            boxes = [
-                c.bbox()
-                for c in self.components
-                if c.enabled and c.blend != "subtract" and c.bbox() is not None
-            ]
+            # Union of the ADDING components (plus the first component, which
+            # always seeds the group). Subtract and intersect can only shrink
+            # coverage, never widen where the group applies.
+            boxes = []
+            seen_first = False
+            for c in self.components:
+                if not c.enabled:
+                    continue
+                if not seen_first or c.blend == "add":
+                    seen_first = True
+                    b = c.bbox()
+                    if b is not None:
+                        boxes.append(b)
             if not boxes:
                 return None
             return (
@@ -434,9 +448,11 @@ class MaskLayer:
         group_sig = ""
         if self.is_group:
             group_sig = ":grp[" + "|".join(c.fingerprint() for c in self.components) + "]"
+        amt = max(0.0, min(2.0, float(getattr(self, "amount", 1.0))))
+        amt_sig = f":amt{amt:.3f}" if abs(amt - 1.0) > 1e-4 else ""
         return (
             f"mem:{int(h)}x{int(w)}:v{int(self.version)}:inv{int(self.invert)}"
-            f":en{enabled_sig}:bl{self.blend}:k{self.kind}{group_sig}:{adj_sig}"
+            f":en{enabled_sig}:bl{self.blend}:k{self.kind}{amt_sig}{group_sig}:{adj_sig}"
         )
 
 
@@ -551,13 +567,26 @@ def _composite_one_layer(
     # Local coords inside the strip buffer.
     ly0, ly1 = y0 - ro, y1 - ro
 
-    pad = _spatial_pad_px(layer.adjustments, preview=preview)
+    # Apply Lightroom-style Master Amount multiplier (0.0..2.0) to all delta
+    # sliders on this mask (BlurFocus is a focal plane position, never scaled).
+    amt = max(0.0, min(2.0, float(getattr(layer, "amount", 1.0))))
+    if amt < 1e-4:
+        return img
+    if abs(amt - 1.0) > 1e-4:
+        eff_adj = {
+            k: (float(v) if k == "BlurFocus" else float(v) * amt)
+            for k, v in (layer.adjustments or {}).items()
+        }
+    else:
+        eff_adj = layer.adjustments
+
+    pad = _spatial_pad_px(eff_adj, preview=preview)
     ey0, ey1 = max(0, ly0 - pad), min(h, ly1 + pad)
     ex0, ex1 = max(0, x0 - pad), min(w, x1 + pad)
 
     extraction = img[ey0:ey1, ex0:ex1]
     adjusted_padded = _apply_layer_adjustments(
-        extraction, layer.adjustments, preview=preview
+        extraction, eff_adj, preview=preview
     )
     ry0, ry1, rx0, rx1 = ly0 - ey0, ly1 - ey0, x0 - ex0, x1 - ex0
     adjusted_region = adjusted_padded[ry0:ry1, rx0:rx1]
@@ -566,7 +595,7 @@ def _composite_one_layer(
     alpha_region = alpha_full[y0:y1, x0:x1]
     tight_region = img[ly0:ly1, x0:x1]
 
-    blur_amt = float(layer.adjustments.get("Blur", 0.0))
+    blur_amt = float(eff_adj.get("Blur", 0.0))
     if abs(blur_amt) > 1e-4:
         from raw_depth_blur import apply_mask_blur
 

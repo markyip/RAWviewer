@@ -234,17 +234,17 @@ def test_create_section_shows_every_way_to_start_a_mask():
     """
     p = _panel()
     btns = p._mask_create_buttons
-    # Luminance / Color sit with Brush (no model download). AI Selection
+    # Gradients & Luminance / Color sit with Brush (no model download). AI Selection
     # leads the AI group: it is ~10x cheaper than Smart Object.
     assert [b.text() for b in btns.values()] == [
-        "Brush", "Luminance", "Color", "AI Selection", "Smart Object", "Sky",
-        "Depth", "Blur background",
+        "Brush", "Linear Gradient", "Radial Gradient", "Luminance", "Color",
+        "AI Selection", "Smart Object", "Sky", "Depth", "Blur background",
     ], [b.text() for b in btns.values()]
     assert getattr(p, "_mask_add_btn", None) is None, "New empty mask came back"
 
     # Only the tools that wait for something on the photo stay lit.
     assert {k for k, b in btns.items() if b.isCheckable()} == {
-        "ai_click", "luma", "color"
+        "linear", "radial", "ai_click", "luma", "color"
     }
 
     # Brush is the only entry that needs a layer made for it up front.
@@ -253,7 +253,7 @@ def test_create_section_shows_every_way_to_start_a_mask():
     p._on_mask_create("brush")
     assert fired == [1], "Brush did not ask the host for a mask"
 
-    for kind in ("ai_click", "luma", "color"):
+    for kind in ("linear", "radial", "ai_click", "luma", "color"):
         fired.clear()
         p._on_mask_create(kind)
         assert fired == [], (

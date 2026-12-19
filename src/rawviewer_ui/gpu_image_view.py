@@ -49,6 +49,21 @@ from rawviewer_ui.widgets import stamp_rawviewer_export_drag
 _MASK_TINT_ACTIVE = (217, 105, 30)   # theme.EMBER
 _MASK_TINT_OTHER = (91, 122, 140)    # theme.BURN
 
+MASK_OVERLAY_MODES = (
+    ("color", "Color Overlay"),
+    ("color_bw", "Color Overlay on B&W"),
+    ("white_on_black", "White on Black"),
+    ("image_on_black", "Image on Black"),
+    ("image_on_white", "Image on White"),
+)
+MASK_OVERLAY_COLORS = {
+    "ember": _MASK_TINT_ACTIVE,
+    "red": (228, 48, 48),
+    "green": (46, 204, 113),
+    "white": (245, 245, 245),
+    "black": (20, 20, 20),
+}
+
 
 class CompareHandleItem(QGraphicsEllipseItem):
     """A custom comparison view split divider handle.
@@ -585,6 +600,8 @@ class GpuImageView(QGraphicsView):
     # Negative (exclude, label=0) click for SAM / AI Selection: Right-click or
     # Alt+Left-click while set_click_tool_mode(True) is active.
     aiNegativeClick = pyqtSignal(QPointF)
+    # Interactive Linear / Radial gradient mask drag: (kind, normalized_params, is_end)
+    gradientMaskDragged = pyqtSignal(str, dict, bool)
     # Mouse left the photo (or the view) while a brush tool was armed — host
     # should disarm Dodge/Burn/Eraser/Heal so the tool does not stay sticky.
     brushToolLeftImage = pyqtSignal()
@@ -671,6 +688,13 @@ class GpuImageView(QGraphicsView):
         self._mask_item.hide()
         self._mask_overlay_wanted = False
         self._mask_overlay_mask = None
+        self._mask_overlay_mode = "color"
+        self._mask_overlay_color = "ember"
+        self._mask_overlay_opacity = 0.62
+        self._brush_cursor_mode = "add"
+        self._gradient_tool_mode = None
+        self._gradient_drag_start = None
+        self._gradient_guide_item = None
         self._scene.addItem(self._mask_item)
 
         # Dodge/burn brush preview: soft radial falloff (matches stamp kernel).
@@ -910,28 +934,111 @@ class GpuImageView(QGraphicsView):
         self._mask_item.setPixmap(QPixmap())
         self._mask_overlay_shape = None
 
+    def set_mask_overlay_mode(self, mode: str) -> str:
+        valid = {k for k, _ in MASK_OVERLAY_MODES}
+        m = str(mode or "color").strip().lower()
+        self._mask_overlay_mode = m if m in valid else "color"
+        return self._mask_overlay_mode
+
+    def mask_overlay_mode(self) -> str:
+        return str(getattr(self, "_mask_overlay_mode", "color") or "color")
+
+    def cycle_mask_overlay_mode(self) -> str:
+        order = [k for k, _ in MASK_OVERLAY_MODES]
+        cur = self.mask_overlay_mode()
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else order[0]
+        return self.set_mask_overlay_mode(nxt)
+
+    def set_mask_overlay_color(self, color_key: str) -> str:
+        k = str(color_key or "ember").strip().lower()
+        self._mask_overlay_color = k if k in MASK_OVERLAY_COLORS else "ember"
+        return self._mask_overlay_color
+
+    def mask_overlay_color(self) -> str:
+        return str(getattr(self, "_mask_overlay_color", "ember") or "ember")
+
+    def set_mask_overlay_opacity(self, opacity: float) -> None:
+        self._mask_overlay_opacity = max(0.15, min(1.0, float(opacity)))
+
+    def set_brush_cursor_mode(self, mode: str) -> None:
+        want = "erase" if str(mode or "").lower() == "erase" else "add"
+        if getattr(self, "_brush_cursor_mode", "add") != want:
+            self._brush_cursor_mode = want
+            self._brush_cursor_pixmap_r = -1.0
+            self._refresh_brush_cursor_placement()
+
+    def set_gradient_tool_mode(self, mode: str | None) -> None:
+        """Arm interactive Linear or Radial gradient drag on the canvas."""
+        m = (mode or "").strip().lower()
+        self._gradient_tool_mode = m if m in ("linear", "radial") else None
+        self._gradient_drag_start = None
+        self._clear_gradient_guide()
+        self._apply_pointer_cursor()
+
+    def _clear_gradient_guide(self) -> None:
+        item = getattr(self, "_gradient_guide_item", None)
+        if item is not None:
+            try:
+                self._scene.removeItem(item)
+            except Exception:
+                pass
+            self._gradient_guide_item = None
+
+    def _draw_gradient_guide(self, kind: str, p0: QPointF, p1: QPointF) -> None:
+        from PyQt6.QtGui import QPainterPath
+
+        self._clear_gradient_guide()
+        path = QPainterPath()
+        if kind == "linear":
+            path.moveTo(p0)
+            path.lineTo(p1)
+            # Perpendicular feather edge markers at start and end
+            dx, dy = p1.x() - p0.x(), p1.y() - p0.y()
+            dist = max(1.0, (dx * dx + dy * dy) ** 0.5)
+            nx, ny = -dy / dist * 160.0, dx / dist * 160.0
+            for pt in (p0, p1):
+                path.moveTo(pt.x() - nx, pt.y() - ny)
+                path.lineTo(pt.x() + nx, pt.y() + ny)
+        elif kind == "radial":
+            rx = max(2.0, abs(p1.x() - p0.x()))
+            ry = max(2.0, abs(p1.y() - p0.y()))
+            path.addEllipse(p0, rx, ry)
+            path.addEllipse(p0, rx * 0.5, ry * 0.5)
+        item = self._scene.addPath(path, QPen(QColor(255, 255, 255, 220), 1.5))
+        item.setZValue(30)
+        self._gradient_guide_item = item
+
+    def _extract_current_bw_background(self, h: int, w: int):
+        """Return uint8 (h, w) grayscale copy of currently displayed photo for Color-on-B&W overlay."""
+        try:
+            import numpy as np
+
+            pm = self._item.pixmap()
+            if pm is None or pm.isNull():
+                return None
+            qimg = pm.toImage().scaled(
+                w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
+            ).convertToFormat(QImage.Format.Format_RGBA8888)
+            ptr = qimg.constBits()
+            ptr.setsize(h * w * 4)
+            arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
+            gray = (
+                0.299 * arr[..., 0].astype(np.float32)
+                + 0.587 * arr[..., 1].astype(np.float32)
+                + 0.114 * arr[..., 2].astype(np.float32)
+            )
+            return np.clip(gray, 0, 255).astype(np.uint8)
+        except Exception:
+            return None
+
     def update_mask_layer_overlay(self, layers, active_index, max_dim=None) -> None:
-        """Colour overlay for the mask stack, regardless of mask provenance.
-
-        Once a mask exists, how it was made does not change what you do next.
-        Colouring by provenance would compete with the one thing that matters
-        here: which mask am I editing.
-
-        So the encoding is selection, and it borrows the palette rule
-        theme.py already states -- EMBER means "what's currently active":
-
-            selected mask   EMBER   the one your sliders are driving
-            other masks     BURN    context, cool and low-chroma so it recedes
-
-        Alpha tracks coverage with a floor, so a feathered edge at 10% still
-        reads as masked rather than fading into the photo.
+        """Lightroom-style mask overlay supporting 5 verification modes:
+          - ``color``: truthful linear color tint (Ember / Red / Green / White / Black)
+          - ``color_bw``: color tint over desaturated B&W photo
+          - ``white_on_black``: pure B&W alpha matte (reveals any faint un-erased spots)
+          - ``image_on_black``: solid black outside mask
+          - ``image_on_white``: solid white outside mask
         """
-        # No _mask_overlay_wanted gate here. That flag is owned by the
-        # dodge/burn overlay path and is only ever set when THAT path runs, so
-        # gating on it meant a mask-layer overlay could never draw unless a
-        # dodge/burn mask happened to be showing too. The host
-        # already decides visibility (panel.dodge_burn_show_mask); the view's
-        # job is to draw what it is handed.
         self._mask_overlay_wanted = True
         import numpy as np
 
@@ -939,9 +1046,6 @@ class GpuImageView(QGraphicsView):
         for i, layer in enumerate(layers or []):
             if not getattr(layer, "enabled", True):
                 continue
-            # View state, not an edit: this layer's adjustment is still being
-            # applied to the photo underneath. Hiding the tint is how you see
-            # the result of a mask you have finished aiming.
             if getattr(layer, "overlay_hidden", False):
                 continue
             entries.append((i, layer))
@@ -953,7 +1057,7 @@ class GpuImageView(QGraphicsView):
 
         h = w = 0
         for _i, layer in entries:
-            lh, lw = layer.alpha.shape[:2]
+            lh, lw = layer.frame_shape() if hasattr(layer, "frame_shape") else layer.alpha.shape[:2]
             if lh * lw > h * w:
                 h, w = lh, lw
         if h <= 0 or w <= 0:
@@ -962,12 +1066,6 @@ class GpuImageView(QGraphicsView):
             self._mask_overlay_shape = None
             return
 
-        # ``max_dim`` caps the buffer while a stroke is in flight. Building it
-        # at the full mask resolution costs ~186ms at a 2200x3300 base, which
-        # no longer keeps up with a brush once it is the only per-stamp work
-        # left; at 1280 it is ~25ms. Only during a stroke, because a capped
-        # overlay is visibly soft when scaled up at 100% zoom -- and that is
-        # exactly when the pointer is still and the edges are worth seeing.
         if max_dim:
             longest = max(h, w)
             if longest > int(max_dim):
@@ -975,34 +1073,84 @@ class GpuImageView(QGraphicsView):
                 h = max(1, int(round(h * scale)))
                 w = max(1, int(round(w * scale)))
 
-        rgba = np.zeros((h, w, 4), dtype=np.uint8)
-        # Selected last so it wins where masks overlap -- you are looking at
-        # the one you are editing.
+        mode = self.mask_overlay_mode()
+        active_tint = MASK_OVERLAY_COLORS.get(self.mask_overlay_color(), _MASK_TINT_ACTIVE)
+        opacity = float(getattr(self, "_mask_overlay_opacity", 0.62))
+
         order = [e for e in entries if e[0] != active_index]
         order += [e for e in entries if e[0] == active_index]
+
+        # Build combined active/context coverage maps cleanly.
+        active_cov = np.zeros((h, w), dtype=np.float32)
+        other_cov = np.zeros((h, w), dtype=np.float32)
         for index, layer in order:
             try:
                 alpha = layer.effective_alpha_at(h, w)
             except Exception:
                 continue
             cov = np.clip(np.asarray(alpha, dtype=np.float32), 0.0, 1.0)
-            on = cov > 0.02
-            if not bool(on.any()):
-                continue
-            tint = _MASK_TINT_ACTIVE if index == active_index else _MASK_TINT_OTHER
-            rgba[on, 0] = tint[0]
-            rgba[on, 1] = tint[1]
-            rgba[on, 2] = tint[2]
-            rgba[on, 3] = np.clip(cov[on] * 165.0 + 45.0, 0, 255).astype(np.uint8)
+            if index == active_index or active_index is None:
+                np.maximum(active_cov, cov, out=active_cov)
+            else:
+                np.maximum(other_cov, cov, out=other_cov)
+
+        union_cov = np.maximum(active_cov, other_cov)
+        rgba = np.zeros((h, w, 4), dtype=np.uint8)
+
+        if mode == "white_on_black":
+            # Pure B&W alpha matte: opaque black where unmasked, white proportional to coverage.
+            v = np.clip(union_cov * 255.0, 0, 255).astype(np.uint8)
+            rgba[..., 0] = v
+            rgba[..., 1] = v
+            rgba[..., 2] = v
+            rgba[..., 3] = 255
+        elif mode in ("image_on_black", "image_on_white"):
+            fill = 0 if mode == "image_on_black" else 255
+            rgba[..., 0] = fill
+            rgba[..., 1] = fill
+            rgba[..., 2] = fill
+            rgba[..., 3] = np.clip((1.0 - union_cov) * 255.0, 0, 255).astype(np.uint8)
+        elif mode == "color_bw":
+            bw = self._extract_current_bw_background(h, w)
+            if bw is None:
+                bw = np.full((h, w), 128, dtype=np.uint8)
+            bw_f = bw.astype(np.float32)
+            # Blend color tint onto B&W base so erased areas show crisp grayscale photo.
+            t_a = np.clip(active_cov * opacity, 0.0, 1.0)
+            t_o = np.clip(other_cov * opacity * 0.75, 0.0, 1.0) * (1.0 - t_a)
+            base_w = np.clip(1.0 - t_a - t_o, 0.0, 1.0)
+            for c in range(3):
+                val = bw_f * base_w + float(active_tint[c]) * t_a + float(_MASK_TINT_OTHER[c]) * t_o
+                rgba[..., c] = np.clip(val, 0, 255).astype(np.uint8)
+            rgba[..., 3] = 255
+        else:
+            # Standard Color Overlay: truthful linear alpha (no +45 floor, no double opacity).
+            on_other = other_cov > 0.01
+            if bool(on_other.any()):
+                rgba[on_other, 0] = _MASK_TINT_OTHER[0]
+                rgba[on_other, 1] = _MASK_TINT_OTHER[1]
+                rgba[on_other, 2] = _MASK_TINT_OTHER[2]
+                rgba[on_other, 3] = np.clip(
+                    other_cov[on_other] * (255.0 * opacity * 0.75), 0, 255
+                ).astype(np.uint8)
+            on_act = active_cov > 0.01
+            if bool(on_act.any()):
+                rgba[on_act, 0] = active_tint[0]
+                rgba[on_act, 1] = active_tint[1]
+                rgba[on_act, 2] = active_tint[2]
+                rgba[on_act, 3] = np.clip(
+                    active_cov[on_act] * (255.0 * opacity), 0, 255
+                ).astype(np.uint8)
 
         rgba = np.ascontiguousarray(rgba)
         qimg = QImage(
             rgba.data, rgba.shape[1], rgba.shape[0], rgba.strides[0],
             QImage.Format.Format_RGBA8888,
         ).copy()
+        self._mask_item.setOpacity(1.0)
         self._mask_item.setPixmap(QPixmap.fromImage(qimg))
         self._mask_overlay_shape = (h, w)
-        self._mask_overlay_is_heal = None  # not the dodge/burn overlay's state
+        self._mask_overlay_is_heal = None
         self._mask_item.setOffset(0, 0)
         if self._img_w > 0 and self._img_h > 0 and (w != self._img_w or h != self._img_h):
             self._mask_item.setTransform(
@@ -1028,6 +1176,7 @@ class GpuImageView(QGraphicsView):
         """
         if not getattr(self, "_mask_overlay_wanted", False):
             return
+        self._mask_item.setOpacity(0.45)
         self._mask_overlay_mask = mask
         if mask is None or getattr(mask, "is_empty", True):
             self._mask_item.hide()
@@ -1977,6 +2126,10 @@ class GpuImageView(QGraphicsView):
 
     def _apply_pointer_cursor(self) -> None:
         """Cursor for the armed tool: brush circle, crosshair, or normal."""
+        if getattr(self, "_gradient_tool_mode", None) in ("linear", "radial"):
+            self._brush_cursor_item.hide()
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+            return
         if not self._dodge_burn_mode:
             self._brush_cursor_item.hide()
             self.viewport().unsetCursor()
@@ -2174,7 +2327,43 @@ class GpuImageView(QGraphicsView):
                 rgba.strides[0],
                 QImage.Format.Format_RGBA8888,
             ).copy()
-            self._brush_cursor_item.setPixmap(QPixmap.fromImage(qimg))
+            # Lightroom-style dual-ring cursor: outer ring = full brush size,
+            # inner ring = core unfeathered size, center + / - = Add / Erase.
+            pm = QPixmap.fromImage(qimg)
+            painter = QPainter(pm)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            cx = float(ri) + 0.5
+            cy = float(ri) + 0.5
+            outer_r = max(1.5, r - 0.75)
+            # Subtle dark shadow + crisp light outer ring (dashed when feathered)
+            outer_pen_bg = QPen(QColor(0, 0, 0, 140), 2.0)
+            outer_pen_fg = QPen(QColor(255, 255, 255, 220), 1.1)
+            if feather > 0.05:
+                outer_pen_bg.setStyle(Qt.PenStyle.DashLine)
+                outer_pen_fg.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(outer_pen_bg)
+            painter.drawEllipse(QPointF(cx, cy), outer_r, outer_r)
+            painter.setPen(outer_pen_fg)
+            painter.drawEllipse(QPointF(cx, cy), outer_r, outer_r)
+
+            inner_r = outer_r * max(0.0, 1.0 - feather)
+            if inner_r >= 2.0 and feather > 0.05:
+                painter.setPen(QPen(QColor(0, 0, 0, 130), 2.0))
+                painter.drawEllipse(QPointF(cx, cy), inner_r, inner_r)
+                painter.setPen(QPen(QColor(255, 255, 255, 215), 1.0))
+                painter.drawEllipse(QPointF(cx, cy), inner_r, inner_r)
+
+            # Center + (Add) or - (Erase) crosshair
+            arm = min(4.5, max(2.0, outer_r * 0.22))
+            is_erase = getattr(self, "_brush_cursor_mode", "add") == "erase"
+            for pen in (QPen(QColor(0, 0, 0, 160), 2.2), QPen(QColor(255, 255, 255, 235), 1.1)):
+                painter.setPen(pen)
+                painter.drawLine(QPointF(cx - arm, cy), QPointF(cx + arm, cy))
+                if not is_erase:
+                    painter.drawLine(QPointF(cx, cy - arm), QPointF(cx, cy + arm))
+            painter.end()
+
+            self._brush_cursor_item.setPixmap(pm)
             self._brush_cursor_pixmap_r = r
             self._brush_cursor_pixmap_flow = flow
             self._brush_cursor_pixmap_feather = feather
@@ -2410,6 +2599,15 @@ class GpuImageView(QGraphicsView):
         # Gradient drag is checked first: it owns the whole press-drag-release
         # while armed, and must not also be interpreted as a brush stamp or a
         # pan.
+        gmode = getattr(self, "_gradient_tool_mode", None)
+        if gmode in ("linear", "radial") and event.button() == Qt.MouseButton.LeftButton:
+            if self._has_pixmap:
+                view_pos = event.position().toPoint()
+                pt = self._clamped_scene_point(view_pos)
+                self._gradient_drag_start = pt
+                self._draw_gradient_guide(gmode, pt, pt)
+            event.accept()
+            return
         if getattr(self, "_click_tool_mode", False) and self._dodge_burn_mode:
             is_right = event.button() == Qt.MouseButton.RightButton
             is_alt_left = (
@@ -2472,6 +2670,19 @@ class GpuImageView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        gmode = getattr(self, "_gradient_tool_mode", None)
+        if (
+            gmode in ("linear", "radial")
+            and getattr(self, "_gradient_drag_start", None) is not None
+            and (event.buttons() & Qt.MouseButton.LeftButton)
+            and self._has_pixmap
+        ):
+            p0 = self._gradient_drag_start
+            p1 = self._clamped_scene_point(event.position().toPoint())
+            self._draw_gradient_guide(gmode, p0, p1)
+            self._emit_gradient_drag(gmode, p0, p1, is_end=False)
+            event.accept()
+            return
         if (
             (event.buttons() & Qt.MouseButton.LeftButton)
             and not self._fit_mode
@@ -2570,7 +2781,40 @@ class GpuImageView(QGraphicsView):
 
         super().mouseMoveEvent(event)
 
+    def _emit_gradient_drag(self, kind: str, p0: QPointF, p1: QPointF, *, is_end: bool) -> None:
+        w = max(1.0, float(self._img_w))
+        h = max(1.0, float(self._img_h))
+        if kind == "linear":
+            params = {
+                "x0": float(p0.x()) / w,
+                "y0": float(p0.y()) / h,
+                "x1": float(p1.x()) / w,
+                "y1": float(p1.y()) / h,
+            }
+        else:
+            params = {
+                "cx": float(p0.x()) / w,
+                "cy": float(p0.y()) / h,
+                "rx": max(0.01, abs(float(p1.x() - p0.x())) / w),
+                "ry": max(0.01, abs(float(p1.y() - p0.y())) / h),
+                "feather": float(getattr(self, "_dodge_burn_brush_feather", 0.5)),
+            }
+        self.gradientMaskDragged.emit(kind, params, bool(is_end))
+
     def mouseReleaseEvent(self, event) -> None:
+        gmode = getattr(self, "_gradient_tool_mode", None)
+        if (
+            gmode in ("linear", "radial")
+            and getattr(self, "_gradient_drag_start", None) is not None
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            p0 = self._gradient_drag_start
+            p1 = self._clamped_scene_point(event.position().toPoint())
+            self._gradient_drag_start = None
+            self._clear_gradient_guide()
+            self._emit_gradient_drag(gmode, p0, p1, is_end=True)
+            event.accept()
+            return
         if getattr(self, "_ai_neg_click_armed", False) and event.button() in (
             Qt.MouseButton.RightButton,
             Qt.MouseButton.LeftButton,

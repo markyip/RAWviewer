@@ -281,17 +281,23 @@ def serialize_stack(stack: Optional[MaskLayerStack]) -> str:
         if not alpha_serial:
             continue
         adjustments = _storable_adjustments(layer.adjustments)
-        entries.append(
-            {
-                "alpha": alpha_serial,
-                "adjustments": adjustments,
-                "name": layer.name,
-                "enabled": bool(layer.enabled),
-                "invert": bool(layer.invert),
-                "blend": layer.blend,
-                "source": layer.source,
-            }
-        )
+        item = {
+            "alpha": alpha_serial,
+            "adjustments": adjustments,
+            "name": layer.name,
+            "enabled": bool(layer.enabled),
+            "invert": bool(layer.invert),
+            "blend": layer.blend if layer.blend in ("add", "subtract", "intersect") else "add",
+            "source": layer.source,
+            "kind": layer.kind,
+        }
+        amt = float(getattr(layer, "amount", 1.0))
+        if abs(amt - 1.0) > 1e-4:
+            item["amount"] = round(max(0.0, min(2.0, amt)), 4)
+        gparams = getattr(layer, "gradient_params", None)
+        if isinstance(gparams, dict) and gparams:
+            item["gradient"] = gparams
+        entries.append(item)
     if not entries:
         return ""
     return json.dumps(entries, separators=(",", ":"))
@@ -299,14 +305,18 @@ def serialize_stack(stack: Optional[MaskLayerStack]) -> str:
 
 def _component_entry(comp: MaskLayer) -> Optional[dict]:
     """One component of a group. No adjustments -- the group owns those."""
+    blend = comp.blend if comp.blend in ("add", "subtract", "intersect") else "add"
     entry = {
         "name": comp.name,
-        "blend": "subtract" if comp.blend == "subtract" else "add",
+        "blend": blend,
         "enabled": bool(comp.enabled),
         "invert": bool(comp.invert),
         "source": comp.source,
         "kind": comp.kind,
     }
+    gparams = getattr(comp, "gradient_params", None)
+    if isinstance(gparams, dict) and gparams:
+        entry["gradient"] = gparams
     alpha = _encode_alpha(_downscale_for_store(comp.alpha))
     if not alpha:
         return None
@@ -340,16 +350,20 @@ def _serialize_group(layer: MaskLayer) -> Optional[dict]:
     if not comp_entries:
         return None
 
-    return {
+    out = {
         "alpha": baked,
         "adjustments": _storable_adjustments(layer.adjustments),
         "name": layer.name,
         "enabled": bool(layer.enabled),
         "invert": bool(layer.invert),
-        "blend": layer.blend,
+        "blend": layer.blend if layer.blend in ("add", "subtract", "intersect") else "add",
         "source": layer.source,
         "components": comp_entries,
     }
+    amt = float(getattr(layer, "amount", 1.0))
+    if abs(amt - 1.0) > 1e-4:
+        out["amount"] = round(max(0.0, min(2.0, amt)), 4)
+    return out
 
 
 def _deserialize_group(entry: dict, common: dict, raw_components: list):
@@ -358,14 +372,15 @@ def _deserialize_group(entry: dict, common: dict, raw_components: list):
     for raw in raw_components:
         if not isinstance(raw, dict):
             continue
-        kind = str(raw.get("kind", "") or "brush")
+        raw_blend = str(raw.get("blend", "add") or "add")
         shared = {
             "name": str(raw.get("name", "") or ""),
-            "blend": "subtract" if raw.get("blend") == "subtract" else "add",
+            "blend": raw_blend if raw_blend in ("add", "subtract", "intersect") else "add",
             "enabled": bool(raw.get("enabled", True)),
             "invert": bool(raw.get("invert", False)),
             "source": str(raw.get("source", "") or ""),
             "kind": str(raw.get("kind", "") or "brush"),
+            "gradient_params": raw.get("gradient") if isinstance(raw.get("gradient"), dict) else None,
         }
         alpha = _decode_alpha(str(raw.get("alpha", "") or ""))
         if alpha is None:
@@ -431,13 +446,21 @@ def deserialize_stack(serial: str) -> Optional[MaskLayerStack]:
         adjustments = entry.get("adjustments") or {}
         if not isinstance(adjustments, dict):
             adjustments = {}
+        raw_blend = str(entry.get("blend", "add") or "add")
+        raw_amt = entry.get("amount", 1.0)
+        try:
+            amt = max(0.0, min(2.0, float(raw_amt)))
+        except (TypeError, ValueError):
+            amt = 1.0
         common = {
             "adjustments": {k: float(v) for k, v in adjustments.items()},
             "name": str(entry.get("name", "") or ""),
             "enabled": bool(entry.get("enabled", True)),
             "invert": bool(entry.get("invert", False)),
-            "blend": str(entry.get("blend", "add") or "add"),
+            "blend": raw_blend if raw_blend in ("add", "subtract", "intersect") else "add",
             "source": str(entry.get("source", "") or ""),
+            "amount": amt,
+            "gradient_params": entry.get("gradient") if isinstance(entry.get("gradient"), dict) else None,
         }
 
         raw_components = entry.get("components")

@@ -139,3 +139,86 @@ def sample_luminance_at(rgb: np.ndarray, x: float, y: float, *, radius: int = 2)
         return None
     r, g, b = sample
     return float(0.2126 * r + 0.7152 * g + 0.0722 * b)
+
+
+def linear_gradient_alpha(
+    height: int,
+    width: int,
+    *,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+) -> np.ndarray:
+    """Linear gradient mask alpha in [0, 1] using normalized [0, 1] endpoints.
+
+    Pixels behind ``(x0, y0)`` along the gradient vector receive ``1.0``
+    (full effect); pixels past ``(x1, y1)`` receive ``0.0``, with a smooth
+    cosine/cubic transition between the two endpoints (matching Lightroom's
+    Linear Gradient tool).
+    """
+    h = max(1, int(height))
+    w = max(1, int(width))
+    # Compute in aspect-corrected pixel coordinates so diagonal drags keep a
+    # perpendicular feather band on non-square photos.
+    px0, py0 = float(x0) * (w - 1), float(y0) * (h - 1)
+    px1, py1 = float(x1) * (w - 1), float(y1) * (h - 1)
+    dx = px1 - px0
+    dy = py1 - py0
+    len_sq = dx * dx + dy * dy
+    if len_sq < 1e-4:
+        return np.zeros((h, w), dtype=np.float32)
+
+    xs = np.arange(w, dtype=np.float32) - np.float32(px0)
+    ys = np.arange(h, dtype=np.float32) - np.float32(py0)
+    # t = 0 at (px0, py0), t = 1 at (px1, py1)
+    t = (xs[None, :] * np.float32(dx) + ys[:, None] * np.float32(dy)) / np.float32(len_sq)
+    t = np.clip(t, 0.0, 1.0)
+    # Smoothstep falloff: 1.0 at t=0 -> 0.0 at t=1 (zero C1 crease at edges).
+    alpha = 1.0 - (t * t * (3.0 - 2.0 * t))
+    return np.ascontiguousarray(alpha, dtype=np.float32)
+
+
+def radial_gradient_alpha(
+    height: int,
+    width: int,
+    *,
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    feather: float = 0.5,
+    invert: bool = False,
+    angle_deg: float = 0.0,
+) -> np.ndarray:
+    """Elliptical radial gradient mask alpha in [0, 1] using normalized coords.
+
+    ``(cx, cy)`` is the center in [0, 1], ``(rx, ry)`` are the half-axes in
+    normalized image units, and ``feather`` in [0, 1] controls the soft ramp
+    inside the outer ellipse boundary (0 = hard edge, 1 = full-radius fade).
+    """
+    h = max(1, int(height))
+    w = max(1, int(width))
+    arx = max(1e-3, abs(float(rx)) * max(1, w - 1))
+    ary = max(1e-3, abs(float(ry)) * max(1, h - 1))
+    pcx = float(cx) * max(1, w - 1)
+    pcy = float(cy) * max(1, h - 1)
+
+    xs = (np.arange(w, dtype=np.float32) - np.float32(pcx))[None, :]
+    ys = (np.arange(h, dtype=np.float32) - np.float32(pcy))[:, None]
+    if abs(float(angle_deg)) > 1e-3:
+        rad = np.deg2rad(float(angle_deg))
+        ca, sa = np.float32(np.cos(rad)), np.float32(np.sin(rad))
+        rx_c = xs * ca + ys * sa
+        ry_c = -xs * sa + ys * ca
+    else:
+        rx_c, ry_c = xs, ys
+
+    dist = np.sqrt((rx_c / np.float32(arx)) ** 2 + (ry_c / np.float32(ary)) ** 2)
+    f = float(np.clip(feather, 0.02, 1.0))
+    inner = 1.0 - f
+    t = np.clip((dist - np.float32(inner)) / np.float32(f), 0.0, 1.0)
+    alpha = 1.0 - (t * t * (3.0 - 2.0 * t))
+    if invert:
+        alpha = 1.0 - alpha
+    return np.ascontiguousarray(alpha, dtype=np.float32)
