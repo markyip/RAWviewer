@@ -229,6 +229,7 @@ _MASK_CREATE_ICONS = {
     "brush": "fa5s.paint-brush",
     "linear": "fa5s.grip-lines",
     "radial": "fa5s.bullseye",
+    "face": "fa5s.user",
     "ai_click": "fa5s.crosshairs",
     "subject": "fa5s.magic",
     "sky": "fa5s.cloud",
@@ -1609,6 +1610,8 @@ class ImageAdjustPanelWidget(QWidget):
     # resolution and the RGB the model runs on), plus inference is slow
     # enough to need a worker thread and a busy state.
     mask_ai_requested = pyqtSignal(str)
+    # Face / Portrait anatomical sub-mask picker (Face Skin, Eyes, Lips, Teeth, Full Face).
+    mask_face_requested = pyqtSignal()
     # Selected mask row changed -- the host refreshes the visible overlay/state.
     mask_selection_changed = pyqtSignal()
     # What the mask COVERS changed while the stack's structure did not, so the
@@ -6267,6 +6270,7 @@ class ImageAdjustPanelWidget(QWidget):
             ("brush", "Brush"),
             ("linear", "Linear Gradient"),
             ("radial", "Radial Gradient"),
+            ("face", "Face / Portrait…"),
             ("luma", "Luminance Range"),
             ("color", "Color Range"),
         )
@@ -6696,6 +6700,7 @@ class ImageAdjustPanelWidget(QWidget):
         ("brush", "Brush", "New empty mask — then press P to paint.", False),
         ("linear", "Linear Gradient", "Drag across the photo to place a linear gradient.", False),
         ("radial", "Radial Gradient", "Drag from center outward to place a radial gradient.", False),
+        ("face", "Face / Portrait", "", False),
         ("luma", "Luminance", "Click a tone to mask that brightness band.", False),
         ("color", "Color", "Click a colour to mask similar pixels.", False),
         ("ai_click", "AI Selection", "Click what you want masked.", True),
@@ -6718,6 +6723,10 @@ class ImageAdjustPanelWidget(QWidget):
         "radial": "Radial Gradient — drag from center outward.\n\n"
                   "Creates a soft elliptical mask centered where you press.\n"
                   "Use Invert (I) to turn it into a spotlight / vignette.",
+        "face": "Face / Portrait — detect faces and create targeted masks.\n\n"
+                "Choose All People or individual faces, then pick Face Skin, "
+                "Eyes, Eyebrows, Lips, Teeth, or Full Face.\n"
+                "Also reports Eyes Open / Blink status per face (0 MB on macOS Vision).",
         "luma": "Luminance — click a tone on the photo.\n\n"
                 "Masks pixels of similar brightness (soft band around the "
                 "sampled tone).\n"
@@ -6837,6 +6846,8 @@ class ImageAdjustPanelWidget(QWidget):
         self.disarm_mask_layer_tools()
         if kind == "brush":
             self.mask_add_requested.emit()
+        elif kind == "face":
+            self.mask_face_requested.emit()
         elif kind == "linear":
             self._mask_linear_btn.setChecked(True)
         elif kind == "radial":

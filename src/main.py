@@ -5173,8 +5173,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         return True
 
     def _rank_current_burst_by_sharpness(self) -> bool:
-        """Rank the active burst group's frames by AF/center sharpness and set cover."""
-        from burst_sharpness import pick_sharpest_burst_cover
+        """Rank the active burst group's frames by eye/AF sharpness (penalizing blinks) and set cover."""
+        from burst_sharpness import rank_burst_by_sharpness
         from exif_subject_area import extract_subject_focus_boxes
         from image_histogram import _qimage_to_rgb_array
 
@@ -5226,22 +5226,29 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             except Exception:
                 return None
 
-        self.status_bar.showMessage(f"Scoring sharpness across {len(members)} frames…", 2000)
+        self.status_bar.showMessage(f"Scoring sharpness & blinks across {len(members)} frames…", 2000)
         QApplication.processEvents()
-        best, scores = pick_sharpest_burst_cover(
-            members, _load_rgb, af_boxes_provider=_af_boxes
+        ranked = rank_burst_by_sharpness(
+            members, _load_rgb, af_boxes_provider=_af_boxes, detect_blinks=True
         )
-        if not best:
+        best_entry = ranked[0] if ranked else None
+        if best_entry is None:
             self.status_bar.showMessage("Could not compute sharpness scores", 3000)
             return False
+        best = best_entry.path
         if burst_id is not None:
             covers = getattr(self, "_burst_stack_covers", None)
             if isinstance(covers, dict):
                 covers[burst_id] = best
-        best_score = scores.get(best, 0.0)
+        n_blinks = sum(1 for e in ranked if e.has_blink)
+        blink_note = (
+            f" · {n_blinks} blink{'s' if n_blinks != 1 else ''} ranked lower"
+            if n_blinks
+            else (" · eyes open" if best_entry.face_count > 0 else "")
+        )
         self.status_bar.showMessage(
-            f"Sharpest frame: {os.path.basename(best)} (score {best_score:.0f}) — set as cover",
-            5000,
+            f"Best frame: {os.path.basename(best)} (score {best_entry.score:.0f}{blink_note}) — set as cover",
+            5500,
         )
         return True
 
@@ -10224,6 +10231,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.mask_ai_requested.connect(
                 self._on_mask_ai_requested
             )
+            if hasattr(self.single_image_adjust_panel, "mask_face_requested"):
+                self.single_image_adjust_panel.mask_face_requested.connect(
+                    self._on_mask_face_requested
+                )
             self.single_image_adjust_panel.mask_layer_mode_changed.connect(
                 self._on_mask_layer_mode_changed
             )
@@ -11455,9 +11466,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         tools_menu.addAction(album_map_action)
 
         rank_burst_action = QAction('Rank Burst by Sharpness', self)
-        rank_burst_action.setStatusTip('Score active burst/compare frames and set the sharpest as cover')
+        rank_burst_action.setStatusTip('Score active burst/compare frames (eye sharpness + blink check) and set the best as cover')
         rank_burst_action.triggered.connect(self._rank_current_burst_by_sharpness)
         tools_menu.addAction(rank_burst_action)
+
+        blink_scan_action = QAction('Scan Folder for Blinks / Closed Eyes…', self)
+        blink_scan_action.setStatusTip('Detect closed-eye blinks across portraits in the current folder for fast culling')
+        blink_scan_action.triggered.connect(self._scan_folder_for_blinks)
+        tools_menu.addAction(blink_scan_action)
+        self._blink_scan_action = blink_scan_action
 
         keywords_action = QAction("Keywords…", self)
         keywords_action.setStatusTip("Edit XMP keywords (dc:subject)")
@@ -25390,8 +25407,193 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 "ai_click": "AI Selection — click an object",
             }[tool_kind]
             self._show_status(f"{blend_verb} with {tool_lbl}.", 3500)
+        elif tool_kind == "face":
+            self._on_mask_face_requested(single_part_only=True)
         elif tool_kind in ("subject", "sky", "depth"):
             self._on_mask_ai_requested(tool_kind)
+
+    def _on_mask_face_requested(self, single_part_only: bool = False) -> None:
+        """Lightroom-style Face / Portrait mask picker (Face Skin, Eyes, Lips, Teeth, Full Face)."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        mask_shape = self._dodge_burn_mask_shape()
+        rgb = self._ai_mask_source_rgb()
+        if panel is None or mask_shape is None or rgb is None:
+            self._show_status("Open an image in the editor before creating Face / Portrait masks.", 3000)
+            return
+
+        from face_analysis import (
+            FACE_MASK_PARTS,
+            FACE_PART_STARTER_ADJUSTMENTS,
+            analyze_faces_and_blinks,
+            generate_face_part_mask,
+        )
+        from rawviewer_ui.face_mask_dialog import FaceMaskPickerDialog
+
+        # Convert scene-linear edit base to display sRGB for reliable landmark detection
+        try:
+            from raw_range_masks import to_display_rgb
+
+            disp_rgb = to_display_rgb(rgb)
+        except Exception:
+            disp_rgb = rgb
+
+        self._show_status("Detecting faces & landmarks…", 0)
+        QApplication.processEvents()
+        summary = analyze_faces_and_blinks(disp_rgb)
+        if not summary.faces:
+            self._pending_mask_component_target = None
+            self._show_status("No faces detected in this photo.", 3500)
+            return
+
+        self._show_status(f"Detected {summary.status_label()}", 2500)
+        dlg = FaceMaskPickerDialog(
+            disp_rgb, summary.faces, parent=self, single_part_only=bool(single_part_only)
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            self._pending_mask_component_target = None
+            return
+
+        face_indices, parts, apply_starter = dlg.selection()
+        part_labels = {k: lbl for k, lbl, _d in FACE_MASK_PARTS}
+        edge_snap = os.environ.get("RAWVIEWER_AI_MASK_EDGE_SNAP", "1").strip().lower() not in (
+            "0", "false", "no", "off",
+        )
+        face_suffix = (
+            ""
+            if len(face_indices) == len(summary.faces)
+            else f" (Face {', '.join(str(i) for i in face_indices)})"
+        )
+
+        created = 0
+        for part in parts:
+            alpha = generate_face_part_mask(
+                disp_rgb,
+                summary.faces,
+                part,
+                face_indices=face_indices,
+                target_hw=mask_shape,
+                edge_snap=edge_snap,
+            )
+            if alpha is None:
+                continue
+            name = f"{part_labels.get(part, part)}{face_suffix}"
+            adj = dict(FACE_PART_STARTER_ADJUSTMENTS.get(part, {})) if apply_starter else None
+            added = self._add_mask_layer_from_alpha(
+                alpha,
+                name=name,
+                source=f"face_{part}",
+                adjustments=adj,
+            )
+            if added is not None:
+                created += 1
+        if created:
+            self._show_status(
+                f"Created {created} Face / Portrait mask{'s' if created != 1 else ''} ({summary.status_label()}).",
+                4000,
+            )
+        else:
+            self._show_status("Could not generate mask for the selected facial region.", 3500)
+
+    def _scan_folder_for_blinks(self) -> None:
+        """Tools -> Scan Folder for Blinks / Closed Eyes (background scan + quick filter)."""
+        if getattr(self, "_blink_scan_busy", False):
+            self._show_status("Blink scan is already running…", 2500)
+            return
+        corpus = list(
+            getattr(self, "_semantic_search_corpus_files", None)
+            or getattr(self, "image_files", None)
+            or []
+        )
+        if not corpus:
+            self._show_status("Open a folder of photos first.", 3000)
+            return
+
+        self._blink_scan_busy = True
+        self._show_status(f"Scanning {len(corpus)} photos for faces & blinks…", 0)
+
+        class _BlinkSignals(QObject):
+            progress = pyqtSignal(int, int)
+            finished = pyqtSignal(dict)
+
+        sigs = _BlinkSignals()
+        self._blink_scan_signals = sigs
+
+        def _on_prog(done: int, total: int) -> None:
+            self._show_status(f"Scanning for blinks… {done}/{total}", 0)
+
+        def _on_done(stats: dict) -> None:
+            self._blink_scan_busy = False
+            if stats.get("error"):
+                self._show_status(f"Blink scan error: {stats['error']}", 5000)
+                return
+            n_faces = int(stats.get("with_faces", 0))
+            n_blinks = int(stats.get("blink_photos", 0))
+            blink_paths = list(stats.get("blinked_paths") or [])
+            msg = (
+                f"Blink scan complete: {n_faces} photo(s) with faces, "
+                f"{n_blinks} with detected blink(s)."
+            )
+            self._show_status(msg, 5000)
+            if n_blinks > 0:
+                reply = QMessageBox.question(
+                    self,
+                    "Blink Scan Complete",
+                    f"{msg}\n\n"
+                    "Filter the gallery now to show photos with detected blinks "
+                    "(you can also search 'has:blink' or 'no:blink' anytime)?",
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    self._apply_blink_gallery_filter(blink_paths)
+            else:
+                QMessageBox.information(
+                    self,
+                    "Blink Scan Complete",
+                    f"{msg}\n\nAll detected portraits appear to have open eyes.",
+                )
+
+        sigs.progress.connect(_on_prog)
+        sigs.finished.connect(_on_done)
+
+        class _BlinkTask(QRunnable):
+            def __init__(self, viewer, paths, signals):
+                super().__init__()
+                self._viewer = viewer
+                self._paths = paths
+                self._signals = signals
+
+            def run(self):
+                try:
+                    idx = self._viewer._get_semantic_index()
+                    res = idx.scan_folder_blinks(
+                        self._paths,
+                        force=False,
+                        progress_callback=lambda d, t: self._signals.progress.emit(d, t),
+                    )
+                    self._signals.finished.emit(res)
+                except Exception as exc:
+                    self._signals.finished.emit({"error": str(exc)})
+
+        _get_bg_thread_pool().start(_BlinkTask(self, corpus, sigs))
+
+    def _apply_blink_gallery_filter(self, blinked_paths: list) -> None:
+        base_files = list(
+            getattr(self, "_semantic_search_backup_files", None)
+            or getattr(self, "image_files", [])
+            or []
+        )
+        if not base_files:
+            return
+        if self._semantic_search_backup_files is None:
+            self._semantic_search_backup_files = list(base_files)
+        wanted = {os.path.normcase(os.path.abspath(p)) for p in (blinked_paths or [])}
+        filtered = [p for p in base_files if os.path.normcase(os.path.abspath(p)) in wanted]
+        self._last_semantic_query = "has:blink"
+        self.image_files = filtered
+        if getattr(self, "view_mode", "single") != "gallery":
+            self.switch_to_gallery_view()
+        else:
+            self._update_gallery_view()
+        self._show_status(f"Showing {len(filtered)} photo(s) with detected blinks (Esc to clear)", 4500)
 
     def _on_mask_overlay_mode_changed(self, mode: str) -> None:
         gv = getattr(self, "gpu_view", None)

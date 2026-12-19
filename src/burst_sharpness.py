@@ -20,7 +20,11 @@ logger = logging.getLogger(__name__)
 class SharpnessRankEntry:
     path: str
     score: float
-    roi_source: str  # "af_box" | "center"
+    roi_source: str  # "eyes" | "eyes_blink" | "af_box" | "center"
+    face_count: int = 0
+    blink_count: int = 0
+    has_blink: bool = False
+    eyes_sharpness: float = 0.0
 
 
 def _roi_from_af_boxes(
@@ -108,8 +112,9 @@ def rank_burst_by_sharpness(
         Callable[[str], Optional[Sequence[Tuple[float, float, float, float]]]]
     ] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    detect_blinks: bool = True,
 ) -> List[SharpnessRankEntry]:
-    """Score and sort ``file_paths`` sharpest-first."""
+    """Score and sort ``file_paths`` sharpest-first, preferring open eyes over blinks."""
     ranked: List[SharpnessRankEntry] = []
     for path in file_paths:
         if cancel_check is not None and cancel_check():
@@ -121,11 +126,44 @@ def rank_burst_by_sharpness(
                 continue
             boxes = af_boxes_provider(path) if af_boxes_provider is not None else None
             sc, src_kind = score_image_sharpness(rgb, af_boxes=boxes)
-            ranked.append(SharpnessRankEntry(path=path, score=sc, roi_source=src_kind))
+
+            face_count = 0
+            blink_count = 0
+            has_blink = False
+            eyes_sharp = 0.0
+            if detect_blinks:
+                try:
+                    from face_analysis import analyze_faces_and_blinks
+
+                    fsum = analyze_faces_and_blinks(rgb)
+                    face_count = int(fsum.face_count)
+                    blink_count = int(fsum.blink_count)
+                    has_blink = bool(fsum.has_blink)
+                    eyes_sharp = float(fsum.max_eyes_sharpness)
+                    if face_count > 0 and eyes_sharp > 0.0:
+                        # Blend eye sharpness heavily so sharp eyes win over sharp background.
+                        sc = 0.70 * eyes_sharp + 0.30 * sc
+                        src_kind = "eyes_blink" if has_blink else "eyes"
+                except Exception:
+                    pass
+
+            ranked.append(
+                SharpnessRankEntry(
+                    path=path,
+                    score=sc,
+                    roi_source=src_kind,
+                    face_count=face_count,
+                    blink_count=blink_count,
+                    has_blink=has_blink,
+                    eyes_sharpness=eyes_sharp,
+                )
+            )
         except Exception as exc:
             logger.debug("[BURST_SHARP] Failed scoring %s: %s", path, exc)
             ranked.append(SharpnessRankEntry(path=path, score=0.0, roi_source="center"))
-    ranked.sort(key=lambda e: e.score, reverse=True)
+
+    # In portrait bursts with both open-eye and blinked frames, always prefer open eyes first.
+    ranked.sort(key=lambda e: (0 if e.has_blink else 1, e.score), reverse=True)
     return ranked
 
 

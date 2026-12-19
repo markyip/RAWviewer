@@ -178,6 +178,7 @@
     "mask.brush": {"en": "Brush", "zh_TW": "筆刷", "ja": "ブラシ", "ref": "LR"},
     "mask.linear_gradient": {"en": "Linear Gradient", "zh_TW": "線性漸層", "ja": "線形グラデーション", "ref": "LR"},
     "mask.radial_gradient": {"en": "Radial Gradient", "zh_TW": "放射狀漸層", "ja": "円形グラデーション", "ref": "LR"},
+    "mask.face_portrait": {"en": "Face / Portrait", "zh_TW": "人臉／人像", "ja": "顔／人物", "ref": "LR People"},
     "mask.luminance": {"en": "Luminance", "zh_TW": "亮度", "ja": "輝度範囲", "ref": "LR Luminance Range"},
     "mask.color": {"en": "Color", "zh_TW": "色彩", "ja": "カラー範囲", "ref": "LR Color Range"},
     "mask.ai_selection": {"en": "AI Selection", "zh_TW": "AI 選取", "ja": "AI選択", "ref": "product; LR 被写体を選択 is one-click"},

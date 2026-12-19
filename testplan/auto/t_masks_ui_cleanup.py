@@ -237,7 +237,7 @@ def test_create_section_shows_every_way_to_start_a_mask():
     # Gradients & Luminance / Color sit with Brush (no model download). AI Selection
     # leads the AI group: it is ~10x cheaper than Smart Object.
     assert [b.text() for b in btns.values()] == [
-        "Brush", "Linear Gradient", "Radial Gradient", "Luminance", "Color",
+        "Brush", "Linear Gradient", "Radial Gradient", "Face / Portrait", "Luminance", "Color",
         "AI Selection", "Smart Object", "Sky", "Depth", "Blur background",
     ], [b.text() for b in btns.values()]
     assert getattr(p, "_mask_add_btn", None) is None, "New empty mask came back"

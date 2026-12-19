@@ -2999,6 +2999,17 @@ class SemanticImageIndex:
             self._conn.execute(
                 "UPDATE semantic_index SET semantic_ready = 1 WHERE semantic_ready IS NULL"
             )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS face_blink_status (
+                file_path TEXT PRIMARY KEY,
+                face_count INTEGER NOT NULL DEFAULT 0,
+                blink_count INTEGER NOT NULL DEFAULT 0,
+                min_ear REAL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
         if "gps_lat" not in cols:
             self._conn.execute("ALTER TABLE semantic_index ADD COLUMN gps_lat REAL")
         if "gps_lon" not in cols:
@@ -6485,6 +6496,23 @@ class SemanticImageIndex:
                 filtered = [r for r in filtered if _coerce_int(r["face_count"]) <= 0]
                 continue
 
+            if low in ("has:blink", "has:blinks", "blink", "blinks", "closed_eyes", "eyes_closed"):
+                matched = True
+                filtered = [r for r in filtered if _coerce_int(self._row_value(r, "blink_count")) > 0]
+                continue
+
+            if low in ("no:blink", "no:blinks", "eyes_open", "open_eyes"):
+                matched = True
+                filtered = [
+                    r for r in filtered
+                    if _coerce_int(self._row_value(r, "blink_count")) == 0
+                    and (
+                        _coerce_int(r["face_count"]) > 0
+                        or _coerce_int(self._row_value(r, "blink_face_count")) > 0
+                    )
+                ]
+                continue
+
             if low == "has:gps":
                 matched = True
                 filtered = [r for r in filtered if r["gps_lat"] is not None]
@@ -7166,11 +7194,10 @@ class SemanticImageIndex:
                 ]
                 if still_missing:
                     self._enqueue_metadata_backfill(still_missing)
-        # Enrich rows with any stored custom classifier labels for search matching.
+        # Enrich rows with any stored custom classifier labels & blink status for search matching.
         try:
-            all_preds = self.get_custom_predictions_for_paths(
-                [str(r["file_path"]) for r in rows if r.get("file_path")]
-            )
+            row_paths = [str(r["file_path"]) for r in rows if r.get("file_path")]
+            all_preds = self.get_custom_predictions_for_paths(row_paths)
             if all_preds:
                 for r in rows:
                     fp = str(r.get("file_path") or "")
@@ -7179,6 +7206,16 @@ class SemanticImageIndex:
                         r["custom_labels"] = " | ".join(
                             lbl for lbl, _conf in pmap.values() if lbl
                         )
+            blink_map = self.get_blink_status_for_paths(row_paths)
+            if blink_map:
+                for r in rows:
+                    fp = str(r.get("file_path") or "")
+                    st_b = blink_map.get(fp)
+                    if st_b is not None:
+                        r["blink_face_count"] = st_b[0]
+                        r["blink_count"] = st_b[1]
+                        if _coerce_int(r.get("face_count")) <= 0 and st_b[0] > 0:
+                            r["face_count"] = st_b[0]
         except Exception:
             pass
         return rows
@@ -7464,6 +7501,136 @@ class SemanticImageIndex:
             "skipped": skipped,
             "failed": failed,
             "models": len(models),
+        }
+
+    # ------------------------------------------------------------------
+    # Blink / Eyes-Closed Status Storage (face_analysis.py)
+    # ------------------------------------------------------------------
+
+    def set_blink_status(
+        self,
+        file_path: str,
+        face_count: int,
+        blink_count: int,
+        min_ear: Optional[float] = None,
+        conn: Optional[sqlite3.Connection] = None,
+        *,
+        commit: bool = True,
+    ) -> None:
+        self._init_db_if_needed()
+        db = conn if conn is not None else self._conn
+        canonical = self._canonical_path(file_path)
+        db.execute(
+            """
+            INSERT INTO face_blink_status (file_path, face_count, blink_count, min_ear, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(file_path) DO UPDATE SET
+                face_count = excluded.face_count,
+                blink_count = excluded.blink_count,
+                min_ear = excluded.min_ear,
+                updated_at = excluded.updated_at
+            """,
+            (
+                canonical,
+                int(face_count),
+                int(blink_count),
+                float(min_ear) if min_ear is not None else None,
+                float(time.time()),
+            ),
+        )
+        if commit:
+            db.commit()
+
+    def get_blink_status_for_paths(
+        self, paths: Sequence[str]
+    ) -> Dict[str, Tuple[int, int, Optional[float]]]:
+        """Return ``{original_path: (face_count, blink_count, min_ear)}``."""
+        self._init_db_if_needed()
+        if not paths:
+            return {}
+        canon_to_orig: Dict[str, str] = {}
+        canon_list: List[str] = []
+        for p in paths:
+            if not p:
+                continue
+            c = self._canonical_path(p)
+            canon_to_orig[c] = p
+            canon_list.append(c)
+        if not canon_list:
+            return {}
+        out: Dict[str, Tuple[int, int, Optional[float]]] = {}
+        chunk = 800
+        for i in range(0, len(canon_list), chunk):
+            part = canon_list[i : i + chunk]
+            qs = ",".join("?" for _ in part)
+            rows = self._conn.execute(
+                f"SELECT file_path, face_count, blink_count, min_ear "
+                f"FROM face_blink_status WHERE file_path IN ({qs})",
+                part,
+            ).fetchall()
+            for fp, fc, bc, me in rows:
+                orig = canon_to_orig.get(str(fp), str(fp))
+                out[orig] = (int(fc or 0), int(bc or 0), float(me) if me is not None else None)
+        return out
+
+    def scan_folder_blinks(
+        self,
+        file_paths: Sequence[str],
+        *,
+        force: bool = False,
+        progress_callback=None,
+    ) -> Dict[str, Any]:
+        """Scan ``file_paths`` for faces and closed-eye blinks and persist results."""
+        from face_analysis import analyze_file_faces
+
+        self._init_db_if_needed()
+        conn = sqlite3.connect(self.db_path, timeout=60.0)
+        conn.execute("PRAGMA busy_timeout=60000")
+        existing = {} if force else self.get_blink_status_for_paths(file_paths)
+        scanned = 0
+        skipped = 0
+        with_faces = 0
+        blinked_paths: List[str] = []
+        total = len(file_paths)
+        try:
+            for idx_i, fp in enumerate(file_paths, 1):
+                if not force and fp in existing:
+                    fc, bc, _me = existing[fp]
+                    skipped += 1
+                    if fc > 0:
+                        with_faces += 1
+                    if bc > 0:
+                        blinked_paths.append(fp)
+                else:
+                    summary = analyze_file_faces(fp)
+                    self.set_blink_status(
+                        fp,
+                        summary.face_count,
+                        summary.blink_count,
+                        summary.min_ear,
+                        conn=conn,
+                        commit=False,
+                    )
+                    scanned += 1
+                    if summary.face_count > 0:
+                        with_faces += 1
+                    if summary.has_blink:
+                        blinked_paths.append(fp)
+                    if scanned % 15 == 0:
+                        conn.commit()
+                if progress_callback and (idx_i <= 2 or idx_i == total or idx_i % 5 == 0):
+                    progress_callback(idx_i, total)
+            conn.commit()
+        finally:
+            conn.close()
+
+        return {
+            "scanned": scanned,
+            "skipped": skipped,
+            "total": total,
+            "with_faces": with_faces,
+            "blink_photos": len(blinked_paths),
+            "blinked_paths": blinked_paths,
         }
 
 
