@@ -4,17 +4,35 @@
 
 
 ## 🚀 版本 3.2.0
-**狀態：已合併至 `main`（經由 `3.1-followups`，整合 `development` 與 v3.2 升級於 `v3.1.0` 之上）。**
+**狀態：已合併至 `main`（整合為單一模組化版本，並彙整完整 3.2 車次於 `v3.1.0`＋後續更新之上）。**
 
-### AI 遮罩、智慧分割與互動式編輯升級
+### Lightroom 等級局部遮罩與人臉／人像遮罩
 
+- **遮罩疊色工具列與 5 種 Lightroom 疊色模式（`Shift+O`）：** 遮罩分頁新增專用疊色列（`Overlay (O)` 開關、5 種 Lightroom 疊色模式：*彩色疊加*、*黑白底彩色*、*黑底白遮罩*、*黑底影像*、*白底影像*；5 種疊色：*琥珀／紅／綠／白／黑*），真實線性 Alpha 顯示；啟用橡皮擦時自動顯示遮罩（並與 Dodge/Burn 的 `Mask (M)` 解耦）。
+- **Hover-to-Peek、元件集合運算與互動漸層：** 滑鼠懸停在 `MaskTreeWidget` 任何遮罩或元件即預覽覆蓋範圍；明確 **`+ Add`／`− Subtract`／`∩ Intersect`** 元件合成（`intersect` 模式採用 `min(out, comp)`）；新增互動式**線性與放射漸層**工具（含畫布即時拖曳控制點與 XMP 持久化）；雙環筆刷游標（`+`/`−`）並支援按住 **`Alt`/`Option`** 暫時切換繪製↔擦除。
+- **遮罩效率工具：** 新增**主強度滑桿（Amount `0–200%`）**等比縮放該遮罩所有局部調整、**複製並反轉遮罩**、**重設遮罩滑桿**，以及跨相片**複製／貼上遮罩**。
+- **人臉／人像遮罩（`face_analysis.py`、`face_mask_dialog.py`）：** macOS 採用 0 MB 原生 Apple Vision `VNDetectFaceLandmarksRequest`（76 點臉部關鍵點，其餘平台自動回退 OpenCV YuNet／Haar），於 **Masks → Create new mask → Face / Portrait**（及合成列）建立可編輯且經 Guided Filter 邊緣吸附的 **臉部肌膚**（自動挖空眼／眉／唇）、**眼睛**、**眉毛**、**嘴唇**、**牙齒**與**整張臉**遮罩，支援全體人物或單獨挑選臉孔並附選用起始調整。
+- **眨眼／閉眼偵測：** 旋轉不變的眼部縱橫比（EAR）＋眼部清晰度評分整合至 `burst_sharpness.py`（連拍排序自動優先張眼銳利幀），新增 `Tools → Scan Folder for Blinks / Closed Eyes…`（寫入 `face_blink_status` SQLite 資料表）與 `has:blink`／`no:blink` 搜尋條件。
 - **macOS Apple Vision 主體分離與多主體挑選器（`apple_vision_masks.py`）：** 原生 `VNGenerateForegroundInstanceMaskRequest` 約 25 ms 完成且 0 MB 下載；偵測到 2 個以上前景主體時，跳出縮圖挑選器讓使用者一次遮罩全部或挑選單一主體（Windows／Linux 自動回退 BiRefNet 連通元件分群）。
 - **Depth Anything 3 Small（`DA3-SMALL`）與 SAM 2.1 Hiera-Tiny＋負向點擊：** 升級景深估算（含 DA2 回退）與點擊選取（含 MobileSAM 回退），新增**右鍵／Alt+點擊**負向排除點（`label=0`）。
-- **零額外空間純 OpenCV Guided Filter 邊緣吸附：** 將低解析度 AI 遮罩（主體、天空、SAM、景深）吸附至全解析度 RAW 亮度邊緣，大幅改善髮絲、樹葉與地平線邊界。
-- **遮罩互動與可靠度修正：** 修正群組遮罩與反轉遮罩（如 Blur background）的 Add／Erase 筆刷；新增 **重做（`Cmd+Shift+Z`／`Ctrl+Shift+Z`／`Ctrl+Y`）**；復原／刪除／SAM 微調時同步更新紅色遮罩疊圖並清除過期 SAM 座標；新增群組元件複製／刪除／跨群組拖曳與右鍵 Add (`+`)／Subtract (`−`) 切換；放大檢視且筆刷啟用時支援按住 `Space`＋拖曳平移。
+- **零額外空間純 OpenCV Guided Filter 邊緣吸附：** 將低解析度 AI 遮罩（主體、天空、SAM、景深、人臉）吸附至全解析度 RAW 亮度邊緣，大幅改善髮絲、樹葉與地平線邊界。
+- **遮罩互動與可靠度修正：** 修正群組遮罩與反轉遮罩（如 Blur background）的 Add／Erase 筆刷；新增 **重做（`Cmd+Shift+Z`／`Ctrl+Shift+Z`／`Ctrl+Y`）**；復原／刪除／SAM 微調時同步更新遮罩疊圖並清除過期 SAM 座標；新增群組元件複製／刪除／跨群組拖曳；放大檢視且筆刷啟用時支援按住 `Space`＋拖曳平移。
 
-### 工作流程、分享、地圖與多語系
+### 圖庫懸浮搜尋、智慧篩選抽屜、時間軸滑動條與介面微調
 
+- **圖庫頂部半透明懸浮搜尋膠囊與智慧篩選抽屜（`gallery_search_overlay.py`）：** 將搜尋移至圖庫上方中央常駐的半透明膠囊（圖庫頂部保留 58 px 捲動留白）；聚焦時以 `200 ms OutCubic` 平滑展開動態**智慧篩選抽屜**，依掃描結果顯示**人物圓形頭像**（附一鍵 **Scan Faces in Folder**）、**GPS 地點標籤**、**自訂模型標籤**與**快速篩選**（*星級／已編輯／RAW／GPS／閉眼*）。
+- **Google Photos 風格時間軸滑動條（`gallery_timeline_scrubber.py`）：** 圖庫右側互動式時間軸，依資料夾日期跨度自動切換年／月／日刻度，捲動或懸停時淡入、閒置自動淡出，點擊或拖曳時顯示煙燻玻璃浮動日期標記。
+- **暗房微動畫與視覺主題（`animated_controls.py`、`theme.py`）：** 導入溫潤煙燻玻璃色彩變數（`GLASS_BG`／`GLASS_RIM`）與 60 fps `QVariantAnimation` 懸停／按壓／選取回饋，套用於底部工具列與圖庫浮動介面。
+
+### 單一整合版、App 內設定與自訂 ONNX 模型
+
+- **單一整合 `RAWviewer` 版本：** 將 Standard／Lite 與 Plus 合併為單一應用程式（`CFBundleDisplayName = RAWviewer`），不再區分雙版本安裝包。
+- **4 分頁 App 內設定（`Cmd+,`／`Ctrl+,`）：** 集中管理一般／語言、效能與記憶體預算、快取與資料庫維護，以及 **AI 與模型**——提供 4 項內建 AI 功能獨立開關（*語意搜尋*、*人臉與人物*、*AI 遮罩*、*AI 匯出增強*），並可一鍵移除任何已下載模型（包含 MobileCLIP）。
+- **相容 SkySpotter 的自訂 ONNX 模型與魔術棒自動歸檔（`custom_models.py`）：** 可匯入 `.onnx`、模型資料夾（含 `labels.txt`／`config.json`／`preprocessor_config.json`）或 `.zip` 套件至 `~/.rawviewer/custom_models/`。支援選用 Stage-1 對焦偏向主體裁切（macOS 0 MB Apple Vision，其餘平台 BiRefNet 回退）、逐模型開關（預設手動觸發）、`custom_model_predictions` SQLite 快取與搜尋整合、Tools 選單操作，以及圖庫**魔術棒（`✦`）**自動歸檔至 `<Label>/` 子資料夾（同步搬移 `.xmp` sidecar）。
+
+### 計算攝影合成、工作流程、分享、地圖與多語系
+
+- **動態補償 HDR 去鬼影與即時預覽修正：** HDR 合成加入稠密 DIS 光流運動估測與殘影抑制；即時編輯預覽提升至 1280 px 並修正寬高比拉伸與 Adjust 分享按鈕置中。
 - **MCP 即時重載（`QFileSystemWatcher`）：** 自動偵測外部 `.xmp` sidecar 變更（如 Headless MCP 伺服器寫入），即時重載 Adjust 滑桿／遮罩／預覽並於背景重建圖庫與底片列縮圖。
 - **App 內語言切換（`i18n.py`）：** `File → Language` 即時切換（English、繁體中文、日本語、系統預設），並於開啟 `ExportOptionsDialog`、`PeopleDialog`、`HDRPanoramaDialog`、`AlbumMapDialog` 時自動套用翻譯。
 - **Windows 無邊框標題列選單（`☰`）：** 於隱藏原生選單列時，從 `CustomTitleBar` 一鍵存取所有 `File`／工具／語言／快捷鍵項目。

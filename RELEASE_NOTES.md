@@ -4,17 +4,35 @@
 
 
 ## 🚀 Version 3.2.0
-**Status: merged onto `main` (via `3.1-followups`, uniting `development` + v3.2 upgrades on top of `v3.1.0`).**
+**Status: merged onto `main` (unifying RAWviewer into a single modular edition and combining the full 3.2 train with `3.1.0` + follow-ups).**
 
-### AI Masking, Segmentation & Interactive Editing Upgrades
+### Lightroom-Grade Local Masking & Face / Portrait Masks
 
+- **Masks Overlay Bar & 5 Lightroom Overlay Modes (`Shift+O`):** Dedicated overlay toolbar on the Masks tab with `Overlay (O)` toggle, 5 Lightroom overlay modes (*Color Overlay*, *Color on B&W*, *White on Black*, *Image on Black*, *Image on White*), 5 tint colors (*Ember / Red / Green / White / Black*), truthful linear alpha rendering, and automatic overlay reveal when arming Erase (de-collided from Dodge/Burn `Mask (M)`).
+- **Hover-to-Peek, Component Algebra & Gradients:** Hovering any mask or component in `MaskTreeWidget` previews its footprint on the canvas; explicit **`+ Add` / `− Subtract` / `∩ Intersect`** component workflow (`intersect` blend `min(out, comp)`); interactive **Linear & Radial Gradient** tools with live draggable canvas guides and XMP persistence; dual-ring brush cursor (`+`/`−`) with **`Alt`/`Option`-hold** temporary Paint ↔ Erase flip.
+- **Mask Productivity Controls:** Master **Amount slider (`0–200%`)** scaling all local adjustments proportionally, **Duplicate & Invert Mask**, **Reset Mask Sliders**, and **Copy / Paste Masks** across photos.
+- **Face / Portrait Masks (`face_analysis.py`, `face_mask_dialog.py`):** 0 MB macOS Apple Vision `VNDetectFaceLandmarksRequest` (76-point landmarks, OpenCV YuNet/Haar fallback elsewhere) powering **Masks → Create new mask → Face / Portrait** (and compose bar) to build editable, Guided-Filter edge-snapped masks for **Face Skin** (eyes/brows/lips excluded), **Eyes**, **Eyebrows**, **Lips**, **Teeth**, and **Full Face** across All People or individual detected faces, with optional starter adjustments.
+- **Blink / Closed-Eyes Detection:** Rotation-invariant Eye Aspect Ratio (EAR) + eye sharpness scoring automatically deprioritizes blink frames in `burst_sharpness.py`, adds `Tools → Scan Folder for Blinks / Closed Eyes…` (cached in `face_blink_status` SQLite table), and enables `has:blink` / `no:blink` search filters.
 - **macOS Apple Vision Subject Separation & Multi-Instance Picker (`apple_vision_masks.py`):** Native `VNGenerateForegroundInstanceMaskRequest` runs in ~25 ms at 0 MB download; when 2+ subjects are detected, a thumbnail picker lets you mask All Subjects or pick any single subject individually (with BiRefNet connected-components fallback on Windows/Linux).
 - **Depth Anything 3 Small (`DA3-SMALL`) & SAM 2.1 Hiera-Tiny + Negative Clicks:** Upgraded Depth estimation (with DA2 fallback) and click segmentation (with MobileSAM fallback), plus **Right-click / Alt+click** negative exclusion points (`label=0`).
-- **Zero-MB Pure-OpenCV Guided Filter Edge-Snap:** Snaps upsampled AI masks (Subject, Sky, SAM, Depth) onto full-resolution RAW luminance edges for cleaner hair, foliage, and horizon boundaries.
-- **Masking UX & Reliability Fixes:** Fixed painting/erasing on grouped masks and inverted masks (e.g. Blur background); added **Redo (`Ctrl+Shift+Z` / `Ctrl+Y`)** alongside Undo (`Ctrl+Z`); synced mask overlay & cleared stale SAM state on Undo, Delete, and SAM refinement; added component-level Duplicate/Delete/Move-across-groups and right-click Add/Subtract (`+`/`−`) blend toggle; added `Space`+drag temporary pan while zoomed in with a mask tool armed.
+- **Zero-MB Pure-OpenCV Guided Filter Edge-Snap:** Snaps upsampled AI masks (Subject, Sky, SAM, Depth, Face) onto full-resolution RAW luminance edges for cleaner hair, foliage, and horizon boundaries.
+- **Masking UX & Reliability Fixes:** Fixed painting/erasing on grouped masks and inverted masks (e.g. Blur background); added **Redo (`Ctrl+Shift+Z` / `Ctrl+Y`)** alongside Undo (`Ctrl+Z`); synced mask overlay & cleared stale SAM state on Undo, Delete, and SAM refinement; added component-level Duplicate/Delete/Move-across-groups and drag-and-drop; added `Space`+drag temporary pan while zoomed in with a mask tool armed.
 
-### Workflow, Sharing, Maps & Localization
+### Floating Gallery Search, Smart Facets, Timeline Scrubber & Theme Polish
 
+- **Floating Top Translucent Search Pill & Smart Facets Drawer (`gallery_search_overlay.py`):** Moved gallery search into an always-visible slim translucent pill centered over the top of the gallery (with 58 px top scroll clearance). Focusing smoothly expands (`200 ms OutCubic`) a dynamic **Smart Facets Drawer** showing detected **People** circular face avatars + a 1-click **Scan Faces in Folder** action, **Geotag Places**, **Custom Model Labels**, and **Quick Filters** (*Rated / Edited / RAW / GPS / Blinks*).
+- **Google Photos-Style Timeline Scrubber (`gallery_timeline_scrubber.py`):** Right-edge interactive scrubber that adapts Year / Month / Day ticks to the folder's date span, auto-fades on scroll/hover, and lets you click or drag-scrub with a smoked-glass floating date callout.
+- **Smooth Darkroom Micro-Animations (`animated_controls.py`, `theme.py`):** Warm smoked-glass tokens (`GLASS_BG`/`GLASS_RIM`) and 60 fps `QVariantAnimation` hover/press/checked transitions across toolbar controls and gallery overlays.
+
+### Unified Edition, In-App Settings & Custom ONNX Models
+
+- **One Unified `RAWviewer` Edition:** Consolidated Standard/Lite and Plus into a single app (`CFBundleDisplayName = RAWviewer`) — no separate installers or edition gates.
+- **4-Tab In-App Settings (`Cmd+,` / `Ctrl+,`):** Configure General/Language, Performance & Memory budgets, Cache/Database maintenance, and **AI & Models** — including 4 per-feature built-in AI toggles (*Semantic Search*, *Face Detection & People*, *AI Masks*, *AI Export Enhance*) and one-click disk removal of any downloaded model (including MobileCLIP).
+- **SkySpotter-Compatible Custom ONNX Models & Magic Wand Auto-Sort (`custom_models.py`):** Import custom `.onnx` files, model folders (`labels.txt` / `config.json` / `preprocessor_config.json`), or `.zip` bundles into `~/.rawviewer/custom_models/`. Supports optional Stage-1 AF-biased subject crop (Apple Vision 0 MB on macOS, BiRefNet fallback), per-model enable toggles (manual trigger by default), `custom_model_predictions` SQLite caching + gallery Search integration, Tools menu actions, and Gallery **Magic Wand (`✦`)** auto-sorting into `<Label>/` subfolders with `.xmp` sidecar co-moving.
+
+### Computational Merges, Workflow, Sharing, Maps & Localization
+
+- **Motion-Compensated HDR Deghosting & Live Preview Fixes:** Added dense DIS optical-flow motion estimation + temporal ghost-bleed suppression to HDR merge; increased live-edit preview target to 1280 px and fixed aspect-ratio letterboxing & Adjust Share button centering.
 - **MCP Live-Reload (`QFileSystemWatcher`):** Automatically detects external `.xmp` sidecar edits (e.g. from the headless MCP server), reloads active Adjust sliders/masks/preview live, and rebakes gallery/filmstrip thumbnails.
 - **In-App UI Language Switcher (`i18n.py`):** Live `File → Language` switching (`English`, `繁體中文`, `日本語`, System Default) with automatic retranslation of dynamically opened dialogs (`ExportOptionsDialog`, `PeopleDialog`, `HDRPanoramaDialog`, `AlbumMapDialog`).
 - **Windows Frameless Titlebar Menu (`☰`):** Exposes all `File` / `Tools` / `Language` / `Keyboard Shortcuts` actions directly from `CustomTitleBar` when the native menu bar is hidden.

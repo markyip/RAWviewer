@@ -35,8 +35,8 @@
 
 - **以拍攝的速度瀏覽。** 開啟一個 RAW 資料夾，用方向鍵全螢幕翻閱——不必匯入、沒有目錄庫、無需等待。
 - **用手指篩片，不用滑鼠。** **1–5** 給留下的照片打星、**↓** 移至淘汰資料夾、**0** 清除星級、**C** 讓相似的幾張並排比較並同步縮放。
-- **找到任何一張相片。** 在圖庫搜尋輸入地點（`tokyo`）、相機（`sony`）或年份（`2024`）。完整版還聽得懂日常描述，例如 `sunset on beach`——全部離線完成。
-- **顯影而不動原始檔。** 按 **E** 開啟 Adjust 面板：曝光、白平衡、裁切、Dodge & Burn、修復筆刷、LUT，以及局部遮罩——可手塗或由 App 找出（Plus）。所有編輯寫入 XMP sidecar，RAW 檔永遠保持原樣。
+- **秒速找到任何相片。** 點擊圖庫頂部半透明懸浮**搜尋膠囊**，輸入地點（`tokyo`）、相機（`sony`）、日期（`2024`）、人物（`person:Alice`）、閉眼篩選（`has:blink`／`no:blink`）或日常描述（`sunset on beach`）——也可在自動展開的**智慧篩選抽屜**直接點擊偵測到的**人物頭像**、**地點**、**自訂模型標籤**與快速篩選。右側內建 Google Photos 風格**時間軸滑動條**，大量照片一拉直達。
+- **顯影而不動原始檔。** 按 **E** 開啟 Adjust 面板：曝光、白平衡、裁切、Dodge & Burn、修復筆刷、LUT，以及 Lightroom 等級的局部遮罩（筆刷、線性／放射漸層、亮度／色彩範圍、AI 主體／天空／景深／SAM 2.1，與 0 MB **人臉／人像遮罩**）。所有編輯寫入 XMP sidecar，RAW 檔永遠保持原樣。
 
 <p align="center">
   <img src="docs/images/single-view.jpg" alt="全螢幕單張檢視，含底片列與星級評分" width="900">
@@ -58,17 +58,19 @@
 
 完整變更說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)
 
-## 3.2.0（AI 遮罩、合成、地圖、人物分群、MCP 即時重載與 Rust 核心）
+## 3.2.0（單一整合版、Lightroom 與人像遮罩、自訂模型、圖庫 UX 與 Rust 核心）
 
-**3.2.0** 已將完整 **3.2 功能車次**連同 **3.1.0 與後續更新**的穩定度、**Rust 混合運算核心**、**LibRaw 202611** 原生解碼與篩片升級一併合併至 **`main`**。完整變更說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)。
+**3.2.0** 將 RAWviewer 整合為**單一模組化版本**，並把完整 **3.2 功能車次**連同 **3.1.0 與後續更新**的穩定度、**Rust 混合運算核心**、**LibRaw 202611** 原生解碼與篩片升級一併合併至 **`main`**。完整變更說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)。
 
 `main` 主要出貨亮點：
 
-- **AI 遮罩與互動式編輯** — 遮罩分頁支援筆刷／亮度／色彩遮罩、反轉、群組（元件 Add `+`／Subtract `−` 切換、群組與反轉遮罩繪製與擦除、元件複製／刪除／跨群組拖曳）、**復原與重做（`Ctrl+Z`／`Ctrl+Shift+Z`）**、放大時 `Space`＋拖曳平移、**macOS Apple Vision** 即時多主體挑選器（約 25 ms、0 MB 下載）、**Depth Anything 3 Small（`DA3-SMALL`）**、**SAM 2.1 Hiera-Tiny＋負向點擊（右鍵／`Alt+點擊`）**，以及零額外模型大小的 **Guided Filter 邊緣吸附**。
-- **計算攝影合成與鏡頭畸變** — **對焦疊加**（純 OpenCV Guided Filter、16-bit 暗部清晰度）、**HDR 合成**（場景亮度色調＋動態去鬼影）、**全景拼接**（球面／柱面／平面）、**HDR 全景**即時微調對話框、**lensfunpy** 畸變比對＋手動畸變、ColorChecker 相機校正、變形鏡頭反壓平，以及完整**點陣顯影**（JPEG／TIFF／WebP／PNG／BMP + XMP）。
+- **Lightroom 等級局部遮罩系統** — 遮罩分頁專用**疊色工具列**（`Overlay (O)`、`Shift+O` 循環 5 種 Lightroom 疊色模式：*彩色疊加*、*黑白底彩色疊加*、*黑底白遮罩*、*黑底影像*、*白底影像*；5 種疊色），遮罩樹**滑鼠懸停即時預覽（Hover-to-Peek）**、明確 **`+ Add`／`− Subtract`／`∩ Intersect`** 元件合成流程、互動式**線性與放射漸層工具**（支援 XMP 持久化）、雙環筆刷游標與按住 **`Alt`/`Option`** 暫時切換繪製↔擦除、**主強度滑桿（Amount `0–200%`）**、**複製並反轉遮罩**、**重設遮罩滑桿**、跨照片**複製／貼上遮罩**、**復原＋重做（`Ctrl/Cmd+Z`／`Ctrl/Cmd+Shift+Z`）**，以及放大時 `Space`＋拖曳平移。
+- **AI 遮罩、人臉／人像遮罩與閉眼偵測** — **macOS Apple Vision** 即時多主體挑選器（約 25 ms、0 MB 下載）與**人臉／人像遮罩**（透過 76 點人臉關鍵點一鍵建立 `臉部肌膚`、`眼睛`、`眉毛`、`嘴唇`、`牙齒`、`整張臉` 遮罩，macOS 0 MB，其他平台自動回退 OpenCV）、**Depth Anything 3 Small（`DA3-SMALL`）**、**SAM 2.1 Hiera-Tiny＋負向點擊（右鍵／`Alt+點擊`）**、零額外空間 **Guided Filter 邊緣吸附**，以及旋轉不變的**眨眼／閉眼偵測**（連拍清晰度排序自動優先張眼銳利幀、`Tools → Scan Folder for Blinks / Closed Eyes…`、`has:blink`／`no:blink` 搜尋）。
+- **圖庫頂部半透明懸浮搜尋、智慧篩選抽屜與時間軸滑動條** — 常駐圖庫上方中央的細長半透明**搜尋膠囊**，聚焦時平滑展開為動態**智慧篩選抽屜**（一鍵 **Scan Faces in Folder**、圓形人物頭像晶片、GPS 地點標籤、自訂模型標籤與快速篩選）；右側新增 Google Photos 風格**時間軸滑動條**（依資料夾日期跨度自動調整年／月／日刻度與浮動日期標記），以及 60 fps 暗房微動畫按鈕回饋。
+- **單一整合版、App 內設定與自訂 ONNX 模型（相容 SkySpotter）** — 將 Standard（Lite）與 Plus 合併為**單一 `RAWviewer`**，新增 4 分頁**設定視窗（`Cmd+,`／`Ctrl+,`）**：可逐項開關內建 AI 功能（*語意搜尋*、*人臉與人物*、*AI 遮罩*、*AI 匯出增強*）並一鍵移除已下載模型（含 MobileCLIP）。支援匯入自訂 **ONNX 分類模型**（`.onnx`、含 `labels.txt`/`config.json` 資料夾或 `.zip`，例如 [SkySpotter](https://github.com/markyip/SkySpotter)），提供可選 Stage-1 對焦偏向主體裁切、逐模型開關（預設手動觸發）、搜尋整合與**魔術棒（`✦`）**自動分類歸檔至 `<Label>/` 子資料夾（同步搬移 `.xmp` sidecar）。
+- **計算攝影合成、動態補償 HDR 與鏡頭畸變** — **對焦疊加**（純 OpenCV Guided Filter、16-bit 暗部清晰度）、**HDR 合成**新增**動態補償去鬼影**（DIS 光流＋殘影抑制）、**全景拼接**（球面／柱面／平面）、**HDR 全景**即時微調對話框、**lensfunpy** 畸變比對＋手動畸變、ColorChecker 相機校正、變形鏡頭反壓平，以及完整**點陣顯影**（JPEG／TIFF／WebP／PNG／BMP + XMP）。
 - **Rust 混合運算核心（`rust/rawviewer_core`）＋LibRaw 202611** — 45 MP 全解析度 CPU RAW 解碼**快約 5.9×**（`397 ms → 67.5 ms`）、半解析度**快約 4.9×**、16-bit TIFF 匯出**快約 1.9×**、8-bit 抖動編碼**快約 4.7×**、峰值中介記憶體**降低約 40×**，並透過 LibRaw 202611 原生解碼 **Nikon HE/HE\*** 及支援 `nefx`/`crn`。
-- **分享、純 Qt 地圖與照片整理** — 升級版 **macOS 分享**（AirDrop JPEG＋RAW、訊息、自動偵測 WhatsApp／LINE／Signal／Telegram／WeChat 並輸出已套用編輯與方向的 JPEG）、純 Qt 互動地圖與**相簿地點地圖（`Shift+M`）**、**具名人物**熟面孔分群（`Shift+P`＋`person:<name>`）、RAW+JPEG 成對、彩色標籤／關鍵字、**冷資料夾已編輯縮圖重生**、匯出佇列／樣板／浮水印，以及 **AI 2× 放大強度滑桿（0–100%）**。
-- **MCP 即時重載、多語系介面與篩片工具** — Headless MCP 伺服器（`src/rawviewer_mcp/`）搭配防抖 `QFileSystemWatcher` 即時重載外部 XMP 編輯、**App 內語言切換**（`File → Language`：English／繁體中文／日本語，新開對話框自動翻譯）、**Windows 無邊框標題列 `☰` 選單**、**真實 RAW 感光元件直方圖**、**對焦峰值（`V`）**、**快速 ±1 EV 檢查**、**連拍清晰度排序**與 **SHA-256 記憶卡匯入（`Ctrl+Shift+I`）**。
+- **分享、純 Qt 地圖、MCP 即時重載與篩片工具** — 升級版 **macOS 分享**（AirDrop JPEG＋RAW、訊息、自動偵測 WhatsApp／LINE／Signal／Telegram／WeChat）、純 Qt 互動地圖與**相簿地點地圖（`Shift+M`）**、**具名人物**分群（`Shift+P`＋`person:<name>`）、RAW+JPEG 成對、**AI 2× 放大強度滑桿（0–100%）**、Headless **MCP 伺服器**（`src/rawviewer_mcp/`）即時重載 XMP、**App 內語言切換**（`English`／`繁體中文`／`日本語`）、**真實 RAW 感光元件直方圖**、**對焦峰值（`V`）**、**快速 ±1 EV 檢查**與 **SHA-256 記憶卡匯入（`Ctrl+Shift+I`）**。
 
 其餘後續規劃見[展望](#展望)。生成式編輯仍暫緩。
 
@@ -79,7 +81,7 @@
 ### Windows
 
 1. 從 [Releases](https://github.com/markyip/RAWviewer/releases/latest) 下載 **`RAWviewer_Setup.exe`**。
-2. 在安裝精靈選擇 **Plus**（含相片描述搜尋與 AI 降噪，另下載約 700 MB 模型）或 **Standard**（較小）。不確定？見下方[選 Standard 還是 Plus？](#選-standard-還是-plus)。
+2. 完成安裝精靈——RAWviewer 現已整合為**單一版本**，所有 AI 功能皆可在 **設定 → AI 與模型**（`Ctrl+,`）中個別開關或移除模型。詳見下方[單一 RAWviewer 與模組化 AI 模型](#單一-rawviewer-與模組化-ai-模型)。
 3. **從舊版升級？** 可選擇勾選安裝精靈中的 **Clear existing cache**。可啟用較快的搜尋／索引預設，**不會**刪除相片或 XMP。
 4. 從桌面捷徑啟動 **RAWviewer**。
 
@@ -87,7 +89,7 @@
 
 ### macOS（13 或更新）
 
-1. 從 [Releases](https://github.com/markyip/RAWviewer/releases/latest) 下載 macOS zip（**Plus** 或 **Standard**），雙擊解壓。
+1. 從 [Releases](https://github.com/markyip/RAWviewer/releases/latest) 下載單一整合版 **`RAWviewer`** macOS zip，雙擊解壓。
 2. 開啟**終端機**（Spotlight 搜尋「終端機」），輸入 `cd `（含一個空格），把解壓出的資料夾拖進終端機視窗，按 Return。
 3. 執行安裝腳本，依序點擊兩個對話框（**Install**、**Open**）：
 
@@ -101,7 +103,7 @@ bash install_macos_app.sh
 
 RAWviewer 會複製到「應用程式」資料夾。這個一次性的終端機步驟是讓 macOS 信任這個 App——之後就和一般 App 一樣直接開啟。要移除時請使用 zip 內的 **`Uninstall RAWviewer.command`**（只丟垃圾桶會殘留快取檔）。完整步驟見壓縮檔內的 **Start Here.txt**。
 
-**Plus：** 首次使用圖庫**搜尋**時，會提示一次性下載 AI 模型（約 150 MB，僅此一次需要網路）。點 **Download** 後，搜尋即完全離線。
+**按需下載 AI 模型：** 內建 AI 模型只在你啟用對應功能（或在 **設定 → AI 與模型** 點擊下載）時才從網路下載一次，之後完全離線運作；不需要的模型可隨時關閉並從磁碟刪除。
 
 ### 上手的前十分鐘
 
@@ -185,11 +187,11 @@ Adjust 面板開啟時（**E**）：
 |-----|--------|
 | **E** / **Esc** | 關閉 Adjust（返回瀏覽模式） |
 | **D** / **B** / **X** / **H** | 按住並掃過即可塗 **Dodge**／**Burn**／**Eraser**／**Heal**。放開即收起工具 |
-| **P** | **遮罩分頁：** 塗入選取遮罩（**X** 為擦除）。瀏覽（關閉 Adjust）時 **P** 仍是 Reconstruct *預覽*——Auto 不會把它烤進去 |
-| **O** / **M** | 遮罩疊色（遮罩分頁一次只顯示一個；**I** 反轉） |
+| **P** | **遮罩分頁：** 塗入選取遮罩（**X** 為擦除；按住 **Alt/Option** 暫時切換繪製↔擦除）。瀏覽（關閉 Adjust）時 **P** 仍是 Reconstruct *預覽*——Auto 不會把它烤進去 |
+| **O** / **Shift+O** | 切換遮罩疊色／循環 5 種 Lightroom 疊色模式（*彩色疊加*、*黑白底彩色*、*黑底白遮罩*、*黑底影像*、*白底影像*）；**I** 反轉遮罩 |
 | **雙指捲動** | 筆刷啟用時調整 **Brush Size**（**Ctrl+捲動**仍為縮放） |
 | **←** / **→** | 微調目前焦點滑桿（無焦點時則上一張／下一張） |
-| **Ctrl/Cmd+Z** | 復原上一步編輯 |
+| **Ctrl/Cmd+Z** / **Shift+Z** | 復原／重做上一步編輯或遮罩操作 |
 | **空白鍵**／**雙擊** | 符合視窗／100% 縮放 |
 | **J**／**G**／**F** | 裁切疊圖／構圖輔助線／對焦疊圖（與瀏覽相同） |
 
@@ -210,42 +212,31 @@ Adjust 面板開啟時（**E**）：
 | 日期 | `2024` · `2024-05` · `date:2024-05` |
 | ISO / 年份（比較） | `iso<=800` · `iso under 800` · `year>=2024` |
 | 格式 | `format:raw` · `format:jpeg` · `format:cr3` |
-| GPS / 人臉 | `has:gps` · `has:face` · `no:face` *（人臉篩選：僅 Plus）* |
-| 自由文字 + 篩選 | `jet takeoff camera:sony iso<800` *（Plus：未匹配的自由文字走 AI）* |
+| GPS / 人臉 / 閉眼 | `has:gps` · `has:face` · `no:face` · `person:Alice` · `has:blink` · `no:blink` |
+| 自由文字 + 自訂標籤 | `jet takeoff camera:sony iso<800` *（AI 語意搜尋＋匯入的自訂模型標籤）* |
 
 地名搜尋可離線使用：內建逾 10 萬筆城市與地標資料庫，會在背景索引時把相片的 GPS 解析成可搜尋的地名。
 
-搜尋欄在目前資料夾索引完成前為唯讀。完整版的語意與人臉索引在背景執行；切換資料夾時會取消舊資料夾的索引。
+點擊圖庫上方半透明**搜尋膠囊**可展開**智慧篩選抽屜**，動態顯示偵測到的**人物頭像**（附一鍵 **Scan Faces in Folder**）、**地點標籤**、**自訂模型標籤**與快速篩選。於 **設定 → AI 與模型** 啟用時，語意與人臉索引會在背景執行；切換資料夾時會自動取消舊資料夾索引。
 
 </details>
 
 ---
 
-## 選 Standard 還是 Plus？
+## 單一 RAWviewer 與模組化 AI 模型
 
-兩個版本都有完整的檢視器：圖庫、篩片、比較、星級、書籤、GPS 地圖、中繼資料搜尋，以及 Adjust 顯影面板與匯出（JPEG／WebP／16 位元 TIFF）。
+從 **3.2.0** 起，原本的 **Standard（Lite）** 與 **Plus** 已合併為**單一 `RAWviewer`**。不需重裝即可切換功能：開啟 **設定 → AI 與模型**（`Cmd+,`／`Ctrl+,`），即可逐項開關 AI 模組，並隨時刪除不需要的模型權重釋放磁碟空間。
 
-| | Standard | Plus (DirectML) | Plus (CUDA) |
-|---|:--:|:--:|:--:|
-| 上述全部——瀏覽、篩片、評分、比較、顯影、匯出 | ✅ | ✅ | ✅ |
-| 用描述找相片（`sunset on beach`） | — | ✅ | ✅ |
-| 找出有人物的相片（`has:face`） | — | ✅ | ✅ |
-| AI 降噪（Adjust 面板匯出） | 色度／亮度雜訊抑制 | **SCUNet AI 降噪** | **SCUNet AI 降噪** |
-| RAW demosaic | CPU Fast RAW | CPU Fast RAW | **CuPy** GPU（NVIDIA） |
-| 安裝大小（約） | 約 0.8–1 GB | 約 1.5–2 GB + 約 700 MB 模型 | 約 1.5–2 GB + 約 700 MB 模型 |
-| 建議記憶體 | 8 GB | 16 GB | 16 GB + NVIDIA |
+| 模組（可於設定自由開關） | 解鎖功能 | 儲存空間／後端 |
+|---|---|---|
+| **核心檢視、篩片與顯影** *（常駐）* | 圖庫、時間軸滑動條、並排比較、星級、GPS 地圖、中繼資料搜尋、Lightroom 與人臉／人像遮罩（macOS 0 MB）、合成與匯出 | 內建 · Rust + CPU Fast RAW |
+| **語意搜尋（Semantic Search）** | 以日常文字找相片（`sunset on beach`） | MobileCLIP ONNX（約 150 MB，可移除） |
+| **人臉偵測與人物（Face & People）** | 人物分群（`Shift+P`）、`person:<name>`、搜尋抽屜人物頭像、閉眼偵測 | Apple Vision（macOS 0 MB）／ONNX + YuNet |
+| **AI 遮罩（AI Masks）** | 主體、天空、景深（`DA3-SMALL`）、點擊選取（`SAM 2.1`） | Apple Vision（macOS 0 MB 主體）＋按需 ONNX |
+| **AI 匯出增強（AI Export Enhance）** | SCUNet AI 降噪＋Real-ESRGAN 2× 放大（含 0–100% 強度滑桿） | 按需 ONNX（約 100 MB+，可移除） |
+| **自訂 ONNX 模型** | 匯入 `.onnx`／模型資料夾／`.zip` 分類器（如 [SkySpotter](https://github.com/markyip/SkySpotter)）；預設手動觸發＋**魔術棒（`✦`）**自動歸檔至 `<Label>/` 資料夾 | 使用者管理於 `~/.rawviewer/custom_models/` |
 
-**DirectML 負責 AI 搜尋與降噪，不做 demosaic。** Windows Plus 的相片描述搜尋與 AI 降噪在兩個 Plus 版本都走 ONNX Runtime＋DirectML。Plus（DirectML）與 Standard 的 RAW 解碼是 **CPU Fast RAW**；只有 Plus（CUDA）才加 **CuPy** GPU demosaic。
-
-**AI 降噪**透過 ONNX Runtime 執行真實影像降噪模型（SCUNet）——不需要 PyTorch。隨 Plus 安裝的其他 AI 模型一併下載（約 100 MB），在 Adjust 面板開啟降噪時，匯出／完整品質算圖會自動套用；Standard 維持既有的色度／亮度雜訊抑制。
-
-**CuPy 一次只處理一張**（序列化），但單張 RAW HQ demosaic 在現代 NVIDIA 上通常仍比 CPU Fast RAW 快約 **1.25–1.4×**——方向鍵高品質瀏覽時感受得到，但不是倍數級加速。
-
-**選 Standard**：安裝精簡、目視篩片。**選 Plus（DirectML）**：要 AI 搜尋（多數 PC 的建議預設）。**選 Plus（CUDA）**：有 NVIDIA，且想要上述略快的 RAW HQ demosaic（不必下載數 GB 的 PyTorch）。
-
-Windows 安裝程式提供 **Standard**、**Plus（DirectML）** 與 **Plus（CUDA）**。macOS Plus 搜尋用 Core ML，demosaic 仍為 CPU Fast RAW（無 CuPy 路徑）。
-
-**語意搜尋**不需要 PyTorch。
+**不需安裝 PyTorch。** 所有內建與自訂 AI 模型皆透過 ONNX Runtime（macOS Core ML、Windows DirectML／CPU）或 macOS 原生 Apple Vision 離線執行。Windows CUDA 建置仍保留選用的 NVIDIA CuPy GPU demosaic（單張 HQ demosaic 約快 1.25–1.4×）。
 
 
 ## 相機與格式

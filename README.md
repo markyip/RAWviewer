@@ -35,8 +35,8 @@
 
 - **Browse at shooting speed.** Open a folder of RAWs and flick through full-screen previews with the arrow keys — no import, no catalog, no waiting.
 - **Cull with your fingers, not your mouse.** **1–5** rates a keeper, **↓** moves it to a Discard folder, **0** clears the rating, **C** compares similar frames side by side with synchronized zoom.
-- **Find any photo.** Type a place (`tokyo`), a camera (`sony`), or a year (`2024`) in gallery search. The Plus edition also understands plain descriptions like `sunset on beach` — all offline.
-- **Develop without touching your files.** Press **E** for the Adjust panel: exposure, white balance, crop, dodge & burn, healing, LUTs, and local masks — brushed by hand or found for you (Plus). Every edit is saved to an XMP sidecar; your RAW is never modified.
+- **Find any photo fast.** Click the floating top **Search** pill to type places (`tokyo`), cameras (`sony`), dates (`2024`), people (`person:Alice`), blink checks (`has:blink` / `no:blink`), or plain descriptions like `sunset on beach` — or click detected **People** faces, **Places**, **Custom Model** tags, and quick filter chips in the Smart Facets drawer. Scroll large folders instantly with the Google Photos-style **Timeline Scrubber**.
+- **Develop without touching your files.** Press **E** for the Adjust panel: exposure, white balance, crop, dodge & burn, healing, LUTs, and Lightroom-grade local masks (brush, linear/radial gradients, luminance/colour range, AI Subject/Sky/Depth/SAM 2.1, and 0 MB **Face / Portrait** masks). Every edit is saved to an XMP sidecar; your RAW is never modified.
 
 <p align="center">
   <img src="docs/images/single-view.jpg" alt="Full-screen single-image view with film strip and star rating" width="900">
@@ -58,17 +58,19 @@
 
 Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md)
 
-## 3.2.0 (AI Masking, Merges, Maps, People, MCP Live-Reload & Rust Core)
+## 3.2.0 (Unified Edition, Lightroom & Face Masking, Custom Models, Gallery UX & Rust Core)
 
-**3.2.0** merges the full **3.2 feature train** together with the **3.1.0 + follow-ups** stability, **hybrid Rust compute core**, **LibRaw 202611** native decoding, and culling upgrades onto **`main`**. Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
+**3.2.0** unifies RAWviewer into a **single modular edition** and ships the full **3.2 feature train** together with the **3.1.0 + follow-ups** stability, **hybrid Rust compute core**, **LibRaw 202611** native decoding, and culling upgrades onto **`main`**. Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
 
 Highlights shipped on `main`:
 
-- **AI Masking & Interactive Editing** — Masks tab with brush/luminance/colour masks, invert, groups (component Add `+` / Subtract `−` toggle, component paint/erase/duplicate/delete, drag-and-drop across groups), **Undo + Redo (`Ctrl+Z` / `Ctrl+Shift+Z`)**, zoomed-in `Space`+drag pan, **macOS Apple Vision** instant multi-instance subject picker (~25 ms, 0 MB download), **Depth Anything 3 Small (`DA3-SMALL`)**, **SAM 2.1 Hiera-Tiny + negative clicks (`Right-click` / `Alt+click`)**, and zero-MB **Guided Filter edge-snap**.
-- **Computational Merges & Lens/Distortion** — **Focus Stacking** (pure-OpenCV Guided Filter, 16-bit dark sharpness), **HDR Merge** (scene-luma tone lobes + motion deghosting), **Panorama** (Spherical/Cylindrical/Planar), **HDR Panorama** live tuning dialog, **lensfunpy** distortion matching + manual distortion, ColorChecker camera calibration, anamorphic desqueeze, and full **Raster Develop** (JPEG/TIFF/WebP/PNG/BMP + XMP).
+- **Lightroom-Grade Local Masking** — Dedicated **Masks Overlay Bar** (`Overlay (O)`, 5 Lightroom overlay modes cycled via `Shift+O`: *Color Overlay*, *Color on B&W*, *White on Black*, *Image on Black*, *Image on White*; 5 tint colors), **Hover-to-Peek** in the mask tree, explicit **`+ Add` / `− Subtract` / `∩ Intersect`** component workflow, interactive **Linear & Radial Gradients** (XMP-persisted), dual-ring brush cursor with **`Alt`/`Option`-hold** Paint ↔ Erase flip, Master **Amount (`0–200%`)**, **Duplicate & Invert**, **Reset Mask Sliders**, **Copy/Paste Masks** across photos, **Undo + Redo (`Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`)**, and zoomed-in `Space`+drag pan.
+- **AI Masking, Face / Portrait Masks & Blink Detection** — **macOS Apple Vision** instant multi-instance subject picker (~25 ms, 0 MB download) + **Face / Portrait Masks** (`Face Skin`, `Eyes`, `Eyebrows`, `Lips`, `Teeth`, `Full Face` via 76-point landmarks, 0 MB on macOS, OpenCV fallback elsewhere), **Depth Anything 3 Small (`DA3-SMALL`)**, **SAM 2.1 Hiera-Tiny + negative clicks (`Right-click` / `Alt+click`)**, zero-MB **Guided Filter edge-snap**, plus rotation-invariant **Blink / Closed-Eyes Detection** (deprioritizes blinks in burst sharpness ranking, `Tools → Scan Folder for Blinks / Closed Eyes…`, `has:blink` / `no:blink`).
+- **Floating Top Gallery Search, Smart Facets & Timeline Scrubber** — Always-visible translucent top **Search** pill that smoothly expands into a dynamic **Smart Facets Drawer** (1-click **Scan Faces in Folder**, circular People avatar chips, detected Geotag Places, Custom Model labels, and Quick Filters), a Google Photos-style right-edge **Timeline Scrubber** adapting Year/Month/Day ticks to folder span, and 60 fps darkroom hover/press button micro-animations.
+- **Unified Edition, In-App Settings & Custom ONNX Models (SkySpotter-Compatible)** — Consolidated Standard/Lite and Plus into **one unified `RAWviewer`** with a 4-tab **Settings** dialog (`Cmd+,` / `Ctrl+,`): per-feature built-in AI toggles (*Semantic Search*, *Face Detection & People*, *AI Masks*, *AI Export Enhance*) and one-click removal of any downloaded model (including MobileCLIP). Import your own **Custom ONNX classification models** (`.onnx`, folder with `labels.txt`/`config.json`, or `.zip` — e.g. [SkySpotter](https://github.com/markyip/SkySpotter)) with optional Stage-1 AF-biased subject crop, per-model toggles (manual trigger by default), gallery search integration, and **Magic Wand (`✦`)** auto-sort into `<Label>/` subfolders with `.xmp` sidecar co-moving.
+- **Computational Merges, Motion-Compensated HDR & Lens/Distortion** — **Focus Stacking** (pure-OpenCV Guided Filter, 16-bit dark sharpness), **HDR Merge** with **Motion-Compensated Deghosting** (DIS optical flow + temporal ghost-bleed suppression), **Panorama** (Spherical/Cylindrical/Planar), **HDR Panorama** live tuning dialog, **lensfunpy** distortion matching + manual distortion, ColorChecker camera calibration, anamorphic desqueeze, and full **Raster Develop** (JPEG/TIFF/WebP/PNG/BMP + XMP).
 - **Hybrid Rust Compute Core (`rust/rawviewer_core`) + LibRaw 202611** — 45 MP full-res CPU RAW decode **~5.9× faster** (`397 ms → 67.5 ms`), half-res **~4.9× faster**, 16-bit TIFF export **~1.9× faster**, dithered 8-bit encode **~4.7× faster**, **~40× lower peak intermediate RAM**, native **Nikon HE/HE\*** decoding via LibRaw 202611, and `nefx`/`crn` support.
-- **Sharing, Pure-Qt Maps & Organization** — Upgraded **macOS Share** (AirDrop JPEG + RAW, Messages, auto-detected WhatsApp/LINE/Signal/Telegram/WeChat with oriented edit-baked JPEG), pure-Qt slippy GPS maps + **Album Location Map (`Shift+M`)**, **Named People** face clustering (`Shift+P` + `person:<name>`), RAW+JPEG pairing, color labels/keywords, **Cold-folder edited tile regen**, Export Queue/Templates/Watermarks, and **AI Upscale 2× Strength Slider (0–100%)**.
-- **MCP Live-Reload, In-App Languages & Culling Tools** — Headless MCP server (`src/rawviewer_mcp/`) with live debounced `QFileSystemWatcher` XMP reload in the GUI, **In-app UI Language Switcher** (`File → Language`: English / 繁體中文 / 日本語) with auto-retranslated dialogs, **Windows frameless titlebar `☰` menu**, **True RAW Sensor Histogram**, **Focus Peaking (`V`)**, **Quick ±1 EV Check**, **Burst Sharpness Auto-Rank**, and **SHA-256 Verified Card Ingest (`Ctrl+Shift+I`)**.
+- **Sharing, Pure-Qt Maps, MCP Live-Reload & Culling Tools** — Upgraded **macOS Share** (AirDrop JPEG + RAW, Messages, auto-detected WhatsApp/LINE/Signal/Telegram/WeChat with oriented edit-baked JPEG), pure-Qt slippy GPS maps + **Album Location Map (`Shift+M`)**, **Named People** clustering (`Shift+P` + `person:<name>`), RAW+JPEG pairing, **AI Upscale 2× Strength Slider (0–100%)**, headless **MCP server** (`src/rawviewer_mcp/`) with live debounced XMP reload, **In-App Language Switcher** (`English` / `繁體中文` / `日本語`), **True RAW Sensor Histogram**, **Focus Peaking (`V`)**, **Quick ±1 EV Check**, and **SHA-256 Verified Card Ingest (`Ctrl+Shift+I`)**.
 
 See [Looking ahead](#looking-ahead) for remaining future roadmap items. Generative editing stays shelved.
 
@@ -79,7 +81,7 @@ See [Looking ahead](#looking-ahead) for remaining future roadmap items. Generati
 ### Windows
 
 1. Download **`RAWviewer_Setup.exe`** from [Releases](https://github.com/markyip/RAWviewer/releases/latest).
-2. In the wizard, pick **Plus** (adds photo-description search and AI noise reduction, ~700 MB of models) or **Standard** (smaller). Not sure? See [Standard or Plus?](#standard-or-plus) below.
+2. Complete the installer — RAWviewer now ships as **one unified edition**, with every AI feature optional and toggleable/removable in **Settings → AI & Models** (`Ctrl+,`). See [Unified RAWviewer & Modular AI Models](#unified-rawviewer--modular-ai-models) below.
 3. **Upgrading from an older version?** Optionally check **Clear existing cache** in the installer. That unlocks faster search/index defaults without deleting your photos or XMP files.
 4. Launch **RAWviewer** from the Desktop shortcut.
 
@@ -87,7 +89,7 @@ Common photo formats get an **Open with** entry automatically. Uninstall any tim
 
 ### macOS (13 or newer)
 
-1. Download the macOS zip (**Plus** or **Standard**) from [Releases](https://github.com/markyip/RAWviewer/releases/latest) and double-click to extract it.
+1. Download the unified **`RAWviewer`** macOS zip from [Releases](https://github.com/markyip/RAWviewer/releases/latest) and double-click to extract it.
 2. Open **Terminal** (Spotlight → type "Terminal"), type `cd ` (with a space), drag the extracted folder onto the Terminal window, and press Return.
 3. Run the installer and follow the two dialogs (**Install**, then **Open**):
 
@@ -101,7 +103,7 @@ bash install_macos_app.sh
 
 RAWviewer is copied to your Applications folder. This one-time Terminal step is what lets macOS trust the app — after that it opens like any other app. To remove it later, use **`Uninstall RAWviewer.command`** from the same zip (dragging to Trash leaves cache files behind). See **Start Here.txt** in the zip for the full checklist.
 
-**Plus edition:** the first time you use gallery **Search**, RAWviewer offers a one-time model download (~150 MB, needs internet once). Click **Download** — after that, search is fully offline.
+**On-demand AI models:** AI features stay completely offline once downloaded. Built-in models download only when you use a feature (or click Download in **Settings → AI & Models**), and any model can be toggled off or deleted from disk at any time.
 
 ### Your first ten minutes
 
@@ -185,11 +187,11 @@ While the Adjust panel is open (**E**):
 |-----|--------|
 | **E** / **Esc** | Close Adjust (returns to browse mode) |
 | **D** / **B** / **X** / **H** | Hold to paint **Dodge** / **Burn** / **Eraser** / **Heal** — sweep the pointer, no mouse button. Releasing puts the tool away |
-| **P** | On the **Masks** tab: hold/arm to paint into the selected mask (**X** erases). In browse (Adjust closed), **P** is still the Reconstruct *preview* — Auto does not bake that |
-| **O** / **M** | Mask overlay (Masks tab: one overlay at a time; **I** invert) |
+| **P** | On the **Masks** tab: arm/paint into the selected mask (**X** erases; hold **Alt/Option** to temporarily flip Paint ↔ Erase). In browse (Adjust closed), **P** is still the Reconstruct *preview* — Auto does not bake that |
+| **O** / **Shift+O** | Toggle mask overlay / cycle 5 Lightroom overlay modes (*Color Overlay*, *Color on B&W*, *White on Black*, *Image on Black*, *Image on White*); **I** inverts mask |
 | **Two-finger scroll** | Change **Brush Size** when a brush is armed (**Ctrl+scroll** still zooms) |
 | **←** / **→** | Nudge the focused slider (or previous/next image if none focused) |
-| **Ctrl/Cmd+Z** | Undo last edit step |
+| **Ctrl/Cmd+Z** / **Shift+Z** | Undo / Redo last edit or mask step |
 | **Space** / **Double-click** | Fit / 100% zoom |
 | **J** / **G** / **F** | Clipping / composition guide / focus overlay (same as browse) |
 
@@ -210,49 +212,38 @@ Open gallery search and type words separated by spaces. **No special syntax need
 | Date | `2024` · `2024-05` · `date:2024-05` |
 | ISO / year (comparison) | `iso<=800` · `iso under 800` · `year>=2024` |
 | Format | `format:raw` · `format:jpeg` · `format:cr3` |
-| GPS / faces | `has:gps` · `has:face` · `no:face` *(face filters: Plus only)* |
-| Free text + filter | `jet takeoff camera:sony iso<800` *(Plus: unmatched free text uses AI)* |
+| GPS / faces / blinks | `has:gps` · `has:face` · `no:face` · `person:Alice` · `has:blink` · `no:blink` |
+| Free text + custom labels | `jet takeoff camera:sony iso<800` *(AI semantic search + imported Custom Model labels)* |
 
 Place names work offline: a built-in database of 100,000+ cities and landmarks resolves your photos' GPS into searchable places during background indexing.
 
-The search field stays read-only until indexing of the current folder completes. On Plus builds, semantic and face indexing run in the background; switching folders cancels indexing for the old one.
+Click the floating top **Search** pill to open the **Smart Facets Drawer** — it surfaces detected **People** faces (plus a 1-click **Scan Faces in Folder** button), **Places**, **Custom Model** labels, and quick filter chips. Semantic and face indexing run in the background when enabled in **Settings → AI & Models**; switching folders cancels indexing for the old one.
 
 </details>
 
 ---
 
-## Standard or Plus?
+## Unified RAWviewer & Modular AI Models
 
-Both editions have the complete viewer: gallery, culling, Compare, star ratings, bookmarks, GPS map, metadata search, and the Adjust develop panel with export (JPEG / WebP / 16-bit TIFF).
+Starting in **3.2.0**, the former **Standard (Lite)** and **Plus** builds are consolidated into **one unified `RAWviewer`**. You never have to reinstall to switch editions: open **Settings → AI & Models** (`Cmd+,` / `Ctrl+,`) to toggle individual AI features on or off and remove any downloaded weights to reclaim disk space.
 
-| | Standard | Plus (DirectML) | Plus (CUDA) |
-|---|:--:|:--:|:--:|
-| Everything above — browse, cull, rate, compare, develop, export | ✅ | ✅ | ✅ |
-| Search by describing the photo (`sunset on beach`) | — | ✅ | ✅ |
-| Find photos with people (`has:face`) | — | ✅ | ✅ |
-| AI noise reduction (Adjust panel export) | Chroma/luma NR | **SCUNet AI denoise** | **SCUNet AI denoise** |
-| RAW demosaic | CPU Fast RAW | CPU Fast RAW | **CuPy** GPU (NVIDIA) |
-| Install size (approx.) | ~0.8–1 GB | ~1.5–2 GB + ~700 MB models | ~1.5–2 GB + ~700 MB models |
-| Comfortable with | 8 GB RAM | 16 GB RAM | 16 GB RAM + NVIDIA |
+| Module (toggleable in Settings) | What it unlocks | Storage / Backend |
+|---|---|---|
+| **Core Viewer, Cull & Adjust** *(always on)* | Gallery, Timeline Scrubber, Compare, star ratings, GPS maps, metadata search, Lightroom-grade & Face/Portrait masks (0 MB on macOS), merges, export | Included · Rust + CPU Fast RAW |
+| **Semantic Search** | Natural-language photo search (`sunset on beach`) | MobileCLIP ONNX (~150 MB, removable) |
+| **Face Detection & People** | Face clustering (`Shift+P`), `person:<name>`, Smart Facets face avatars, blink detection | Apple Vision (0 MB on macOS) / ONNX + YuNet |
+| **AI Masks** | Subject, Sky, Depth (`DA3-SMALL`), Interactive Click (`SAM 2.1`) | Apple Vision (0 MB Subject on macOS) + on-demand ONNX |
+| **AI Export Enhance** | SCUNet AI noise reduction + Real-ESRGAN 2× upscale (with 0–100% strength slider) | On-demand ONNX (~100 MB+, removable) |
+| **Custom ONNX Models** | Import `.onnx` / model folder / `.zip` classifiers (e.g. [SkySpotter](https://github.com/markyip/SkySpotter)); manual trigger by default + **Magic Wand (`✦`)** auto-sort into `<Label>/` folders | User-managed in `~/.rawviewer/custom_models/` |
 
-**DirectML is for AI search and denoise, not demosaic.** On Windows Plus, photo-description search and AI noise reduction both use ONNX Runtime with DirectML in both Plus editions. Plus (DirectML) and Standard decode RAW with **CPU Fast RAW**; only Plus (CUDA) adds **CuPy** GPU demosaic.
-
-**AI noise reduction** runs a real-image denoise model (SCUNet) via ONNX Runtime — no PyTorch required. It downloads with the other AI models on Plus installs (~100 MB) and applies automatically on export/full-quality renders when noise reduction is enabled in Adjust; Standard keeps the existing chroma/luma noise reduction.
-
-**CuPy is one frame at a time** (serialized), but a single RAW HQ demosaic is still typically **~1.25–1.4×** faster than CPU Fast RAW on a modern NVIDIA GPU — enough to notice when arrow-keying through high-quality RAW, not a multi-fold leap.
-
-**Pick Standard** for a lean install and cull-by-eye. **Pick Plus (DirectML)** for AI search (recommended default on most PCs). **Pick Plus (CUDA)** only if you have NVIDIA and want the modest RAW HQ demosaic speedup (no multi-GB PyTorch wheel).
-
-On Windows, the installer offers **Standard**, **Plus (DirectML)**, and **Plus (CUDA)**. On macOS, Plus uses Core ML for search and CPU Fast RAW for demosaic (no CuPy path).
-
-**Semantic search** does not need PyTorch.
+**No PyTorch required.** All built-in and custom AI models run locally through ONNX Runtime (Core ML on macOS, DirectML/CPU on Windows) or native Apple Vision on macOS. Optional NVIDIA CuPy GPU demosaic remains available for Windows CUDA builds (`~1.25–1.4×` faster single-frame HQ demosaic).
 
 
 ## Cameras & formats
 
-**RAW from all major brands:** Canon (CR2/CR3), Nikon (NEF), Sony (ARW), Fujifilm (RAF), Olympus (ORF), Panasonic (RW2), Adobe DNG, and most other cameras. **Plus:** JPEG, TIFF, HEIF, and animated GIF / WebP.
+**RAW from all major brands:** Canon (CR2/CR3/CRN), Nikon (NEF/NEFX), Sony (ARW), Fujifilm (RAF), Olympus (ORF), Panasonic (RW2), Adobe DNG, and most other cameras. **Also:** JPEG, TIFF, HEIF/HEIC/AVIF, WebP, PNG, BMP, and animated GIF / WebP.
 
-**Nikon High Efficiency (HE/HE*) NEFs** open using the camera's built-in preview — browsing, culling and rating all work, and Adjust now edits them from that preview. It is an 8-bit starting point rather than sensor data, so white balance and highlight recovery have much less to work with than on a standard NEF; tone, colour, masks, crop and detail behave as they do on any JPEG. Standard and lossless NEFs develop from sensor data as usual.
+**Nikon High Efficiency (HE/HE*) NEFs** decode natively from sensor data with **LibRaw 202611** builds, and also fall back cleanly to the embedded preview (properly inverse-BT.709 linearized for Adjust and export) if an older LibRaw is used. Standard and lossless NEFs develop from sensor data as usual.
 
 **HDR stills** (HEIC / HEIF / AVIF / HDR TIFF) are tone-mapped to standard brightness so browsing stays fast.
 
