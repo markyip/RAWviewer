@@ -22,6 +22,43 @@ from typing import Dict, List, Optional, Tuple
 
 _KELVIN_ITEM_RE = re.compile(r"^(?P<name>.+) \((?P<kelvin>\d+)K\)$")
 _APPLIED_ITEM_RE = re.compile(r"^(?P<name>.+) \(Applied\)$")
+# Trailing shortcut added by theme.with_shortcut / inline tips: "Save (⌘S)",
+# "Close Adjust (E)", "Settings (Ctrl+,)". Body is translated; the key stays.
+_SHORTCUT_TAIL_RE = re.compile(
+    r"^(?P<body>.+) \((?P<sc>"
+    r"(?:⌘|⌥|⌃|⇧)[^)]{0,8}"
+    r"|(?:Ctrl|Alt|Shift|Cmd|Option|Control|Command)(?:\+[^)]{1,12})?"
+    r"|Delete|Esc|Enter|Return|Space|Tab"
+    r"|[A-Za-z0-9][A-Za-z0-9+/,.?]{0,11}"
+    r")\)$",
+    re.DOTALL,
+)
+_RATE_STAR_RE = re.compile(r"^Rate (?P<n>\d+) stars? \((?P=n)\)$")
+_SHOW_STAR_RE = re.compile(
+    r"^Show (?P<n>\d+)★ and above(?: \(click again to clear\))?$"
+)
+_COLOR_LABEL_RE = re.compile(
+    r"^(?P<name>.+) label(?: \((?P<sc>[^)]+)\))?"
+    r"(?: — active \(click to clear\))?$"
+)
+_ALREADY_MASKED_RE = re.compile(
+    r"^(?P<label>.+) — already masked in this photo\.\n\n"
+    r"It would return exactly the same selection again\. Select the "
+    r"existing\n(?P=label) mask to adjust it, delete it to start over, "
+    r"or use Smart Object\nto pick a specific object instead\.$"
+)
+_MASKS_PARTIAL_RE = re.compile(
+    r"^Only (?P<loaded>\d+) of this photo's (?P<total>\d+) masks loaded\.\n\n"
+    r"Mask edits are not being saved, so the ones that did not "
+    r"load stay safe on disk\. Open the Masks tab to raise the "
+    r"limit or to keep just these\.$"
+)
+_MASKS_LIMIT_RE = re.compile(
+    r"^Only (?P<loaded>\d+) masks loaded — the limit was reached\.\n\n"
+    r"Mask edits are not being saved, so the ones that did not "
+    r"load stay safe on disk\. Open the Masks tab to raise the "
+    r"limit or to keep just these\.$"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +266,37 @@ def tr(key: str, fallback: Optional[str] = None, *, locale: Optional[str] = None
     return fallback if fallback is not None else key
 
 
+def _can_anchor_english(text: str) -> bool:
+    """True when ``text`` is an English UI string the catalog can restore later."""
+    if not text:
+        return False
+    if _lookup_english(text) is not None:
+        return True
+    base = text[:-1] if text.endswith(":") or text.endswith("：") else text
+    if base != text and _lookup_english(base) is not None:
+        return True
+    shortcut = _SHORTCUT_TAIL_RE.fullmatch(text)
+    if shortcut and _can_anchor_english(shortcut.group("body")):
+        return True
+    return translate_text(text, locale="zh_TW") != text
+
+
+def set_translated_tooltip(widget, english: str) -> None:
+    """Store the English tooltip source and show it in the active language."""
+    source = str(english or "")
+    try:
+        widget.setProperty("_i18n_en_tip", source if source else None)
+    except Exception:
+        pass
+    try:
+        widget.setToolTip(translate_text(source) if source else "")
+    except Exception:
+        try:
+            widget.setToolTip(source)
+        except Exception:
+            pass
+
+
 def _lookup_english(text: str) -> Optional[Dict[str, str]]:
     """Return the catalog entry for an English UI string, ignoring case and &&."""
     if not text:
@@ -277,6 +345,94 @@ def translate_text(text: str, *, locale: Optional[str] = None) -> str:
         suffix = translate_text("Applied", locale=loc)
         if name != applied.group("name") or suffix != "Applied":
             return f"{name} ({suffix})"
+    shortcut = _SHORTCUT_TAIL_RE.fullmatch(text)
+    if shortcut:
+        body = shortcut.group("body")
+        translated_body = translate_text(body, locale=loc)
+        if translated_body != body:
+            return f"{translated_body} ({shortcut.group('sc')})"
+    rate = _RATE_STAR_RE.fullmatch(text)
+    if rate:
+        n = rate.group("n")
+        if loc == "zh_TW":
+            return f"評 {n} 星（{n}）"
+        if loc == "ja":
+            return f"{n}つ星を付ける（{n}）"
+    show = _SHOW_STAR_RE.fullmatch(text)
+    if show:
+        n = show.group("n")
+        clear = "click again to clear" in text
+        if loc == "zh_TW":
+            return f"顯示 {n}★ 以上" + ("（再按一次可清除）" if clear else "")
+        if loc == "ja":
+            return f"{n}★以上を表示" + ("（再クリックで解除）" if clear else "")
+    color = _COLOR_LABEL_RE.fullmatch(text)
+    if color:
+        name = translate_text(color.group("name"), locale=loc)
+        label_word = translate_text("label", locale=loc)
+        if label_word == "label":
+            label_word = {"zh_TW": "標籤", "ja": "ラベル"}.get(loc, "label")
+        sc = color.group("sc")
+        active = "active (click to clear)" in text
+        piece = f"{name} {label_word}" if loc != "en" else f"{name} label"
+        if loc == "zh_TW":
+            piece = f"{name}{label_word}"
+        if sc:
+            piece = f"{piece} ({sc})"
+        if active:
+            if loc == "zh_TW":
+                piece = f"{piece} — 使用中（按一下清除）"
+            elif loc == "ja":
+                piece = f"{piece} — 使用中（クリックで解除）"
+            else:
+                piece = f"{piece} — active (click to clear)"
+        if piece != text:
+            return piece
+    masked = _ALREADY_MASKED_RE.fullmatch(text)
+    if masked:
+        label = translate_text(masked.group("label"), locale=loc)
+        if loc == "zh_TW":
+            return (
+                f"{label} — 這張照片已經有此遮罩。\n\n"
+                f"再做一次會得到完全相同的選取。請選取現有的\n{label} 遮罩來調整、刪除後重做，"
+                f"或改用智慧物件\n挑選特定物件。"
+            )
+        if loc == "ja":
+            return (
+                f"{label} — この写真にはすでにマスクがあります。\n\n"
+                f"同じ選択が再び返るだけです。既存の\n{label} マスクを選んで調整するか、削除してやり直すか、"
+                f"スマートオブジェクト\nで特定の対象を選んでください。"
+            )
+    partial = _MASKS_PARTIAL_RE.fullmatch(text)
+    if partial:
+        loaded, total = partial.group("loaded"), partial.group("total")
+        if loc == "zh_TW":
+            return (
+                f"這張照片只載入了 {loaded} / {total} 個遮罩。\n\n"
+                "遮罩編修目前不會儲存，未載入的遮罩仍安全留在磁碟上。"
+                "請開啟遮罩分頁以提高上限，或只保留目前這些。"
+            )
+        if loc == "ja":
+            return (
+                f"この写真のマスクは {total} 個中 {loaded} 個だけ読み込まれました。\n\n"
+                "マスク編集は保存されないため、読み込まれなかったマスクはディスクに残ります。"
+                "マスクタブを開いて上限を上げるか、今あるものだけ残してください。"
+            )
+    limit = _MASKS_LIMIT_RE.fullmatch(text)
+    if limit:
+        loaded = limit.group("loaded")
+        if loc == "zh_TW":
+            return (
+                f"只載入了 {loaded} 個遮罩 — 已達上限。\n\n"
+                "遮罩編修目前不會儲存，未載入的遮罩仍安全留在磁碟上。"
+                "請開啟遮罩分頁以提高上限，或只保留目前這些。"
+            )
+        if loc == "ja":
+            return (
+                f"{loaded} 個のマスクだけ読み込まれました — 上限に達しました。\n\n"
+                "マスク編集は保存されないため、読み込まれなかったマスクはディスクに残ります。"
+                "マスクタブを開いて上限を上げるか、今あるものだけ残してください。"
+            )
     return text
 
 
@@ -317,8 +473,7 @@ def _retranslate_prop(obj, getter_name: str, setter_name: str, prop_name: str) -
             # Only anchor English source strings we actually know how to translate
             # so dynamic counters / filenames are never frozen in properties.
             _ensure_catalog_loaded()
-            base = cur[:-1] if cur.endswith(":") or cur.endswith("：") else cur
-            if _lookup_english(cur) is None and _lookup_english(base) is None:
+            if not _can_anchor_english(cur):
                 return
             obj.setProperty(prop_name, cur)
             src = cur

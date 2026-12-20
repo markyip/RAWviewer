@@ -201,7 +201,12 @@ class ThumbnailLabel(QLabel):
                     f" border: 1px solid {theme.rgba(theme.VOID_RGB, 180)};"
                     " border-radius: 5px;"
                 )
-                badge.setToolTip(label)
+                try:
+                    from i18n import set_translated_tooltip
+
+                    set_translated_tooltip(badge, label)
+                except Exception:
+                    badge.setToolTip(label)
                 badge._applied_color_label = label
             if not badge.isVisible():
                 badge.show()
@@ -275,7 +280,12 @@ class ThumbnailLabel(QLabel):
                 badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 self._raw_jpeg_badge = badge
             badge.setText("R+J")
-            badge.setToolTip("RAW + JPEG pair")
+            try:
+                from i18n import set_translated_tooltip
+
+                set_translated_tooltip(badge, "RAW + JPEG pair")
+            except Exception:
+                badge.setToolTip("RAW + JPEG pair")
             badge.adjustSize()
             badge.show()
             self._position_raw_jpeg_badge()
@@ -348,7 +358,14 @@ class ThumbnailLabel(QLabel):
                     " border-radius: 8px;"
                 )
                 badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                badge.setToolTip("Has saved adjustments (Adjust panel / XMP sidecar)")
+                try:
+                    from i18n import set_translated_tooltip
+
+                    set_translated_tooltip(
+                        badge, "Has saved adjustments (Adjust panel / XMP sidecar)"
+                    )
+                except Exception:
+                    badge.setToolTip("Has saved adjustments (Adjust panel / XMP sidecar)")
                 self._edited_badge = badge
             badge.show()
             self._position_edited_badge()

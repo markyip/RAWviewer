@@ -7344,7 +7344,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if hasattr(self, "view_mode_button"):
             if burst and vm == "gallery":
                 self.view_mode_button.show()
-                self.view_mode_button.setToolTip("Back to main gallery")
+                self._ui_tip(self.view_mode_button, "Back to main gallery")
                 if qta is not None:
                     try:
                         self.view_mode_button.setIcon(_qta_icon("fa5s.th", color=theme.INK_MUTED))
@@ -11131,7 +11131,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.open_button = QPushButton()
         self.open_button.setIcon(_qta_icon('fa5s.folder-open', color=theme.INK_MUTED))
         self.open_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.open_button.setToolTip("Open Image File")
+        self._ui_tip(self.open_button, "Open Image File")
         self.open_button.clicked.connect(self.open_file)
         _style_bottom_icon_button(self.open_button)
         left_buttons_layout.addWidget(self.open_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
@@ -11163,8 +11163,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             safe_print(f"[WARNING] Share icon unavailable: {e}, using text fallback", flush=True)
             self.share_bottom_button.setText("Open")
         _style_bottom_icon_button(self.share_bottom_button)
-        self.share_bottom_button.setToolTip(
-            self._ui_tr("Open in another app") if sys.platform == "win32" else self._ui_tr("Share")
+        self._ui_tip(
+            self.share_bottom_button,
+            "Open in another app" if sys.platform == "win32" else "Share",
         )
         # pressed (mouse-down), not clicked (mouse-up): NSSharingServicePicker must not
         # open on mouseUp or the macOS share sheet spins empty (AppKit console warning).
@@ -11182,8 +11183,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._bookmark_star_outline_icon = _qta_icon("fa5s.star", color=theme.INK_FAINT)
         _style_bottom_icon_button(self.batch_mark_indicator)
         self.batch_mark_indicator.clicked.connect(self._on_bookmark_slot_clicked)
-        self.batch_mark_indicator.setToolTip(
-            "Bookmarks retired — use 1–5 ratings and the gallery rating-filter stars."
+        self._ui_tip(
+            self.batch_mark_indicator,
+            "Bookmarks retired — use 1–5 ratings and the gallery rating-filter stars.",
         )
         self.batch_mark_indicator.hide()
 
@@ -11210,7 +11212,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 "QPushButton { background: transparent; border: none; }"
                 f" QPushButton:hover {{ background: {theme.rgba(theme.INK_RGB, 18)}; border-radius: 3px; }}"
             )
-            _star_btn.setToolTip(f"Rate {_star_n} star{'s' if _star_n != 1 else ''} ({_star_n})")
+            self._ui_tip(
+                _star_btn, f"Rate {_star_n} star{'s' if _star_n != 1 else ''} ({_star_n})"
+            )
             _star_btn.clicked.connect(
                 lambda checked=False, n=_star_n: self._on_rating_star_clicked(n)
             )
@@ -11262,7 +11266,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 "QPushButton { background: transparent; border: none; }"
                 f" QPushButton:hover {{ background: {theme.rgba(theme.INK_RGB, 18)}; border-radius: 3px; }}"
             )
-            _star_btn.setToolTip(f"Show {_star_n}★ and above")
+            self._ui_tip(_star_btn, f"Show {_star_n}★ and above")
             _star_btn.clicked.connect(
                 lambda checked=False, n=_star_n: self._on_gallery_rating_star_clicked(n)
             )
@@ -11284,7 +11288,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         except Exception:
             self.gallery_clear_filter_button.setText("Gallery")
         _style_bottom_icon_button(self.gallery_clear_filter_button)
-        self.gallery_clear_filter_button.setToolTip("Show all images (clear filter)")
+        self._ui_tip(self.gallery_clear_filter_button, "Show all images (clear filter)")
         self.gallery_clear_filter_button.clicked.connect(self._on_gallery_clear_filter_clicked)
         self.gallery_clear_filter_button.hide()
         # Sits with the other view-scope controls (left side) rather than beside the
@@ -11317,7 +11321,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.adjust_bottom_button = QPushButton()
         self.adjust_bottom_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.adjust_bottom_button.setIcon(_qta_icon("fa5s.sliders-h", color=theme.INK_MUTED))
-        self.adjust_bottom_button.setToolTip("Adjust — develop this photo (E)")
+        self._ui_tip(self.adjust_bottom_button, "Adjust — develop this photo (E)")
         _style_bottom_icon_button(self.adjust_bottom_button)
         self.adjust_bottom_button.clicked.connect(self._toggle_adjust_panel)
         self.adjust_bottom_button.hide()
@@ -11404,7 +11408,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         
         self.size_slider.setRange(220, 380)
         self.size_slider.setValue(saved_row_height)
-        self.size_slider.setToolTip("Adjust thumbnail size")
+        self._ui_tip(self.size_slider, "Adjust thumbnail size")
         self.size_slider.hide()  # Hidden by default (single view)
         
         # Add to layout
@@ -11542,8 +11546,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.burst_grouping_button = QPushButton()
         self.burst_grouping_button.setCheckable(True)
         self.burst_grouping_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.burst_grouping_button.setToolTip(
-            "Group burst sequences — stack rapid captures into one tile"
+        self._ui_tip(
+            self.burst_grouping_button,
+            "Group burst sequences — stack rapid captures into one tile",
         )
         _style_bottom_icon_button(self.burst_grouping_button)
         self.burst_grouping_button.setStyleSheet(
@@ -11564,8 +11569,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.raw_jpeg_pairing_button = QPushButton()
         self.raw_jpeg_pairing_button.setCheckable(True)
         self.raw_jpeg_pairing_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.raw_jpeg_pairing_button.setToolTip(
-            "Pair RAW+JPEG — same-name pairs share one gallery tile"
+        self._ui_tip(
+            self.raw_jpeg_pairing_button,
+            "Pair RAW+JPEG — same-name pairs share one gallery tile",
         )
         _style_bottom_icon_button(self.raw_jpeg_pairing_button)
         self.raw_jpeg_pairing_button.setStyleSheet(
@@ -11585,8 +11591,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # Magic Wand (Custom Classification Models: Run + Auto-Sort into Subfolders)
         self.magic_wand_button = QPushButton()
         self.magic_wand_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.magic_wand_button.setToolTip(
-            "Custom Models — classify folder or auto-sort photos into label subfolders"
+        self._ui_tip(
+            self.magic_wand_button,
+            "Custom Models — classify folder or auto-sort photos into label subfolders",
         )
         _style_bottom_icon_button(self.magic_wand_button)
         self.magic_wand_button.setStyleSheet(bottom_icon_only_btn_style)
@@ -11602,8 +11609,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         self.compare_bottom_button = QPushButton()
         self.compare_bottom_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.compare_bottom_button.setToolTip(
-            "Compare side by side (C) — one burst group or multi-selection"
+        self._ui_tip(
+            self.compare_bottom_button,
+            "Compare side by side (C) — one burst group or multi-selection",
         )
         if qta is not None:
             try:
@@ -11632,8 +11640,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.settings_bottom_button.setFixedSize(28, 28)
         self.settings_bottom_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.settings_bottom_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.settings_bottom_button.setToolTip(
-            "Settings (⌘,)" if sys.platform == "darwin" else "Settings (Ctrl+,)"
+        self._ui_tip(
+            self.settings_bottom_button,
+            "Settings (⌘,)" if sys.platform == "darwin" else "Settings (Ctrl+,)",
         )
         self.settings_bottom_button.setStyleSheet(f"""
             QPushButton {{
@@ -12058,6 +12067,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return translate_text(text)
         except Exception:
             return text
+
+    def _ui_tip(self, widget, english: str) -> None:
+        """Show a hover tooltip in the active UI language."""
+        try:
+            from i18n import set_translated_tooltip
+
+            set_translated_tooltip(widget, english)
+        except Exception:
+            widget.setToolTip(english or "")
 
     def _clear_menu_bar_for_rebuild(self) -> None:
         """Drop the current menu bar so it can be recreated in another language.
@@ -13308,7 +13326,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         inp = getattr(self, "gallery_search_input", None)
         if inp is not None:
             inp.setPlaceholderText("Search gallery")
-            inp.setToolTip(self._gallery_search_idle_tooltip())
+            self._ui_tip(inp, self._gallery_search_idle_tooltip())
             self._reset_gallery_search_panel_width()
         self._sync_gallery_search_input_editable()
 
@@ -13511,7 +13529,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             else:
                 # EXIF/location unlock: short placeholder; AI limitation is in the tooltip.
                 inp.setPlaceholderText("Search EXIF, name, place")
-            inp.setToolTip(self._gallery_search_idle_tooltip())
+            self._ui_tip(inp, self._gallery_search_idle_tooltip())
         self._reset_gallery_search_panel_width()
         self._sync_gallery_search_input_editable()
         if (
@@ -13569,9 +13587,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             inp.setPlaceholderText(full)
             cap = int(getattr(self, "_search_input_width_max", 500) or 500)
             w = self._gallery_search_input_width_for_text(full)
-            inp.setToolTip(full if w >= cap else self._gallery_search_idle_tooltip())
+            tip = full if w >= cap else self._gallery_search_idle_tooltip()
+            if tip == full:
+                inp.setToolTip(full)
+            else:
+                self._ui_tip(inp, tip)
             return
-        inp.setToolTip(self._gallery_search_idle_tooltip())
+        self._ui_tip(inp, self._gallery_search_idle_tooltip())
         if not indexing:
             ph = getattr(self, "_gallery_search_placeholder_saved", "") or "Search gallery"
             if self._should_show_search_index_progress(ph):
@@ -13668,7 +13690,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if inp is not None:
             input_idle = int(getattr(self, "_search_input_width_idle", 300) or 300)
             self._apply_gallery_search_input_width(input_idle, progress=False)
-            inp.setToolTip(self._gallery_search_idle_tooltip())
+            self._ui_tip(inp, self._gallery_search_idle_tooltip())
 
     def _set_gallery_search_status(
         self, message: str, animate: bool = False, *, relayout: bool = True
@@ -15067,7 +15089,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         inp = getattr(self, "gallery_search_input", None)
         if inp is not None:
             try:
-                inp.setToolTip(tooltip)
+                self._ui_tip(inp, tooltip)
             except Exception:
                 pass
 
@@ -16391,8 +16413,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """
 
         if use_embedded:
-            self.raw_toggle_button.setToolTip(
-                "Embedded JPEG workflow (Fast)\nClick to toggle to RAW image workflow (High Quality)"
+            self._ui_tip(
+                self.raw_toggle_button,
+                "Embedded JPEG workflow (Fast)\nClick to toggle to RAW image workflow (High Quality)",
             )
             self.raw_toggle_button.setStyleSheet(raw_btn_base + f"""
                 QPushButton {{
@@ -16405,8 +16428,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 }}
             """)
         else:
-            self.raw_toggle_button.setToolTip(
-                "RAW workflow (High Quality)\nClick to toggle to Embedded JPEG workflow (Fast)"
+            self._ui_tip(
+                self.raw_toggle_button,
+                "RAW workflow (High Quality)\nClick to toggle to Embedded JPEG workflow (Fast)",
             )
             self.raw_toggle_button.setStyleSheet(raw_btn_base + f"""
                 QPushButton {{
@@ -16481,9 +16505,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             }
         """
         if enabled:
-            btn.setToolTip(
+            self._ui_tip(
+                btn,
                 "EDR display on (High Quality highlights, slower RAW browsing)\n"
-                "Click to switch to standard display (Fast)"
+                "Click to switch to standard display (Fast)",
             )
             btn.setStyleSheet(base + f"""
                 QPushButton {{
@@ -16497,9 +16522,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 }}
             """)
         else:
-            btn.setToolTip(
+            self._ui_tip(
+                btn,
                 "EDR display off (Fast, standard dynamic range)\n"
-                "Click to enable EDR highlight headroom (slower RAW browsing)"
+                "Click to enable EDR highlight headroom (slower RAW browsing)",
             )
             btn.setStyleSheet(base + f"""
                 QPushButton {{
@@ -19425,10 +19451,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         empty = getattr(self, "_rating_star_empty_icon", None)
         for i, btn in enumerate(buttons, start=1):
             btn.setIcon((filled if i <= min_rating else empty) or QIcon())
-            btn.setToolTip(
+            self._ui_tip(
+                btn,
                 f"Show {i}★ and above (click again to clear)"
                 if i != min_rating
-                else "Click to clear rating filter"
+                else "Click to clear rating filter",
             )
 
     def _on_gallery_clear_filter_clicked(self) -> None:
@@ -19674,7 +19701,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     f" QPushButton:hover {{ background: rgb({r},{g},{b});"
                     f" border: 2px solid {theme.EMBER}; }}"
                 )
-                btn.setToolTip(f"{name} label{sc_part} — active (click to clear)")
+                self._ui_tip(btn, f"{name} label{sc_part} — active (click to clear)")
             else:
                 btn.setStyleSheet(
                     f"QPushButton {{ background: rgba({r},{g},{b},72);"
@@ -19683,7 +19710,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     f" QPushButton:hover {{ background: rgba({r},{g},{b},220);"
                     f" border: 2px solid {theme.INK}; }}"
                 )
-                btn.setToolTip(f"{name} label{sc_part}")
+                self._ui_tip(btn, f"{name} label{sc_part}")
 
     def _on_rating_star_clicked(self, n: int) -> None:
         path = getattr(self, "current_file_path", None)
@@ -33315,8 +33342,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             hdr_pano_act = QAction("🌅 Panorama HDR Merge...", self)
             hdr_pano_act.setEnabled(n >= 4)
             if n < 4:
-                hdr_pano_act.setToolTip(
-                    "Needs at least 4 photos (two or more bracketed panels)"
+                self._ui_tip(
+                    hdr_pano_act,
+                    "Needs at least 4 photos (two or more bracketed panels)",
                 )
             hdr_pano_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_hdr_panorama_dialog("hdr_panorama", ps)
@@ -33324,9 +33352,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             stitch_menu.addAction(hdr_pano_act)
 
             noise_act = QAction("🌙 Noise Reduction Stack...", self)
-            noise_act.setToolTip(
+            self._ui_tip(
+                noise_act,
                 "Average a burst of the same exposure: ~sqrt(N) less noise. "
-                "Include lens-cap (dark) frames to remove hot pixels / heat noise."
+                "Include lens-cap (dark) frames to remove hot pixels / heat noise.",
             )
             noise_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._start_noise_stack(ps)
@@ -33620,7 +33649,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from PyQt6.QtWidgets import QCheckBox
 
         dng_cb = QCheckBox("Save as linear DNG (keeps RAW latitude in Lightroom / ACR)")
-        dng_cb.setToolTip("Off: 16-bit TIFF. A failed DNG write falls back to TIFF.")
+        self._ui_tip(dng_cb, "Off: 16-bit TIFF. A failed DNG write falls back to TIFF.")
         dng_cb.setChecked(True)
         box.setCheckBox(dng_cb)
         box.setStandardButtons(
@@ -42871,10 +42900,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                             color=theme.EMBER if adjust_active else theme.INK_MUTED,
                         )
                     )
-                    self.adjust_bottom_button.setToolTip(
+                    self._ui_tip(
+                        self.adjust_bottom_button,
                         "Close Adjust (E)"
                         if adjust_active
-                        else "Adjust — develop this photo (E)"
+                        else "Adjust — develop this photo (E)",
                     )
             if hasattr(self, "raw_toggle_button"):
                 is_raw = bool(show_rotate and is_raw_file(cp))

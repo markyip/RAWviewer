@@ -242,7 +242,12 @@ class CustomTitleBar(QFrame):
         self.menu_btn.setIcon(qta.icon("fa5s.bars", color=theme.INK_MUTED))
         self.menu_btn.setIconSize(QSize(13, 13))
         self.menu_btn.setFixedSize(34, 40)
-        self.menu_btn.setToolTip("Menu")
+        try:
+            from i18n import set_translated_tooltip
+
+            set_translated_tooltip(self.menu_btn, "Menu")
+        except Exception:
+            self.menu_btn.setToolTip("Menu")
         self.menu_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.menu_btn.setStyleSheet("""
             QPushButton {

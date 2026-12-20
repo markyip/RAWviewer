@@ -171,7 +171,12 @@ class GallerySearchOverlay(QWidget):
         self._clear_btn.setFixedSize(24, 24)
         self._clear_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._clear_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self._clear_btn.setToolTip("Clear search & filters (Esc)")
+        try:
+            from i18n import set_translated_tooltip
+
+            set_translated_tooltip(self._clear_btn, "Clear search & filters (Esc)")
+        except Exception:
+            self._clear_btn.setToolTip("Clear search & filters (Esc)")
         self._clear_btn.setStyleSheet("QPushButton { background: transparent; border: none; }")
         if qta is not None:
             try:
@@ -192,7 +197,14 @@ class GallerySearchOverlay(QWidget):
         self._toggle_btn.setFixedSize(26, 26)
         self._toggle_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self._toggle_btn.setToolTip("Show smart filters (People, Places, Labels)")
+        try:
+            from i18n import set_translated_tooltip
+
+            set_translated_tooltip(
+                self._toggle_btn, "Show smart filters (People, Places, Labels)"
+            )
+        except Exception:
+            self._toggle_btn.setToolTip("Show smart filters (People, Places, Labels)")
         self._toggle_btn.setStyleSheet("QPushButton { background: transparent; border: none; }")
         self._sync_toggle_icon()
         install_smooth_hover(self._toggle_btn, radius=13)
@@ -232,9 +244,17 @@ class GallerySearchOverlay(QWidget):
         self.scan_faces_btn = AnimatedFilterChip(
             "Scan Faces in Folder", self._people_section, checkable=False
         )
-        self.scan_faces_btn.setToolTip(
-            "Detect & group faces in this folder so you can filter by any person"
-        )
+        try:
+            from i18n import set_translated_tooltip
+
+            set_translated_tooltip(
+                self.scan_faces_btn,
+                "Detect & group faces in this folder so you can filter by any person",
+            )
+        except Exception:
+            self.scan_faces_btn.setToolTip(
+                "Detect & group faces in this folder so you can filter by any person"
+            )
         self.scan_faces_btn.clicked.connect(self.scan_faces_requested.emit)
         p_hdr.addWidget(self.scan_faces_btn)
         p_hdr.addStretch(1)

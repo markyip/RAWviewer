@@ -3225,6 +3225,918 @@
       "zh_TW": "選擇",
       "ja": "選択",
       "ref": ""
+    },
+    "tip.001": {
+      "en": "AI denoise is unavailable (edition or model).",
+      "zh_TW": "AI 雜訊減少目前無法使用（版本或模型）。",
+      "ja": "AIノイズ低減は利用できません（エディションまたはモデル）。",
+      "ref": "tooltip"
+    },
+    "tip.002": {
+      "en": "AI upscale is unavailable (edition or model).",
+      "zh_TW": "AI 放大目前無法使用（版本或模型）。",
+      "ja": "AI超解像は利用できません（エディションまたはモデル）。",
+      "ref": "tooltip"
+    },
+    "tip.003": {
+      "en": "Add a new component (Brush, Gradient, Range, or AI) to the selected mask.",
+      "zh_TW": "為選取的遮罩新增元件（筆刷、漸層、範圍或 AI）。",
+      "ja": "選択中のマスクにコンポーネント（ブラシ、グラデーション、範囲、AI）を追加します。",
+      "ref": "tooltip"
+    },
+    "tip.004": {
+      "en": "Adjust thumbnail size",
+      "zh_TW": "調整縮圖大小",
+      "ja": "サムネイルサイズを調整",
+      "ref": "tooltip"
+    },
+    "tip.005": {
+      "en": "Adjust — develop this photo",
+      "zh_TW": "調整 — 編修這張照片",
+      "ja": "調整 — この写真を現像",
+      "ref": "tooltip"
+    },
+    "tip.006": {
+      "en": "Adjust — develop this photo (E)",
+      "zh_TW": "調整 — 編修這張照片 (E)",
+      "ja": "調整 — この写真を現像 (E)",
+      "ref": "tooltip"
+    },
+    "tip.007": {
+      "en": "Apply fundamental adjustments (Exposure, WB, Tone, HSL, Denoise) to all photos in this burst group.\nGeometry, crop, and local brush strokes are preserved per-photo.",
+      "zh_TW": "將基本調整（曝光、白平衡、色調、HSL、雜訊減少）套用到此連拍群組的所有照片。\n幾何、裁切與局部筆刷筆觸仍依各張照片保留。",
+      "ja": "この連写グループの全写真に基本調整（露出、WB、トーン、HSL、ノイズ低減）を適用します。\n幾何、切り抜き、局部ブラシは写真ごとに保持されます。",
+      "ref": "tooltip"
+    },
+    "tip.008": {
+      "en": "Apply the copied edit settings to this image",
+      "zh_TW": "將已拷貝的編修設定套用到這張影像",
+      "ja": "コピーした編集設定をこの画像に適用",
+      "ref": "tooltip"
+    },
+    "tip.009": {
+      "en": "Auto Straighten — detect dominant horizon or vertical lines and set Straighten angle",
+      "zh_TW": "自動拉直 — 偵測主要水平線或垂直線並設定拉直角度",
+      "ja": "自動傾き補正 — 主な水平線または垂直線を検出して角度を設定",
+      "ref": "tooltip"
+    },
+    "tip.010": {
+      "en": "Auto — white balance, Exposure / Contrast / Highlights / Shadows / Whites / Blacks, and straighten from the unedited photo.\n\nDoes not move Saturation, Vibrance, or HSL — grade colour there after Auto, or with the WB dropper.\n\nNot the P-key recovery preview. Ctrl+Z undoes the lot.",
+      "zh_TW": "自動 — 依未編修照片設定白平衡、曝光／對比／亮部／暗部／白色／黑色，並拉直。\n\n不會更動飽和度、鮮豔度或 HSL — 請在自動之後，或用白平衡滴管調整色彩。\n\n這不是 P 鍵修復預覽。Ctrl+Z 可全部復原。",
+      "ja": "自動 — 未編集の写真からホワイトバランス、露出／コントラスト／ハイライト／シャドウ／白レベル／黒レベル、傾き補正を設定します。\n\n彩度、自然な彩度、HSL は動かしません。自動のあと、または WB スポイトで色を整えてください。\n\nPキーの復元プレビューではありません。Ctrl+Z でまとめて取り消せます。",
+      "ref": "tooltip"
+    },
+    "tip.011": {
+      "en": "Automatic distortion correction from a matched lens profile",
+      "zh_TW": "依相符的鏡頭描述檔自動校正變形",
+      "ja": "一致したレンズプロファイルで歪みを自動補正",
+      "ref": "tooltip"
+    },
+    "tip.012": {
+      "en": "Average a burst of the same exposure: ~sqrt(N) less noise. Include lens-cap (dark) frames to remove hot pixels / heat noise.",
+      "zh_TW": "平均同一曝光的連拍：雜訊約降至 1/√N。可加入蓋上鏡頭蓋的暗畫面以去除熱像素／熱雜訊。",
+      "ja": "同じ露出の連写を平均化：ノイズはおよそ 1/√N。レンズキャップ（ダーク）フレームを含めるとホットピクセル／熱ノイズを除去できます。",
+      "ref": "tooltip"
+    },
+    "tip.013": {
+      "en": "Back to main gallery",
+      "zh_TW": "返回主圖庫",
+      "ja": "メインギャラリーに戻る",
+      "ref": "tooltip"
+    },
+    "tip.014": {
+      "en": "Blend between natural Lanczos 2× (0%) and full Real-ESRGAN detail synthesis (100%). Try 50–75% on clean RAWs to avoid over-sharpening.",
+      "zh_TW": "在自然的 Lanczos 2×（0%）與完整 Real-ESRGAN 細節合成（100%）之間混合。乾淨的 RAW 可試 50–75%，避免過度銳化。",
+      "ja": "自然な Lanczos 2×（0%）と Real-ESRGAN の細部合成（100%）の間でブレンドします。きれいな RAW では 50–75% を試し、過度なシャープを避けてください。",
+      "ref": "tooltip"
+    },
+    "tip.015": {
+      "en": "Blur background — one press.\n\nKeeps the focused subject sharp and blurs the rest. When the camera recorded an AF / focus point, that is the subject; otherwise whatever stands out.\n\nWrites Invert + Blur Amount on a new mask. Turn Amount down or Ctrl+Z to undo. Not a Depth map — one blur on the background, not a continuous falloff.",
+      "zh_TW": "模糊背景 — 按一下即可。\n\n保持對焦主體清晰，其餘變模糊。若相機記錄了 AF／對焦點，即以該處為主體；否則以畫面中最突出的對象為主體。\n\n會在新遮罩寫入反轉＋模糊量。降低量或 Ctrl+Z 可復原。這不是深度圖 — 背景是單一模糊，不是連續衰減。",
+      "ja": "背景をぼかす — ワンクリック。\n\nピントの合った被写体はシャープのまま、それ以外をぼかします。カメラが AF／フォーカス点を記録していればそれを被写体とし、なければ目立つものを使います。\n\n新しいマスクに反転＋ぼかし量を書き込みます。量を下げるか Ctrl+Z で取り消せます。深度マップではなく、背景は一様なぼかしで連続的な減衰ではありません。",
+      "ref": "tooltip"
+    },
+    "tip.016": {
+      "en": "Blur background — one press.\n\nKeeps the focused subject sharp and blurs the rest. When the camera recorded an AF / focus point, that is the subject; otherwise whatever stands out.\n\nWrites Invert + Blur Amount on a new mask. Turn Amount down or Ctrl+Z to undo. Not a Depth map — the background is one blur, not a continuous falloff.",
+      "zh_TW": "模糊背景 — 按一下即可。\n\n保持對焦主體清晰，其餘變模糊。若相機記錄了 AF／對焦點，即以該處為主體；否則以畫面中最突出的對象為主體。\n\n會在新遮罩寫入反轉＋模糊量。降低量或 Ctrl+Z 可復原。這不是深度圖 — 背景是單一模糊，不是連續衰減。",
+      "ja": "背景をぼかす — ワンクリック。\n\nピントの合った被写体はシャープのまま、それ以外をぼかします。カメラが AF／フォーカス点を記録していればそれを被写体とし、なければ目立つものを使います。\n\n新しいマスクに反転＋ぼかし量を書き込みます。量を下げるか Ctrl+Z で取り消せます。深度マップではなく、背景は一様なぼかしで連続的な減衰ではありません。",
+      "ref": "tooltip"
+    },
+    "tip.017": {
+      "en": "Blur — softens the masked region.\n\nOn a Depth mask this is continuous depth of field: blur grows with distance from Focus.\nOn other masks it softens coverage (Invert a Smart Object to blur the background).",
+      "zh_TW": "模糊 — 柔化遮罩區域。\n\n在深度遮罩上這是連續景深：距離「焦點」越遠越模糊。\n在其他遮罩上則柔化覆蓋範圍（將智慧物件反轉即可模糊背景）。",
+      "ja": "ぼかし — マスク領域を柔らかくします。\n\n深度マスクでは連続的な被写界深度になり、フォーカスから離れるほどぼけます。\n他のマスクでは適用範囲を柔らかくします（スマートオブジェクトを反転すると背景をぼかせます）。",
+      "ref": "tooltip"
+    },
+    "tip.018": {
+      "en": "Bookmarks retired — use 1–5 ratings and the gallery rating-filter stars.",
+      "zh_TW": "書籤已停用 — 請改用 1–5 星評分與圖庫星等篩選。",
+      "ja": "ブックマークは廃止されました。1–5 の評価とギャラリーの評価フィルターを使ってください。",
+      "ref": "tooltip"
+    },
+    "tip.019": {
+      "en": "Brush (P) — brush more coverage into the SELECTED mask.\n\nPress P or click this button to arm; press / click again to put the brush away. Click or drag on the photo to paint.\nRepeated strokes build toward full coverage.\nTo start a separate mask instead, use the Brush button under\nCreate new mask.\nSize, Flow, Feather and Edge Assist are under Brush while painting.",
+      "zh_TW": "筆刷 (P) — 在目前選取的遮罩上加畫覆蓋範圍。\n\n按 P 或按此按鈕啟用；再按一次可收起筆刷。在照片上點一下或拖曳即可繪製。\n重複筆觸會逐漸達到完整覆蓋。\n若要另開新遮罩，請用「建立新遮罩」底下的筆刷按鈕。\n繪製時，大小、流量、羽化與邊緣輔助都在筆刷區。",
+      "ja": "ブラシ (P) — 選択中のマスクに適用範囲を描き足します。\n\nP またはこのボタンで起動し、もう一度押すとブラシをしまいます。写真をクリックまたはドラッグして描きます。\n重ね塗りで適用範囲が強くなります。\n別マスクを始める場合は「新しいマスクを作成」のブラシを使ってください。\nサイズ、流量、ぼかし、エッジアシストは描画中のブラシ欄にあります。",
+      "ref": "tooltip"
+    },
+    "tip.020": {
+      "en": "Brush diameter in pixels.\nWith Dodge/Burn armed: two-finger scroll up/down also changes size (does not navigate images). Ctrl+scroll still zooms.",
+      "zh_TW": "筆刷直徑（像素）。\n啟用加亮／加深時：雙指上下捲動也會改變大小（不會切換影像）。Ctrl+捲動仍可縮放。",
+      "ja": "ブラシ直径（ピクセル）。\n覆い焼き／焼き込み中は二本指の上下スクロールでもサイズが変わります（画像送りはしません）。Ctrl+スクロールは引き続きズームです。",
+      "ref": "tooltip"
+    },
+    "tip.021": {
+      "en": "Brush — start a NEW empty mask.\n\nDoes not arm the paint brush — press P (or click Add) to paint coverage into it.\nTo grow a mask you already have, select it and use Add.",
+      "zh_TW": "筆刷 — 建立一個新的空白遮罩。\n\n不會啟用繪製筆刷 — 請按 P（或按「加入」）把覆蓋範圍畫進去。\n若要擴大既有遮罩，請先選取它再使用「加入」。",
+      "ja": "ブラシ — 新しい空のマスクを作ります。\n\nペイントブラシは起動しません。P（または追加）で適用範囲を描いてください。\n既存マスクを広げる場合は、それを選んで追加を使います。",
+      "ref": "tooltip"
+    },
+    "tip.022": {
+      "en": "Burn (B) — brush to darken; soft falloff, edge-snaps on release.\nHold the key and sweep to paint — no mouse button needed.\nTwo-finger scroll changes Brush Size; Ctrl+scroll zooms.",
+      "zh_TW": "加深 (B) — 筆刷變暗；邊緣柔和，放開時貼齊邊緣。\n按住按鍵並掃過即可繪製，不必按滑鼠。\n雙指捲動改變筆刷大小；Ctrl+捲動縮放。",
+      "ja": "焼き込み (B) — ブラシで暗くします。減衰は柔らかく、離すとエッジに吸着します。\nキーを押したままなぞると描けます。マウスボタンは不要です。\n二本指スクロールでブラシサイズ、Ctrl+スクロールでズーム。",
+      "ref": "tooltip"
+    },
+    "tip.023": {
+      "en": "Bursts and re-takes, from the image embeddings Smart Search already stored. Only covers folders that have been indexed.",
+      "zh_TW": "依智慧搜尋已儲存的影像嵌入找出連拍與重拍。僅涵蓋已建立索引的資料夾。",
+      "ja": "スマート検索が保存した画像埋め込みから連写と撮り直しを見つけます。索引済みフォルダーのみ対象です。",
+      "ref": "tooltip"
+    },
+    "tip.024": {
+      "en": "Chroma denoise strength (0–100). Only applies when a method is selected.",
+      "zh_TW": "色度雜訊減少強度（0–100）。僅在已選擇方法時生效。",
+      "ja": "クロマノイズ低減の強さ（0–100）。方式を選んだときだけ適用されます。",
+      "ref": "tooltip"
+    },
+    "tip.025": {
+      "en": "Chroma-only denoise (luminance preserved)",
+      "zh_TW": "僅處理色度的雜訊減少（保留明度）",
+      "ja": "クロマのみのノイズ低減（輝度は保持）",
+      "ref": "tooltip"
+    },
+    "tip.026": {
+      "en": "Clear crop insets",
+      "zh_TW": "清除裁切內縮",
+      "ja": "切り抜きインセットをクリア",
+      "ref": "tooltip"
+    },
+    "tip.027": {
+      "en": "Clear search & filters (Esc)",
+      "zh_TW": "清除搜尋與篩選 (Esc)",
+      "ja": "検索とフィルターをクリア (Esc)",
+      "ref": "tooltip"
+    },
+    "tip.030": {
+      "en": "Click an object (AI + Edge · Depth · Color · Luma).",
+      "zh_TW": "點選物件（AI＋邊緣・深度・色彩・明度）。",
+      "ja": "オブジェクトをクリック（AI＋エッジ・深度・カラー・輝度）。",
+      "ref": "tooltip"
+    },
+    "tip.031": {
+      "en": "Click to clear rating filter",
+      "zh_TW": "按一下以清除星等篩選",
+      "ja": "クリックして評価フィルターを解除",
+      "ref": "tooltip"
+    },
+    "tip.032": {
+      "en": "Close Adjust",
+      "zh_TW": "關閉調整",
+      "ja": "調整を閉じる",
+      "ref": "tooltip"
+    },
+    "tip.033": {
+      "en": "Close Adjust (E)",
+      "zh_TW": "關閉調整 (E)",
+      "ja": "調整を閉じる (E)",
+      "ref": "tooltip"
+    },
+    "tip.034": {
+      "en": "Color — click a colour on the photo.\n\nMasks pixels near that sample in RGB.\nGood for a jacket, foliage, or a painted wall.\nRefine afterwards with Add / Erase.",
+      "zh_TW": "色彩 — 在照片上點一個顏色。\n\n以 RGB 遮罩接近該取樣的像素。\n適合外套、樹葉或彩繪牆面。\n之後可用加入／擦除精修。",
+      "ja": "カラー — 写真上の色をクリックします。\n\nRGB でそのサンプルに近いピクセルをマスクします。\nジャケット、葉、塗装壁などに向きます。\nあとから追加／消去で整えられます。",
+      "ref": "tooltip"
+    },
+    "tip.035": {
+      "en": "Commit crop insets",
+      "zh_TW": "套用裁切內縮",
+      "ja": "切り抜きインセットを確定",
+      "ref": "tooltip"
+    },
+    "tip.036": {
+      "en": "Compare side by side (C) — one burst group or multi-selection",
+      "zh_TW": "並排比較 (C) — 一個連拍群組或多選",
+      "ja": "並べて比較 (C) — 1つの連写グループまたは複数選択",
+      "ref": "tooltip"
+    },
+    "tip.037": {
+      "en": "Compare with original — split view; drag the divider. Click again to exit.",
+      "zh_TW": "與原圖比較 — 分割檢視；拖曳分隔線。再按一次可離開。",
+      "ja": "オリジナルと比較 — 分割表示。境界をドラッグ。再クリックで終了。",
+      "ref": "tooltip"
+    },
+    "tip.038": {
+      "en": "Copy this image's edit settings (session clipboard)",
+      "zh_TW": "拷貝這張影像的編修設定（工作階段剪貼簿）",
+      "ja": "この画像の編集設定をコピー（セッションのクリップボード）",
+      "ref": "tooltip"
+    },
+    "tip.039": {
+      "en": "Create a new mask (AI Subject, Sky, Face, Depth, Brush, Gradients, or Range).",
+      "zh_TW": "建立新遮罩（AI 主體、天空、臉部、深度、筆刷、漸層或範圍）。",
+      "ja": "新しいマスクを作成（AI被写体、空、顔、深度、ブラシ、グラデーション、範囲）。",
+      "ref": "tooltip"
+    },
+    "tip.040": {
+      "en": "Creative LUT (.cube) — click to apply, click again to clear",
+      "zh_TW": "創意 LUT（.cube）— 按一下套用，再按一次清除",
+      "ja": "クリエイティブLUT（.cube）— クリックで適用、再クリックで解除",
+      "ref": "tooltip"
+    },
+    "tip.041": {
+      "en": "Custom Models — classify folder or auto-sort photos into label subfolders",
+      "zh_TW": "自訂模型 — 分類資料夾，或依標籤自動分到子資料夾",
+      "ja": "カスタムモデル — フォルダーを分類、またはラベルのサブフォルダーへ自動振り分け",
+      "ref": "tooltip"
+    },
+    "tip.042": {
+      "en": "Delete this mask",
+      "zh_TW": "刪除此遮罩",
+      "ja": "このマスクを削除",
+      "ref": "tooltip"
+    },
+    "tip.043": {
+      "en": "Delete this mask (Delete)",
+      "zh_TW": "刪除此遮罩 (Delete)",
+      "ja": "このマスクを削除 (Delete)",
+      "ref": "tooltip"
+    },
+    "tip.044": {
+      "en": "Delete this saved camera calibration profile and revert to the LibRaw baseline colour for this camera",
+      "zh_TW": "刪除此已儲存的相機校正描述檔，並還原此相機的 LibRaw 基準色彩",
+      "ja": "保存済みのカメラキャリブレーションを削除し、このカメラの LibRaw 基準色に戻します",
+      "ref": "tooltip"
+    },
+    "tip.045": {
+      "en": "Denoise first, then enlarge -- the order that avoids magnifying noise.",
+      "zh_TW": "先減少雜訊再放大 — 避免把雜訊一起放大。",
+      "ja": "先にノイズ低減してから拡大します。ノイズを拡大しない順序です。",
+      "ref": "tooltip"
+    },
+    "tip.046": {
+      "en": "Depth — one press.\n\nMasks by distance, not by subject: strongest on the nearest things,\nfading to nothing on the farthest. A fade rather than a cutout.\n\nRaise Blur on this mask for continuous depth of field (Focus picks the sharp plane; default keeps the near subject sharp).\nInvert it to grade the background with other sliders instead.",
+      "zh_TW": "深度 — 按一下即可。\n\n依距離而非主體來遮罩：最近的最強，最遠的淡到沒有。這是漸層而不是剪影。\n\n提高此遮罩的模糊可得到連續景深（焦點決定清晰平面；預設保持近處主體清晰）。\n反轉後可改用其他滑桿調整背景。",
+      "ja": "深度 — ワンクリック。\n\n被写体ではなく距離でマスクします。近いものが最も強く、遠いものは消えていきます。切り抜きではなくフェードです。\n\nこのマスクのぼかしを上げると連続的な被写界深度になります（フォーカスがシャープ面を決め、初期値は近い被写体をシャープに保ちます）。\n反転すれば他のスライダーで背景を調整できます。",
+      "ref": "tooltip"
+    },
+    "tip.047": {
+      "en": "Desqueeze 1.33x — stretch width to restore natural proportions",
+      "zh_TW": "解除擠壓 1.33x — 拉寬以還原自然比例",
+      "ja": "デスクイーズ 1.33x — 幅を伸ばして自然な比率に戻す",
+      "ref": "tooltip"
+    },
+    "tip.048": {
+      "en": "Desqueeze 1.5x — stretch width to restore natural proportions",
+      "zh_TW": "解除擠壓 1.5x — 拉寬以還原自然比例",
+      "ja": "デスクイーズ 1.5x — 幅を伸ばして自然な比率に戻す",
+      "ref": "tooltip"
+    },
+    "tip.049": {
+      "en": "Desqueeze 1.6x — stretch width to restore natural proportions",
+      "zh_TW": "解除擠壓 1.6x — 拉寬以還原自然比例",
+      "ja": "デスクイーズ 1.6x — 幅を伸ばして自然な比率に戻す",
+      "ref": "tooltip"
+    },
+    "tip.050": {
+      "en": "Desqueeze 2.0x — stretch width to restore natural proportions",
+      "zh_TW": "解除擠壓 2.0x — 拉寬以還原自然比例",
+      "ja": "デスクイーズ 2.0x — 幅を伸ばして自然な比率に戻す",
+      "ref": "tooltip"
+    },
+    "tip.051": {
+      "en": "Detect & group faces in this folder so you can filter by any person",
+      "zh_TW": "偵測並分組此資料夾中的臉孔，以便依人物篩選",
+      "ja": "このフォルダーの顔を検出してグループ化し、人物で絞り込めるようにします",
+      "ref": "tooltip"
+    },
+    "tip.052": {
+      "en": "Dodge (D) — brush to brighten; soft falloff, edge-snaps on release.\nHold the key and sweep to paint — no mouse button needed.\nTwo-finger scroll changes Brush Size; Ctrl+scroll zooms.",
+      "zh_TW": "加亮 (D) — 筆刷變亮；邊緣柔和，放開時貼齊邊緣。\n按住按鍵並掃過即可繪製，不必按滑鼠。\n雙指捲動改變筆刷大小；Ctrl+捲動縮放。",
+      "ja": "覆い焼き (D) — ブラシで明るくします。減衰は柔らかく、離すとエッジに吸着します。\nキーを押したままなぞると描けます。マウスボタンは不要です。\n二本指スクロールでブラシサイズ、Ctrl+スクロールでズーム。",
+      "ref": "tooltip"
+    },
+    "tip.053": {
+      "en": "Drag across the photo to place a linear gradient.",
+      "zh_TW": "在照片上拖曳以放置線性漸層。",
+      "ja": "写真上をドラッグして線形グラデーションを配置します。",
+      "ref": "tooltip"
+    },
+    "tip.054": {
+      "en": "Drag from center outward to place a radial gradient.",
+      "zh_TW": "由中心向外拖曳以放置放射漸層。",
+      "ja": "中心から外側へドラッグして円形グラデーションを配置します。",
+      "ref": "tooltip"
+    },
+    "tip.055": {
+      "en": "Drag to move map card",
+      "zh_TW": "拖曳以移動地圖卡片",
+      "ja": "ドラッグして地図カードを移動",
+      "ref": "tooltip"
+    },
+    "tip.056": {
+      "en": "Drag to reorder this section.\n\nYour arrangement is saved between launches. Right-click the header to reset it.",
+      "zh_TW": "拖曳以重新排列此區塊。\n\n排列會在下次啟動時保留。在標題上按右鍵可重設。",
+      "ja": "ドラッグしてこのセクションを並べ替えます。\n\n配置は次回起動時も保存されます。ヘッダーを右クリックするとリセットできます。",
+      "ref": "tooltip"
+    },
+    "tip.057": {
+      "en": "Duplicate this mask — same coverage and the same adjustments,\nas a separate mask you can then re-aim or re-tune.",
+      "zh_TW": "複製此遮罩 — 相同覆蓋範圍與調整，\n成為可再重新對準或微調的獨立遮罩。",
+      "ja": "このマスクを複製 — 同じ適用範囲と調整を持つ別マスクになり、あとから狙い直しや再調整ができます。",
+      "ref": "tooltip"
+    },
+    "tip.058": {
+      "en": "EDR display off (Fast, standard dynamic range)\nClick to enable EDR highlight headroom (slower RAW browsing)",
+      "zh_TW": "EDR 顯示關閉（快速、標準動態範圍）\n按一下以啟用 EDR 亮部餘裕（RAW 瀏覽較慢）",
+      "ja": "EDR表示オフ（高速、標準ダイナミックレンジ）\nクリックして EDR ハイライト余裕を有効化（RAW閲覧は遅くなります）",
+      "ref": "tooltip"
+    },
+    "tip.059": {
+      "en": "EDR display on (High Quality highlights, slower RAW browsing)\nClick to switch to standard display (Fast)",
+      "zh_TW": "EDR 顯示開啟（高品質亮部、RAW 瀏覽較慢）\n按一下以切換到標準顯示（快速）",
+      "ja": "EDR表示オン（高品質ハイライト、RAW閲覧は遅め）\nクリックして標準表示（高速）に切り替え",
+      "ref": "tooltip"
+    },
+    "tip.060": {
+      "en": "Edge softness: 0 paints a hard-edged circle, 100 fades from the very centre.\nThe brush was fixed at 100 before this slider existed, which is why solid coverage needed scrubbing.",
+      "zh_TW": "邊緣柔和度：0 畫出硬邊圓形，100 從正中心開始淡出。\n此滑桿出現前筆刷固定為 100，所以要塗滿需要來回刷。",
+      "ja": "エッジの柔らかさ：0 は硬い円、100 は中心からフェードします。\nこのスライダー以前は 100 固定だったため、塗りつぶすには何度も重ねる必要がありました。",
+      "ref": "tooltip"
+    },
+    "tip.061": {
+      "en": "Effect — apply this mask's adjustments.\n\nOff disables the adjustment while keeping the mask in the list (unlike the eye, which only hides the coloured overlay).",
+      "zh_TW": "效果 — 套用此遮罩的調整。\n\n關閉會停用調整，但仍保留清單中的遮罩（眼睛圖示只是隱藏彩色疊加）。",
+      "ja": "効果 — このマスクの調整を適用します。\n\nオフにすると調整は無効になりますが、マスクはリストに残ります（目のアイコンは色付きオーバーレイを隠すだけです）。",
+      "ref": "tooltip"
+    },
+    "tip.062": {
+      "en": "Embedded JPEG workflow (Fast)\nClick to toggle to RAW image workflow (High Quality)",
+      "zh_TW": "內嵌 JPEG 流程（快速）\n按一下以切換到 RAW 影像流程（高品質）",
+      "ja": "埋め込みJPEGワークフロー（高速）\nクリックして RAW 画像ワークフロー（高品質）に切り替え",
+      "ref": "tooltip"
+    },
+    "tip.063": {
+      "en": "Erase (X) — remove coverage from the selected mask under the brush.\n\nPress X or click this button to arm; press / click again to put it away.\nUse it to trim a mask back where it went too far.\nIgnores Edge Assist so you can erase across subject edges.",
+      "zh_TW": "擦除 (X) — 從選取遮罩擦掉筆刷下的覆蓋範圍。\n\n按 X 或按此按鈕啟用；再按一次可收起。\n用來修掉畫過頭的遮罩。\n會忽略邊緣輔助，因此可以擦過主體邊緣。",
+      "ja": "消去 (X) — 選択中マスクのブラシ下の適用範囲を取り除きます。\n\nX またはこのボタンで起動し、もう一度押すとしまいます。\nはみ出したマスクを削るのに使います。\nエッジアシストを無視するので、被写体の境界をまたいで消せます。",
+      "ref": "tooltip"
+    },
+    "tip.064": {
+      "en": "Erase Strokes (X) — rub out your own dodge / burn and heal\npainting under the brush, and its effect with it. It does not\nremove things from the photo; that is Heal (H).\nNot limited by Edge Assist, so it reaches paint that spilled\nacross an edge.\nTwo-finger scroll changes Brush Size; Ctrl+scroll zooms.",
+      "zh_TW": "擦除筆觸 (X) — 擦掉你自己畫的加亮／加深與修復筆觸，效果也會一起消失。\n這不會從照片中移除物件；那是修復 (H)。\n不受邊緣輔助限制，因此能擦到溢出邊緣的筆觸。\n雙指捲動改變筆刷大小；Ctrl+捲動縮放。",
+      "ja": "ストローク消去 (X) — 自分で描いた覆い焼き／焼き込み／修復の塗りと効果を消します。\n写真から物を消す機能ではありません。それは修復 (H) です。\nエッジアシストに制限されないので、境界をはみ出した塗りにも届きます。\n二本指スクロールでブラシサイズ、Ctrl+スクロールでズーム。",
+      "ref": "tooltip"
+    },
+    "tip.065": {
+      "en": "Erase the whole dodge/burn brush mask for this image",
+      "zh_TW": "清除這張影像的全部加亮／加深筆刷遮罩",
+      "ja": "この画像の覆い焼き／焼き込みブラシマスクをすべて消去",
+      "ref": "tooltip"
+    },
+    "tip.066": {
+      "en": "Erase the whole spot-heal mask for this image",
+      "zh_TW": "清除這張影像的全部污點修復遮罩",
+      "ja": "この画像のスポット修復マスクをすべて消去",
+      "ref": "tooltip"
+    },
+    "tip.067": {
+      "en": "Export baked image — same formats as the Export button on Global.",
+      "zh_TW": "匯出已烘焙影像 — 格式與全域頁的匯出按鈕相同。",
+      "ja": "焼き込み画像を書き出し — グローバルの書き出しボタンと同じ形式です。",
+      "ref": "tooltip"
+    },
+    "tip.070": {
+      "en": "Exports at double the width and height, for this export only.",
+      "zh_TW": "僅此次匯出以兩倍寬高輸出。",
+      "ja": "この書き出しのみ幅と高さを2倍にします。",
+      "ref": "tooltip"
+    },
+    "tip.071": {
+      "en": "Exports at double width and height.",
+      "zh_TW": "以兩倍寬高匯出。",
+      "ja": "幅と高さを2倍にして書き出します。",
+      "ref": "tooltip"
+    },
+    "tip.072": {
+      "en": "Face / Portrait — detect faces and create targeted masks.\n\nChoose All People or individual faces, then pick Face Skin, Eyes, Eyebrows, Lips, Teeth, or Full Face.\nAlso reports Eyes Open / Blink status per face (0 MB on macOS Vision).",
+      "zh_TW": "臉部／人像 — 偵測臉孔並建立指定遮罩。\n\n選擇所有人物或個別臉孔，再挑選臉部肌膚、眼睛、眉毛、嘴唇、牙齒或全臉。\n也會回報每張臉的睜眼／眨眼狀態（macOS Vision 為 0 MB）。",
+      "ja": "顔／ポートレート — 顔を検出して対象マスクを作ります。\n\n全員または個別の顔を選び、肌、目、眉、唇、歯、顔全体を指定します。\n各顔の開眼／まばたき状態も表示します（macOS Vision は 0 MB）。",
+      "ref": "tooltip"
+    },
+    "tip.073": {
+      "en": "Focus — sharp plane for Depth blur.\n\n100 = nearest sharp (default). Lower to pull focus toward the background. Only affects Depth masks.",
+      "zh_TW": "焦點 — 深度模糊的清晰平面。\n\n100 = 最近處清晰（預設）。降低可把焦點拉向背景。僅影響深度遮罩。",
+      "ja": "フォーカス — 深度ぼかしのシャープ面。\n\n100 = 最も近い面がシャープ（初期値）。下げると背景側へピントが移ります。深度マスクのみ影響します。",
+      "ref": "tooltip"
+    },
+    "tip.074": {
+      "en": "Group burst sequences — stack rapid captures into one tile",
+      "zh_TW": "將連拍分組 — 把快速連拍疊成一個圖磚",
+      "ja": "連写をグループ化 — 高速連写を1枚のタイルにまとめます",
+      "ref": "tooltip"
+    },
+    "tip.075": {
+      "en": "Guided-filter edge snap onto full-res luminance boundaries.",
+      "zh_TW": "以引導濾鏡把邊緣貼齊全解析度明度邊界。",
+      "ja": "ガイド付きフィルターでフル解像度の輝度境界にエッジを吸着します。",
+      "ref": "tooltip"
+    },
+    "tip.076": {
+      "en": "Has saved adjustments (Adjust panel / XMP sidecar)",
+      "zh_TW": "已儲存調整（調整面板／XMP 附屬檔）",
+      "ja": "保存済みの調整があります（調整パネル / XMPサイドカー）",
+      "ref": "tooltip"
+    },
+    "tip.077": {
+      "en": "Headless XMP edits: get_preview / set_adjustments / export_jpeg",
+      "zh_TW": "無介面 XMP 編修：get_preview／set_adjustments／export_jpeg",
+      "ja": "ヘッドレスXMP編集: get_preview / set_adjustments / export_jpeg",
+      "ref": "tooltip"
+    },
+    "tip.078": {
+      "en": "Heal (H) — brush to remove smudges / dust (OpenCV inpaint at full strength).\nOnly Brush Size and Brush Flow apply; Effect Strength and Edge\nAssist are for Dodge/Burn. Paint the defect; release to fill\nfrom neighbors. Two-finger scroll changes Brush Size.",
+      "zh_TW": "修復 (H) — 筆刷去除污漬／灰塵（OpenCV 以完整強度修補）。\n只有筆刷大小與流量有效；效果強度與邊緣輔助用於加亮／加深。塗過瑕疵後放開，會從周圍填補。雙指捲動改變筆刷大小。",
+      "ja": "修復 (H) — 汚れ／ほこりをブラシで除去（OpenCV インペイントを最大強度で実行）。\nブラシサイズと流量のみ有効です。効果の強さとエッジアシストは覆い焼き／焼き込み用です。欠陥を塗って離すと周囲から埋めます。二本指スクロールでブラシサイズを変更。",
+      "ref": "tooltip"
+    },
+    "tip.079": {
+      "en": "Hide map (M)",
+      "zh_TW": "隱藏地圖 (M)",
+      "ja": "地図を隠す (M)",
+      "ref": "tooltip"
+    },
+    "tip.080": {
+      "en": "How far a click's influence reaches. Applies to the next click.",
+      "zh_TW": "一次點擊的影響範圍。套用到下一次點擊。",
+      "ja": "クリックの影響範囲。次のクリックに適用されます。",
+      "ref": "tooltip"
+    },
+    "tip.081": {
+      "en": "How many stops of exposure the painted dodge/burn mask applies at full strength.\nNot used by Heal (inpaint always runs at full strength).",
+      "zh_TW": "加亮／加深遮罩在完整強度時套用多少級曝光。\n修復不使用此項（修補一律以完整強度執行）。",
+      "ja": "描いた覆い焼き／焼き込みマスクが最大強度で何段分の露出を適用するか。\n修復では使いません（インペイントは常に最大強度）。",
+      "ref": "tooltip"
+    },
+    "tip.082": {
+      "en": "Interactive crop on the image — drag handles; Apply writes Crop insets",
+      "zh_TW": "在影像上互動裁切 — 拖曳控點；套用後寫入裁切內縮",
+      "ja": "画像上で対話的に切り抜き — ハンドルをドラッグ。適用で切り抜きインセットを書き込みます",
+      "ref": "tooltip"
+    },
+    "tip.083": {
+      "en": "Intersect the selected mask with a new component — keeps only overlapping pixels.",
+      "zh_TW": "以新元件與選取遮罩交集 — 只保留重疊像素。",
+      "ja": "選択中マスクと新しいコンポーネントの交差 — 重なるピクセルだけを残します。",
+      "ref": "tooltip"
+    },
+    "tip.084": {
+      "en": "Invert (I) — apply this mask's adjustments everywhere EXCEPT its covered area.\n\nMask the subject, then invert to adjust the background instead.",
+      "zh_TW": "反轉 (I) — 將此遮罩的調整套用到覆蓋範圍以外的所有地方。\n\n先遮罩主體，再反轉即可改調背景。",
+      "ja": "反転 (I) — このマスクの調整を、覆っている範囲以外すべてに適用します。\n\n被写体をマスクしてから反転すると、背景を調整できます。",
+      "ref": "tooltip"
+    },
+    "tip.085": {
+      "en": "Keep brush paint on the subject under the cursor — flood-fills within similar luminance so strokes stop at subject edges instead of spilling onto neighbors.\nShared by Dodge/Burn and Mask Add; not used by Heal or Erase (either brush system).",
+      "zh_TW": "讓筆刷停留在游標下的主體 — 在相近明度內填滿，筆觸會停在主體邊緣而不溢到旁邊。\n加亮／加深與遮罩加入共用；修復或擦除不使用（兩套筆刷系統皆同）。",
+      "ja": "カーソル下の被写体にブラシを留めます。近い輝度内で塗りつぶし、ストロークが隣へはみ出さず被写体の縁で止まります。\n覆い焼き／焼き込みとマスク追加で共有。修復と消去では使いません（どちらのブラシ系統でも）。",
+      "ref": "tooltip"
+    },
+    "tip.086": {
+      "en": "Keep brush paint on the subject under the cursor.",
+      "zh_TW": "讓筆刷停留在游標下的主體。",
+      "ja": "カーソル下の被写体にブラシを留めます。",
+      "ref": "tooltip"
+    },
+    "tip.087": {
+      "en": "Leave crop mode without saving",
+      "zh_TW": "離開裁切模式且不儲存",
+      "ja": "保存せずに切り抜きモードを終了",
+      "ref": "tooltip"
+    },
+    "tip.088": {
+      "en": "Leave empty for no signature. Can be used with a remark.",
+      "zh_TW": "留空則不加簽名。可與備註一起使用。",
+      "ja": "空欄なら署名なし。備考と併用できます。",
+      "ref": "tooltip"
+    },
+    "tip.089": {
+      "en": "Linear Gradient — drag across the photo.\n\nFull coverage on the start side, smoothly fading across the dragged transition band to zero on the end side.\nGreat for graduated sky darkening or foreground lifts.",
+      "zh_TW": "線性漸層 — 在照片上拖曳。\n\n起始側完整覆蓋，沿著拖曳的過渡帶平滑淡到結束側為零。\n適合漸層壓暗天空或提亮前景。",
+      "ja": "線形グラデーション — 写真上をドラッグします。\n\n開始側は完全適用、ドラッグした遷移帯で滑らかにゼロまで減衰します。\n空の段階的な減光や前景の持ち上げに向きます。",
+      "ref": "tooltip"
+    },
+    "tip.090": {
+      "en": "Luminance — click a tone on the photo.\n\nMasks pixels of similar brightness (soft band around the sampled tone).\nUseful for skies, skin midtones, or lifting shadows without painting.\nRefine afterwards with Add / Erase.",
+      "zh_TW": "明度 — 在照片上點一個色調。\n\n遮罩相近亮度的像素（取樣色調周圍的柔和範圍）。\n適合天空、膚色中間調，或不靠塗抹就提亮暗部。\n之後可用加入／擦除精修。",
+      "ja": "輝度 — 写真上のトーンをクリックします。\n\n近い明るさのピクセルをマスクします（サンプル周辺の柔らかい帯）。\n空、肌の中間調、塗らずにシャドウを持ち上げるのに便利です。\nあとから追加／消去で整えられます。",
+      "ref": "tooltip"
+    },
+    "tip.091": {
+      "en": "Mask overlay uses a colour tint. Right-click Overlay to choose the colour.",
+      "zh_TW": "遮罩疊加使用色彩染色。在「疊加」上按右鍵可選擇顏色。",
+      "ja": "マスクオーバーレイは色のティントを使います。オーバーレイを右クリックして色を選べます。",
+      "ref": "tooltip"
+    },
+    "tip.092": {
+      "en": "Master Amount (0–200%, default 100%) — scales all adjustment sliders on this mask proportionally. Click the value readout to reset to 100%.",
+      "zh_TW": "主量（0–200%，預設 100%）— 等比例縮放此遮罩的所有調整滑桿。按數值可重設為 100%。",
+      "ja": "マスター量（0–200%、初期値 100%）— このマスクの全調整スライダーを比例して拡縮します。数値をクリックすると 100% に戻ります。",
+      "ref": "tooltip"
+    },
+    "tip.093": {
+      "en": "Menu",
+      "zh_TW": "選單",
+      "ja": "メニュー",
+      "ref": "tooltip"
+    },
+    "tip.094": {
+      "en": "Move Adjust panel to the left",
+      "zh_TW": "將調整面板移到左側",
+      "ja": "調整パネルを左へ移動",
+      "ref": "tooltip"
+    },
+    "tip.095": {
+      "en": "Move Adjust panel to the right",
+      "zh_TW": "將調整面板移到右側",
+      "ja": "調整パネルを右へ移動",
+      "ref": "tooltip"
+    },
+    "tip.096": {
+      "en": "Needs at least 4 photos (two or more bracketed panels)",
+      "zh_TW": "至少需要 4 張照片（兩組以上包圍曝光）",
+      "ja": "少なくとも4枚必要です（2組以上のブラケット）",
+      "ref": "tooltip"
+    },
+    "tip.098": {
+      "en": "No Creative LUT — click to clear",
+      "zh_TW": "無創意 LUT — 按一下清除",
+      "ja": "クリエイティブLUTなし — クリックで解除",
+      "ref": "tooltip"
+    },
+    "tip.099": {
+      "en": "No desqueeze (native capture proportions)",
+      "zh_TW": "不解除擠壓（原始拍攝比例）",
+      "ja": "デスクイーズなし（撮影時の比率）",
+      "ref": "tooltip"
+    },
+    "tip.100": {
+      "en": "No template saved — File → AI description template…",
+      "zh_TW": "尚未儲存範本 — 檔案 → AI 描述範本…",
+      "ja": "テンプレート未保存 — ファイル → AI説明テンプレート…",
+      "ref": "tooltip"
+    },
+    "tip.101": {
+      "en": "Off: 16-bit TIFF. A failed DNG write falls back to TIFF.",
+      "zh_TW": "關閉：16 位元 TIFF。DNG 寫入失敗時會改存 TIFF。",
+      "ja": "オフ: 16ビットTIFF。DNG書き込みに失敗すると TIFF にフォールバックします。",
+      "ref": "tooltip"
+    },
+    "tip.102": {
+      "en": "Open coordinates in Google Maps",
+      "zh_TW": "在 Google 地圖開啟座標",
+      "ja": "座標を Google マップで開く",
+      "ref": "tooltip"
+    },
+    "tip.103": {
+      "en": "Open full-window Album Location Map",
+      "zh_TW": "開啟全視窗相簿地點地圖",
+      "ja": "全画面のアルバム撮影地マップを開く",
+      "ref": "tooltip"
+    },
+    "tip.104": {
+      "en": "Optional one-line caption. Can be used with a signature.",
+      "zh_TW": "選填的單行說明。可與簽名一起使用。",
+      "ja": "任意の1行キャプション。署名と併用できます。",
+      "ref": "tooltip"
+    },
+    "tip.105": {
+      "en": "Overlay the brush mask (red/blue = dodge/burn, green = heal).\nAlways available, with or without a tool armed -- arming one just\nturns it on for you. Shortcut: M",
+      "zh_TW": "疊加筆刷遮罩（紅／藍＝加亮／加深，綠＝修復）。\n無論是否啟用工具都可使用；啟用工具時會自動打開。快捷鍵：M",
+      "ja": "ブラシマスクを重ね表示（赤／青＝覆い焼き／焼き込み、緑＝修復）。\nツールの起動有無に関係なく使えます。起動すると自動でオンになります。ショートカット: M",
+      "ref": "tooltip"
+    },
+    "tip.106": {
+      "en": "Overlay tint color (for Color Overlay modes).",
+      "zh_TW": "疊加染色（用於彩色疊加模式）。",
+      "ja": "オーバーレイのティント色（カラーオーバーレイモード用）。",
+      "ref": "tooltip"
+    },
+    "tip.107": {
+      "en": "Pair RAW+JPEG — same-name pairs share one gallery tile",
+      "zh_TW": "配對 RAW+JPEG — 同名配對共用一個圖庫圖磚",
+      "ja": "RAW+JPEG をペア化 — 同名ペアはギャラリーの1タイルを共有",
+      "ref": "tooltip"
+    },
+    "tip.108": {
+      "en": "Paste the optional saved template into this description",
+      "zh_TW": "將選用的已儲存範本貼到此描述",
+      "ja": "保存済みの任意テンプレートをこの説明に貼り付け",
+      "ref": "tooltip"
+    },
+    "tip.109": {
+      "en": "Per-stroke flow (low = build up gradually; high = stronger each pass).\nAlso sets how opaque the on-image brush preview looks.\nIn Heal mode this is the only intensity control (Effect Strength is off).",
+      "zh_TW": "每筆流量（低＝逐漸累積；高＝每次更強）。\n也決定照片上筆刷預覽的不透明度。\n修復模式中這是唯一的強度控制（效果強度會關閉）。",
+      "ja": "ストロークごとの流量（低い＝徐々に重ねる、高い＝一回が強い）。\n画像上のブラシプレビューの不透明度も決まります。\n修復モードではこれが唯一の強度操作です（効果の強さはオフ）。",
+      "ref": "tooltip"
+    },
+    "tip.110": {
+      "en": "Permanently drop the masks that did not load, then allow this photo's masks to be saved again.\n\nThe full set is still on disk until you confirm.",
+      "zh_TW": "永久捨棄未能載入的遮罩，然後允許再次儲存這張照片的遮罩。\n\n確認之前，完整組合仍留在磁碟上。",
+      "ja": "読み込めなかったマスクを完全に捨て、この写真のマスクを再び保存できるようにします。\n\n確認するまで、完全なセットはディスクに残っています。",
+      "ref": "tooltip"
+    },
+    "tip.111": {
+      "en": "Pick white balance — click, then click a neutral gray/white area in the image. Esc cancels.",
+      "zh_TW": "挑選白平衡 — 先按一下，再點影像中的中性灰／白區域。Esc 取消。",
+      "ja": "ホワイトバランスを採取 — クリックしてから画像のニュートラルなグレー／白をクリック。Esc でキャンセル。",
+      "ref": "tooltip"
+    },
+    "tip.112": {
+      "en": "RAW + JPEG pair",
+      "zh_TW": "RAW + JPEG 配對",
+      "ja": "RAW + JPEG ペア",
+      "ref": "tooltip"
+    },
+    "tip.113": {
+      "en": "RAW workflow (High Quality)\nClick to toggle to Embedded JPEG workflow (Fast)",
+      "zh_TW": "RAW 流程（高品質）\n按一下以切換到內嵌 JPEG 流程（快速）",
+      "ja": "RAWワークフロー（高品質）\nクリックして埋め込みJPEGワークフロー（高速）に切り替え",
+      "ref": "tooltip"
+    },
+    "tip.114": {
+      "en": "Radial Gradient — drag from center outward.\n\nCreates a soft elliptical mask centered where you press.\nUse Invert (I) to turn it into a spotlight / vignette.",
+      "zh_TW": "放射漸層 — 由中心向外拖曳。\n\n以按下處為中心建立柔和橢圓遮罩。\n用反轉 (I) 可變成聚光／暗角。",
+      "ja": "円形グラデーション — 中心から外側へドラッグします。\n\n押した位置を中心に柔らかい楕円マスクを作ります。\n反転 (I) でスポットライト／周辺減光にできます。",
+      "ref": "tooltip"
+    },
+    "tip.115": {
+      "en": "Re-saved, resized or exported copies (perceptual hash + pixel check).",
+      "zh_TW": "重新儲存、調整尺寸或匯出的副本（感知雜湊＋像素檢查）。",
+      "ja": "再保存、リサイズ、書き出したコピー（知覚ハッシュ＋ピクセル確認）。",
+      "ref": "tooltip"
+    },
+    "tip.116": {
+      "en": "Rec.709: apply .cube after BT.709 encode (typical creative LUTs). Linear: apply in display-linear before encode (scene-referred cubes).",
+      "zh_TW": "Rec.709：在 BT.709 編碼後套用 .cube（一般創意 LUT）。線性：在編碼前的顯示線性空間套用（場景參照 cube）。",
+      "ja": "Rec.709: BT.709 エンコード後に .cube を適用（一般的なクリエイティブLUT）。リニア: エンコード前の表示リニアで適用（シーン参照キューブ）。",
+      "ref": "tooltip"
+    },
+    "tip.117": {
+      "en": "Recenter on photo (Shift+click: fit all album pins)",
+      "zh_TW": "重新對準照片（Shift+點擊：顯示全部相簿圖釘）",
+      "ja": "写真に再センタリング（Shift+クリック: アルバムのピンをすべて表示）",
+      "ref": "tooltip"
+    },
+    "tip.118": {
+      "en": "Remove from library",
+      "zh_TW": "從資料庫移除",
+      "ja": "ライブラリから削除",
+      "ref": "tooltip"
+    },
+    "tip.119": {
+      "en": "Removes the local photo cache (~/.rawviewer_cache) and session settings so v3 can use faster search/index defaults.\nDoes not delete your photos or XMP sidecars.\nPlus builds may re-download AI models on first search.",
+      "zh_TW": "移除本機照片快取（~/.rawviewer_cache）與工作階段設定，讓 v3 使用較快的搜尋／索引預設。\n不會刪除你的照片或 XMP 附屬檔。\nPlus 版本可能在第一次搜尋時重新下載 AI 模型。",
+      "ja": "ローカル写真キャッシュ（~/.rawviewer_cache）とセッション設定を削除し、v3 がより速い検索／索引の初期値を使えるようにします。\n写真や XMP サイドカーは削除しません。\nPlus ビルドは初回検索で AI モデルを再ダウンロードする場合があります。",
+      "ref": "tooltip"
+    },
+    "tip.120": {
+      "en": "Reset all adjustment sliders on this mask to defaults (keeps mask coverage).",
+      "zh_TW": "將此遮罩的所有調整滑桿重設為預設（保留遮罩覆蓋範圍）。",
+      "ja": "このマスクの全調整スライダーを初期値に戻します（マスク範囲は保持）。",
+      "ref": "tooltip"
+    },
+    "tip.121": {
+      "en": "Reset every adjustment on this photo to its defaults, including as-shot white balance.\n\nClick a single slider's value to reset just that one.",
+      "zh_TW": "將這張照片的所有調整重設為預設，包括拍攝時白平衡。\n\n按單一滑桿的數值可只重設該項。",
+      "ja": "この写真のすべての調整を初期値に戻します。撮影時ホワイトバランスも含みます。\n\nスライダーの数値をクリックすると、その項目だけリセットできます。",
+      "ref": "tooltip"
+    },
+    "tip.122": {
+      "en": "Reset point curve to linear",
+      "zh_TW": "將點曲線重設為線性",
+      "ja": "ポイントカーブをリニアにリセット",
+      "ref": "tooltip"
+    },
+    "tip.123": {
+      "en": "Restrict mask to similar brightness around the object.",
+      "zh_TW": "將遮罩限制在物件周圍相近亮度。",
+      "ja": "オブジェクト周辺の近い明るさにマスクを制限します。",
+      "ref": "tooltip"
+    },
+    "tip.124": {
+      "en": "Restrict mask to similar hue/chroma in CIELAB around the object.",
+      "zh_TW": "將遮罩限制在物件周圍 CIELAB 相近色相／彩度。",
+      "ja": "オブジェクト周辺の CIELAB で近い色相／彩度にマスクを制限します。",
+      "ref": "tooltip"
+    },
+    "tip.125": {
+      "en": "Restrict mask to the clicked object's depth plane (uses cached DA3 depth map).",
+      "zh_TW": "將遮罩限制在所點物件的深度平面（使用快取的 DA3 深度圖）。",
+      "ja": "クリックしたオブジェクトの深度面にマスクを制限します（キャッシュ済み DA3 深度マップを使用）。",
+      "ref": "tooltip"
+    },
+    "tip.126": {
+      "en": "Select a Creative LUT to adjust amount",
+      "zh_TW": "請先選擇創意 LUT 才能調整量",
+      "ja": "量を調整するにはクリエイティブLUTを選択してください",
+      "ref": "tooltip"
+    },
+    "tip.127": {
+      "en": "Show all images (clear filter)",
+      "zh_TW": "顯示全部影像（清除篩選）",
+      "ja": "すべての画像を表示（フィルター解除）",
+      "ref": "tooltip"
+    },
+    "tip.128": {
+      "en": "Show or hide the mask overlay on the photo (O or M).\nRight-click to choose the overlay colour.",
+      "zh_TW": "顯示或隱藏照片上的遮罩疊加（O 或 M）。\n按右鍵可選擇疊加顏色。",
+      "ja": "写真上のマスクオーバーレイを表示／非表示（O または M）。\n右クリックでオーバーレイ色を選べます。",
+      "ref": "tooltip"
+    },
+    "tip.129": {
+      "en": "Show smart filters (People, Places, Labels)",
+      "zh_TW": "顯示智慧篩選（人物、地點、標籤）",
+      "ja": "スマートフィルターを表示（人物、場所、ラベル）",
+      "ref": "tooltip"
+    },
+    "tip.130": {
+      "en": "Signature and remark share this corner as one block.",
+      "zh_TW": "簽名與備註會共用這個角落，成為同一區塊。",
+      "ja": "署名と備考はこの隅を1つのブロックとして共有します。",
+      "ref": "tooltip"
+    },
+    "tip.131": {
+      "en": "Sky — one press.\n\nMasks the sky. If the photo has none, nothing is added and it says so.",
+      "zh_TW": "天空 — 按一下即可。\n\n遮罩天空。若照片沒有天空，不會新增並會提示。",
+      "ja": "空 — ワンクリック。\n\n空をマスクします。写真に空がなければ追加せず、その旨を表示します。",
+      "ref": "tooltip"
+    },
+    "tip.132": {
+      "en": "Smart Object — click to pick any object with multi-cue refinement.\n\nCombines AI Selection + Edge Snap by default, with live opt-in Depth, Color, and Luminance matching in Smart Refine.\nLeft-click to include, Right-click or Alt+click to exclude.",
+      "zh_TW": "智慧物件 — 點選任一物件，並以多重線索精修。\n\n預設結合 AI 選取＋邊緣貼齊，並可在智慧精修中即時選擇深度、色彩與明度比對。\n左鍵加入，右鍵或 Alt+點擊排除。",
+      "ja": "スマートオブジェクト — クリックして任意のオブジェクトを選び、複数手がかりで整えます。\n\n初期値は AI 選択＋エッジ吸着。スマート調整で深度、カラー、輝度の照合をライブで追加できます。\n左クリックで含め、右クリックまたは Alt+クリックで除外。",
+      "ref": "tooltip"
+    },
+    "tip.133": {
+      "en": "Spherical suits wide/multi-row panoramas; Cylindrical keeps vertical lines straight along the horizon; Planar keeps straight lines on flat architectural facades or murals.",
+      "zh_TW": "球面適合寬幅／多列全景；圓柱可讓地平線一帶的垂直線保持筆直；平面可讓建築立面或壁畫的直線保持筆直。",
+      "ja": "球面は広角／複数段のパノラマ向き。円筒は地平線沿いの垂直線をまっすぐ保ちます。平面は建築ファサードや壁画の直線を保ちます。",
+      "ref": "tooltip"
+    },
+    "tip.134": {
+      "en": "Start from the camera's own tone (fitted to its embedded JPEG) instead of the flat RAW rendering. Sliders still edit the RAW data.",
+      "zh_TW": "從相機本身的色調開始（對齊內嵌 JPEG），而不是平坦的 RAW 演算。滑桿仍編修 RAW 資料。",
+      "ja": "平坦な RAW 現像ではなく、カメラ自身のトーン（埋め込み JPEG に合わせたもの）から始めます。スライダーは引き続き RAW データを編集します。",
+      "ref": "tooltip"
+    },
+    "tip.135": {
+      "en": "Strength of the active .cube LUT (ignored for .xmp)",
+      "zh_TW": "目前 .cube LUT 的強度（.xmp 會忽略）",
+      "ja": "有効な .cube LUT の強さ（.xmp では無視）",
+      "ref": "tooltip"
+    },
+    "tip.136": {
+      "en": "Strength of the active .cube LUT on this photo (list thumbs stay at 100%)",
+      "zh_TW": "這張照片上目前 .cube LUT 的強度（清單縮圖維持 100%）",
+      "ja": "この写真での有効な .cube LUT の強さ（リストのサムネイルは 100% のまま）",
+      "ref": "tooltip"
+    },
+    "tip.137": {
+      "en": "Subject — one press, no aiming.\n\nFinds whatever stands out and masks it. When the camera recorded an AF / focus point, that point biases which object is kept if several stand out.\n\nIt returns ONE mask: if two people stand together they come back in the same one. Includes live Smart Refine (Edge Snap + Depth / Color / Luminance). To mask just one specific object, use Smart Object.",
+      "zh_TW": "主體 — 按一下即可，不必瞄準。\n\n找出畫面中最突出的對象並遮罩。若相機記錄了 AF／對焦點，多個對象同時突出時會偏向該點。\n\n只會得到一個遮罩：兩人站在一起會在同一個遮罩裡。包含即時智慧精修（邊緣貼齊＋深度／色彩／明度）。若只要單一特定物件，請用智慧物件。",
+      "ja": "被写体 — 狙わずワンクリック。\n\n目立つものを見つけてマスクします。カメラが AF／フォーカス点を記録していれば、複数が目立つときその点を優先します。\n\n返るマスクは1つです。2人が並んでいれば同じマスクになります。ライブのスマート調整（エッジ吸着＋深度／カラー／輝度）を含みます。特定の1つだけをマスクするならスマートオブジェクトを使ってください。",
+      "ref": "tooltip"
+    },
+    "tip.138": {
+      "en": "Subtract — cut a NEW shape out of the selected mask (Brush, Gradient, Range or AI), kept as its own component you can edit or delete later.\n\nTo rub out coverage by hand, use the brush's Erase (X) instead.",
+      "zh_TW": "減去 — 從選取遮罩切出新形狀（筆刷、漸層、範圍或 AI），並保留為之後可編輯或刪除的獨立元件。\n\n若要手動擦掉覆蓋範圍，請改用筆刷的擦除 (X)。",
+      "ja": "減算 — 選択中マスクから新しい形を切り取ります（ブラシ、グラデーション、範囲、AI）。後から編集・削除できる独立コンポーネントとして残ります。\n\n手で適用範囲を消す場合はブラシの消去 (X) を使ってください。",
+      "ref": "tooltip"
+    },
+    "tip.139": {
+      "en": "Suppress moving subjects that differ between exposures while preserving highlight and shadow recovery.",
+      "zh_TW": "抑制各曝光之間移動的主體，同時保留亮部與暗部修復。",
+      "ja": "露出間で異なる動く被写体を抑えつつ、ハイライトとシャドウの復元を保ちます。",
+      "ref": "tooltip"
+    },
+    "tip.140": {
+      "en": "Switch map style (Map / Dark / Satellite / Terrain)",
+      "zh_TW": "切換地圖樣式（地圖／深色／衛星／地形）",
+      "ja": "地図スタイルを切り替え（地図 / ダーク / 衛星 / 地形）",
+      "ref": "tooltip"
+    },
+    "tip.141": {
+      "en": "The agent may use its own image generation. Saves a new JPEG next to the source — never overwrites the RAW.",
+      "zh_TW": "代理可能使用自己的影像生成。會在來源旁儲存新的 JPEG — 絕不會覆寫 RAW。",
+      "ja": "エージェントは独自の画像生成を使う場合があります。ソースの隣に新しい JPEG を保存し、RAW は上書きしません。",
+      "ref": "tooltip"
+    },
+    "tip.142": {
+      "en": "The stitch itself is not previewed — the exposure controls act on each panel's fusion, so one panel is shown.",
+      "zh_TW": "拼接結果本身不會預覽 — 曝光控制作用在各張融合上，因此只顯示其中一張。",
+      "ja": "スティッチ自体はプレビューしません。露出操作は各パネルの融合に効くため、1枚だけ表示します。",
+      "ref": "tooltip"
+    },
+    "tip.143": {
+      "en": "This photo's colour in the source map",
+      "zh_TW": "這張照片在來源圖中的顏色",
+      "ja": "ソースマップ上でのこの写真の色",
+      "ref": "tooltip"
+    },
+    "tip.144": {
+      "en": "Tone-curve highlight region (ParametricHighlights). Not the Light-panel Highlights slider (Highlights2012).",
+      "zh_TW": "色調曲線亮部區域（ParametricHighlights）。不是光線面板的亮部滑桿（Highlights2012）。",
+      "ja": "トーンカーブのハイライト領域（ParametricHighlights）。ライトパネルのハイライトスライダー（Highlights2012）ではありません。",
+      "ref": "tooltip"
+    },
+    "tip.145": {
+      "en": "Uses AI (SCUNet) instead of the Chroma NR method above, for this export only.",
+      "zh_TW": "僅此次匯出改用 AI（SCUNet），不用上方的色度雜訊減少方法。",
+      "ja": "この書き出しのみ、上のクロマNR方式の代わりに AI（SCUNet）を使います。",
+      "ref": "tooltip"
+    },
+    "tip.146": {
+      "en": "Uses SCUNet AI denoise instead of the sidecar Chroma NR method (configure in Settings → AI & Models).",
+      "zh_TW": "改用 SCUNet AI 雜訊減少，不用附屬檔的色度雜訊減少方法（可在設定 → AI 與模型設定）。",
+      "ja": "サイドカーのクロマNR方式の代わりに SCUNet AI ノイズ低減を使います（設定 → AIとモデルで設定）。",
+      "ref": "tooltip"
+    },
+    "tip.147": {
+      "en": "Which photo each region is being taken from",
+      "zh_TW": "每個區域取自哪一張照片",
+      "ja": "各領域がどの写真から取られているか",
+      "ref": "tooltip"
+    },
+    "tip.148": {
+      "en": "While Adjust is open:\n• E or Esc closes the editor (restores browse RAW/JPEG mode)",
+      "zh_TW": "調整開啟時：\n• E 或 Esc 關閉編輯器（回到瀏覽 RAW／JPEG 模式）",
+      "ja": "調整を開いている間:\n• E または Esc でエディターを閉じます（閲覧の RAW/JPEG モードに戻ります）",
+      "ref": "tooltip"
+    },
+    "tip.149": {
+      "en": "While the Masks page is open:\n• E or Esc closes the editor (Esc first puts an armed brush away)\n• P arms Add on the selected mask (creates one if needed); press P again to put the brush away. Sweep or drag on the photo to paint\n• X arms Erase the same way — press again to put it away\n• Click Add / Erase to arm or disarm without a key\n• M shows or hides the coloured overlay of what is masked\n• Delete removes the selected mask\n• With a brush armed, two-finger scroll changes Brush Size (horizontal scroll changes Flow; Ctrl+scroll still zooms)\n• To start a SEPARATE mask rather than adding to this one, use Create new mask → Brush",
+      "zh_TW": "遮罩頁開啟時：\n• E 或 Esc 關閉編輯器（Esc 會先收起已啟用的筆刷）\n• P 在選取遮罩上啟用加入（需要時會新建）；再按 P 可收起筆刷。在照片上掃過或拖曳即可繪製\n• X 以同樣方式啟用擦除 — 再按一次可收起\n• 按加入／擦除可不靠按鍵啟用或停用\n• M 顯示或隱藏遮罩範圍的彩色疊加\n• Delete 刪除選取的遮罩\n• 啟用筆刷時，雙指捲動改變筆刷大小（水平捲動改變流量；Ctrl+捲動仍可縮放）\n• 若要另開獨立遮罩而不是加到目前這個，請用建立新遮罩 → 筆刷",
+      "ja": "マスクページを開いている間:\n• E または Esc でエディターを閉じます（Esc は先に起動中のブラシをしまいます）\n• P は選択中マスクで追加を起動します（必要なら新規作成）。もう一度 P でブラシをしまいます。写真をなぞるかドラッグして描きます\n• X も同様に消去を起動 — もう一度押すとしまいます\n• 追加／消去をクリックするとキーなしで起動／解除できます\n• M はマスク範囲の色付きオーバーレイを表示／非表示します\n• Delete は選択中マスクを削除します\n• ブラシ起動中は二本指スクロールでブラシサイズ（横スクロールは流量。Ctrl+スクロールはズーム）\n• 今のマスクに足すのではなく別マスクを始める場合は、新しいマスクを作成 → ブラシ",
+      "ref": "tooltip"
+    },
+    "tip.150": {
+      "en": "White-balance preset (Kelvin). As Shot uses the camera/EXIF color temperature when present; other entries are standard illuminant targets (not EXIF named modes).",
+      "zh_TW": "白平衡預設（Kelvin）。「拍攝時」會在有資料時使用相機／EXIF 色溫；其他項目是標準光源目標（不是 EXIF 命名模式）。",
+      "ja": "ホワイトバランスプリセット（Kelvin）。「撮影時」はカメラ／EXIF の色温度があればそれを使います。他の項目は標準光源ターゲットです（EXIF の名前付きモードではありません）。",
+      "ref": "tooltip"
+    },
+    "tip.151": {
+      "en": "Writes the AI-denoised, still scene-linear RAW data as a DNG that opens in Lightroom / ACR / RAWviewer with full white balance and exposure latitude. Your edits are not baked in.",
+      "zh_TW": "將 AI 減少雜訊後仍為場景線性的 RAW 資料寫成 DNG，可在 Lightroom／ACR／RAWviewer 開啟，並保留完整白平衡與曝光餘裕。你的編修不會烘焙進去。",
+      "ja": "AIノイズ低減後もシーンリニアな RAW データを DNG として書き出し、Lightroom / ACR / RAWviewer でホワイトバランスと露出の余裕を保ったまま開けます。編集は焼き込まれません。",
+      "ref": "tooltip"
+    },
+    "tip.152": {
+      "en": "Writes the averaged, still scene-linear result as a 16-bit linear DNG, so white balance, exposure and highlight recovery keep working in any RAW editor. Off: a 16-bit TIFF in display colour. JPEG/HEIF stacks are always saved as TIFF.",
+      "zh_TW": "將平均後仍為場景線性的結果寫成 16 位元線性 DNG，讓白平衡、曝光與亮部修復在任何 RAW 編輯器中仍可用。關閉：以顯示色彩儲存 16 位元 TIFF。JPEG／HEIF 堆疊一律存成 TIFF。",
+      "ja": "平均化後もシーンリニアな結果を 16 ビットリニア DNG として書き出し、どの RAW エディターでもホワイトバランス、露出、ハイライト復元が使えるようにします。オフ: 表示色の 16 ビット TIFF。JPEG/HEIF スタックは常に TIFF で保存します。",
+      "ref": "tooltip"
+    },
+    "tip.153": {
+      "en": "XMP preset — click to paste onto this image; click again to deselect",
+      "zh_TW": "XMP 預設 — 按一下貼到這張影像；再按一次取消選取",
+      "ja": "XMPプリセット — クリックしてこの画像に貼り付け。再クリックで選択解除",
+      "ref": "tooltip"
+    },
+    "tip.154": {
+      "en": "Zoom in",
+      "zh_TW": "放大",
+      "ja": "拡大",
+      "ref": "tooltip"
+    },
+    "tip.155": {
+      "en": "Zoom out",
+      "zh_TW": "縮小",
+      "ja": "縮小",
+      "ref": "tooltip"
+    },
+    "tip.search.1": {
+      "en": "Searches EXIF metadata, filenames, and GPS places.\nEnable Semantic Search in Settings → AI & Models for AI search.",
+      "zh_TW": "搜尋 EXIF 中繼資料、檔名與 GPS 地點。\n請在設定 → AI 與模型啟用語意搜尋，以使用 AI 搜尋。",
+      "ja": "EXIFメタデータ、ファイル名、GPSの場所を検索します。\nAI検索を使うには 設定 → AIとモデル でセマンティック検索を有効にしてください。",
+      "ref": "tooltip"
+    },
+    "tip.search.2": {
+      "en": "Queries match EXIF metadata, filenames, and GPS places.\nEnable Semantic Search in Settings → AI & Models for AI search.",
+      "zh_TW": "查詢會比對 EXIF 中繼資料、檔名與 GPS 地點。\n請在設定 → AI 與模型啟用語意搜尋，以使用 AI 搜尋。",
+      "ja": "クエリは EXIF メタデータ、ファイル名、GPS の場所に一致します。\nAI検索を使うには 設定 → AIとモデル でセマンティック検索を有効にしてください。",
+      "ref": "tooltip"
     }
   }
 }

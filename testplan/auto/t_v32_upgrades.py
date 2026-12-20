@@ -357,6 +357,18 @@ def test_in_app_language_switcher() -> None:
     assert i18n.translate_text("Share to AI agent", locale="zh_TW") == "分享給 AI 代理"
     assert i18n.translate_text("Open with other app...", locale="zh_TW") == "用其他 App 開啟…"
     assert i18n.translate_text("Choose Editing App", locale="zh_TW") == "選擇編輯 App"
+    reset_zh = i18n.translate_text("Click to reset", locale="zh_TW")
+    assert reset_zh != "Click to reset", reset_zh
+    copy_tip = i18n.translate_text(
+        "Copy this image's edit settings (session clipboard) (⌘C)", locale="zh_TW"
+    )
+    assert copy_tip != "Copy this image's edit settings (session clipboard) (⌘C)", copy_tip
+    assert "⌘C" in copy_tip, copy_tip
+    settings_tip = i18n.translate_text("Settings (⌘,)", locale="zh_TW")
+    assert settings_tip != "Settings (⌘,)", settings_tip
+    assert "⌘," in settings_tip, settings_tip
+    assert i18n.translate_text("Rate 3 stars (3)", locale="zh_TW") == "評 3 星（3）"
+    assert i18n.translate_text("Red label (6)", locale="zh_TW").startswith("紅")
 
     w = QWidget()
     lay = QVBoxLayout(w)
@@ -410,9 +422,15 @@ def test_in_app_language_switcher() -> None:
     try:
         assert [b.text() for b in panel._panel_tabs._buttons] == ["全域", "遮罩", "外觀", "局部"]
         assert panel.sect_light.title_lbl.text() == "光線", panel.sect_light.title_lbl.text()
+        copy_tip = panel._copy_btn.toolTip()
+        assert copy_tip != "Copy this image's edit settings (session clipboard) (⌘C)", copy_tip
+        assert "拷貝" in copy_tip or "複製" in copy_tip, copy_tip
+        reset_tip = panel._auto_tone_btn.toolTip()
+        assert "自動" in reset_tip, reset_tip
         i18n.set_language("en", root_widget=panel)
         assert [b.text() for b in panel._panel_tabs._buttons] == ["GLOBAL", "MASKS", "LOOKS", "LOCAL"]
         assert panel.sect_light.title_lbl.text() == "LIGHT", panel.sect_light.title_lbl.text()
+        assert "Copy this image's edit settings" in panel._copy_btn.toolTip()
     finally:
         i18n.set_language("en")
         panel.close()

@@ -85,6 +85,16 @@ def _set_tr_text(widget, english: str) -> None:
         widget.setText(english)
 
 
+def _set_tr_tip(widget, english: str) -> None:
+    """Keep the English tooltip source on ``widget`` and show the translation."""
+    try:
+        from i18n import set_translated_tooltip
+
+        set_translated_tooltip(widget, english)
+    except Exception:
+        widget.setToolTip(english or "")
+
+
 from raw_adjustments import (
     AS_SHOT_TEMP_KEY,
     CHROMA_NR_ON_VALUE,
@@ -1168,7 +1178,7 @@ class PanelTabBar(QWidget):
         """Explain a tab's state on hover; "" clears it."""
         if not (0 <= index < len(self._buttons)):
             return
-        self._buttons[index].setToolTip(tip or "")
+        _set_tr_tip(self._buttons[index], tip or "")
 
     def badge_text(self, index: int) -> str:
         """The count currently shown on a tab ("" when none)."""
@@ -3203,11 +3213,11 @@ class ImageAdjustPanelWidget(QWidget):
         if btn is None:
             return
         if self._dock_side == "left":
-            btn.setToolTip("Move Adjust panel to the right")
+            _set_tr_tip(btn, "Move Adjust panel to the right")
             icon_name = "dock_right"
             fallback = "→"
         else:
-            btn.setToolTip("Move Adjust panel to the left")
+            _set_tr_tip(btn, "Move Adjust panel to the left")
             icon_name = "dock_left"
             fallback = "←"
         btn.setText("")
@@ -4064,7 +4074,7 @@ class ImageAdjustPanelWidget(QWidget):
             none_item.setData(Qt.ItemDataRole.UserRole, _LOOKS_NONE_KIND)
             none_item.setData(_LOOKS_NAME_ROLE, "")
             none_item.setText("None")
-            none_item.setToolTip("No Creative LUT — click to clear")
+            _set_tr_tip(none_item, "No Creative LUT — click to clear")
             none_row = _LooksRowWidget("None", _LOOKS_NONE_KIND)
             none_item.setSizeHint(QSize(_LOOKS_TILE_W, _LOOKS_TILE_H + _LOOKS_CAPTION_H))
             lw.addItem(none_item)
@@ -4078,10 +4088,11 @@ class ImageAdjustPanelWidget(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, kind)
                 item.setData(_LOOKS_NAME_ROLE, name)
                 item.setText(name)  # for accessibility / findItems
-                item.setToolTip(
+                _set_tr_tip(
+                    item,
                     "Creative LUT (.cube) — click to apply, click again to clear"
                     if kind == "cube"
-                    else "XMP preset — click to paste onto this image; click again to deselect"
+                    else "XMP preset — click to paste onto this image; click again to deselect",
                 )
                 row = _LooksRowWidget(name, kind)
                 row.remove_clicked.connect(
@@ -4326,10 +4337,11 @@ class ImageAdjustPanelWidget(QWidget):
         slider = getattr(self, "_lut_amount_slider", None)
         if slider is not None:
             slider.setEnabled(has_lut)
-            slider.setToolTip(
+            _set_tr_tip(
+                slider,
                 "Strength of the active .cube LUT on this photo (list thumbs stay at 100%)"
                 if has_lut
-                else "Select a Creative LUT to adjust amount"
+                else "Select a Creative LUT to adjust amount",
             )
         value_lbl = getattr(self, "_lut_amount_value", None)
         if value_lbl is not None:
@@ -4980,7 +4992,7 @@ class ImageAdjustPanelWidget(QWidget):
         if hint is not None:
             page = 1 if masks else 0
             hint.setText(self._HEADER_HINTS[page])
-            hint.setToolTip(self._HEADER_HINT_TIPS[page])
+            _set_tr_tip(hint, self._HEADER_HINT_TIPS[page])
 
         # Copy/Paste carry the GLOBAL edit and nothing else: they work off
         # get_adjustments(), which never contains masks (main.py injects the
@@ -6931,7 +6943,8 @@ class ImageAdjustPanelWidget(QWidget):
             act = menu.addAction(label)
             if btn is not None and not btn.isEnabled():
                 act.setEnabled(False)
-                act.setToolTip(btn.toolTip())
+                saved_tip = btn.property("_i18n_en_tip")
+                _set_tr_tip(act, str(saved_tip) if saved_tip else btn.toolTip())
             act.triggered.connect(lambda _c=False, k=kind: self._on_mask_create_clicked(k))
 
         if ai_ok:
@@ -7196,15 +7209,19 @@ class ImageAdjustPanelWidget(QWidget):
             f"or use Smart Object\nto pick a specific object instead."
         )
         if arming is not None:
-            self._ai_tool_tips.setdefault(kind, arming.toolTip())
+            saved_tip = arming.property("_i18n_en_tip")
+            self._ai_tool_tips.setdefault(
+                kind, str(saved_tip) if saved_tip else arming.toolTip()
+            )
             arming.setEnabled(not used)
-            arming.setToolTip(used_tip if used else self._ai_tool_tips[kind])
+            _set_tr_tip(arming, used_tip if used else self._ai_tool_tips[kind])
         if create is not None:
             create.setEnabled(not used)
-            create.setToolTip(
+            _set_tr_tip(
+                create,
                 used_tip
                 if used
-                else self._MASK_CREATE_TIPS.get(kind, create.toolTip())
+                else self._MASK_CREATE_TIPS.get(kind, create.toolTip()),
             )
 
     def set_ai_mask_tools_enabled(self, enabled: bool) -> None:
@@ -8598,13 +8615,21 @@ class ImageAdjustPanelWidget(QWidget):
             # triangle that shifts the 13px icon off-center inside the 22x22 box.
             self._header_export_menu = export_menu
             header_export.setEnabled(export_btn.isEnabled())
-            header_export.setToolTip(export_btn.toolTip())
+            saved_export_tip = export_btn.property("_i18n_en_tip")
+            _set_tr_tip(
+                header_export,
+                str(saved_export_tip) if saved_export_tip else export_btn.toolTip(),
+            )
         if is_raw:
-            export_btn.setToolTip("Export baked image (TIFF / JPEG / WebP)")
+            _set_tr_tip(export_btn, "Export baked image (TIFF / JPEG / WebP)")
         else:
-            export_btn.setToolTip("Export baked image (JPEG / WebP)")
+            _set_tr_tip(export_btn, "Export baked image (JPEG / WebP)")
         if header_export is not None:
-            header_export.setToolTip(export_btn.toolTip())
+            saved_export_tip = export_btn.property("_i18n_en_tip")
+            _set_tr_tip(
+                header_export,
+                str(saved_export_tip) if saved_export_tip else export_btn.toolTip(),
+            )
 
 
 
