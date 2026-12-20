@@ -35,7 +35,7 @@ Build outputs:
 
 | Profile | Windows | macOS |
 |---------|---------|-------|
-| **Unified / Plus+Standard** | `dist/RAWviewer_Setup.exe` (wizard picks edition) | `dist/RAWviewer-v3.0-macOS.zip` |
+| **Unified / Plus+Standard** | `dist/RAWviewer_Setup.exe` (wizard picks edition) | `dist/RAWviewer.app` + macOS zip |
 | **Standard only (macOS)** | — | `dist/RAWviewer-v3.0-macOS-Lite.zip` |
 
 Dependencies are in `pixi.toml`. Packaging scripts use a local `rawviewer_env/` venv when building release artifacts.
@@ -95,15 +95,15 @@ On every launch, RAWviewer reads **installed system RAM** (not free RAM at that 
 | **low** | &lt; 10 GB | 8 GB MacBook Air | Face scan off during indexing; fewer parallel workers; smaller preview cache; less idle prefetch |
 | **medium** | 10–14 GB | 12 GB unified | Moderate limits on workers and cache |
 | **balanced** | 14–20 GB | 16 GB | Light tuning (default on many laptops) |
-| **high** | 20–28 GB | 24 GB | Slightly higher cache / worker caps |
-| **ultra** | ≥ 28 GB | 32 GB+ studio machines | Stock app defaults (no overrides) |
+| **high** | 20–28 GB | 24 GB | Higher preview cache; 3 Adjust edit bases; 4 unpack slots; 320 MB Adjust stage cache |
+| **ultra** | ≥ 28 GB | 32 GB+ studio machines | 4 Adjust edit bases; 5 unpack slots; preview cache max 40; 384 MB Adjust stage cache |
 
 **What you might notice**
 
 - Startup log (dev / Terminal): `[PROFILE] memory tier=balanced (16.0 GB RAM)`
 - A note file: `~/.rawviewer_cache/memory_tier.json` (tier, RAM, how many defaults were applied)
-- **Lite** builds still use Lite profile defaults first; RAM tier only fills in gaps
-- **Full** on an 8 GB Mac: semantic AI search can still run, but face indexing is disabled automatically to reduce memory pressure
+- **3.2 ships one unified edition.** Older Lite/Standard profile flags still exist for source builds; RAM tier fills remaining gaps
+- On an 8 GB Mac, semantic AI search can still run if enabled, but face indexing is disabled automatically to reduce memory pressure
 - **Relaunch (v2.4.1+):** Session restore staggers full decode and prefetch so reopening the last folder is less likely to OOM; see release notes if fit view stays soft for a few seconds
 
 **Disable auto-tuning** (use only your own env vars or scripts):
@@ -142,6 +142,9 @@ Semantic batch/chunk size for AI indexing is **auto-tuned separately** on first 
 | `RAWVIEWER_SHARE_SHOW_AIRDROP=0` | Hide AirDrop from the Qt share menu (default is shown) |
 | `RAWVIEWER_AIRDROP_PERFORM=0` | After osascript fails, skip in-process AirDrop and go straight to Finder |
 | `RAWVIEWER_EDIT_BASE_MAX_EDGE` | Cap working Adjust decode long edge (RAM tier sets this on ≤16 GB; export uncapped) |
+| `RAWVIEWER_EDIT_BASE_LRU_MAX` | How many working Adjust bases to keep for A↔B revisit (default 2; high 3; ultra 4; clamp 1–6) |
+| `RAWVIEWER_UNPACK_STASH_SLOTS` | How many LibRaw unpack mosaics to keep (default 3; high 4; ultra 5) |
+| `RAWVIEWER_PREVIEW_CACHE_ITEMS_MAX` | Upper bound for the in-memory preview LRU (RAM tier may raise this on 24 GB+) |
 | `RAWVIEWER_BANDED_WORKERS` | Max row-band threads for export/uncached edit (default min(4, OMP); RAM tier 2 on ≤12 GB) |
 | `RAWVIEWER_INDEX_DEFER_FACE_SCAN=1` | Defer face scan until after semantic index (default) |
 | `RAWVIEWER_SEMANTIC_PREP_WORKERS` | Parallel CPU workers before AI encode (RAM tier may set this) |
@@ -167,11 +170,11 @@ Full list and dev defaults: [`scripts/Launch/README.md`](../scripts/Launch/READM
 
 ## UI languages
 
-Prepared copy (not loaded at runtime yet): [`i18n/catalog.json`](../i18n/catalog.json) — English source, Traditional Chinese, Japanese. See [`i18n/README.md`](../i18n/README.md). Language will follow the OS once `QTranslator` is wired; there is no in-app language picker until then.
+Runtime UI language is `src/i18n.py`. Switch live from **File → Language** (`English`, `繁體中文`, `日本語`, or System Default). Catalog notes: [`i18n/README.md`](../i18n/README.md).
 
 ## Upcoming / remaining work
 
-Not-done / later trains: README [Looking ahead](../README.md#looking-ahead) (**3.2+ on `development`**). **3.1.0 is the stability + performance patch vs 3.0.2 on `main`**, not the mask/feature release: [RELEASE_NOTES.md](../RELEASE_NOTES.md#version-310) and [`testplan/TEST_PLAN_3.1.md`](../testplan/TEST_PLAN_3.1.md).
+Not-done / later trains: README [Looking ahead](../README.md#looking-ahead). Current shipping notes: [RELEASE_NOTES.md](../RELEASE_NOTES.md) and [`testplan/TEST_PLAN_3.2.md`](../testplan/TEST_PLAN_3.2.md).
 
 **Shipped in 3.0:** Fast RAW vs 2.5, Adjust panel (HSL, Creative LUT, WB presets, crop, D&B + Heal, vignette/dehaze, XMP presets), OpenMP LibRaw in macOS packages, star ratings, burst / Compare (**C**), Lite without torch, gallery loading overhaul. GPU **viewport** on by default (`RAWVIEWER_GPU_VIEW=0` to disable).
 
@@ -187,8 +190,8 @@ Not-done / later trains: README [Looking ahead](../README.md#looking-ahead) (**3
 - **RAW recovery preview** — **P** key: half-res Reconstruct decode + local polish; **not** the Adjust Highlights/Shadows sliders (**v2.5.0**). Edit-base (Adjust working buffer) also Reconstructs clipped CFA, then restores browse brightness — default Adjust is not the P-key preview.
 - **Clipping overlay** — **J** key (`exposure_clipping.py`; **v2.5.0**)
 - **Lite profile** — no torch/kornia; semantic/face off; CPU Fast RAW + Adjust (**v3.0.0**)
-- **Headless MCP** — later train (**3.2+**, not 3.1.0). Code may be in the working tree (`src/rawviewer_mcp/`; **[MCP.md](MCP.md)**).
+- **Headless MCP** — `src/rawviewer_mcp/`; see **[MCP.md](MCP.md)**. Live XMP reload updates Adjust and gallery tiles.
 
-## Headless MCP *(3.2+, not 3.1.0 shipping)*
+## Headless MCP
 
-AI agents can develop photos without the GUI when that train ships. All paths are rooted (`--root` / `RAWVIEWER_MCP_ROOT`). See **[MCP.md](MCP.md)**.
+AI agents can develop photos without the GUI. All paths are rooted (`--root` / `RAWVIEWER_MCP_ROOT`). See **[MCP.md](MCP.md)**.

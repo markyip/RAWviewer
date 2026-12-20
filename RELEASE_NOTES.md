@@ -6,6 +6,15 @@
 ## 🚀 Version 3.2.0
 **Status: merged onto `main` (unifying RAWviewer into a single modular edition and combining the full 3.2 train with `3.1.0` + follow-ups).**
 
+### Follow-ups after the 3.2.0 `main` merge
+
+- **Adjust panel layout:** the panel stays usable at minimum width and in light appearance. The Global header hint is only the close key.
+- **ColorChecker lives in Settings:** camera-body profiles moved out of Adjust into **Settings → Camera** (also **Tools → Camera Color Calibration…**). Adjust still shows the active profile banner and **Remove**.
+- **Adjust / gallery / Rust review fixes:** Lightroom-style mask handles, undo, gallery zoom/search, and Rust edit/mask kernels were reviewed and tightened. Live Adjust preview stays on the CPU so it matches export.
+- **Decode and cache follow-ups:** oriented edit bases are packed to C-order once. Identical Adjust preview encodes are reused. Filmstrip, compare, and map UI reads stay on memory cache. Entering gallery cancels leftover idle full-decode / EDR work. Mask overlays rebuild at the 1280 px stroke cap. Smart Refine edge snap runs off the UI thread.
+- **Memory tiers:** 16 GB machines keep conservative multi-photo caches. 24 GB (`high`) keeps 3 edit bases and 4 unpack slots; 32 GB+ (`ultra`) keeps 4 edit bases, 5 unpack slots, and a larger preview cache. Adjust stage-cache budgets rise with those tiers so tone, detail, and the encoded preview can stay resident.
+- **Apple Silicon acceleration:** MobileCLIP search already prefers Core ML. Subject masks already use Apple Vision on the Neural Engine. BiRefNet / SCUNet Core ML was measured slower or hung during compile, so those models stay on the current CPU path.
+
 ### System Requirements
 
 - **macOS 15 Sequoia or newer** (was macOS 13). Every bundled library is now checked against that minimum at build time; earlier 3.2 builds silently required the build Mac's macOS because LibRaw and pyexiv2's Homebrew dependencies were built for it. Windows 10+ is unchanged.
@@ -32,7 +41,7 @@
 ### Unified Edition, In-App Settings & Custom ONNX Models
 
 - **One Unified `RAWviewer` Edition:** Consolidated Standard/Lite and Plus into a single app (`CFBundleDisplayName = RAWviewer`) — no separate installers or edition gates.
-- **4-Tab In-App Settings (`Cmd+,` / `Ctrl+,`):** Configure General/Language, Performance & Memory budgets, Cache/Database maintenance, and **AI & Models** — including 4 per-feature built-in AI toggles (*Semantic Search*, *Face Detection & People*, *AI Masks*, *AI Export Enhance*) and one-click disk removal of any downloaded model (including MobileCLIP).
+- **5-Tab In-App Settings (`Cmd+,` / `Ctrl+,`):** Configure General, Gallery & Workflow, Memory & Storage, **AI & Models**, and **Camera** — including 4 per-feature built-in AI toggles (*Semantic Search*, *Face Detection & People*, *AI Masks*, *AI Export Enhance*), one-click disk removal of any downloaded model (including MobileCLIP), and ColorChecker camera-body profiles.
 - **SkySpotter-Compatible Custom ONNX Models & Magic Wand Auto-Sort (`custom_models.py`):** Import custom `.onnx` files, model folders (`labels.txt` / `config.json` / `preprocessor_config.json`), or `.zip` bundles into `~/.rawviewer/custom_models/`. Supports optional Stage-1 AF-biased subject crop (Apple Vision 0 MB on macOS, BiRefNet fallback), per-model enable toggles (manual trigger by default), `custom_model_predictions` SQLite caching + gallery Search integration, Tools menu actions, and Gallery **Magic Wand (`✦`)** auto-sorting into `<Label>/` subfolders with `.xmp` sidecar co-moving.
 
 ### Computational Merges, Workflow, Sharing, Maps & Localization

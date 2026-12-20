@@ -9,6 +9,15 @@
 
 **狀態：已合併至 `main`（整合為單一模組化版本，並彙整完整 3.2 車次於 `v3.1.0`＋後續更新之上）。**
 
+### 3.2.0 合併至 `main` 之後的後續更新
+
+- **Adjust 面板版面：** 最小寬度與淺色外觀下仍可操作。Global 標題提示只保留關閉鍵。
+- **ColorChecker 改到設定：** 機身描述檔從 Adjust 移到 **設定 → 相機**（也可走 **工具 → 相機色彩校正…**）。Adjust 仍顯示目前描述檔橫幅與 **Remove**。
+- **Adjust／圖庫／Rust 審查修正：** Lightroom 風格遮罩控制點、復原、圖庫縮放／搜尋，以及 Rust 編輯／遮罩核心都已複核收斂。即時 Adjust 預覽維持 CPU，與匯出一致。
+- **解碼與快取後續：** 旋轉後的編輯底圖會先壓成 C-order。相同 Adjust 預覽編碼會重用。膠卷、比較與地圖的 UI 讀取只走記憶體快取。進入圖庫會取消尚未完成的閒置全解析／EDR 工作。遮罩疊圖以 1280 px 筆畫上限重建。Smart Refine 邊緣吸附改在 UI 執行緒之外。
+- **記憶體分級：** 16 GB 機器維持保守的多張快取。24 GB（`high`）保留 3 張編輯底圖與 4 個 unpack 槽；32 GB 以上（`ultra`）保留 4 張編輯底圖、5 個 unpack 槽，以及較大的預覽快取。Adjust 階段快取預算隨分級提高，讓色調、細節與已編碼預覽能留在記憶體。
+- **Apple Silicon 加速：** MobileCLIP 搜尋已優先走 Core ML。主體遮罩已由 Apple Vision 使用 Neural Engine。BiRefNet／SCUNet 的 Core ML 先前量到較慢或編譯卡住，因此維持目前的 CPU 路徑。
+
 ### Lightroom 等級局部遮罩與人臉／人像遮罩
 
 - **遮罩疊色（`O`）：** `Overlay (O)` 顯示或隱藏遮罩區域的彩色疊加。右鍵 Overlay 可選 5 種疊色（*琥珀／紅／綠／白／黑*）。疊色依遮罩的線性 Alpha 顯示；啟用橡皮擦時會自動顯示。Dodge/Burn 仍使用自己的 `Mask (M)`。
@@ -30,7 +39,7 @@
 ### 單一整合版、App 內設定與自訂 ONNX 模型
 
 - **單一整合 `RAWviewer` 版本：** 將 Standard／Lite 與 Plus 合併為單一應用程式（`CFBundleDisplayName = RAWviewer`），不再區分雙版本安裝包。
-- **4 分頁 App 內設定（`Cmd+,`／`Ctrl+,`）：** 集中管理一般／語言、效能與記憶體預算、快取與資料庫維護，以及 **AI 與模型**——提供 4 項內建 AI 功能獨立開關（*語意搜尋*、*人臉與人物*、*AI 遮罩*、*AI 匯出增強*），並可一鍵移除任何已下載模型（包含 MobileCLIP）。
+- **5 分頁 App 內設定（`Cmd+,`／`Ctrl+,`）：** 集中管理一般、圖庫與工作流程、記憶體與儲存、**AI 與模型**，以及**相機**——提供 4 項內建 AI 功能獨立開關（*語意搜尋*、*人臉與人物*、*AI 遮罩*、*AI 匯出增強*）、一鍵移除任何已下載模型（包含 MobileCLIP），以及 ColorChecker 機身描述檔。
 - **相容 SkySpotter 的自訂 ONNX 模型與魔術棒自動歸檔（`custom_models.py`）：** 可匯入 `.onnx`、模型資料夾（含 `labels.txt`／`config.json`／`preprocessor_config.json`）或 `.zip` 套件至 `~/.rawviewer/custom_models/`。支援選用 Stage-1 對焦偏向主體裁切（macOS 0 MB Apple Vision，其餘平台 BiRefNet 回退）、逐模型開關（預設手動觸發）、`custom_model_predictions` SQLite 快取與搜尋整合、Tools 選單操作，以及圖庫**魔術棒（`✦`）**自動歸檔至 `<Label>/` 子資料夾（同步搬移 `.xmp` sidecar）。
 
 ### 計算攝影合成、工作流程、分享、地圖與多語系

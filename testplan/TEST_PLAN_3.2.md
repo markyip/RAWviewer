@@ -55,8 +55,8 @@ A manual walkthrough for testers. The automated suites are in [`TEST_PLAN.md`](T
 | | |
 |---|---|
 | **Steps** | For each camera (Canon, Sony, Nikon HE, Fuji X-Trans): open single view, note the colour; press **E** (Adjust), touch nothing, compare; nudge Exposure +0.01 and back. Try the **Camera Match** curve and profile. Compare with Lightroom / Capture One / the camera JPEG if you have them. |
-| **Expected** | Opening Adjust doesn't visibly shift colour or brightness. Camera Match is close to the camera JPEG (skin, sky, foliage). X-Trans shows no maze or worm artefacts at 100%. Nikon HE files open (not a black or grey frame). |
-| **Fail** | A colour jump when entering Adjust; a magenta or green cast; X-Trans artefacts; an HE file fails to open. |
+| **Expected** | Opening Adjust doesn't visibly shift colour or brightness. Camera Match is close to the camera JPEG (skin, sky, foliage). X-Trans shows no maze or worm artefacts at 100%. Nikon HE files open (not a black or grey frame). **Settings → Camera** (or **Tools → Camera Color Calibration…**) opens ColorChecker. After saving a profile, a later photo from the same body picks it up. Adjust shows the profile banner and **Remove**. |
+| **Fail** | A colour jump when entering Adjust; a magenta or green cast; X-Trans artefacts; an HE file fails to open. ColorChecker controls appear on the Adjust panel. |
 
 ---
 
@@ -212,9 +212,9 @@ A manual walkthrough for testers. The automated suites are in [`TEST_PLAN.md`](T
 
 | | |
 |---|---|
-| **Steps** | Time with a stopwatch on **Mixed RAW** (500 files, cold cache after reboot): first gallery fill; indexing (semantic + text) for 500 photos with MobileCLIP and with SigLIP 2; AI denoise of one 45 MP RAW; noise stack of 5 frames. |
-| **Reference (Apple Silicon, rough, record yours)** | Measured on an M-series Mac during development: SigLIP 2 image embedding ~0.22 s/photo vs MobileCLIP Core ML ~0.32 s; OCR ~0.2–0.25 s/photo; NAFNet denoise of a 26 MP X-T4 RAF to DNG 38 s. Gallery fill and the noise stack were not timed: record them. |
-| **Fail** | Any UI freeze over 1 s while indexing; indexing more than 2× slower than 3.1 with the same model; numbers far off the reference above on similar hardware. |
+| **Steps** | Time with a stopwatch on **Mixed RAW** (500 files, cold cache after reboot): first gallery fill; indexing (semantic + text) for 500 photos with MobileCLIP and with SigLIP 2; AI denoise of one 45 MP RAW; noise stack of 5 frames. Then open a **portrait** RAW, press **E**, drag Exposure, and release. Switch back to gallery while a photo is still upgrading to full resolution. |
+| **Reference (Apple Silicon, rough, record yours)** | Measured on an M-series Mac during development: SigLIP 2 image embedding ~0.22 s/photo vs MobileCLIP Core ML ~0.32 s; OCR ~0.2–0.25 s/photo; NAFNet denoise of a 26 MP X-T4 RAF to DNG 38 s. Packed portrait Adjust drag resize is about 12 ms on a 16 GB M1 with the 2560 edit-base cap. Gallery fill and the noise stack were not timed: record them. |
+| **Fail** | Any UI freeze over 1 s while indexing; indexing more than 2× slower than 3.1 with the same model; numbers far off the reference above on similar hardware. Portrait Adjust drag feels stuck, or returning to gallery still kicks a leftover full decode of the previous photo. |
 
 ---
 

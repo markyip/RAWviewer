@@ -67,8 +67,9 @@
 - **Lightroom 等級局部遮罩系統** — 遮罩分頁以 **`Overlay (O)`** 顯示或隱藏彩色疊加，右鍵 Overlay 可選 5 種疊色，遮罩樹**滑鼠懸停即時預覽（Hover-to-Peek）**、明確 **`+ Add`／`− Subtract`／`∩ Intersect`** 元件合成流程、互動式**線性與放射漸層工具**（支援 XMP 持久化）、雙環筆刷游標與按住 **`Alt`/`Option`** 暫時切換繪製↔擦除、**主強度滑桿（Amount `0–200%`）**、**複製並反轉遮罩**、**重設遮罩滑桿**、跨照片**複製／貼上遮罩**、**復原＋重做（`Ctrl/Cmd+Z`／`Ctrl/Cmd+Shift+Z`）**，以及放大時 `Space`＋拖曳平移。
 - **AI 遮罩、人臉／人像遮罩與閉眼偵測** — **macOS Apple Vision** 即時多主體挑選器（約 25 ms、0 MB 下載）與**人臉／人像遮罩**（透過 76 點人臉關鍵點一鍵建立 `臉部肌膚`、`眼睛`、`眉毛`、`嘴唇`、`牙齒`、`整張臉` 遮罩，macOS 0 MB，其他平台自動回退 OpenCV）、**Depth Anything 3 Small（`DA3-SMALL`）**、**SAM 2.1 Hiera-Tiny＋負向點擊（右鍵／`Alt+點擊`）**、零額外空間 **Guided Filter 邊緣吸附**，以及旋轉不變的**眨眼／閉眼偵測**（連拍清晰度排序自動優先張眼銳利幀、`Tools → Scan Folder for Blinks / Closed Eyes…`、`has:blink`／`no:blink` 搜尋）。
 - **圖庫頂部半透明懸浮搜尋、智慧篩選抽屜與捲動日期** — 常駐圖庫上方中央的細長半透明**搜尋膠囊**，聚焦時平滑展開為動態**智慧篩選抽屜**（一鍵 **Scan Faces in Folder**、圓形人物頭像晶片、GPS 地點標籤、自訂模型標籤與快速篩選）；拖曳圖庫捲軸時顯示拍攝日期，以及 60 fps 暗房微動畫按鈕回饋。
-- **單一整合版、App 內設定與自訂 ONNX 模型（相容 SkySpotter）** — 將 Standard（Lite）與 Plus 合併為**單一 `RAWviewer`**，新增 4 分頁**設定視窗（`Cmd+,`／`Ctrl+,`）**：可逐項開關內建 AI 功能（*語意搜尋*、*人臉與人物*、*AI 遮罩*、*AI 匯出增強*）並一鍵移除已下載模型（含 MobileCLIP）。支援匯入自訂 **ONNX 分類模型**（`.onnx`、含 `labels.txt`/`config.json` 資料夾或 `.zip`，例如 [SkySpotter](https://github.com/markyip/SkySpotter)），提供可選 Stage-1 對焦偏向主體裁切、逐模型開關（預設手動觸發）、搜尋整合與**魔術棒（`✦`）**自動分類歸檔至 `<Label>/` 子資料夾（同步搬移 `.xmp` sidecar）。
-- **計算攝影合成、動態補償 HDR 與鏡頭畸變** — **對焦疊加**（純 OpenCV Guided Filter、16-bit 暗部清晰度）、**HDR 合成**新增**動態補償去鬼影**（DIS 光流＋殘影抑制）、**全景拼接**（球面／柱面／平面）、**HDR 全景**即時微調對話框、**lensfunpy** 畸變比對＋手動畸變、ColorChecker 相機校正、變形鏡頭反壓平，以及完整**點陣顯影**（JPEG／TIFF／WebP／PNG／BMP + XMP）。
+- **單一整合版、App 內設定與自訂 ONNX 模型（相容 SkySpotter）** — 將 Standard（Lite）與 Plus 合併為**單一 `RAWviewer`**，**設定視窗（`Cmd+,`／`Ctrl+,`）**分為五頁：一般、圖庫與工作流程、記憶體與儲存、**AI 與模型**、**相機**。可逐項開關內建 AI 功能（*語意搜尋*、*人臉與人物*、*AI 遮罩*、*AI 匯出增強*）並一鍵移除已下載模型（含 MobileCLIP）。**設定 → 相機**保存 ColorChecker 機身描述檔。支援匯入自訂 **ONNX 分類模型**（`.onnx`、含 `labels.txt`/`config.json` 資料夾或 `.zip`，例如 [SkySpotter](https://github.com/markyip/SkySpotter)），提供可選 Stage-1 對焦偏向主體裁切、逐模型開關（預設手動觸發）、搜尋整合與**魔術棒（`✦`）**自動分類歸檔至 `<Label>/` 子資料夾（同步搬移 `.xmp` sidecar）。
+- **計算攝影合成、動態補償 HDR 與鏡頭畸變** — **對焦疊加**（純 OpenCV Guided Filter、16-bit 暗部清晰度）、**HDR 合成**新增**動態補償去鬼影**（DIS 光流＋殘影抑制）、**全景拼接**（球面／柱面／平面）、**HDR 全景**即時微調對話框、**lensfunpy** 畸變比對＋手動畸變、變形鏡頭反壓平，以及完整**點陣顯影**（JPEG／TIFF／WebP／PNG／BMP + XMP）。ColorChecker 校正放在**設定 → 相機**。
+- **Adjust、圖庫與解碼後續修正** — Adjust 面板在最小寬度與淺色外觀下仍可操作。旋轉後的 RAW 編輯底圖會先壓成連續記憶體，直幅 settle 較穩。膠卷與比較在 UI 執行緒只讀記憶體快取。回到圖庫會取消尚未完成的閒置全解析解碼。24 GB 以上機器會多留 Adjust 底圖與 unpack mosaic，方便 A↔B 來回。語意搜尋在 macOS 已走 Core ML；主體遮罩已由 Apple Vision 使用 Neural Engine。即時 Adjust 維持 CPU，讓預覽與匯出一致。
 - **Rust 混合運算核心（`rust/rawviewer_core`）＋LibRaw 202611** — 45 MP 全解析度 CPU RAW 解碼**快約 5.9×**（`397 ms → 67.5 ms`）、半解析度**快約 4.9×**、16-bit TIFF 匯出**快約 1.9×**、8-bit 抖動編碼**快約 4.7×**、峰值中介記憶體**降低約 40×**，並透過 LibRaw 202611 原生解碼 **Nikon HE/HE\*** 及支援 `nefx`/`crn`。
 - **分享、純 Qt 地圖、MCP 即時重載與篩片工具** — 升級版 **macOS 分享**（AirDrop JPEG＋RAW、訊息、自動偵測 WhatsApp／LINE／Signal／Telegram／WeChat）、純 Qt 互動地圖與**相簿地點地圖（`Shift+M`）**、**具名人物**分群（`Shift+P`＋`person:<name>`）、RAW+JPEG 成對、**AI 2× 放大強度滑桿（0–100%）**、Headless **MCP 伺服器**（`src/rawviewer_mcp/`）即時重載 XMP、**App 內語言切換**（`English`／`繁體中文`／`日本語`）、**真實 RAW 感光元件直方圖**、**對焦峰值（`V`）**、**快速 ±1 EV 檢查**與 **SHA-256 記憶卡匯入（`Ctrl+Shift+I`）**。
 
@@ -87,7 +88,7 @@
 
 常見相片格式會自動加入**開啟方式**。隨時可從「設定 → 應用程式」解除安裝。之後若要清快取，可執行安裝目錄內與 `RAWviewer.exe` 同層的 **`clear_cache.bat`**。
 
-### macOS（13 或更新）
+### macOS（15 Sequoia 或更新）
 
 1. 從 [Releases](https://github.com/markyip/RAWviewer/releases/latest) 下載單一整合版 **`RAWviewer`** macOS zip，雙擊解壓。
 2. 開啟**終端機**（Spotlight 搜尋「終端機」），輸入 `cd `（含一個空格），把解壓出的資料夾拖進終端機視窗，按 Return。
@@ -356,7 +357,7 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 |------|------|------|
 | **遮罩分頁＋AI 智慧分割** | 已完成 | 筆刷、亮度、色彩、反轉、群組（含 Add/Subtract 元件切換、群組/反轉筆刷繪製與擦除、Undo/Redo）；**macOS Apple Vision** 即時多主體挑選器（0 MB）、**Depth Anything 3 Small**、**SAM 2.1 Hiera-Tiny＋負向點擊（右鍵／Alt+點擊）**、**Guided Filter 邊緣吸附** |
 | **合成** — HDR、全景、全景 HDR、對焦疊加 | 已完成 | 純 OpenCV Guided Filter 對焦疊加、場景亮度 HDR＋去鬼影、球面／柱面／平面全景、即時 HDR 全景微調對話框 |
-| **點陣顯影與鏡頭畸變** | 已完成 | JPEG／TIFF／WebP／PNG／BMP + XMP；LibRaw 202611 原生 Nikon HE/HE\*；lensfunpy＋手動畸變＋色卡＋變形鏡頭反壓平 |
+| **點陣顯影與鏡頭畸變** | 已完成 | JPEG／TIFF／WebP／PNG／BMP + XMP；LibRaw 202611 原生 Nikon HE/HE\*；lensfunpy＋手動畸變＋變形鏡頭反壓平。ColorChecker 描述檔在**設定 → 相機** |
 | **分享與地圖** | 已完成 | 升級版 macOS 分享（AirDrop JPEG＋RAW、訊息、自動偵測 WhatsApp／LINE／Signal／Telegram／WeChat）；純 Qt 互動地圖與相簿地圖（`Shift+M`） |
 | **AI 2× 放大＋強度滑桿** | 已完成 | 匯出選項與匯出佇列提供 0–100% Real-ESRGAN 混合強度滑桿 |
 | **整理與匯出** | 已完成 | 具名人物／熟面孔分群（`Shift+P`＋`person:<name>`）、彩色標籤／關鍵字、RAW+JPEG 成對、冷資料夾已編輯縮圖重生、匯出樣板／去 GPS／浮水印／佇列 |

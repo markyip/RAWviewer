@@ -49,7 +49,7 @@ Replace **8-bit sRGB / gamma-space** adjust preview with a **scene-linear** pipe
 | Effects (vignette / dehaze) | Done | Paint-overlay vignette + Midpoint; LR Amount sign; whole-frame (not per-band) |
 | Dodge/Burn Effect Strength | Done | `DodgeBurnStrength` stops separate from Brush Flow |
 | XMP presets | Done | Managed `.xmp` library (import/apply/remove), same chrome as Creative LUT (`raw_xmp_presets.py`) |
-| Adjust zoom vs lite preview | Done | Zoomed-in view keeps settle buffer; Fit may use 640px lite (RAM-tier may shrink that edge) — see Performance review #27 |
+| Adjust zoom vs lite preview | Done | Zoomed-in view keeps settle buffer; Fit uses the adaptive fast-preview edge (ceiling 1600, floor 1024; RAM-tier may shrink that edge) — see Performance review #27 / #29 |
 | GPU vs CPU for Adjust ticks | Done | Live preview / settle stay host OpenCV. GPU is the OpenGL viewport plus Plus CUDA **full-res** demosaic (browse + export base). See GPU vs CPU below |
 | Identity tone-curve = default | Done | `tone_curve_serial_is_active()` so Reset / `is_default` treat `"0,0;255,255"` as unset |
 
@@ -712,7 +712,7 @@ Written on slider / curve release and before export:
 |----------|---------|--------|
 | `RAWVIEWER_EDIT_CHROMA_DENOISE` | `1` | Chroma denoise (bilateral) on export when panel NR off |
 | `RAWVIEWER_EDIT_BASE_MAX_EDGE` | unset / RAM-tier | Long-edge cap on the **working** (non-export) edit base. Low ≤8 GB sets `1600` |
-| `RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE` | `640` | Live-drag downsample. RAM-tier may set `480` on low |
+| `RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE` | `1600` | Live-drag downsample ceiling. Adaptive floor is 1024. RAM-tier may set `800` on low, `1024` on medium, `1280` on balanced |
 | `RAWVIEWER_PREFER_GPU_DECODE` | platform | Same gate as browse. Full-res export edit base may follow it; half-size never does |
 
 ---
@@ -988,6 +988,8 @@ recompute.
 | 27 | Adjust open: Fit settle (~3514px) → drag sliders paints 640px lite → double-click 100% zooms the soft buffer (`640x427 - 100%` in status). Separately, double-click still queued browse `_queue_sensor_full_decode` while Space already gated it off under Adjust | Last-run `rawviewer_dev.log` on DSC01416.ARW: settle `3514x2344`, then lite spam `640x427`, then `640x427 - 100%` after zoom-in | **Fixed (2026-07-17)** — (1) gate double-click / zoom-to-point browse sensor decode when `_adjust_panel_active()` (match Space); (2) `_should_defer_adjust_preview_paint` skips lite paints while zoomed; (3) `_adjust_hires_render` keeps last ≥1200px settle; `_restore_adjust_hires_before_zoom` puts it back before 100%; (4) zoom-in requests `full_quality=True`. Instant-gain baseline is not replaced by a deferred lite tier. |
 
 | 28 | Follow-up pass (2026-08-13): (a) `banded_worker_count` was `min(8, cpu_count)`, so export banding started 8 pool workers on a laptop, each also inside OpenCV/OpenMP; (b) numpy OpenBLAS / Accelerate ignored the existing `OMP_NUM_THREADS` cap; (c) Depth+Blur gather was a Python per-channel loop on the working base; (d) Compare skipped instant Exposure/WB LUTs even after the overlay started *scaling* the original to the edited pixmap (#24's crop bug) | Code review; `t_banded_workers.py`; existing `t_depth_blur.py` | **Implemented** — banded workers cap at 4 and follow `OMP_NUM_THREADS` / `RAWVIEWER_BANDED_WORKERS` (RAM-tier 2 on ≤12 GB); startup also setdefaults OPENBLAS/MKL/VECLIB/NUMEXPR and `cv2.setNumThreads`; Depth+Blur scatter is vectorized; Compare live-drag stays on the 640px lite path and uses instant gain. Instant transform stays off in Compare (the original pane is a separate geometry render). |
+
+| 29 | December 2026 follow-up after the PyQt6 perf review: portrait `rot90`/flip left non-contiguous edit bases, so drag resize measured ~130 ms vs ~12 ms packed; identical settle ticks re-encoded the same display buffer; filmstrip/compare UI reads could decode disk JPEGs; gallery enter left idle full-decode / EDR timers armed | M1 16 GB, 2560 edit-base cap: packed portrait drag resize ~12 ms; identical sharpness settle ~0.09 ms on encode-cache hit. Tests: `t_perf_followups.py` | **Implemented** — `apply_container_orientation_to_array` packs once; `PreviewStageCache` reuses an identical uint8 preview and trims encode after tone/detail; filmstrip/compare/map use memory-only cache APIs; gallery enter bumps idle generations. Live Adjust stays CPU. Core ML / Apple Vision remain the NPU path where the graphs fit. |
 
 Numbers were captured with `raw_edit_pipeline.process_linear_edit_buffer` +
 `linear_to_display_uint8` directly (no Qt/GUI thread involved); see the

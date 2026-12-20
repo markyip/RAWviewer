@@ -175,7 +175,7 @@ Counts below are against the **working tree**, not a clean `a902ebd`.
 | **Status** | `BY_DESIGN` |
 | **Risk** | Memory proportional to stage count × buffer size during live Adjust drag |
 | **File** | `src/raw_edit_pipeline.py` → `PreviewStageCache` |
-| **Mitigation** | `reset()` on file change; separate fast/full caches in `main.py` |
+| **Mitigation** | `reset()` on file change; separate fast/full caches in `main.py`; trim keeps tone/detail ahead of the cached uint8 preview; 16 GB stays at 192 MB, 24 GB uses 320 MB, 32 GB+ uses 384 MB |
 | **Verify** | Class docstring: export calls `process_linear_edit_buffer` / `_apply_display_stage` with no stage cache |
 
 ---

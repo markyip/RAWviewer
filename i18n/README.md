@@ -1,6 +1,6 @@
 # UI copy: English, Traditional Chinese, Japanese
 
-Not wired to `QTranslator` yet (`build.py` still strips Qt’s own `.qm` files). This folder is the wording source for when language becomes a setting.
+Runtime switching lives in `src/i18n.py` and **File → Language**. This folder remains the wording source for English, Traditional Chinese, and Japanese.
 
 ## Files
 
