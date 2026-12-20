@@ -47,6 +47,7 @@ _EXTRA_STRINGS: Dict[str, Dict[str, str]] = {
 _CATALOG_LOADED = False
 _BY_KEY: Dict[str, Dict[str, str]] = {}
 _BY_EN: Dict[str, Dict[str, str]] = {}
+_BY_EN_LOWER: Dict[str, Dict[str, str]] = {}
 _CURRENT_LOCALE = "en"
 _ACTIVE_TRANSLATOR = None
 
@@ -73,6 +74,7 @@ def _ensure_catalog_loaded() -> None:
     _CATALOG_LOADED = True
     _BY_KEY.clear()
     _BY_EN.clear()
+    _BY_EN_LOWER.clear()
 
     path = _catalog_path()
     entries: Dict[str, Dict[str, str]] = {}
@@ -100,6 +102,12 @@ def _ensure_catalog_loaded() -> None:
         en_val = loc_map.get("en", "")
         if en_val and en_val not in _BY_EN:
             _BY_EN[en_val] = loc_map
+        if en_val:
+            _BY_EN_LOWER.setdefault(en_val.lower(), loc_map)
+            amp = en_val.replace("&", "&&")
+            if amp != en_val and amp not in _BY_EN:
+                _BY_EN[amp] = loc_map
+                _BY_EN_LOWER.setdefault(amp.lower(), loc_map)
 
 
 def normalize_locale(code: Optional[str]) -> str:
@@ -217,10 +225,27 @@ def tr(key: str, fallback: Optional[str] = None, *, locale: Optional[str] = None
     return fallback if fallback is not None else key
 
 
+def _lookup_english(text: str) -> Optional[Dict[str, str]]:
+    """Return the catalog entry for an English UI string, ignoring case and &&."""
+    if not text:
+        return None
+    entry = _BY_EN.get(text)
+    if entry:
+        return entry
+    stripped = text.replace("&&", "&")
+    if stripped != text:
+        entry = _BY_EN.get(stripped)
+        if entry:
+            return entry
+    return _BY_EN_LOWER.get(text.lower()) or _BY_EN_LOWER.get(stripped.lower())
+
+
 def translate_text(text: str, *, locale: Optional[str] = None) -> str:
     """Translate an exact English UI string via the catalog reverse index.
 
     Returns ``text`` unchanged if not present in the catalog or if locale is 'en'.
+    Adjust section headers are stored uppercase (``LIGHT``); those still match
+    the catalog's ``Light`` entry.
     """
     if not text:
         return text
@@ -228,13 +253,13 @@ def translate_text(text: str, *, locale: Optional[str] = None) -> str:
     loc = normalize_locale(locale) if locale is not None else _CURRENT_LOCALE
     if loc == "en":
         return text
-    entry = _BY_EN.get(text)
+    entry = _lookup_english(text)
     if entry:
         return entry.get(loc) or text
     # Also try stripping trailing colon (common for QFormLayout labels like "Exposure:").
-    if text.endswith(":"):
+    if text.endswith(":") or text.endswith("："):
         base = text[:-1]
-        entry2 = _BY_EN.get(base)
+        entry2 = _lookup_english(base)
         if entry2 and entry2.get(loc):
             return entry2[loc] + "："
     return text
@@ -277,8 +302,8 @@ def _retranslate_prop(obj, getter_name: str, setter_name: str, prop_name: str) -
             # Only anchor English source strings we actually know how to translate
             # so dynamic counters / filenames are never frozen in properties.
             _ensure_catalog_loaded()
-            base = cur[:-1] if cur.endswith(":") else cur
-            if cur not in _BY_EN and base not in _BY_EN:
+            base = cur[:-1] if cur.endswith(":") or cur.endswith("：") else cur
+            if _lookup_english(cur) is None and _lookup_english(base) is None:
                 return
             obj.setProperty(prop_name, cur)
             src = cur
@@ -301,10 +326,15 @@ def retranslate_widget_tree(root) -> int:
     _ensure_catalog_loaded()
     count = 0
     try:
+        import sys
         from PyQt6.QtGui import QAction
-        from PyQt6.QtWidgets import QMenu, QWidget
+        from PyQt6.QtWidgets import QComboBox, QMenu, QTableWidget, QWidget
     except Exception:
         return 0
+
+    # Mutating QAction/QMenu text after the native macOS menu bar is realized
+    # leaves dangling NSMenuItems (setSubmenu:/setState: crashes on focus).
+    skip_native_menus = sys.platform == "darwin"
 
     objects: List[object] = [root]
     try:
@@ -321,18 +351,53 @@ def retranslate_widget_tree(root) -> int:
         seen.add(oid)
         count += 1
         if isinstance(obj, QMenu):
-            _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
+            if not skip_native_menus:
+                _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
             continue
         if isinstance(obj, QAction):
-            _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
-            _retranslate_prop(obj, "statusTip", "setStatusTip", "_i18n_en_statustip")
-            _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")
+            if not skip_native_menus:
+                _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
+                _retranslate_prop(obj, "statusTip", "setStatusTip", "_i18n_en_statustip")
+                _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")
             continue
         _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
         _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
         _retranslate_prop(obj, "windowTitle", "setWindowTitle", "_i18n_en_window_title")
         _retranslate_prop(obj, "placeholderText", "setPlaceholderText", "_i18n_en_placeholder")
         _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")
+        if isinstance(obj, QComboBox):
+            try:
+                en_items = obj.property("_i18n_en_combo_items")
+                n = int(obj.count())
+                if not isinstance(en_items, list) or len(en_items) != n:
+                    en_items = [str(obj.itemText(i)) for i in range(n)]
+                    obj.setProperty("_i18n_en_combo_items", en_items)
+                current = obj.currentIndex()
+                for i, orig in enumerate(en_items):
+                    new_txt = translate_text(str(orig).replace("&&", "&"))
+                    if new_txt != obj.itemText(i):
+                        obj.setItemText(i, new_txt)
+                if current >= 0:
+                    obj.setCurrentIndex(current)
+            except Exception:
+                pass
+        if isinstance(obj, QTableWidget):
+            try:
+                cols = int(obj.columnCount())
+                en_headers = obj.property("_i18n_en_table_headers")
+                if not isinstance(en_headers, list) or len(en_headers) != cols:
+                    en_headers = []
+                    for i in range(cols):
+                        item = obj.horizontalHeaderItem(i)
+                        en_headers.append(str(item.text()) if item is not None else "")
+                    obj.setProperty("_i18n_en_table_headers", en_headers)
+                for i, orig in enumerate(en_headers):
+                    new_txt = translate_text(orig)
+                    item = obj.horizontalHeaderItem(i)
+                    if item is not None and new_txt != item.text():
+                        item.setText(new_txt)
+            except Exception:
+                pass
         # QTabWidget tab titles
         if hasattr(obj, "count") and hasattr(obj, "tabText") and hasattr(obj, "setTabText"):
             try:

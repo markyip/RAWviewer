@@ -12050,37 +12050,107 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             _apply_windows_native_window_icon(self)
         QTimer.singleShot(0, self._restore_keyboard_focus)
 
+    def _ui_tr(self, text: str) -> str:
+        """Translate a menu/source English string into the active UI language."""
+        try:
+            from i18n import translate_text
+
+            return translate_text(text)
+        except Exception:
+            return text
+
+    def _clear_menu_bar_for_rebuild(self) -> None:
+        """Drop the current menu bar so it can be recreated in another language.
+
+        On macOS the native menu bar cannot safely retitle live NSMenuItems, so
+        language switches rebuild the menus instead of calling setText/setTitle.
+        """
+        menubar = self.menuBar()
+        old_actions = []
+
+        def _walk(menu) -> None:
+            if menu is None:
+                return
+            for act in list(menu.actions()):
+                old_actions.append(act)
+                submenu = act.menu()
+                if submenu is not None:
+                    _walk(submenu)
+
+        if menubar is not None:
+            for act in list(menubar.actions()):
+                old_actions.append(act)
+                submenu = act.menu()
+                if submenu is not None:
+                    _walk(submenu)
+            menubar.clear()
+        for act in getattr(self, "_menu_window_actions", []) or []:
+            try:
+                self.removeAction(act)
+            except Exception:
+                pass
+        seen = set()
+        for act in old_actions:
+            oid = id(act)
+            if oid in seen:
+                continue
+            seen.add(oid)
+            try:
+                act.deleteLater()
+            except Exception:
+                pass
+        group = getattr(self, "_language_action_group", None)
+        if group is not None:
+            try:
+                group.deleteLater()
+            except Exception:
+                pass
+        self._menu_window_actions = []
+
+    def _rebuild_menu_bar_for_language(self) -> None:
+        """Recreate File/Tools menus in the active language."""
+        self._rebuilding_menu_bar = True
+        try:
+            self._clear_menu_bar_for_rebuild()
+            self.create_menu_bar()
+        finally:
+            self._rebuilding_menu_bar = False
+
     def create_menu_bar(self):
         """Create the menu bar with File, Tools, and Keyboard Shortcuts."""
         menubar = self.menuBar()
         if menubar is None:
             return
 
+        tr = self._ui_tr
+
         # File menu (File I/O, Export Queue, Language, Settings, Exit)
-        file_menu = menubar.addMenu('File')
+        file_menu = menubar.addMenu(tr("File"))
 
         # Open action
-        open_action = QAction('Open', self)
+        open_action = QAction(tr("Open"), self)
         open_action.setShortcut(QKeySequence.StandardKey.Open)
-        open_action.setStatusTip('Open a RAW image file')
+        open_action.setStatusTip(tr("Open a RAW image file"))
         open_action.triggered.connect(self.open_file)
         file_menu.addAction(open_action)
 
         # Open Folder action
-        open_folder_action = QAction('Open Folder', self)
-        open_folder_action.setShortcut('Ctrl+Shift+O')
-        open_folder_action.setStatusTip('Open a folder of images')
+        open_folder_action = QAction(tr("Open Folder"), self)
+        open_folder_action.setShortcut("Ctrl+Shift+O")
+        open_folder_action.setStatusTip(tr("Open a folder of images"))
         open_folder_action.triggered.connect(self.open_folder)
         file_menu.addAction(open_folder_action)
 
-        ingest_action = QAction('Ingest from Card…', self)
-        ingest_action.setShortcut('Ctrl+Shift+I')
-        ingest_action.setStatusTip('Copy photos from a memory card with SHA-256 verification')
+        ingest_action = QAction(tr("Ingest from Card…"), self)
+        ingest_action.setShortcut("Ctrl+Shift+I")
+        ingest_action.setStatusTip(tr("Copy photos from a memory card with SHA-256 verification"))
         ingest_action.triggered.connect(self._open_card_ingest_dialog)
         file_menu.addAction(ingest_action)
 
-        dupes_action = QAction('Find Duplicates…', self)
-        dupes_action.setStatusTip('Find identical, re-saved and near-duplicate photos across folders (report only)')
+        dupes_action = QAction(tr("Find Duplicates…"), self)
+        dupes_action.setStatusTip(
+            tr("Find identical, re-saved and near-duplicate photos across folders (report only)")
+        )
         dupes_action.triggered.connect(self._open_duplicate_finder)
         file_menu.addAction(dupes_action)
 
@@ -12091,20 +12161,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if sys.platform == "darwin"
             else ("Show in File Explorer" if sys.platform == "win32" else "Open Folder in File Manager")
         )
-        self.reveal_action = QAction(reveal_name, self)
-        self.reveal_action.setStatusTip("Select this file in the system file manager")
+        self.reveal_action = QAction(tr(reveal_name), self)
+        self.reveal_action.setStatusTip(tr("Select this file in the system file manager"))
         self.reveal_action.triggered.connect(self._reveal_current_file_in_os_file_manager)
         file_menu.addAction(self.reveal_action)
 
         file_menu.addSeparator()
-        add_queue_action = QAction("Add to Export Queue", self)
-        add_queue_action.setStatusTip("Queue the current photo or gallery selection for later export")
+        add_queue_action = QAction(tr("Add to Export Queue"), self)
+        add_queue_action.setStatusTip(tr("Queue the current photo or gallery selection for later export"))
         add_queue_action.triggered.connect(self._add_current_to_export_queue)
         file_menu.addAction(add_queue_action)
         self._add_queue_action = add_queue_action
 
-        export_queue_action = QAction("Export Queue…", self)
-        export_queue_action.setStatusTip("Export queued photos with a filename template")
+        export_queue_action = QAction(tr("Export Queue…"), self)
+        export_queue_action.setStatusTip(tr("Export queued photos with a filename template"))
         export_queue_action.triggered.connect(self._run_export_queue_dialog)
         file_menu.addAction(export_queue_action)
         self._export_queue_action = export_queue_action
@@ -12116,10 +12186,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from i18n import (
             SUPPORTED_LANGUAGES,
             load_language_pref,
-            set_language as _i18n_set_language,
         )
 
-        lang_menu = file_menu.addMenu("Language")
+        lang_menu = file_menu.addMenu(tr("Language"))
         self._language_menu = lang_menu
         lang_group = QActionGroup(self)
         lang_group.setExclusive(True)
@@ -12127,7 +12196,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._language_actions = {}
         current_lang_pref = load_language_pref(self.get_settings())
         for lang_code, lang_label in SUPPORTED_LANGUAGES:
-            act = QAction(lang_label, self)
+            act = QAction(tr(lang_label), self)
             act.setCheckable(True)
             act.setChecked(lang_code == current_lang_pref)
             act.triggered.connect(
@@ -12137,11 +12206,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             lang_menu.addAction(act)
             self._language_actions[lang_code] = act
 
-        settings_action = QAction("Settings…", self)
+        settings_action = QAction(tr("Settings…"), self)
         settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
         settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
         settings_action.setStatusTip(
-            "Configure general preferences, memory, caches, AI models, and camera calibration"
+            tr("Configure general preferences, memory, caches, AI models, and camera calibration")
         )
         settings_action.triggered.connect(self._open_settings_dialog)
         file_menu.addAction(settings_action)
@@ -12150,58 +12219,62 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         file_menu.addSeparator()
 
         # Exit action
-        exit_action = QAction('Exit', self)
+        exit_action = QAction(tr("Exit"), self)
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
-        exit_action.setStatusTip('Exit application')
+        exit_action.setStatusTip(tr("Exit application"))
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
 
         # Tools menu (Organization, Maps, Burst Analysis, AI Agent)
-        tools_menu = menubar.addMenu('Tools')
+        tools_menu = menubar.addMenu(tr("Tools"))
         self._tools_menu = tools_menu
 
-        people_action = QAction('People…', self)
-        people_action.setShortcut('Shift+P')
-        people_action.setStatusTip('Detect, cluster, and name familiar people in the current folder')
+        people_action = QAction(tr("People…"), self)
+        people_action.setShortcut("Shift+P")
+        people_action.setStatusTip(tr("Detect, cluster, and name familiar people in the current folder"))
         people_action.triggered.connect(self._open_people_dialog)
         tools_menu.addAction(people_action)
 
-        album_map_action = QAction('Album Location Map…', self)
-        album_map_action.setShortcut('Shift+M')
-        album_map_action.setStatusTip('Show all geotagged photos in the current folder on an interactive map')
+        album_map_action = QAction(tr("Album Location Map…"), self)
+        album_map_action.setShortcut("Shift+M")
+        album_map_action.setStatusTip(tr("Show all geotagged photos in the current folder on an interactive map"))
         album_map_action.triggered.connect(self._open_album_location_map)
         tools_menu.addAction(album_map_action)
 
-        rank_burst_action = QAction('Rank Burst by Sharpness', self)
-        rank_burst_action.setStatusTip('Score active burst/compare frames (eye sharpness + blink check) and set the best as cover')
+        rank_burst_action = QAction(tr("Rank Burst by Sharpness"), self)
+        rank_burst_action.setStatusTip(
+            tr("Score active burst/compare frames (eye sharpness + blink check) and set the best as cover")
+        )
         rank_burst_action.triggered.connect(self._rank_current_burst_by_sharpness)
         tools_menu.addAction(rank_burst_action)
 
-        blink_scan_action = QAction('Scan Folder for Blinks / Closed Eyes…', self)
-        blink_scan_action.setStatusTip('Detect closed-eye blinks across portraits in the current folder for fast culling')
+        blink_scan_action = QAction(tr("Scan Folder for Blinks / Closed Eyes…"), self)
+        blink_scan_action.setStatusTip(
+            tr("Detect closed-eye blinks across portraits in the current folder for fast culling")
+        )
         blink_scan_action.triggered.connect(self._scan_folder_for_blinks)
         tools_menu.addAction(blink_scan_action)
         self._blink_scan_action = blink_scan_action
 
-        keywords_action = QAction("Keywords…", self)
+        keywords_action = QAction(tr("Keywords…"), self)
         keywords_action.setShortcut("K")
-        keywords_action.setStatusTip("Edit XMP keywords (dc:subject)")
+        keywords_action.setStatusTip(tr("Edit XMP keywords (dc:subject)"))
         keywords_action.triggered.connect(self._prompt_keywords_for_current)
         tools_menu.addAction(keywords_action)
 
         tools_menu.addSeparator()
 
-        run_custom_models_action = QAction("Run Custom Models on Folder", self)
+        run_custom_models_action = QAction(tr("Run Custom Models on Folder"), self)
         run_custom_models_action.setStatusTip(
-            "Run enabled custom ONNX classifiers (e.g. SkySpotter) on photos in the current folder"
+            tr("Run enabled custom ONNX classifiers (e.g. SkySpotter) on photos in the current folder")
         )
         run_custom_models_action.triggered.connect(self._run_custom_models_on_current_folder)
         tools_menu.addAction(run_custom_models_action)
         self._run_custom_models_action = run_custom_models_action
 
-        auto_sort_models_action = QAction("Auto-Sort Folder by Model Labels…", self)
+        auto_sort_models_action = QAction(tr("Auto-Sort Folder by Model Labels…"), self)
         auto_sort_models_action.setStatusTip(
-            "Move classified photos (and their XMP sidecars) into label subfolders"
+            tr("Move classified photos (and their XMP sidecars) into label subfolders")
         )
         auto_sort_models_action.triggered.connect(self._auto_sort_folder_by_custom_model)
         tools_menu.addAction(auto_sort_models_action)
@@ -12209,17 +12282,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         tools_menu.addSeparator()
 
-        share_ai_action = QAction("Share to AI agent", self)
+        share_ai_action = QAction(tr("Share to AI agent"), self)
         share_ai_action.setStatusTip(
-            "Send a preview JPEG and paths to an AI agent (MCP / XMP edits)"
+            tr("Send a preview JPEG and paths to an AI agent (MCP / XMP edits)")
         )
         share_ai_action.triggered.connect(self._share_current_to_ai_agent)
         tools_menu.addAction(share_ai_action)
         self._share_ai_action = share_ai_action
 
-        style_brief_action = QAction("AI description template…", self)
+        style_brief_action = QAction(tr("AI description template…"), self)
         style_brief_action.setStatusTip(
-            "Optional starter text you can insert when sharing to an AI agent"
+            tr("Optional starter text you can insert when sharing to an AI agent")
         )
         style_brief_action.triggered.connect(self._edit_ai_style_brief)
         tools_menu.addAction(style_brief_action)
@@ -12227,30 +12300,34 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         tools_menu.addSeparator()
 
-        calibrate_action = QAction("Camera Color Calibration…", self)
+        calibrate_action = QAction(tr("Camera Color Calibration…"), self)
         calibrate_action.setStatusTip(
-            "Calibrate this camera from a ColorChecker chart and manage saved profiles"
+            tr("Calibrate this camera from a ColorChecker chart and manage saved profiles")
         )
         calibrate_action.triggered.connect(self._on_calibrate_camera_requested)
         tools_menu.addAction(calibrate_action)
         self._calibrate_action = calibrate_action
 
         # Keyboard Shortcuts action (direct in menu bar)
-        shortcuts_action = QAction('Keyboard Shortcuts', self)
-        shortcuts_action.setStatusTip('Show keyboard shortcuts')
+        shortcuts_action = QAction(tr("Keyboard Shortcuts"), self)
+        shortcuts_action.setStatusTip(tr("Show keyboard shortcuts"))
         shortcuts_action.triggered.connect(self.show_keyboard_shortcuts)
         menubar.addAction(shortcuts_action)
 
         # Shortcuts still work when the menu bar is hidden (Windows frameless UI)
-        self.addAction(open_action)
-        self.addAction(open_folder_action)
-        self.addAction(ingest_action)
-        self.addAction(album_map_action)
-        self.addAction(people_action)
-        self.addAction(self.reveal_action)
-        self.addAction(settings_action)
-        self.addAction(exit_action)
-        self.addAction(shortcuts_action)
+        self._menu_window_actions = [
+            open_action,
+            open_folder_action,
+            ingest_action,
+            album_map_action,
+            people_action,
+            self.reveal_action,
+            settings_action,
+            exit_action,
+            shortcuts_action,
+        ]
+        for act in self._menu_window_actions:
+            self.addAction(act)
 
         # Frameless custom title bar (Windows): expose File + Tools + Settings +
         # Keyboard Shortcuts via a clickable hamburger button on CustomTitleBar.
@@ -12272,10 +12349,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 tb.menu_btn.installEventFilter(self)
 
         # Apply persisted language preference on startup (no-op for English).
-        if current_lang_pref != "en":
-            QTimer.singleShot(
-                0, lambda c=current_lang_pref: _i18n_set_language(c, root_widget=self)
-            )
+        # Rebuilding is required on macOS: live NSMenuItem retitling crashes.
+        if (
+            current_lang_pref != "en"
+            and not getattr(self, "_rebuilding_menu_bar", False)
+            and not getattr(self, "_startup_language_scheduled", False)
+        ):
+            self._startup_language_scheduled = True
+            QTimer.singleShot(0, lambda c=current_lang_pref: self._switch_ui_language(c))
 
     def _open_settings_dialog(self, initial_tab: int = 0) -> None:
         """Open the in-app Settings dialog (Cmd+, / Ctrl+,)."""
@@ -12778,6 +12859,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         save_language_pref(self.get_settings(), pref)
         resolved = set_language(pref, root_widget=self)
+        if sys.platform == "darwin":
+            # Rebuild after this slot returns: the Language action must not be
+            # deleted while its triggered handler is still on the stack.
+            QTimer.singleShot(0, self._rebuild_menu_bar_for_language)
         actions = getattr(self, "_language_actions", {}) or {}
         for code, act in actions.items():
             act.setChecked(code == pref)
@@ -21054,6 +21139,38 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
         return _run_applescript(script)
 
+    def _place_macos_panel_on_screen(self, panel) -> None:
+        """Keep a native panel fully inside the visible screen.
+
+        The share menu sits on the bottom edge. AppKit can then place the
+        following NSOpenPanel below the display, so Choose Editing App never
+        appears.
+        """
+        try:
+            from AppKit import NSScreen
+
+            panel.center()
+            screen = panel.screen() or NSScreen.mainScreen()
+            if screen is None:
+                return
+            visible = screen.visibleFrame()
+            frame = panel.frame()
+            width = float(frame.size.width)
+            height = float(frame.size.height)
+            min_x = float(visible.origin.x)
+            min_y = float(visible.origin.y)
+            max_x = min_x + float(visible.size.width) - width
+            max_y = min_y + float(visible.size.height) - height
+            origin = frame.origin
+            origin.x = min(max(float(origin.x), min_x), max(max_x, min_x))
+            origin.y = min(max(float(origin.y), min_y), max(max_y, min_y))
+            panel.setFrameOrigin_(origin)
+        except Exception:
+            try:
+                panel.center()
+            except Exception:
+                pass
+
     def _choose_macos_editing_app_nsopenpanel(self, start_dir: str) -> str:
         """macOS app bundle picker via AppKit."""
         from AppKit import NSURL
@@ -21062,9 +21179,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         panel.setTitle_("Choose Editing App")
         panel.setPrompt_("Choose")
         panel.setCanChooseFiles_(True)
-        panel.setCanChooseDirectories_(True)
+        panel.setCanChooseDirectories_(False)
         panel.setAllowsMultipleSelection_(False)
-        panel.setTreatsFilePackagesAsDirectories_(True)
+        # .app bundles must stay packages so they can be selected as apps.
+        panel.setTreatsFilePackagesAsDirectories_(False)
         try:
             panel.setAllowedFileTypes_(["app"])
         except Exception:
@@ -21072,11 +21190,26 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         start = self._sanitize_dialog_start_dir(start_dir) or "/Applications"
         panel.setDirectoryURL_(NSURL.fileURLWithPath_(start))
+        self._place_macos_panel_on_screen(panel)
+        try:
+            from Foundation import NSTimer
+
+            NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+                0.0, False, lambda _timer: self._place_macos_panel_on_screen(panel)
+            )
+            NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+                0.05, False, lambda _timer: self._place_macos_panel_on_screen(panel)
+            )
+        except Exception:
+            pass
 
         if panel.runModal() != 1:
             return ""
         url = panel.URL()
-        return url.path() if url is not None else ""
+        path = url.path() if url is not None else ""
+        if path and not str(path).lower().endswith(".app"):
+            return ""
+        return path
 
     def _choose_macos_editing_app_dialog(self, start_dir: str = "/Applications") -> str:
         """Pick a .app bundle; Qt QFileDialog fails on macOS when launched from Terminal."""

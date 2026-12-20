@@ -343,6 +343,9 @@ def test_in_app_language_switcher() -> None:
     assert i18n.tr("menu.file.open", locale="ja") == "開く"
     assert i18n.translate_text("Open Folder", locale="zh_TW") == "開啟資料夾"
     assert i18n.translate_text("Open Folder", locale="ja") == "フォルダーを開く"
+    assert i18n.translate_text("LIGHT", locale="zh_TW") == "光線"
+    assert i18n.translate_text("COLOR / WB", locale="zh_TW") == "色彩／白平衡"
+    assert i18n.translate_text("UI Language", locale="zh_TW") == "介面語言"
 
     w = QWidget()
     lay = QVBoxLayout(w)

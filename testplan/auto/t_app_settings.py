@@ -167,8 +167,15 @@ def test_settings_dialog_ui_and_i18n() -> None:
         dlg_zh = SettingsDialog()
         assert dlg_zh.windowTitle() == "設定", f"Expected translated title, got {dlg_zh.windowTitle()!r}"
         zh_tabs = [dlg_zh.tabs.tabText(i) for i in range(dlg_zh.tabs.count())]
+        assert zh_tabs[0] == "一般", zh_tabs
         assert zh_tabs[4] == "相機", zh_tabs
         assert zh_tabs[5] == "快捷鍵", zh_tabs
+        from PyQt6.QtWidgets import QLabel
+        zh_labels = {lab.text() for lab in dlg_zh.findChildren(QLabel)}
+        assert "介面語言" in zh_labels, zh_labels
+        assert "預設單張檢視模式" in zh_labels, zh_labels
+        assert dlg_zh.ok_btn.text() == "確定", dlg_zh.ok_btn.text()
+        assert dlg_zh.workflow_combo.itemText(0) == "內嵌 JPEG（快速瀏覽）", dlg_zh.workflow_combo.itemText(0)
     finally:
         i18n.set_language("en")
 
@@ -177,14 +184,17 @@ def test_settings_dialog_ui_and_i18n() -> None:
 
 def test_main_wiring_present() -> None:
     src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-    assert "menubar.addMenu('Tools')" in src, "Tools menu missing"
-    assert 'QAction("Settings…", self)' in src, "Settings menu action missing"
-    assert 'QAction("Camera Color Calibration…", self)' in src, "Camera calibration menu action missing"
+    assert 'menubar.addMenu(tr("Tools"))' in src, "Tools menu missing"
+    assert 'QAction(tr("Settings…"), self)' in src, "Settings menu action missing"
+    assert 'QAction(tr("Camera Color Calibration…"), self)' in src, "Camera calibration menu action missing"
     assert "calibrate_requested.connect" not in src, "Adjust panel should no longer launch calibration"
     assert "self.settings_bottom_button = QPushButton()" in src, "Bottom bar Settings gear button missing"
     assert "shortcuts_hint_button" not in src, "Bottom-bar shortcut hint button should be removed"
     assert "def _keyboard_shortcuts_tooltip" not in src, "Shortcut hover tooltip helper should be removed"
     assert "def _set_shortcuts_hint_hovered" not in src, "Shortcut hint hover helper should be removed"
+    assert "def _place_macos_panel_on_screen" in src, "macOS app chooser must be kept on screen"
+    assert "setTreatsFilePackagesAsDirectories_(False)" in src, "App chooser must select .app bundles as packages"
+    assert "def _rebuild_menu_bar_for_language" in src, "macOS language switch must rebuild native menus"
     assert "def _open_settings_dialog(self" in src, "_open_settings_dialog missing"
     assert "def _apply_user_settings(self, prefs: dict)" in src, "_apply_user_settings missing"
     print("  PASS  main.py File/Tools menu cleanup, Settings action, and gear button wired")
