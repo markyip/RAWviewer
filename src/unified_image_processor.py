@@ -87,7 +87,7 @@ def _edit_base_lru_max() -> int:
     raw = os.environ.get("RAWVIEWER_EDIT_BASE_LRU_MAX", "").strip()
     if raw:
         try:
-            return max(1, min(int(raw), 4))
+            return max(1, min(int(raw), 6))
         except ValueError:
             pass
     return _EDIT_BASE_LRU_MAX
@@ -922,6 +922,8 @@ class UnifiedImageProcessor:
                             exif = None
                         if orient != 1:
                             img = self._apply_orientation_correction(img, orient, exif)
+                        if img is not None and not img.flags["C_CONTIGUOUS"]:
+                            img = np.ascontiguousarray(img)
                         return img
                 except Exception as exc:
                     logger.warning("Failed to decode raster edit base for %s: %s", file_path, exc)
@@ -1082,6 +1084,8 @@ class UnifiedImageProcessor:
                     rgb_image = self._apply_orientation_correction(
                         rgb_image, orientation, exif_data
                     )
+                if rgb_image is not None and not rgb_image.flags["C_CONTIGUOUS"]:
+                    rgb_image = np.ascontiguousarray(rgb_image)
                 if apply_lens_correction:
                     from raw_lens_correction import apply_lens_correction as _apply_lens_correction
 
@@ -1588,18 +1592,47 @@ class UnifiedImageProcessor:
                     logger = logging.getLogger(__name__)
                     logger.debug(f"No usable thumbnail for {file_path}, falling back to fast RAW decode")
                     
-                    # Use OptimizedRAWProcessor for a fast decode
-                    params = self.raw_processor.get_optimized_processing_params(file_path, None)
-                    params['half_size'] = True
-                    params['user_flip'] = 0 # Handle orientation manually
-                    
-                    import rawpy
-                    from enhanced_raw_processor import _rawpy_global_lock, _heavy_fallback_semaphore
-                    with _rawpy_global_lock:
-                        raw_ctx = rawpy_imread_warm(file_path)
-                    with raw_ctx as raw:
-                        with _heavy_fallback_semaphore:
-                            thumbnail = raw.postprocess(**params)
+                    # Prefer the shared unpack stash so a later fit/full decode
+                    # can reuse the mosaic. Fall back to rawpy if the fast path
+                    # cannot handle this file.
+                    thumbnail = None
+                    try:
+                        from enhanced_raw_processor import _rawpy_global_lock
+                        from fast_raw_decode import (
+                            decode_half_from_unpacked,
+                            params_supported_half,
+                            unpack_raw,
+                        )
+
+                        half_params = {
+                            "half_size": True,
+                            "use_camera_wb": True,
+                            "no_auto_bright": True,
+                            "output_bps": 8,
+                            "user_flip": 0,
+                        }
+                        if params_supported_half(half_params):
+                            unpacked = unpack_raw(
+                                file_path, rawpy_lock=_rawpy_global_lock
+                            )
+                            if unpacked is not None:
+                                thumbnail = decode_half_from_unpacked(unpacked)
+                                if thumbnail is not None:
+                                    self._stash_unpacked_raw(file_path, unpacked)
+                    except Exception:
+                        thumbnail = None
+                    if thumbnail is None:
+                        params = self.raw_processor.get_optimized_processing_params(file_path, None)
+                        params['half_size'] = True
+                        params['user_flip'] = 0 # Handle orientation manually
+
+                        import rawpy
+                        from enhanced_raw_processor import _rawpy_global_lock, _heavy_fallback_semaphore
+                        with _rawpy_global_lock:
+                            raw_ctx = rawpy_imread_warm(file_path)
+                        with raw_ctx as raw:
+                            with _heavy_fallback_semaphore:
+                                thumbnail = raw.postprocess(**params)
                 except Exception as e:
                     import logging
                     logger = logging.getLogger(__name__)

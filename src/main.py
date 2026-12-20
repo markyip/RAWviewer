@@ -7697,7 +7697,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         except Exception:
             pass
         try:
-            _consider(self.image_cache.get_preview(file_path), oriented=True)
+            _consider(self.image_cache.get_preview_memory_only(file_path), oriented=True)
         except Exception:
             pass
         try:
@@ -8670,6 +8670,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         def _tick(g=gen, fp=file_path, n=norm) -> None:
             if g != int(getattr(self, "_nav_idle_full_generation", 0)):
                 return
+            if getattr(self, "view_mode", "single") == "gallery":
+                return
             if _norm_path(getattr(self, "current_file_path", "") or "") != n:
                 return
             if not self._needs_full_resolution_upgrade(fp):
@@ -8777,7 +8779,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         preview_arr = None
         if hasattr(self, "image_cache"):
             try:
-                preview_arr = self.image_cache.get_preview(file_path)
+                preview_arr = self.image_cache.get_preview_memory_only(file_path)
             except Exception:
                 preview_arr = None
 
@@ -9053,11 +9055,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _filmstrip_cached_thumbnail(self, path: str):
         """Grid tier (~512px) is the film strip's authoritative source now that it
         requests the same tier as gallery tiles; the 256px thumbnail tier is only a
-        fallback for files that haven't been decoded at grid resolution yet."""
-        cached = self.image_cache.get_grid(path)
+        fallback for files that haven't been decoded at grid resolution yet.
+
+        Memory tiers only: this runs on the UI thread while the filmstrip
+        reveals. Disk JPEG decode belongs on the async thumbnail worker.
+        """
+        cached = self.image_cache.get_grid_memory_only(path)
         if cached is not None:
             return cached
-        return self.image_cache.get_thumbnail(path)
+        return self.image_cache.get_thumbnail_memory_only(path)
 
     def _collect_filmstrip_warm_paths(self):
         paths = set(getattr(self, "_filmstrip_warmed_paths", None) or ())
@@ -10910,9 +10916,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._adjust_preview_signals.finished.connect(self._on_adjust_preview_ready)
             from raw_edit_pipeline import PreviewStageCache
 
-            self._adjust_preview_stage_cache = PreviewStageCache()
+            stage_budget_mb = 192
+            fast_budget_mb = 96
+            try:
+                from rawviewer_profile import classify_memory_tier, system_total_ram_gb
+
+                tier = classify_memory_tier(system_total_ram_gb())
+                if tier == "high":
+                    # Half-size 24 MP bases are ~94 MB float32. Tone + display +
+                    # detail need ~283 MB; 320 MB also keeps the encoded preview.
+                    stage_budget_mb, fast_budget_mb = 320, 160
+                elif tier == "ultra":
+                    stage_budget_mb, fast_budget_mb = 384, 192
+            except Exception:
+                pass
+            self._adjust_preview_stage_cache = PreviewStageCache(budget_mb=stage_budget_mb)
             self._adjust_preview_base_rgb_fast: Any = None
-            self._adjust_preview_stage_cache_fast = PreviewStageCache(budget_mb=96)
+            self._adjust_preview_stage_cache_fast = PreviewStageCache(budget_mb=fast_budget_mb)
             self._adjust_compare_original_pixmap: Any = None
             self._adjust_compare_original_path: str | None = None
             self._adjust_compare_original_geo = None
@@ -17150,6 +17170,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _show_gallery_view(self):
         """Show gallery view - based on reference code"""
         self._gallery_entry_accept_embedded = False
+        # Drop idle single-view upgrades armed before the mode switch. Those
+        # timers only check generation + current path, so a gallery enter
+        # would otherwise still queue a CURRENT full decode / EDR pass.
+        self._nav_idle_full_generation = int(
+            getattr(self, "_nav_idle_full_generation", 0)
+        ) + 1
+        self._raw_edr_idle_generation = int(
+            getattr(self, "_raw_edr_idle_generation", 0)
+        ) + 1
         self._stop_animations()
         import logging
         import os
@@ -23633,6 +23662,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         def _tick(g=gen, fp=file_path, n=norm, rgb=rgb_image, w=width, h=height) -> None:
             if g != int(getattr(self, "_raw_edr_idle_generation", 0)):
                 return
+            if getattr(self, "view_mode", "single") == "gallery":
+                return
             if _norm_path(getattr(self, "current_file_path", "") or "") != n:
                 return
             self._raw_edr_armed_key = n
@@ -25263,6 +25294,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _drop_adjust_preview_bases(self) -> None:
         """Drop edit-base buffers and the stage caches that pin extra ndarrays."""
         self._adjust_preview_base_rgb = None
+        self._wb_linear_geom_cache = None
         self._adjust_preview_base_rgb_fast = None
         for attr in ("_adjust_preview_stage_cache", "_adjust_preview_stage_cache_fast"):
             cache = getattr(self, attr, None)
@@ -25421,15 +25453,27 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if base is None or not hasattr(base, "shape"):
             return None
         from raw_edit_pipeline import _linear_float_from_buffer
-        from raw_transform import apply_geometry
+        from raw_transform import TRANSFORM_KEYS, apply_geometry
 
-        img = _linear_float_from_buffer(base)
         geo = dict(adj or {})
-        if getattr(self, "_crop_preview_uncropped", False):
+        uncropped = bool(getattr(self, "_crop_preview_uncropped", False))
+        if uncropped:
             # Crop overlay zeroes insets but still shows straighten/keystone.
             for k in ("CropLeft", "CropRight", "CropTop", "CropBottom"):
                 geo[k] = 0.0
-        return apply_geometry(img, geo)
+        cache_key = (
+            id(base),
+            getattr(base, "shape", None),
+            uncropped,
+            tuple((k, geo.get(k)) for k in TRANSFORM_KEYS),
+        )
+        cached = getattr(self, "_wb_linear_geom_cache", None)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
+        img = _linear_float_from_buffer(base)
+        out = apply_geometry(img, geo)
+        self._wb_linear_geom_cache = (cache_key, out)
+        return out
 
     def _restore_adjust_hires_before_zoom(self) -> bool:
         """If Fit live-drag left a 640px buffer on screen, restore settle first.
@@ -25615,6 +25659,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not getattr(self, "_adjust_overlay_visible", False):
             return
         self._adjust_preview_base_rgb = base
+        self._wb_linear_geom_cache = None
         self._adjust_edit_base_path = norm
         self._adjust_preview_base_rgb_fast = _make_fast_preview_base(
             base, getattr(self, "_adjust_fast_edge_learned", None)
@@ -28217,15 +28262,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._on_adjust_panel_preview_changed(panel.get_adjustments())
 
     def _recompute_smart_refine_layer(self, layer) -> None:
-        """Re-run multi-cue fusion on ``layer`` and refresh overlay + preview."""
-        from raw_smart_object import compose_smart_object_alpha
-
-        prepared = self._prepare_smart_refine_inputs(layer)
-        if prepared is None:
+        """Queue multi-cue fusion on a worker; edge snap is ~150 ms at edit-base size."""
+        stack = getattr(self, "_mask_layer_stack", None)
+        layers = list(getattr(stack, "layers", []) or [])
+        try:
+            layer_index = layers.index(layer)
+        except ValueError:
             return
-        base, rgb, params, depth_map = prepared
-        refined = compose_smart_object_alpha(base, rgb, params, depth_map=depth_map)
-        self._apply_smart_refine_alpha(layer, refined)
+        self._schedule_smart_refine_recompute(layer_index)
 
     def _invalidate_smart_refine(self) -> None:
         """Drop any in-flight Smart Refine result and cancel a pending restart."""
@@ -28484,6 +28528,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         if not panel.dodge_burn_show_mask():
             return
+        if max_dim is None:
+            # Same cap as live brush strokes. Full edit-base overlays measured
+            # 131–210 ms on the UI thread; 1280 px stays near display size.
+            max_dim = int(self._MASK_OVERLAY_STROKE_MAX_DIM or 0) or None
         # Geometry (anamorphic desqueeze, crop, …) can change the edit frame
         # after a mask was painted. Resize stored alphas to the current frame
         # before drawing so the tint tracks the stretched photo instead of
@@ -32577,9 +32625,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if cache is None or not file_path:
             return None
         try:
-            arr = cache.get_thumbnail(file_path)
+            arr = cache.get_thumbnail_memory_only(file_path)
             if arr is None:
-                arr = cache.get_preview(file_path)
+                arr = cache.get_grid_memory_only(file_path)
+            if arr is None:
+                arr = cache.get_preview_memory_only(file_path)
             if arr is None or not hasattr(arr, "shape") or arr.ndim < 2:
                 return None
             import numpy as _np

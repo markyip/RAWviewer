@@ -389,7 +389,7 @@ def _scene_to_perceptual(lum: np.ndarray) -> np.ndarray:
             return rust_out
     except Exception:
         pass
-    t = np.clip(lum.astype(np.float32), 0.0, None)
+    t = _fast_clip(lum.astype(np.float32), 0.0, None)
     t = t / (t + 0.25)
     return _apply_base_curve(t)
 
@@ -576,12 +576,12 @@ def apply_pv2012_tone_rgb(
     # touch specifically for noise-scale jitter, not a substitute for the
     # region-scale chroma damp below.
     if preview_lite:
-        y0 = np.clip(y0_raw.astype(np.float32, copy=False), 0.0, None)
+        y0 = _fast_clip(y0_raw.astype(np.float32, copy=False), 0.0, None)
     else:
         from raw_chroma_denoise import apply_guided_filter
 
         y0_f32 = y0_raw.astype(np.float32, copy=False)
-        y0 = np.clip(
+        y0 = _fast_clip(
             apply_guided_filter(y0_f32, y0_f32, 2, 0.0005),
             0.0,
             None,
@@ -624,7 +624,7 @@ def _tone_ratio(img, y0, y1, keep_ratio):
     # precisely the deep-shadow range they're for. The epsilon keeps the
     # blowup protection (bounded by _MAX_TONE_RATIO) without dead zones.
     ratio = (y1 + _RATIO_EPS) / (y0 + _RATIO_EPS)
-    ratio = np.clip(ratio, _MIN_TONE_RATIO, None)
+    ratio = _fast_clip(ratio, _MIN_TONE_RATIO, None)
     # Soft knee instead of a hard clip at _MAX_TONE_RATIO. The hard clip
     # saturated for deep-shadow pixels well before the slider maxed out
     # (raw ratio at scene-linear ~0.002 is ~8 at Shadows=50 and ~15 at

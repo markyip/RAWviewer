@@ -98,6 +98,14 @@ def _linear_float_from_buffer(rgb_image: np.ndarray) -> np.ndarray:
     if rgb_image.dtype == np.uint16:
         return rgb_image.astype(np.float32) * np.float32(1.0 / 65535.0)
     if rgb_image.dtype == np.float32:
+        # Reconstruct edit bases are already >= 0. A full-frame clip here
+        # allocates another float32 copy on every cold stage.
+        if rgb_image.flags.c_contiguous and rgb_image.size:
+            try:
+                if float(rgb_image.min()) >= 0.0:
+                    return rgb_image
+            except Exception:
+                pass
         return _fast_clip(rgb_image, 0.0, None)
     if rgb_image.dtype == np.uint8:
         return _bt709_u8_to_linear_lut()[rgb_image]
@@ -639,6 +647,8 @@ class PreviewStageCache:
                 self.stage_out: dict[str, np.ndarray] = {}
                 self.guide = None
                 self.guide_key = None
+                self.encode_key = None
+                self.encode_out = None
                 self.preferred = "tone"
             finally:
                 self.lock.release()
@@ -658,7 +668,9 @@ class PreviewStageCache:
                     self.guide = self.guide_key = None
                 else:
                     remaining -= size
-            # Many disabled stages alias their input. Count each buffer once.
+            # Keep expensive intermediates first. A cached uint8 preview is
+            # cheap to rebuild; dropping tone/detail to retain it made every
+            # later slider tick recompute those stages.
             kept = {id(self.base_ref)}
             priority = (self.preferred, "tone", "pre_tone", "geom_warp", "pre_geom",
                         "color", "dehaze", "sat_vib", "detail", "vignette", "tonemap", "geom")
@@ -671,6 +683,12 @@ class PreviewStageCache:
                 else:
                     kept.add(id(buf))
                     remaining -= buf.nbytes
+            if self.encode_out is not None:
+                if pressure == "critical" or self.encode_out.nbytes > remaining:
+                    self.encode_key = None
+                    self.encode_out = None
+                else:
+                    remaining -= self.encode_out.nbytes
         finally:
             self.lock.release()
 
@@ -972,7 +990,7 @@ def process_linear_edit_buffer_staged(
                     preview_lite=bool(preview_lite),
                     settle_fast=bool(settle_fast),
                 )
-            cache.stage_out["tone"] = np.clip(toned, 0.0, None)
+            cache.stage_out["tone"] = _fast_clip(toned, 0.0, None)
             cache.stage_keys["tone"] = tone_key
         return cache.stage_out["tone"]
 
@@ -1080,6 +1098,31 @@ def render_adjust_preview_uint8(
             if cache._reset_pending:
                 cache.reset()
     display = apply_pipeline_lut_linear(display, merged)
+    from raw_lut import LUT_KEYS
+    from raw_tone_curve import CHANNEL_CURVE_KEYS
+    from camera_match import CAMERA_MATCH_KEY
+
+    h, w = int(display.shape[0]), int(display.shape[1])
+    encode_key = (
+        id(display),
+        display.shape,
+        str(display.dtype),
+        float(display[0, 0, 0]),
+        float(display[h // 2, w // 2, 1]),
+        float(display[h - 1, w - 1, 2]),
+        tuple((k, merged.get(k)) for k in LUT_KEYS),
+        tuple((k, merged.get(k)) for k in CHANNEL_CURVE_KEYS),
+        merged.get(CAMERA_MATCH_KEY),
+        bool(preview_lite),
+        bool(settle_fast),
+    )
+    with cache.lock:
+        if (
+            cache.encode_key == encode_key
+            and cache.encode_out is not None
+            and not cache._reset_pending
+        ):
+            return cache.encode_out
     # Copy before encode: display may be a live cache buffer; returning a view
     # into stage_out would let the next worker tick mutate pixels already
     # queued for the UI thread's QPixmap conversion.
@@ -1094,7 +1137,12 @@ def render_adjust_preview_uint8(
         idx = _quantize_linear16(display)
         encoded = np.ascontiguousarray(_gamma_lut8()[idx])
     encoded = apply_pipeline_lut_encoded(encoded, merged, 255.0)
-    return apply_channel_curves_encoded(encoded, merged, 255.0)
+    encoded = apply_channel_curves_encoded(encoded, merged, 255.0)
+    with cache.lock:
+        if not cache._reset_pending:
+            cache.encode_key = encode_key
+            cache.encode_out = encoded
+    return encoded
 
 
 def _apply_display_color_adjustments(

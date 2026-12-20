@@ -565,7 +565,9 @@ def apply_saved_edits_for_display(file_path: str, arr):
 
         lin = _decode_srgb_uint8_to_linear(np.ascontiguousarray(arr))
         out = process_linear_edit_buffer(lin, adj, preview=True)
-        return linear_to_display_uint8(out, adj)
+        rendered = linear_to_display_uint8(out, adj)
+        mark_array_as_already_adjusted(rendered)
+        return rendered
     except Exception:
         return arr
 

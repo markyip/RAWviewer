@@ -1001,20 +1001,25 @@ def apply_container_orientation_to_array(
             return image_array
 
     if o == 2:
-        return np.fliplr(image_array)
-    if o == 3:
-        return np.rot90(image_array, 2)
-    if o == 4:
-        return np.flipud(image_array)
-    if o == 5:
-        return np.rot90(np.fliplr(image_array), 1)
-    if o == 6:
-        return np.rot90(image_array, 3)
-    if o == 7:
-        return np.rot90(np.fliplr(image_array), 3)
-    if o == 8:
-        return np.rot90(image_array, 1)
-    return image_array
+        oriented = np.fliplr(image_array)
+    elif o == 3:
+        oriented = np.rot90(image_array, 2)
+    elif o == 4:
+        oriented = np.flipud(image_array)
+    elif o == 5:
+        oriented = np.rot90(np.fliplr(image_array), 1)
+    elif o == 6:
+        oriented = np.rot90(image_array, 3)
+    elif o == 7:
+        oriented = np.rot90(np.fliplr(image_array), 3)
+    elif o == 8:
+        oriented = np.rot90(image_array, 1)
+    else:
+        return image_array
+    # rot90/flip return non-contiguous views. Rust edit kernels and later
+    # settle ticks then copy or restride the whole buffer on every use.
+    # Pack once here so Adjust, browse, and export share a C-order base.
+    return np.ascontiguousarray(oriented)
 
 
 def rgb_array_to_qpixmap(rgb_image: np.ndarray) -> QPixmap:

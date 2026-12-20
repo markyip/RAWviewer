@@ -168,9 +168,15 @@ MEMORY_TIER_DEFAULTS: dict[str, dict[str, str]] = {
     "high": {
         "RAWVIEWER_SEMANTIC_PREP_WORKERS": "8",
         "RAWVIEWER_PREVIEW_CACHE_ITEMS_MAX": "32",
+        "RAWVIEWER_EDIT_BASE_LRU_MAX": "3",
+        "RAWVIEWER_UNPACK_STASH_SLOTS": "4",
     },
-    # 32 GB+ — no overrides (env / code defaults)
-    "ultra": {},
+    # 32 GB+ — keep more Adjust bases and unpack mosaics for A↔B revisit
+    "ultra": {
+        "RAWVIEWER_EDIT_BASE_LRU_MAX": "4",
+        "RAWVIEWER_UNPACK_STASH_SLOTS": "5",
+        "RAWVIEWER_PREVIEW_CACHE_ITEMS_MAX": "40",
+    },
 }
 
 

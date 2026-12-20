@@ -204,7 +204,10 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(guide.call_count, 2)
         expected = pipe.render_adjust_preview_uint8(image, adj, pipe.PreviewStageCache())
         np.testing.assert_array_equal(actual, expected)
-        buffers = list(cache.stage_out.values()) + list(cache.guide)
+        buffers = [
+            x for x in list(cache.stage_out.values()) + list(cache.guide)
+            if x is not cache.base_ref
+        ]
         self.assertLessEqual(sum({id(x): x.nbytes for x in buffers}.values()), 1024**2)
         cache.trim("critical")
         self.assertIsNone(cache.guide)
@@ -312,6 +315,75 @@ class PerformanceTests(unittest.TestCase):
         np.testing.assert_array_equal(sums, y0 + y1)
         self.assertFalse(bridge.rust_stack_accumulate(acc, sums, acc, y1))
         self.assertFalse(bridge.rust_stack_accumulate(acc, sums, low, y1[:, ::-1]))
+
+    def test_oriented_array_is_packed(self):
+        from common_image_loader import apply_container_orientation_to_array
+
+        src = np.arange(24, dtype=np.float32).reshape(2, 4, 3)
+        out = apply_container_orientation_to_array(src, 8)
+        self.assertEqual(out.shape, (4, 2, 3))
+        self.assertTrue(out.flags["C_CONTIGUOUS"])
+        np.testing.assert_array_equal(out, np.ascontiguousarray(np.rot90(src, 1)))
+
+    def test_linear_float_reuses_nonnegative_base(self):
+        import raw_edit_pipeline as pipe
+
+        base = np.linspace(0.0, 1.2, 48, dtype=np.float32).reshape(4, 4, 3)
+        out = pipe._linear_float_from_buffer(base)
+        self.assertIs(out, base)
+        neg = base.copy()
+        neg[0, 0, 0] = -0.2
+        clipped = pipe._linear_float_from_buffer(neg)
+        self.assertGreaterEqual(float(clipped.min()), 0.0)
+        self.assertIsNot(clipped, neg)
+
+    def test_preview_encode_cache_reuses_identical_tick(self):
+        import raw_edit_pipeline as pipe
+        from raw_adjustments import DEFAULT_ADJUSTMENTS
+
+        image = np.random.default_rng(11).random((48, 64, 3), dtype=np.float32)
+        cache = pipe.PreviewStageCache()
+        adj = dict(DEFAULT_ADJUSTMENTS)
+        first = pipe.render_adjust_preview_uint8(image, adj, cache, settle_fast=True)
+        second = pipe.render_adjust_preview_uint8(image, adj, cache, settle_fast=True)
+        self.assertIs(first, second)
+        fresh = pipe.render_adjust_preview_uint8(
+            image, adj, pipe.PreviewStageCache(), settle_fast=True
+        )
+        np.testing.assert_array_equal(first, fresh)
+
+    def test_encode_cache_does_not_evict_tone_stage(self):
+        import raw_edit_pipeline as pipe
+        from raw_adjustments import DEFAULT_ADJUSTMENTS
+
+        image = np.random.default_rng(12).random((96, 128, 3), dtype=np.float32)
+        # One float32 RGB frame plus a little headroom: enough for tone, not
+        # for tone plus the uint8 preview. Encode must yield, not the stage.
+        cache = pipe.PreviewStageCache(budget_mb=1)
+        cache.budget_bytes = image.nbytes + 1024
+        adj = dict(DEFAULT_ADJUSTMENTS)
+        adj["Sharpness"] = 40
+        pipe.render_adjust_preview_uint8(image, adj, cache, settle_fast=True)
+        pipe.render_adjust_preview_uint8(image, adj, cache, settle_fast=True)
+        # Encode is stored after the display-stage trim, so trim again to
+        # apply the budget to the retained preview.
+        cache.trim()
+        self.assertIn("tone", cache.stage_out)
+        self.assertIsNone(cache.encode_out)
+
+    def test_saved_edits_mark_prevents_second_apply(self):
+        import os
+        from raw_adjustments import (
+            apply_saved_edits_for_display,
+            is_array_already_adjusted,
+        )
+
+        os.environ["RAWVIEWER_EDITED_PREVIEWS"] = "1"
+        arr = np.full((8, 8, 3), 90, dtype=np.uint8)
+        # No sidecar: still a no-op, and the input stays unmarked.
+        out = apply_saved_edits_for_display("/tmp/no-such-raw.ARW", arr)
+        self.assertIs(out, arr)
+        self.assertFalse(is_array_already_adjusted(arr))
 
 
 if __name__ == "__main__":
