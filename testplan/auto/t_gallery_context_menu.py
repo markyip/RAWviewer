@@ -58,7 +58,7 @@ class _StubCache:
     def get_exif(self, path):
         return self.exif.get(path)
 
-    def put_exif(self, path, data):
+    def put_exif(self, path, data, commit=True):
         self.exif[path] = data
 
 
@@ -114,12 +114,16 @@ def _stub_viewer(selected=None):
     v.discard_gallery_selection = lambda: v.messages.append("DISCARD")
     v._clear_gallery_selection = lambda: v._selected.clear()
     v._gallery_toggle_path_selection = lambda p: v._selected.append(p)
+    # No RAW+JPEG stacks in this stub: catalog writes target just the path.
+    v._raw_jpeg_members_for_path = lambda p: []
+    v._sync_gallery_rating_filter_stars = lambda *a, **k: None  # UI refresh hook, irrelevant here
 
     # The real collaborators of the methods under test, bound to the stub.
     for name in (
         "_populate_share_open_actions",
         "_populate_stitch_actions",
         "_apply_rating_to_path",
+        "_catalog_paths_for_action",
         "_refresh_rating_visuals_for_paths",
         "_show_gallery_context_menu",
         "_build_gallery_context_menu",

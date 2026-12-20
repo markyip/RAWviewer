@@ -87,3 +87,4 @@ Run after significant display/editing changes:
   `pixi install` / LibRaw rebuild (`scripts/libraw/build_libraw_openmp.sh`)
 - Manual checklist — before tagging a release
 - **3.1.0 vs 3.0.2 (stability / performance only):** [`TEST_PLAN_3.1.md`](TEST_PLAN_3.1.md). Feature tours (masks, pairing, MCP, …) wait for **3.2+**.
+- **3.2.0 feature tour + Windows:** [`TEST_PLAN_3.2.md`](TEST_PLAN_3.2.md) (AF overlay, vectorscope, ingest filters, duplicates, linear DNG, JPEG/HEIC denoise, OCR + multilingual search, Windows install/share/DPI).

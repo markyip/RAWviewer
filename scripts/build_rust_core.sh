@@ -13,7 +13,8 @@ command -v cargo >/dev/null || {
 }
 
 echo "[rust] Building rawviewer_core (--release)..."
-cargo build --release --manifest-path "$CRATE_DIR/Cargo.toml"
+TARGET_DIR="${CARGO_TARGET_DIR:-$CRATE_DIR/target}"
+cargo build --release --target-dir "$TARGET_DIR" --manifest-path "$CRATE_DIR/Cargo.toml"
 
 mkdir -p "$OUT_DIR"
 case "$(uname -s)" in
@@ -22,7 +23,7 @@ case "$(uname -s)" in
   *)      LIB="rawviewer_core.dll" ;;
 esac
 
-SRC_LIB="$CRATE_DIR/target/release/$LIB"
+SRC_LIB="$TARGET_DIR/release/$LIB"
 [ -f "$SRC_LIB" ] || { echo "[rust] Expected build artifact not found: $SRC_LIB"; exit 1; }
 cp -f "$SRC_LIB" "$OUT_DIR/$LIB"
 if [ "$(uname -s)" = "Darwin" ]; then

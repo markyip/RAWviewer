@@ -101,9 +101,12 @@ def main() -> int:
     p_rows = [desc for keys, desc in editor_rows if keys.strip() == "P"]
     check("the cheat sheet still documents P", len(p_rows) == 1, f"{p_rows}")
     if p_rows:
+        # "hold Alt / Option" (the Lightroom Paint <-> Erase flip) is fine;
+        # what must not come back is telling people to hold P itself.
+        desc = p_rows[0].lower()
         check(
             "the cheat sheet does not call P hold-to-paint",
-            "hold" not in p_rows[0].lower(),
+            "hold to paint" not in desc and "hold p" not in desc and "hold-to-paint" not in desc,
             f"got {p_rows[0]!r}",
         )
         check(

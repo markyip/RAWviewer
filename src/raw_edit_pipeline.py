@@ -148,6 +148,19 @@ def _apply_saturation_vibrance(img: np.ndarray, merged: dict[str, float]) -> np.
     if abs(sat_val) < 1e-4 and abs(vib_val) < 1e-4:
         return img
 
+    if img.ndim == 3 and img.shape[2] == 3:
+        try:
+            from raw_tone_recovery import _SRGB_DECODE_FLOAT_LUT, _SRGB_ENCODE_FLOAT_LUT
+            from rawviewer_core_bridge import rust_sat_vibrance_f32
+
+            rust_out = rust_sat_vibrance_f32(
+                img, sat_val, vib_val, _SRGB_ENCODE_FLOAT_LUT, _SRGB_DECODE_FLOAT_LUT
+            )
+            if rust_out is not None:
+                return rust_out
+        except Exception:
+            pass
+
     rgb_lin = np.clip(img.astype(np.float32), 0.0, 1.0)
     rgb_enc = _encode_srgb_float01(rgb_lin)
     bgr = np.ascontiguousarray(rgb_enc[..., ::-1])
@@ -233,6 +246,7 @@ def _apply_display_stage(
     *,
     y_range: tuple[int, int] | None = None,
     total_h: int | None = None,
+    dehaze_guide: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Tone map → sat/vib → HSL → detail (display-linear float [0, 1])."""
     from raw_detail_enhance import apply_detail_enhancements
@@ -241,7 +255,12 @@ def _apply_display_stage(
     display = _tone_map_for_display(img, merged)
     if merged:
         display = _apply_display_color_adjustments(
-            display, merged, preview=False, y_range=y_range, total_h=total_h
+            display,
+            merged,
+            preview=False,
+            y_range=y_range,
+            total_h=total_h,
+            dehaze_guide=dehaze_guide,
         )
         display = apply_hsl_adjustments(display, merged)
     display = apply_detail_enhancements(display, merged)
@@ -321,8 +340,12 @@ def _process_linear_edit_tail(
     progress_cb=None,
     row_offset: int = 0,
     full_height: int | None = None,
+    skip_tone: bool = False,
 ) -> np.ndarray:
-    """WB -> exposure -> dodge/burn -> denoise -> PV2012 tone on a (possibly banded) buffer."""
+    """WB -> exposure -> dodge/burn -> denoise -> PV2012 tone on a (possibly banded) buffer.
+
+    ``skip_tone``: stop before the PV2012 tone stage (two-phase banding).
+    """
     img = _apply_wb_tint(img, merged)
 
     exp_val = float(merged.get("Exposure2012", 0.0))
@@ -451,8 +474,11 @@ def _process_linear_edit_tail(
         if luma_nr_amount > 1e-4:
             img = apply_luma_denoise(img, strength=luma_nr_amount / 100.0, method=method, preview=preview)
 
-    if not uses_recovery_tone_map(merged):
-        img = apply_pv2012_tone_rgb(img, merged)
+    if not skip_tone and not uses_recovery_tone_map(merged):
+        ref_long = (
+            max(int(full_height), int(img.shape[1])) if full_height else None
+        )
+        img = apply_pv2012_tone_rgb(img, merged, ref_long_edge=ref_long)
     return np.clip(img, 0.0, None)
 
 
@@ -478,39 +504,56 @@ def _process_linear_edit_buffer_banded(
             use_ai_denoise=use_ai_denoise,
             cancel_check=cancel_check, progress_cb=progress_cb,
         )
-    from raw_adjustments import band_ranges, banded_executor
+    from raw_adjustments import band_ranges, run_bands
 
     # 16px overlap handles bilateral/guided (r<=12) and spot heal; bump to 24px
-    # when positive Shadows/Blacks activate PV2012's 4x-downsampled guided
-    # chroma damp (~20px effective radius) to prevent band seams on heavy lifts.
+    # whenever shadow/tone lifts can activate PV2012's 4x-downsampled guided
+    # chroma damp (~20px effective radius) to prevent band seams.
     full_h = int(img.shape[0])
     shadow_damp_active = (
         float(merged.get("Shadows2012", 0.0) or 0.0) > 1e-4
         or float(merged.get("Blacks2012", 0.0) or 0.0) > 1e-4
+        or float(merged.get("Contrast2012", 0.0) or 0.0) < -1e-4
+        or bool(merged.get("ToneCurvePV2012"))
     )
     pad_px = 24 if shadow_damp_active else 16
     bands = band_ranges(full_h, n_workers, pad_px=pad_px)
 
+    from raw_pv2012 import _local_shadows_enabled, local_shadow_mask_lum
+
+    two_phase = (
+        abs(float(merged.get("Shadows2012", 0.0) or 0.0)) > 1e-6
+        and _local_shadows_enabled()
+        and not uses_recovery_tone_map(merged)
+    )
+    out_full = np.empty_like(img, dtype=np.float32)
+
     def _process_band(band):
         y0, y1, pad_top, pad_bot = band
-        # Copy, not view: _apply_wb_tint multiplies in place, and bands'
-        # 16px pad regions overlap -- on a shared view, overlapping rows get
-        # WB applied twice (and raced on by concurrent bands), and the
-        # denoise/guided stages then read the corrupted pad rows, bleeding
-        # visible seam lines ~10px into each band's kept region.
         src = img[y0 - pad_top : y1 + pad_bot].copy()
         out = _process_linear_edit_tail(
-            src,
-            merged,
-            preview=preview,
-            chroma_denoise=chroma_denoise,
-            row_offset=y0 - pad_top,
-            full_height=full_h,
+            src, merged, preview=preview, chroma_denoise=chroma_denoise,
+            row_offset=y0 - pad_top, full_height=full_h, skip_tone=two_phase,
         )
-        return out[pad_top : pad_top + (y1 - y0)]
+        out_full[y0:y1] = out[pad_top : pad_top + (y1 - y0)]
 
-    results = list(banded_executor().map(_process_band, bands))
-    return np.concatenate(results, axis=0)
+    run_bands(_process_band, bands)
+    if not two_phase:
+        return out_full
+    mask_full = local_shadow_mask_lum(out_full, merged)
+    toned_full = np.empty_like(out_full)
+
+    def _tone_band(band):
+        y0, y1, pad_top, pad_bot = band
+        a0, a1 = y0 - pad_top, y1 + pad_bot
+        toned = apply_pv2012_tone_rgb(
+            out_full[a0:a1], merged, ref_long_edge=max(full_h, int(img.shape[1])),
+            shadow_mask_lum=None if mask_full is None else mask_full[a0:a1],
+        )
+        toned_full[y0:y1] = toned[pad_top : pad_top + (y1 - y0)]
+
+    run_bands(_tone_band, bands)
+    return toned_full
 
 
 class PreviewStageCache:
@@ -531,14 +574,57 @@ class PreviewStageCache:
     with no cache, so a bug here cannot corrupt a baked export.
     """
 
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
+    def __init__(self, budget_mb: int = 192) -> None:
+        self.lock = threading.RLock()
+        self.budget_bytes = max(0, budget_mb) * 1024**2
+        self._reset_pending = False
         self.reset()
 
     def reset(self) -> None:
-        self.base_ref = None
-        self.stage_keys: dict[str, tuple] = {}
-        self.stage_out: dict[str, np.ndarray] = {}
+        # The UI can switch photos while a worker still owns the arrays.
+        self._reset_pending = True
+        if self.lock.acquire(blocking=False):
+            try:
+                self._reset_pending = False
+                self.base_ref = None
+                self.stage_keys: dict[str, tuple] = {}
+                self.stage_out: dict[str, np.ndarray] = {}
+                self.guide = None
+                self.guide_key = None
+                self.preferred = "tone"
+            finally:
+                self.lock.release()
+
+    def trim(self, pressure=None) -> None:
+        """Budget retained intermediates only. Never block the GUI on a render."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            if pressure is None:
+                from memory_pressure import pressure_level
+                pressure = pressure_level()
+            remaining = self.budget_bytes // {"warn": 2, "critical": 4}.get(pressure, 1)
+            if self.guide is not None:
+                size = sum(a.nbytes for a in self.guide)
+                if pressure == "critical" or size > remaining:
+                    self.guide = self.guide_key = None
+                else:
+                    remaining -= size
+            # Many disabled stages alias their input. Count each buffer once.
+            kept = {id(self.base_ref)}
+            priority = (self.preferred, "tone", "pre_tone", "geom_warp", "pre_geom",
+                        "color", "dehaze", "sat_vib", "detail", "vignette", "tonemap", "geom")
+            for name in dict.fromkeys(priority):
+                buf = self.stage_out.get(name)
+                if buf is None or id(buf) in kept:
+                    continue
+                if buf.nbytes > remaining:
+                    del self.stage_out[name]
+                else:
+                    kept.add(id(buf))
+                    remaining -= buf.nbytes
+        finally:
+            self.lock.release()
 
 
 # Imported, not re-listed. This used to be a hand-maintained copy of
@@ -574,6 +660,17 @@ _PRE_TONE_KEYS = (
 # ticks only re-run apply_geometry + post-geo local masks — see
 # process_linear_edit_buffer_staged. Local masks stay in _PRE_TONE_KEYS_NO_GEO
 # so painting still invalidates the pre_geom fingerprint via geo_key.
+_PRE_GEOM_WB_KEYS = ("Temperature", "Tint", "Exposure2012")
+_LOCAL_MASK_KEYS = (
+    _DB_MASK_KEY,
+    _MASK_ACTIVE_INDEX_KEY,
+    _DB_MASK_OBJ_KEY,
+    _DB_STRENGTH_KEY,
+    _HEAL_MASK_KEY,
+    _HEAL_MASK_OBJ_KEY,
+    _MASK_LAYERS_KEY,
+    _MASK_LAYERS_OBJ_KEY,
+)
 _PRE_TONE_KEYS_NO_GEO = tuple(k for k in _PRE_TONE_KEYS if k not in _TRANSFORM_KEYS)
 
 # Every key uses_recovery_tone_map() and apply_pv2012_tone_rgb() read, so the
@@ -603,13 +700,11 @@ def _hsl_color_keys() -> tuple[str, ...]:
     )
 
 
-_COLOR_KEYS = (
-    "Saturation",
-    "Vibrance",
-    "PostCropVignetteAmount",
-    "PostCropVignetteMidpoint",
-    "Dehaze",
-) + _hsl_color_keys()
+_SAT_VIB_KEYS = ("Saturation", "Vibrance")
+_DEHAZE_KEYS = ("Dehaze",)
+_VIGNETTE_KEYS = ("PostCropVignetteAmount", "PostCropVignetteMidpoint")
+_HSL_KEYS = _hsl_color_keys()
+_COLOR_KEYS = _SAT_VIB_KEYS + _VIGNETTE_KEYS + _DEHAZE_KEYS + _HSL_KEYS
 
 _DETAIL_KEYS = ("Sharpness", "Clarity2012", "Defringe")
 
@@ -683,7 +778,7 @@ def process_linear_edit_buffer_staged(
     merged.update(adj or {})
 
     with cache.lock:
-        if cache.base_ref is not rgb_image:
+        if cache._reset_pending or cache.base_ref is not rgb_image:
             cache.reset()
             cache.base_ref = rgb_image
 
@@ -700,7 +795,10 @@ def process_linear_edit_buffer_staged(
             cache.stage_out["tone"] = processed
             return processed
 
-        pre_key = _stage_key(merged, _PRE_TONE_KEYS)
+        pre_key = (bool(preview_lite), _stage_key(merged, _PRE_TONE_KEYS))
+        tone_key = (pre_key, _stage_key(merged, _TONE_KEYS), bool(preview_lite), bool(settle_fast))
+        if cache.stage_keys.get("tone") == tone_key and "tone" in cache.stage_out:
+            return cache.stage_out["tone"]
         if cache.stage_keys.get("pre_tone") != pre_key or "pre_tone" not in cache.stage_out:
             img = _linear_float_from_buffer(rgb_image)
             from raw_transform import apply_geometry
@@ -714,7 +812,7 @@ def process_linear_edit_buffer_staged(
             # perspective / anamorphic drags.
             # Settle / export keep the same geometry-first order.
             if preview_lite:
-                pre_geo_key = _stage_key(merged, _PRE_TONE_KEYS_NO_GEO)
+                pre_geo_key = _stage_key(merged, _PRE_GEOM_WB_KEYS)
                 if (
                     cache.stage_keys.get("pre_geom") != pre_geo_key
                     or "pre_geom" not in cache.stage_out
@@ -728,14 +826,21 @@ def process_linear_edit_buffer_staged(
                     # warp; settle_fast / full path still applies NR.
                     cache.stage_out["pre_geom"] = pre
                     cache.stage_keys["pre_geom"] = pre_geo_key
-                geo_key = (pre_geo_key, _stage_key(merged, _TRANSFORM_KEYS))
+                warp_key = (pre_geo_key, _stage_key(merged, _TRANSFORM_KEYS))
                 if (
-                    cache.stage_keys.get("geom") != geo_key
-                    or "geom" not in cache.stage_out
+                    cache.stage_keys.get("geom_warp") != warp_key
+                    or "geom_warp" not in cache.stage_out
                 ):
-                    geom_out = apply_geometry(
+                    cache.stage_out["geom_warp"] = apply_geometry(
                         cache.stage_out["pre_geom"], merged, preview=True
                     )
+                    cache.stage_keys["geom_warp"] = warp_key
+                mask_key = (warp_key, _stage_key(merged, _LOCAL_MASK_KEYS))
+                if (
+                    cache.stage_keys.get("geom") != mask_key
+                    or "geom" not in cache.stage_out
+                ):
+                    geom_out = cache.stage_out["geom_warp"]
                     mask = _resolve_db_mask(merged)
                     if mask is not None:
                         from raw_dodge_burn import apply_dodge_burn
@@ -755,7 +860,7 @@ def process_linear_edit_buffer_staged(
                             active_index=_mask_active_index(merged),
                         )
                     cache.stage_out["geom"] = geom_out
-                    cache.stage_keys["geom"] = geo_key
+                    cache.stage_keys["geom"] = mask_key
                 img = cache.stage_out["geom"]
             else:
                 img = apply_geometry(img, merged, preview=False)
@@ -809,12 +914,6 @@ def process_linear_edit_buffer_staged(
         # the tone stage too, even though no _TONE_KEYS value moved.
         # preview_lite is part of the key so flipping lite↔full never reuses
         # the other path's tone buffer (belt-and-suspenders vs dual caches).
-        tone_key = (
-            pre_key,
-            _stage_key(merged, _TONE_KEYS),
-            bool(preview_lite),
-            bool(settle_fast),
-        )
         if cache.stage_keys.get("tone") != tone_key or "tone" not in cache.stage_out:
             if uses_recovery_tone_map(merged):
                 toned = pre_tone_out
@@ -840,25 +939,57 @@ def _apply_display_stage_staged(
     with cache.lock:
         tone_key = cache.stage_keys.get("tone")
 
-        tonemap_key = (tone_key,)
-        if cache.stage_keys.get("tonemap") != tonemap_key or "tonemap" not in cache.stage_out:
-            cache.stage_out["tonemap"] = _tone_map_for_display(img, merged)
-            cache.stage_keys["tonemap"] = tonemap_key
-        display = cache.stage_out["tonemap"]
+        from raw_effects import (VIGNETTE_MIDPOINT_DEFAULT, VIGNETTE_MIDPOINT_KEY,
+                                 apply_dehaze, apply_vignette, compute_dehaze_guide)
 
-        color_key = (cache.stage_keys.get("tonemap"), _stage_key(merged, _COLOR_KEYS))
-        if cache.stage_keys.get("color") != color_key or "color" not in cache.stage_out:
-            out = _apply_display_color_adjustments(display, merged, preview=True)
-            out = apply_hsl_adjustments(out, merged)
-            cache.stage_out["color"] = out
-            cache.stage_keys["color"] = color_key
-        colored = cache.stage_out["color"]
+        keys = {"tonemap": (tone_key,)}
+        previous = "tonemap"
+        for name, fields in (("sat_vib", _SAT_VIB_KEYS), ("dehaze", _DEHAZE_KEYS),
+                             ("vignette", _VIGNETTE_KEYS), ("color", _HSL_KEYS),
+                             ("detail", _DETAIL_KEYS)):
+            keys[name] = (keys[previous], _stage_key(merged, fields))
+            previous = name
 
-        detail_key = (cache.stage_keys.get("color"), _stage_key(merged, _DETAIL_KEYS))
-        if cache.stage_keys.get("detail") != detail_key or "detail" not in cache.stage_out:
-            cache.stage_out["detail"] = apply_detail_enhancements(colored, merged)
-            cache.stage_keys["detail"] = detail_key
-        return cache.stage_out["detail"]
+        if cache.guide_key != keys["sat_vib"] or not merged.get("Dehaze"):
+            cache.guide = cache.guide_key = None
+
+        # Resume at the last valid checkpoint, even if earlier buffers were
+        # evicted. Keep the input to the first changed slider for its next tick.
+        stages = list(keys)
+        start = 0
+        for i, name in enumerate(stages):
+            if cache.stage_keys.get(name) != keys[name]:
+                cache.preferred = stages[i - 1] if i else "pre_tone"
+                break
+            if name in cache.stage_out:
+                start = i + 1
+                img = cache.stage_out[name]
+        for name in stages[start:]:
+            if name == "tonemap":
+                img = _tone_map_for_display(img, merged)
+            elif name == "sat_vib":
+                img = _apply_saturation_vibrance(img, merged)
+            elif name == "dehaze":
+                value = float(merged.get("Dehaze") or 0)
+                if abs(value) > 1e-3:
+                    if cache.guide is None:
+                        cache.guide = compute_dehaze_guide(img, preview=True)
+                        cache.guide_key = keys["sat_vib"]
+                    img = apply_dehaze(img, value, preview=True, guide=cache.guide)
+            elif name == "vignette":
+                value = float(merged.get("PostCropVignetteAmount") or 0)
+                if abs(value) > 1e-3:
+                    mp = merged.get(VIGNETTE_MIDPOINT_KEY)
+                    img = apply_vignette(img, value, midpoint=float(
+                        VIGNETTE_MIDPOINT_DEFAULT if mp is None else mp))
+            elif name == "color":
+                img = apply_hsl_adjustments(img, merged)
+            else:
+                img = apply_detail_enhancements(img, merged)
+            cache.stage_out[name] = img
+            cache.stage_keys[name] = keys[name]
+        cache.trim()
+        return img
 
 
 def render_adjust_preview_uint8(
@@ -890,21 +1021,30 @@ def render_adjust_preview_uint8(
 
     merged = dict(DEFAULT_ADJUSTMENTS)
     merged.update(adj or {})
-    processed = process_linear_edit_buffer_staged(
-        rgb_image,
-        merged,
-        cache,
-        preview=True,
-        preview_lite=preview_lite,
-        settle_fast=settle_fast,
-    )
-    display = _apply_display_stage_staged(processed, merged, cache)
+    with cache.lock:
+        try:
+            processed = process_linear_edit_buffer_staged(
+                rgb_image, merged, cache, preview=True, preview_lite=preview_lite,
+                settle_fast=settle_fast,
+            )
+            display = _apply_display_stage_staged(processed, merged, cache)
+        finally:
+            if cache._reset_pending:
+                cache.reset()
     display = apply_pipeline_lut_linear(display, merged)
     # Copy before encode: display may be a live cache buffer; returning a view
     # into stage_out would let the next worker tick mutate pixels already
     # queued for the UI thread's QPixmap conversion.
-    idx = _quantize_linear16(display)
-    encoded = np.ascontiguousarray(_gamma_lut8()[idx])
+    encoded = None
+    try:
+        from rawviewer_core_bridge import rust_encode_bt709_u8
+
+        encoded = rust_encode_bt709_u8(display, _gamma_lut8())
+    except Exception:
+        encoded = None
+    if encoded is None:
+        idx = _quantize_linear16(display)
+        encoded = np.ascontiguousarray(_gamma_lut8()[idx])
     encoded = apply_pipeline_lut_encoded(encoded, merged, 255.0)
     return apply_channel_curves_encoded(encoded, merged, 255.0)
 
@@ -916,6 +1056,7 @@ def _apply_display_color_adjustments(
     preview: bool = False,
     y_range: tuple[int, int] | None = None,
     total_h: int | None = None,
+    dehaze_guide: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Saturation / vibrance / vignette / dehaze in display-linear space.
 
@@ -932,13 +1073,11 @@ def _apply_display_color_adjustments(
     out = _apply_saturation_vibrance(display_linear, merged)
     dehaze = float(merged.get("Dehaze", 0.0) or 0.0)
     if abs(dehaze) > 1e-3:
-        out = apply_dehaze(out, dehaze, preview=preview)
+        out = apply_dehaze(out, dehaze, preview=preview, guide=dehaze_guide)
     vignette = float(merged.get("PostCropVignetteAmount", 0.0) or 0.0)
     if abs(vignette) > 1e-3:
-        midpoint = float(
-            merged.get(VIGNETTE_MIDPOINT_KEY, VIGNETTE_MIDPOINT_DEFAULT)
-            or VIGNETTE_MIDPOINT_DEFAULT
-        )
+        raw_mp = merged.get(VIGNETTE_MIDPOINT_KEY, VIGNETTE_MIDPOINT_DEFAULT)
+        midpoint = float(VIGNETTE_MIDPOINT_DEFAULT if raw_mp is None else raw_mp)
         out = apply_vignette(out, vignette, midpoint=midpoint, y_range=y_range, total_h=total_h)
     return out
 
@@ -1084,34 +1223,60 @@ def _apply_display_stage_banded(
     row-independent). Reuses raw_adjustments._BAND_PAD_PX -- same blur radii,
     same padding math as _apply_adjustments_to_srgb_banded.
     """
-    from raw_adjustments import _BAND_PAD_PX, band_ranges, banded_executor
-    from raw_effects import DEHAZE_KEY
+    from raw_adjustments import _BAND_PAD_PX, band_ranges, run_bands
+    from raw_effects import DEHAZE_KEY, compute_dehaze_guide
 
+    dehaze_full_guide = None
     if abs(float(merged.get(DEHAZE_KEY, 0.0) or 0.0)) > 1e-3:
-        return _apply_display_stage(img, merged)
+        # Compute the downsampled dark-channel guide once on the full frame so
+        # every band slices t[y0:y1] without disabling display banding.
+        guide_src = _tone_map_for_display(img, merged)
+        if abs(float(merged.get("Saturation", 0.0) or 0.0)) > 1e-4 or abs(
+            float(merged.get("Vibrance", 0.0) or 0.0)
+        ) > 1e-4:
+            # Downsample first before sat/vib so the guide stays < 5 ms.
+            import cv2 as _cv2
+
+            _h, _w = guide_src.shape[:2]
+            _sc = min(1.0, 720.0 / float(max(_h, _w)))
+            if _sc < 0.999:
+                _sm = _cv2.resize(
+                    guide_src,
+                    (max(8, int(_w * _sc)), max(8, int(_h * _sc))),
+                    interpolation=_cv2.INTER_AREA,
+                )
+                _sm = _apply_saturation_vibrance(_sm, merged)
+                _g = compute_dehaze_guide(_sm, preview=False)
+                if _g is not None:
+                    _t_up = _cv2.resize(_g[0], (_w, _h), interpolation=_cv2.INTER_LINEAR)
+                    dehaze_full_guide = (np.ascontiguousarray(_t_up, dtype=np.float32), _g[1])
+            else:
+                dehaze_full_guide = compute_dehaze_guide(
+                    _apply_saturation_vibrance(guide_src, merged), preview=False
+                )
+        else:
+            dehaze_full_guide = compute_dehaze_guide(guide_src, preview=False)
 
     total_h = img.shape[0]
     bands = band_ranges(total_h, n_workers, pad_px=_BAND_PAD_PX)
+    out_full = np.empty_like(img, dtype=np.float32)
 
     def _process_band(band):
         y0, y1, pad_top, pad_bot = band
-        # Copy, not view: guard against any in-place stage (same seam bug
-        # class as the linear banded path -- see _process_linear_edit_buffer_banded).
-        src = img[y0 - pad_top : y1 + pad_bot].copy()
-        out = _apply_display_stage(
-            src, merged, y_range=(y0 - pad_top, y1 + pad_bot), total_h=total_h
+        a0, a1 = y0 - pad_top, y1 + pad_bot
+        src = img[a0:a1].copy()
+        band_guide = (
+            None
+            if dehaze_full_guide is None
+            else (dehaze_full_guide[0][a0:a1], dehaze_full_guide[1])
         )
-        return out[pad_top : pad_top + (y1 - y0)]
+        out = _apply_display_stage(
+            src, merged, y_range=(a0, a1), total_h=total_h, dehaze_guide=band_guide,
+        )
+        out_full[y0:y1] = out[pad_top : pad_top + (y1 - y0)]
 
-    import cv2
-
-    prev_threads = cv2.getNumThreads()
-    cv2.setNumThreads(1)
-    try:
-        results = list(banded_executor().map(_process_band, bands))
-    finally:
-        cv2.setNumThreads(prev_threads)
-    return np.concatenate(results, axis=0)
+    run_bands(_process_band, bands)
+    return out_full
 
 
 def _encode_uint16_srgb_banded(display: np.ndarray) -> np.ndarray:
@@ -1538,6 +1703,12 @@ def export_adjusted_image(
     fmt = (export_format or EXPORT_FORMAT_TIFF16).strip().lower()
     if rgb_linear is None:
         raise RuntimeError("Full-resolution RAW decode failed")
+    if source_path:
+        from camera_match import ensure_curve, with_camera_match
+
+        if float(adj.get("CameraMatch", 1.0) or 0.0) >= 0.5:
+            ensure_curve(source_path, rgb_linear)
+        adj = with_camera_match(adj, source_path)
     if cancel_check is not None and cancel_check():
         raise ExportCancelled()
     extra = dict(

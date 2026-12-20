@@ -546,7 +546,7 @@ def _composite_one_layer(
     bbox = layer.effective_bbox()
     if bbox is None:
         return img
-    mh, mw = layer.alpha.shape[:2]
+    mh, mw = layer.frame_shape()
     h, w = img.shape[:2]
     fh = int(full_height) if full_height is not None else h
     ro = int(row_offset)
@@ -809,28 +809,38 @@ def apply_mask_layers(
     h, w = img.shape[:2]
     fh = int(full_height) if full_height is not None else h
     ro = int(row_offset)
-
-    import weakref as _weakref
+    if h > 0 and w > 0:
+        if img.ndim == 3 and img.shape[2] >= 3:
+            img_sig = (
+                id(img),
+                img.shape,
+                str(img.dtype),
+                float(img[0, 0, 0]),
+                float(img[h // 2, w // 2, 1]),
+                float(img[h - 1, w - 1, 2]),
+                float(img[h // 3, w // 3, 0]),
+            )
+        else:
+            img_sig = (
+                id(img),
+                img.shape,
+                str(img.dtype),
+                float(img[0, 0]),
+                float(img[h // 2, w // 2]),
+                float(img[h - 1, w - 1]),
+            )
+    else:
+        img_sig = (id(img), img.shape, str(img.dtype))
 
     if active_index is None:
-        # id(img) identifies the upstream buffer, but numpy reuses the same
-        # address for the next same-shaped allocation almost every time, so a
-        # different base with an identical fingerprint and shape would hit
-        # this entry and render the previous frame. The weakref makes the
-        # match exact: a dead or different referent cannot satisfy it.
-        cache_key = (stack.fingerprint(), h, w, id(img), ro, fh)
+        cache_key = (stack.fingerprint(), h, w, img_sig, ro, fh)
         cached = stack._composite_cache
         if cached is not None and cached[0] == cache_key:
-            ref = cached[2] if len(cached) > 2 else None
-            if ref is not None and ref() is img:
-                return cached[1]
+            return cached[1]
         out = _composite_layers(
             img, stack.layers, row_offset=ro, full_height=fh, preview=preview
         )
-        try:
-            stack._composite_cache = (cache_key, out, _weakref.ref(img))
-        except TypeError:
-            stack._composite_cache = None
+        stack._composite_cache = (cache_key, out)
         return out
 
     n = len(stack.layers)
@@ -839,21 +849,16 @@ def apply_mask_layers(
     active_index = max(0, min(active_index, n - 1))
     prefix_layers = stack.layers[:active_index]
     prefix_fp = "|".join(l.fingerprint() for l in prefix_layers) if prefix_layers else "empty"
-    prefix_key = (prefix_fp, h, w, id(img), ro, fh)
+    prefix_key = (prefix_fp, h, w, img_sig, ro, fh)
     cached_prefix = stack._prefix_cache
     prefix_out = None
     if cached_prefix is not None and cached_prefix[0] == prefix_key:
-        ref = cached_prefix[2] if len(cached_prefix) > 2 else None
-        if ref is not None and ref() is img:
-            prefix_out = cached_prefix[1]
+        prefix_out = cached_prefix[1]
     if prefix_out is None:
         prefix_out = _composite_layers(
             img, prefix_layers, row_offset=ro, full_height=fh, preview=preview
         )
-        try:
-            stack._prefix_cache = (prefix_key, prefix_out, _weakref.ref(img))
-        except TypeError:
-            stack._prefix_cache = None
+        stack._prefix_cache = (prefix_key, prefix_out)
 
     return _composite_layers(
         prefix_out,

@@ -1,0 +1,61 @@
+# Windows CI: install the locked pixi environment and run the test suites that
+# need no sample photos (offscreen Qt). Sample-based suites skip themselves.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+      RAWVIEWER_SIDECAR_ADJUSTMENTS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.11.4
+        with:
+          locked: true
+          cache: true
+      - name: Import smoke test
+        shell: bash
+        run: pixi run python testplan/auto/t_module_import_smoke.py
+      - name: Windows integration (Open with, Share chain, DPI, build helper)
+        shell: bash
+        run: pixi run python testplan/auto/t_windows_integration.py
+      - name: Card ingest filters
+        shell: bash
+        run: pixi run python testplan/auto/t_card_ingest_filters.py
+      - name: Duplicate finder
+        shell: bash
+        run: pixi run python testplan/auto/t_duplicate_finder.py
+      - name: Linear DNG
+        shell: bash
+        run: pixi run python testplan/auto/t_linear_dng.py
+      - name: AI denoise for JPEG / HEIC
+        shell: bash
+        run: pixi run python testplan/auto/t_raster_ai_denoise.py
+      - name: Vectorscope
+        shell: bash
+        run: pixi run python testplan/auto/t_vectorscope.py
+      - name: XMP / Lightroom interop
+        shell: bash
+        run: pixi run python testplan/auto/t_xmp_adobe_interop.py
+      - name: Color labels
+        shell: bash
+        run: pixi run python testplan/auto/t_color_labels_complete.py
+      - name: Noise Reduction Stack
+        shell: bash
+        run: pixi run python testplan/auto/t_noise_stacking.py
+      - name: Multilingual search (SigLIP 2; real-model part skipped without the download)
+        shell: bash
+        run: pixi run python testplan/auto/t_siglip2_search.py

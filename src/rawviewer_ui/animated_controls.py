@@ -113,9 +113,11 @@ class AnimatedFilterChip(QPushButton):
         *,
         checkable: bool = True,
         accent_color: Optional[tuple[int, int, int]] = None,
+        dot_color: Optional[tuple[int, int, int]] = None,
     ) -> None:
         super().__init__(text, parent)
         self._accent_rgb = accent_color or theme.EMBER_RGB
+        self._dot_rgb = dot_color
         self._hover_t = 0.0
         self._press_t = 0.0
 
@@ -165,7 +167,8 @@ class AnimatedFilterChip(QPushButton):
 
     def sizeHint(self) -> QSize:
         fm = self.fontMetrics()
-        w = fm.horizontalAdvance(self.text()) + 24
+        extra = 14 if self._dot_rgb is not None else 0
+        w = fm.horizontalAdvance(self.text()) + 24 + extra
         return QSize(max(44, w), 26)
 
     def paintEvent(self, event) -> None:
@@ -195,9 +198,19 @@ class AnimatedFilterChip(QPushButton):
         p.setPen(QPen(border, 1.0))
         p.drawRoundedRect(rect, radius, radius)
 
+        text_rect = rect
+        if self._dot_rgb is not None:
+            dot_d = 8.0
+            dot_x = rect.left() + 9.0
+            dot_y = rect.center().y() - dot_d * 0.5
+            p.setBrush(QBrush(QColor(*self._dot_rgb)))
+            p.setPen(QPen(QColor(*theme.VOID_RGB, 190), 1.0))
+            p.drawEllipse(QRectF(dot_x, dot_y, dot_d, dot_d))
+            text_rect = rect.adjusted(13.0, 0.0, -2.0, 0.0)
+
         p.setPen(fg)
         p.setFont(self.font())
-        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())
+        p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, self.text())
         p.end()
 
 

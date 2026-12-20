@@ -866,6 +866,19 @@ def classify_file_path(file_path: str, spec: CustomModelSpec) -> Tuple[str, floa
 # ---------------------------------------------------------------------------
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
+
+# Photo formats that can share a stem with a RAW in the same folder (the
+# RAW+JPEG pairs the gallery groups). Sidecars are handled separately.
+_PAIR_RASTER_EXTENSIONS = frozenset(
+    {"jpg", "jpeg", "jpe", "heic", "heif", "hif", "png", "tif", "tiff", "avif", "webp", "jxl"}
+)
+
+
 def sanitize_folder_label(label: str) -> str:
     """Make a macOS/Windows-safe subfolder name from a predicted label."""
     name = (label or "").strip()
@@ -873,9 +886,12 @@ def sanitize_folder_label(label: str) -> str:
         return ""
     for ch in '<>:"/\\|?*':
         name = name.replace(ch, "_")
+    name = "".join(ch if ord(ch) >= 32 else "_" for ch in name)
     name = name.strip(" .")
     if len(name) > 120:
         name = name[:120].rstrip(" .")
+    if name.split(".")[0].lower() in _WINDOWS_RESERVED_NAMES:
+        name = name + "_"
     return name
 
 
@@ -896,6 +912,12 @@ def _unique_dest_path(dest_dir: Path, filename: str) -> Path:
 def _companion_sidecars(src_file: Path) -> List[Path]:
     """Find sidecar files (.xmp, .ARW.xmp, .dop, .thm) traveling with a photo."""
     found: List[Path] = []
+    seen_ids: set = set()
+    try:
+        st = src_file.stat()
+        seen_ids.add((st.st_dev, st.st_ino))
+    except OSError:
+        pass
     for cand in (
         src_file.with_suffix(".xmp"),
         src_file.with_suffix(".XMP"),
@@ -905,71 +927,217 @@ def _companion_sidecars(src_file: Path) -> List[Path]:
         src_file.with_suffix(".thm"),
         src_file.with_suffix(".THM"),
     ):
-        if cand.is_file() and cand != src_file and cand not in found:
-            found.append(cand)
+        # Identity, not spelling: on a case-insensitive volume (APFS, NTFS)
+        # IMG.xmp and IMG.XMP are one file and must be moved once.
+        try:
+            st = cand.stat()
+        except OSError:
+            continue
+        ident = (st.st_dev, st.st_ino)
+        if ident in seen_ids or not cand.is_file():
+            continue
+        seen_ids.add(ident)
+        found.append(cand)
     return found
+
+
+def _is_raw_path(path: Path) -> bool:
+    try:
+        from raw_file_extensions import RAW_FILE_EXTENSIONS
+
+        return path.suffix.lower().lstrip(".") in RAW_FILE_EXTENSIONS
+    except Exception:
+        return False
+
+
+def _is_pair_photo(path: Path) -> bool:
+    ext = path.suffix.lower().lstrip(".")
+    return _is_raw_path(path) or ext in _PAIR_RASTER_EXTENSIONS
+
+
+def _inside(base: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(base.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _pick_group_label(labels: List[Tuple[Path, str]]) -> str:
+    """One label for a RAW+JPEG group: the RAW's if it has one, else the majority."""
+    for path, lbl in labels:
+        if _is_raw_path(path):
+            return lbl
+    counts: Dict[str, int] = {}
+    for _p, lbl in labels:
+        counts[lbl] = counts.get(lbl, 0) + 1
+    best = max(counts.values())
+    return sorted(lbl for lbl, c in counts.items() if c == best)[0]
+
+
+def _plan_sort_groups(
+    base_folder: str | Path,
+    labels_by_path: Dict[str, str],
+) -> List[Tuple[List[Path], Path, str]]:
+    """Group photos that must travel together and pick each group's folder.
+
+    A group is every photo in one directory sharing a stem (IMG_1.CR3 +
+    IMG_1.JPG), including a pair member the model never labelled, so a pair is
+    never split across label folders and a shared stem XMP stays with both.
+    Paths outside ``base_folder`` are ignored.
+    """
+    root = Path(base_folder)
+    by_key: Dict[Tuple[str, str], List[Tuple[Path, str]]] = {}
+    for fp_str, raw_label in (labels_by_path or {}).items():
+        clean = sanitize_folder_label(raw_label)
+        if not clean or clean.lower() in SKIP_LABELS:
+            continue
+        src = Path(fp_str)
+        if not src.is_file() or not _inside(root, src):
+            continue
+        key = (os.path.normcase(str(src.parent)), src.stem.lower())
+        by_key.setdefault(key, []).append((src, clean))
+
+    dir_listing: Dict[str, List[Path]] = {}
+    groups: List[Tuple[List[Path], Path, str]] = []
+    for (_parent_key, stem_l), labelled in sorted(by_key.items()):
+        parent = labelled[0][0].parent
+        pkey = str(parent)
+        if pkey not in dir_listing:
+            try:
+                dir_listing[pkey] = [Path(e.path) for e in os.scandir(parent) if e.is_file()]
+            except OSError:
+                dir_listing[pkey] = []
+        members = {p for p, _l in labelled}
+        for sib in dir_listing[pkey]:
+            if sib.stem.lower() == stem_l and _is_pair_photo(sib):
+                members.add(sib)
+        label = _pick_group_label(labelled)
+        dst_dir = root / label
+        try:
+            if parent.resolve() == dst_dir.resolve():
+                continue  # already sorted
+        except OSError:
+            pass
+        groups.append((sorted(members), dst_dir, label))
+    return groups
 
 
 def plan_auto_sort_by_labels(
     base_folder: str | Path,
     labels_by_path: Dict[str, str],
 ) -> Tuple[List[Tuple[Path, Path, str]], Dict[str, int]]:
-    """Compute (src_path, dest_dir, clean_label) moves without touching disk."""
-    root = Path(base_folder)
+    """Compute (src_path, dest_dir, clean_label) moves without touching disk.
+
+    RAW+JPEG pairs share one destination (see _plan_sort_groups).
+    """
     moves: List[Tuple[Path, Path, str]] = []
     counts: Dict[str, int] = {}
-    for fp_str, raw_label in labels_by_path.items():
-        clean = sanitize_folder_label(raw_label)
-        if not clean or clean.lower() in SKIP_LABELS:
-            continue
-        src = Path(fp_str)
-        if not src.is_file():
-            continue
-        dst_dir = root / clean
-        # Skip files already sitting inside the target label folder
-        try:
-            if src.parent.resolve() == dst_dir.resolve():
-                continue
-        except OSError:
-            pass
-        moves.append((src, dst_dir, clean))
-        counts[clean] = counts.get(clean, 0) + 1
+    for members, dst_dir, label in _plan_sort_groups(base_folder, labels_by_path):
+        for src in members:
+            moves.append((src, dst_dir, label))
+            counts[label] = counts.get(label, 0) + 1
     return moves, counts
+
+
+def _sidecar_dest_name(sidecar: Path, member_names: Dict[str, str], old_stem: str, new_stem: str) -> str:
+    """Destination file name for a sidecar when its group's stem becomes ``new_stem``."""
+    low = sidecar.name.lower()
+    for old_name, new_name in member_names.items():
+        if low.startswith(old_name.lower() + "."):
+            return new_name + sidecar.name[len(old_name):]  # IMG_1.CR3.xmp style
+    return new_stem + sidecar.name[len(old_stem):]  # IMG_1.xmp style
 
 
 def execute_auto_sort_by_labels(
     base_folder: str | Path,
     labels_by_path: Dict[str, str],
     progress_callback: Optional[Callable[[int, int], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
-    """Move labeled photos (and their XMP sidecars) into `<base_folder>/<Label>/`."""
-    moves, planned_counts = plan_auto_sort_by_labels(base_folder, labels_by_path)
-    total = len(moves)
+    """Move labeled photos (and their sidecars) into `<base_folder>/<Label>/`.
+
+    Each RAW+JPEG group moves as a unit under one stem: if any member or
+    sidecar name is taken in the destination, the whole group gets the same
+    ``_N`` suffix, so the pair and its edits stay matched. A sidecar that still
+    cannot move is reported in ``sidecars_left`` rather than dropped silently.
+    """
+    groups = _plan_sort_groups(base_folder, labels_by_path)
+    total = sum(len(m) for m, _d, _l in groups)
+    planned_counts: Dict[str, int] = {}
+    for members, _d, label in groups:
+        planned_counts[label] = planned_counts.get(label, 0) + len(members)
     moved_map: Dict[str, str] = {}
     failed: List[str] = []
+    sidecars_left: List[str] = []
+    done = 0
+    cancelled = False
 
-    for i, (src, dst_dir, _label) in enumerate(moves, 1):
+    for members, dst_dir, _label in groups:
+        if cancel_check is not None and cancel_check():
+            cancelled = True
+            break
+        old_stem = members[0].stem
+        sidecars: List[Path] = []
+        sidecar_ids: set = set()
+        for m in members:
+            try:
+                mst = m.stat()
+                sidecar_ids.add((mst.st_dev, mst.st_ino))
+            except OSError:
+                pass
+        for m in members:
+            for sc in _companion_sidecars(m):
+                try:
+                    sst = sc.stat()
+                except OSError:
+                    continue
+                if (sst.st_dev, sst.st_ino) not in sidecar_ids:
+                    sidecar_ids.add((sst.st_dev, sst.st_ino))
+                    sidecars.append(sc)
         try:
             dst_dir.mkdir(parents=True, exist_ok=True)
-            sidecars = _companion_sidecars(src)
-            dst_file = _unique_dest_path(dst_dir, src.name)
-            shutil.move(str(src), str(dst_file))
-            moved_map[str(src)] = str(dst_file)
-            for sc in sidecars:
-                # Preserve exact sidecar naming relative to new photo filename
-                if sc.name.lower() == (src.name + ".xmp").lower():
-                    sc_dst = Path(str(dst_file) + ".xmp")
-                elif sc.name.lower() == (src.name + ".dop").lower():
-                    sc_dst = Path(str(dst_file) + ".dop")
-                else:
-                    sc_dst = dst_file.with_suffix(sc.suffix)
-                if not sc_dst.exists():
-                    shutil.move(str(sc), str(sc_dst))
-        except Exception as exc:
-            logger.warning("Auto-sort failed moving %s: %s", src, exc)
-            failed.append(str(src))
-        if progress_callback is not None:
-            progress_callback(i, total)
+        except OSError as exc:
+            logger.warning("Auto-sort cannot create %s: %s", dst_dir, exc)
+            failed.extend(str(m) for m in members)
+            done += len(members)
+            if progress_callback is not None:
+                progress_callback(done, total)
+            continue
+
+        n = 0
+        while True:
+            new_stem = old_stem if n == 0 else f"{old_stem}_{n}"
+            names = {m.name: new_stem + m.name[len(old_stem):] for m in members}
+            targets = list(names.values()) + [
+                _sidecar_dest_name(sc, names, old_stem, new_stem) for sc in sidecars
+            ]
+            if not any((dst_dir / t).exists() for t in targets):
+                break
+            n += 1
+
+        for m in members:
+            dst_file = dst_dir / names[m.name]
+            try:
+                shutil.move(str(m), str(dst_file))
+                moved_map[str(m)] = str(dst_file)
+            except Exception as exc:
+                logger.warning("Auto-sort failed moving %s: %s", m, exc)
+                failed.append(str(m))
+            done += 1
+            if progress_callback is not None:
+                progress_callback(done, total)
+        if not any(str(m) in moved_map for m in members):
+            continue  # nothing moved: the sidecars stay with their photos
+        for sc in sidecars:
+            sc_dst = dst_dir / _sidecar_dest_name(sc, names, old_stem, new_stem)
+            try:
+                if sc_dst.exists():
+                    raise FileExistsError(str(sc_dst))
+                shutil.move(str(sc), str(sc_dst))
+            except Exception as exc:
+                logger.warning("Auto-sort left sidecar %s behind: %s", sc, exc)
+                sidecars_left.append(str(sc))
 
     return {
         "moved": len(moved_map),
@@ -977,4 +1145,6 @@ def execute_auto_sort_by_labels(
         "total": total,
         "label_counts": planned_counts,
         "moved_map": moved_map,
+        "sidecars_left": sidecars_left,
+        "cancelled": cancelled,
     }

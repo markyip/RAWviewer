@@ -198,9 +198,45 @@ def test_google_photos_timeline_scrubber():
     print("  OK   GalleryTimelineScrubber adaptive year/month/day ticks, callout & scrubbing")
 
 
+def test_facet_counts_for_paths_private_connection():
+    """facet_counts_for_paths: place, label & blink totals on a private connection."""
+    import sqlite3
+    import tempfile
+
+    from semantic_search import SemanticImageIndex
+
+    tmp = tempfile.mkdtemp(prefix="rv_facets_")
+    idx = SemanticImageIndex(db_path=os.path.join(tmp, "index.db"))
+    a, b, c = (os.path.join(tmp, n) for n in ("a.jpg", "b.jpg", "c.jpg"))
+    conn = sqlite3.connect(idx.db_path)
+    cols = {r[1]: r for r in conn.execute("PRAGMA table_info(semantic_index)")}
+    for fp, city, model in ((a, "Paris, FR", "m1"), (b, "", "m1")):
+        row = {"file_path": idx._canonical_path(fp), "city": city, "country": "France", "model_name": model}
+        # Fill any other NOT NULL column without a default.
+        for name, info in cols.items():
+            if name not in row and info[3] and info[4] is None and not info[5]:
+                row[name] = b"" if "BLOB" in str(info[2]).upper() else 0
+        keys = ",".join(row)
+        conn.execute(f"INSERT INTO semantic_index ({keys}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+    conn.commit()
+    conn.close()
+    idx.set_custom_model_prediction(a, "m", "Raptor", 0.9)
+    idx.set_custom_model_prediction(c, "m", "Raptor", 0.8)
+    idx.set_blink_status(b, 1, 1, 0.1)
+    idx.set_blink_status(c, 1, 0, 0.3)
+
+    out = idx.facet_counts_for_paths([a, b, c])
+    assert out["places"] == {"Paris": 1, "France": 1}, out["places"]
+    assert out["labels"] == {"Raptor": 2}, out["labels"]
+    assert out["blink_photos"] == 1, out
+    assert idx.facet_counts_for_paths([]) == {"places": {}, "labels": {}, "blink_photos": 0}
+    print("  OK   facet_counts_for_paths (places, labels, blinks)")
+
+
 if __name__ == "__main__":
     print("Running Gallery Search Overlay & Timeline Scrubber test suite...")
     test_animated_controls_and_theme_tokens()
     test_gallery_search_overlay_facets_and_expansion()
     test_google_photos_timeline_scrubber()
+    test_facet_counts_for_paths_private_connection()
     print("ALL GALLERY SEARCH OVERLAY & TIMELINE TESTS PASSED")

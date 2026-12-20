@@ -142,7 +142,7 @@ def set_unpack_concurrency_cap(cap: int) -> int:
 # None from byte-scan and fall through to LibRaw. Canon CR2 is not listed — its
 # TIFF-parse previews can lack the orientation tag. LibRaw stays first for
 # everything not listed here.
-_BYTESCAN_FIRST_EXTS = frozenset({".arw", ".nef", ".cr3"})
+_BYTESCAN_FIRST_EXTS = frozenset({".arw", ".nef", ".cr3", ".raf"})
 
 
 def _bytescan_first_enabled() -> bool:
@@ -288,6 +288,38 @@ def _largest_jpeg_from_blob(blob: bytes, max_size: int) -> Optional[np.ndarray]:
     # Decode only the selected segment.
     try:
         return decode_embedded_jpeg_bytes(segment, max_size)
+    except Exception:
+        return None
+
+
+_RAF_MAGIC = b"FUJIFILMCCD-RAW "
+
+
+def _extract_raf_embedded_jpeg(file_path: str, max_size: int) -> Optional[np.ndarray]:
+    """Fujifilm RAF: the full-size camera JPEG sits at a fixed header pointer.
+
+    RAF is not TIFF at offset 0, so the TIFF-IFD parse finds nothing and every
+    RAF thumbnail used to fall back to LibRaw under ``_rawpy_global_lock``
+    (serialising gallery decodes). Header: 16-byte magic, then at offset 84
+    two big-endian uint32s: JPEG offset and JPEG length. Same layout for every
+    X-Trans generation (X-Pro1 .. X-T5 / X100VI) and Bayer RAFs.
+    """
+    import struct
+
+    try:
+        size = os.path.getsize(file_path)
+        with open(file_path, "rb") as fh:
+            hdr = fh.read(92)
+            if len(hdr) < 92 or hdr[:16] != _RAF_MAGIC:
+                return None
+            off, length = struct.unpack(">II", hdr[84:92])
+            if off < 92 or length < 1024 or off + length > size:
+                return None
+            fh.seek(off)
+            data = fh.read(length)
+        if data[:2] != b"\xff\xd8":
+            return None
+        return decode_embedded_jpeg_bytes(data, max_size)
     except Exception:
         return None
 
@@ -630,6 +662,12 @@ def _extract_embedded_jpeg_by_scan_impl(file_path: str, max_size: int) -> Option
         with _embedded_scan_miss_lock:
             if miss_key in _embedded_scan_miss_cache:
                 return None
+
+        # Fujifilm RAF: fixed header pointer to the camera JPEG (not TIFF at 0).
+        if os.path.splitext(file_path)[1].lower() == ".raf":
+            raf_thumb = _extract_raf_embedded_jpeg(file_path, max_size)
+            if raf_thumb is not None:
+                return raf_thumb
 
         # Try TIFF parsing first
         tiff_previews = extract_previews_via_tiff_parse(file_path, max_size)
@@ -1153,8 +1191,11 @@ class EXIFExtractor(QObject):
                             embedded_o = _orientation_from_embedded_preview(file_path, raw_object)
                             if embedded_o not in (1, orientation):
                                 orientation = embedded_o
-                    else:
+                    elif max(original_width, original_height) < 1920:
                         yield_if_current_task_active()
+                        from rawpy_gil import warm_file_head
+
+                        warm_file_head(file_path)
                         with _rawpy_global_lock:
                             with rawpy_imread_warm(file_path) as raw:
                                 sizes = raw.sizes
@@ -1428,6 +1469,17 @@ class OptimizedRAWProcessor(QObject):
                 'use_camera_wb': True,
                 'use_auto_wb': False
             })
+
+        # Linear DNG written by this app: honour its BaselineExposure and stop
+        # LibRaw rescaling to the data maximum, so browse matches Adjust.
+        try:
+            from linear_dng import rawviewer_dng_baseline_exposure
+
+            be = rawviewer_dng_baseline_exposure(file_path)
+        except Exception:
+            be = None
+        if be is not None:
+            params.update({'bright': float(2.0 ** be), 'adjust_maximum_thr': 0.0, 'no_auto_bright': True})
 
         return params
 

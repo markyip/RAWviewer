@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
 FAILURES = []
 SAMPLE_DIR = os.environ.get("RAWVIEWER_TEST_ASSETS", "/tmp/RAW_Sample")
+if os.path.isfile(SAMPLE_DIR):  # t_perf_baseline takes it as the golden file
+    SAMPLE_DIR = os.path.dirname(SAMPLE_DIR)
 
 
 def check(name, ok, detail=""):

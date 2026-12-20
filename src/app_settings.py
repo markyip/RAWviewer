@@ -45,7 +45,15 @@ DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     "ai_export_enabled": True,
     "ai_mask_edge_snap": True,
     "prefer_apple_vision": True,
+    # Smart Search embedding model: "mobileclip" (built in, English) or
+    # "siglip2" (multilingual, ~470 MB download; switching re-indexes).
+    "search_model": "mobileclip",
 }
+
+SEARCH_MODELS = (
+    ("mobileclip", "MobileCLIP 2 — English (built in)"),
+    ("siglip2", "SigLIP 2 — multilingual (≈470 MB download)"),
+)
 
 MEMORY_MODES = (
     ("auto", "Automatic (Recommended)"),
@@ -53,12 +61,20 @@ MEMORY_MODES = (
     ("performance", "Performance (More Cache & Preload)"),
 )
 
+# Single source of truth for composition grid modes: the overlay
+# (rawviewer_ui.composition_grid.GRID_MODES / grid_mode_label) derives from
+# this, so Settings can only offer modes the overlay actually draws. Kept
+# Qt-free here so settings load without importing the UI. (The old list
+# offered a "center" crosshair that nothing drew, and was missing
+# thirds_diagonal and fine.)
 COMPOSITION_GRIDS = (
     ("off", "Off"),
-    ("thirds", "Rule of Thirds"),
-    ("golden", "Golden Ratio"),
-    ("diagonal", "Diagonals"),
-    ("center", "Center Crosshair"),
+    ("thirds", "3×3 grid"),
+    ("diagonal", "Diagonal"),
+    ("thirds_diagonal", "3×3 + diagonal"),
+    ("golden", "Phi grid (golden ratio)"),
+    ("golden_spiral", "Golden spiral (Shift+G turns it)"),
+    ("fine", "Fine alignment grid"),
 )
 
 MAP_STYLES = (
@@ -172,6 +188,8 @@ def load_app_settings(settings) -> Dict[str, Any]:
     out["ai_export_enabled"] = _to_bool(_get("prefs/ai_export_enabled", True), True)
     out["ai_mask_edge_snap"] = _to_bool(_get("prefs/ai_mask_edge_snap", True), True)
     out["prefer_apple_vision"] = _to_bool(_get("prefs/prefer_apple_vision", True), True)
+    sm = str(_get("prefs/search_model", "mobileclip") or "mobileclip").strip().lower()
+    out["search_model"] = sm if sm in {k for k, _ in SEARCH_MODELS} else "mobileclip"
 
     return out
 
@@ -210,6 +228,8 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
     merged["ai_export_enabled"] = _to_bool(merged["ai_export_enabled"], True)
     merged["ai_mask_edge_snap"] = _to_bool(merged["ai_mask_edge_snap"], True)
     merged["prefer_apple_vision"] = _to_bool(merged["prefer_apple_vision"], True)
+    if str(merged.get("search_model") or "") not in {k for k, _ in SEARCH_MODELS}:
+        merged["search_model"] = "mobileclip"
     if merged["memory_mode"] not in {k for k, _ in MEMORY_MODES}:
         merged["memory_mode"] = "auto"
     if merged["composition_grid_mode"] not in {k for k, _ in COMPOSITION_GRIDS}:
@@ -258,6 +278,7 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
         settings.setValue("prefs/ai_export_enabled", merged["ai_export_enabled"])
         settings.setValue("prefs/ai_mask_edge_snap", merged["ai_mask_edge_snap"])
         settings.setValue("prefs/prefer_apple_vision", merged["prefer_apple_vision"])
+        settings.setValue("prefs/search_model", merged["search_model"])
         try:
             settings.sync()
         except Exception:
@@ -328,6 +349,7 @@ def apply_app_settings_to_runtime(
         "RAWVIEWER_DISABLE_APPLE_VISION",
         "0" if prefs.get("prefer_apple_vision", True) else "1",
     )
+    _set_env("RAWVIEWER_SEARCH_MODEL", str(prefs.get("search_model", "mobileclip") or "mobileclip"))
 
     # Apply Memory Mode preset onto existing RAM-tier defaults (safe curated caps).
     mmode = str(prefs.get("memory_mode", "auto") or "auto")
@@ -448,9 +470,9 @@ def collect_memory_and_storage_stats() -> Dict[str, Any]:
 
     rust_active = False
     try:
-        from rawviewer_core_bridge import is_rust_core_available
+        from rawviewer_core_bridge import rust_core_available
 
-        rust_active = bool(is_rust_core_available())
+        rust_active = bool(rust_core_available())
     except Exception:
         rust_active = False
 
@@ -631,9 +653,9 @@ def inspect_ai_models() -> List[AIModelInfo]:
     # 1. AI Mask models from raw_ai_masks._MODELS
     apple_vision_on = False
     try:
-        from apple_vision_masks import apple_vision_available
+        from apple_vision_masks import is_available as _apple_vision_available
 
-        apple_vision_on = sys.platform == "darwin" and bool(apple_vision_available())
+        apple_vision_on = sys.platform == "darwin" and bool(_apple_vision_available())
     except Exception:
         apple_vision_on = False
 
@@ -794,6 +816,41 @@ def inspect_ai_models() -> List[AIModelInfo]:
                     "mobileclip",
                     "Semantic Search (MobileCLIP)",
                     "mobileclip",
+                    "",
+                    "missing",
+                    0,
+                    False,
+                    False,
+                )
+            )
+    except Exception:
+        pass
+
+    # 6. Multilingual Smart Search (SigLIP 2, optional download)
+    try:
+        from siglip2_search import SigLIP2ONNXBackend
+
+        sg = SigLIP2ONNXBackend()
+        sg_dir = sg.model_dir
+        if os.path.isdir(sg_dir) and _dir_size_bytes(sg_dir) > 1024 * 1024:
+            rows.append(
+                AIModelInfo(
+                    "siglip2",
+                    "Multilingual Search (SigLIP 2)",
+                    os.path.basename(sg_dir),
+                    sg_dir,
+                    "installed" if sg.available() else "missing",
+                    _dir_size_bytes(sg_dir),
+                    True,
+                    False,
+                )
+            )
+        else:
+            rows.append(
+                AIModelInfo(
+                    "siglip2",
+                    "Multilingual Search (SigLIP 2) — choose it under Search model",
+                    "siglip2_onnx",
                     "",
                     "missing",
                     0,

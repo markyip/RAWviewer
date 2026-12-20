@@ -367,6 +367,157 @@ def airdrop_via_osascript(
         return False
 
 
+# Out-of-process system Share picker (the real macOS share menu).
+#
+# NSSharingServicePicker hosted inside the Qt 6 NSWindow often shows an empty,
+# spinning popover (see docs/macos-sharing.md), which is why the app grew its
+# own Qt menu of NSSharingService titles. Hosted by osascript instead -- a
+# plain AppKit process, like the AirDrop helper above -- it populates and
+# behaves exactly like Finder's Share menu. A tiny borderless window at the
+# Share button's screen position anchors the popover.
+#
+# Protocol: the script's result (printed by osascript on exit) is one line:
+#   CHOSEN:<service title>   a system service ran (or was started)
+#   ACTION:<id>              one of our extra entries (e.g. "jpeg")
+#   CANCEL | TIMEOUT
+_SHARE_PICKER_JXA_TEMPLATE = """\
+ObjC.import("AppKit");
+ObjC.import("Foundation");
+
+var app = $.NSApplication.sharedApplication;
+app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+app.activateIgnoringOtherApps(true);
+
+var paths = __PATHS_JSON__;
+var extras = __EXTRAS_JSON__;
+var urls = $.NSMutableArray.alloc.init;
+for (var i = 0; i < paths.length; i++) {
+  urls.addObject($.NSURL.fileURLWithPath(paths[i]));
+}
+
+// Qt global coordinates (top-left origin, points) -> Cocoa (bottom-left).
+var scrH = $.NSScreen.screens.objectAtIndex(0).frame.size.height;
+var ax = __ANCHOR_X__, ay = __ANCHOR_Y__;
+var win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+  $.NSMakeRect(ax - 1, scrH - ay - 1, 2, 2),
+  $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
+win.setOpaque(false);
+win.setBackgroundColor($.NSColor.clearColor);
+win.setLevel($.NSPopUpMenuWindowLevel);
+win.makeKeyAndOrderFront(null);
+
+var result = "TIMEOUT";
+var done = false;
+var waitingForService = false;
+
+ObjC.registerSubclass({
+  name: "RVSharePickerDelegate",
+  superclass: "NSObject",
+  protocols: ["NSSharingServicePickerDelegate", "NSSharingServiceDelegate"],
+  methods: {
+    "sharingServicePicker:sharingServicesForItems:proposedSharingServices:": {
+      types: ["id", ["id", "id", "id"]],
+      implementation: function(p, items, proposed) {
+        var out = $.NSMutableArray.arrayWithArray(proposed);
+        for (var k = 0; k < extras.length; k++) {
+          (function(ex) {
+            var img = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription(ex.symbol || "photo", ex.title);
+            var svc = $.NSSharingService.alloc.initWithTitleImageAlternateImageHandler(
+              ex.title, img, img,
+              function() { result = "ACTION:" + ex.id; done = true; });
+            out.addObject(svc);
+          })(extras[k]);
+        }
+        return out;
+      }
+    },
+    "sharingServicePicker:didChooseSharingService:": {
+      types: ["void", ["id", "id"]],
+      implementation: function(p, svc) {
+        if (!svc || svc.isNil()) {
+          if (result.indexOf("ACTION:") !== 0) { result = "CANCEL"; }
+          if (!waitingForService) { done = true; }
+          return;
+        }
+        var t = ObjC.unwrap(svc.title) || "";
+        if (result.indexOf("ACTION:") === 0) { return; }
+        result = "CHOSEN:" + t;
+        waitingForService = true;
+      }
+    },
+    "sharingServicePicker:delegateForSharingService:": {
+      types: ["id", ["id", "id"]],
+      implementation: function(p, svc) { return $.RVShareDelegateSingleton; }
+    },
+    "sharingService:didShareItems:": {
+      types: ["void", ["id", "id"]],
+      implementation: function(s, items) { done = true; }
+    },
+    "sharingService:didFailToShareItems:error:": {
+      types: ["void", ["id", "id", "id"]],
+      implementation: function(s, items, err) { done = true; }
+    }
+  }
+});
+
+var delegate = $.RVSharePickerDelegate.alloc.init;
+$.RVShareDelegateSingleton = delegate;
+var picker = $.NSSharingServicePicker.alloc.initWithItems(urls);
+picker.delegate = delegate;
+picker.showRelativeToRectOfViewPreferredEdge(
+  win.contentView.bounds, win.contentView, __EDGE__);
+
+var maxTicks = __MAX_TICKS__;
+var rl = $.NSRunLoop.currentRunLoop;
+for (var tick = 0; tick < maxTicks && !done; tick++) {
+  rl.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.25));
+}
+win.orderOut(null);
+result;
+"""
+
+
+def build_share_picker_jxa_script(
+    paths: Sequence[str],
+    anchor_xy: Tuple[float, float],
+    *,
+    extras: Sequence[dict] = (),
+    open_upward: bool = True,
+    timeout_sec: float = 300.0,
+) -> str:
+    """JXA for the out-of-process system Share picker.
+
+    ``anchor_xy`` is a Qt global position (logical points, top-left origin).
+    ``extras`` are ``{"id", "title", "symbol"}`` entries appended to the
+    system list; choosing one ends the helper with ``ACTION:<id>``.
+    """
+    files = [os.path.abspath(p) for p in paths if p]
+    max_ticks = max(4, int(round(max(1.0, float(timeout_sec)) / 0.25)))
+    edge = "$.NSMaxYEdge" if open_upward else "$.NSMinYEdge"
+    return (
+        _SHARE_PICKER_JXA_TEMPLATE
+        .replace("__PATHS_JSON__", json.dumps(files))
+        .replace("__EXTRAS_JSON__", json.dumps(list(extras)))
+        .replace("__ANCHOR_X__", repr(float(anchor_xy[0])))
+        .replace("__ANCHOR_Y__", repr(float(anchor_xy[1])))
+        .replace("__EDGE__", edge)
+        .replace("__MAX_TICKS__", str(max_ticks))
+    )
+
+
+def parse_share_picker_result(text: str) -> Tuple[str, str]:
+    """``("chosen"|"action"|"cancel"|"timeout"|"error", detail)`` from helper output."""
+    line = (text or "").strip().splitlines()[-1].strip() if (text or "").strip() else ""
+    for prefix, kind in (("CHOSEN:", "chosen"), ("ACTION:", "action")):
+        if line.startswith(prefix):
+            return kind, line[len(prefix):]
+    if line == "CANCEL":
+        return "cancel", ""
+    if line == "TIMEOUT":
+        return "timeout", ""
+    return "error", line
+
+
 def copy_jpegs_to_macos_pasteboard(
     jpeg_paths: Sequence[str],
     *,

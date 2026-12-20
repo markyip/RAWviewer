@@ -610,6 +610,32 @@ def _ensure_min_display_ltwh(
     return _clamp_rect(nl, nt, nw, nh, pw, ph)
 
 
+def _rect_ref_fujifilm(row: dict[str, Any], ref_w: int, ref_h: int) -> tuple[int, int, int, int] | None:
+    """Fujifilm RAF/JPEG: ``FocusPoint`` (exiftool: FocusPixel) is ``x y`` in
+    the pixel space of ``PixelXDimension`` x ``PixelYDimension``, landscape
+    sensor orientation. Checked on X-Pro1 .. X-T5 / X100VI.
+
+    Fuji records only the point, not the AF frame size, so the box uses the
+    same fixed size as the other point-only makers.
+    """
+    make = str(_pick(row, "Make") or "").upper()
+    if "FUJI" not in make:
+        return None
+    nums = _numbers_from_tag_value(_pick(row, "FocusPoint"))
+    if len(nums) < 2:
+        return None
+    pw = _to_int(_pick(row, "PixelXDimension", "ExifImageWidth"))
+    ph = _to_int(_pick(row, "PixelYDimension", "ExifImageLength"))
+    if not pw or not ph:
+        return None
+    x, y = nums[0], nums[1]
+    if x <= 0 and y <= 0:
+        return None
+    if x > pw or y > ph:
+        return None
+    return _center_box_from_norm(x, pw, y, ph, ref_w, ref_h)
+
+
 def _row_from_exiv2_raw_dict(raw: dict[str, str]) -> dict[str, Any]:
     """Flatten Exiv2 dotted keys to leaf names (last segment)."""
     by_leaf: dict[str, list[tuple[str, str]]] = {}
@@ -693,6 +719,7 @@ def _get_focus_hint_sensor_space(path: str) -> tuple[tuple[int, int, int, int], 
         _rect_ref_panasonic,
         _rect_ref_olympus,
         _rect_ref_olympus_focus_area,
+        _rect_ref_fujifilm,
     ):
         rect_ref = fn(row, ref_w, ref_h)
         if rect_ref is not None:
@@ -777,3 +804,54 @@ def pixmap_ltwh_subject_region(
         return None
     ltwh, src = hint
     return ltwh if src == "exif_subject" else None
+
+
+class SubjectFocusBox:
+    """Normalized [0, 1] focus / subject box in upright display space."""
+
+    __slots__ = ("x", "y", "width", "height", "cx", "cy", "source")
+
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        source: str = "maker_af",
+    ) -> None:
+        self.x = max(0.0, min(1.0, float(x)))
+        self.y = max(0.0, min(1.0, float(y)))
+        self.width = max(0.0, min(1.0 - self.x, float(width)))
+        self.height = max(0.0, min(1.0 - self.y, float(height)))
+        self.cx = self.x + self.width * 0.5
+        self.cy = self.y + self.height * 0.5
+        self.source = source
+
+
+def extract_subject_focus_boxes(
+    path: str,
+    orientation: int = 1,
+) -> list[SubjectFocusBox]:
+    """Return normalized [0, 1] focus/subject boxes for ``path`` (empty if none)."""
+    hint = pixmap_ltwh_focus_hint(path, 1000, 1000, orientation=orientation)
+    if hint is None:
+        return []
+    (left, top, width, height), source = hint
+    return [
+        SubjectFocusBox(
+            left / 1000.0,
+            top / 1000.0,
+            width / 1000.0,
+            height / 1000.0,
+            source=source,
+        )
+    ]
+
+
+def extract_subject_area(
+    path: str,
+    orientation: int = 1,
+) -> SubjectFocusBox | None:
+    """Return the primary normalized [0, 1] AF / subject box for ``path``, or None."""
+    boxes = extract_subject_focus_boxes(path, orientation=orientation)
+    return boxes[0] if boxes else None

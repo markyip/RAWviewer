@@ -31,6 +31,13 @@
 #   RAWVIEWER_LIBRAW_OPENMP_SKIP_COMPILE=1 — relink/install only (reuse cache)
 #   RAWVIEWER_LIBRAW_FORCE=1              — rebuild even if cache matches pin
 #   RAWVIEWER_LIBRAW_SKIP=1               — leave stock LibRaw untouched
+#   RAWVIEWER_MACOS_MIN=15.0              — macOS deployment target (app minimum)
+#
+# The dev env and the .app share this one install: scripts/libraw/ensure_libraw.sh
+# runs it from the dev launchers, `pixi run start` and build_macos.sh, and
+# skips only when RAWVIEWER_LIBRAW_STAMP in rawpy/ matches the pinned commit
+# and deployment target (so a re-pin, a new target, or a `pixi install` that
+# restored stock rawpy all trigger a re-install).
 #
 # Note: built with --disable-lcms (LibRaw's LCMS use is output-profile
 # application in postprocess, which this app never enables).
@@ -48,6 +55,11 @@ SKIP_COMPILE="${RAWVIEWER_LIBRAW_OPENMP_SKIP_COMPILE:-0}"
 HOST_ARCH="${RAWVIEWER_LIBRAW_ARCH:-$(uname -m)}"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# Build for the app's minimum macOS, not the build machine's (clang defaults
+# to the host SDK, which made libraw_r require the build Mac's macOS).
+MACOS_TARGET="${RAWVIEWER_MACOS_MIN:-15.0}"
+export MACOSX_DEPLOYMENT_TARGET="$MACOS_TARGET"
+STAMP_NAME="RAWVIEWER_LIBRAW_STAMP"
 
 if [ "${RAWVIEWER_LIBRAW_SKIP:-0}" = "1" ]; then
   echo "[libraw] RAWVIEWER_LIBRAW_SKIP=1 — leaving stock LibRaw in place."
@@ -132,14 +144,18 @@ RAWPY_SONAME_VER=$(echo "$RAWPY_LIBRAW_NAME" | sed -E 's/^libraw_r\.([0-9]+)\.dy
 CACHED_DYLIB="$CACHE_DIR/$RAWPY_LIBRAW_NAME"
 CACHED_COMMIT_FILE="$CACHE_DIR/SOURCE_COMMIT.txt"
 PINNED="$(_pinned_libraw)"
+# Cache key = pinned commit + deployment target: changing either rebuilds.
+CACHE_KEY="${PINNED:-unpinned}@macos${MACOS_TARGET}"
 CACHED_COMMIT=""
 [ -f "$CACHED_COMMIT_FILE" ] && CACHED_COMMIT="$(tr -d '[:space:]' < "$CACHED_COMMIT_FILE")"
+INSTALLED_STAMP=""
+[ -f "$RAWPY_DIR/$STAMP_NAME" ] && INSTALLED_STAMP="$(tr -d '[:space:]' < "$RAWPY_DIR/$STAMP_NAME" | cut -d'|' -f1)"
 
 # Fast path for repeat packaging: standalone OpenMP LibRaw already installed
 # AND cache matches the pinned submodule commit.
 if [ "$STANDALONE" = "1" ] && [ -f "$CACHED_DYLIB" ] && [ -f "$RAWPY_DIR/libomp.dylib" ] \
    && [ "${RAWVIEWER_LIBRAW_FORCE:-0}" != "1" ] \
-   && { [ -z "$PINNED" ] || [ "$PINNED" = "$CACHED_COMMIT" ]; }; then
+   && [ "$CACHE_KEY" = "$CACHED_COMMIT" ] && [ "$CACHE_KEY" = "$INSTALLED_STAMP" ]; then
   if otool -L "$RAWPY_DIR/$RAWPY_LIBRAW_NAME" 2>/dev/null | grep -q '@loader_path/libomp.dylib'; then
     if _rawpy_import_ok; then
       echo "[OK] OpenMP LibRaw already installed (standalone); skipping rebuild."
@@ -189,8 +205,8 @@ build_libraw() {
   export CXX=clang++ CC=clang
   # Match stock rawpy + Windows CMake capabilities: OpenMP + ZLIB + JPEG + X3FTOOLS + 6BY9RPI.
   export CPPFLAGS="-DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
-  export CXXFLAGS="-O3 -arch $HOST_ARCH -Xpreprocessor -fopenmp -DLIBRAW_USE_OPENMP -DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
-  export CFLAGS="-O3 -arch $HOST_ARCH -DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
+  export CXXFLAGS="-O3 -arch $HOST_ARCH -mmacosx-version-min=$MACOS_TARGET -Xpreprocessor -fopenmp -DLIBRAW_USE_OPENMP -DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
+  export CFLAGS="-O3 -arch $HOST_ARCH -mmacosx-version-min=$MACOS_TARGET -DUSE_X3FTOOLS -DUSE_6BY9RPI -I$ENV/include"
   export LDFLAGS="-L$ENV/lib -lomp -Wl,-rpath,$ENV/lib"
   ./configure --disable-examples --disable-static --disable-lcms --enable-jpeg --enable-zlib > configure.log
 
@@ -217,7 +233,7 @@ build_libraw() {
   # Match rawpy's expected soname (libraw_r.25.dylib or libraw_r.26.dylib).
   # shellcheck disable=SC2046
   clang++ -dynamiclib -o "$RAWPY_LIBRAW_NAME" $(tr '\n' ' ' < objs.txt) \
-    -L"$ENV/lib" -lomp -ljpeg -lz -lm -O3 -arch "$HOST_ARCH" \
+    -L"$ENV/lib" -lomp -ljpeg -lz -lm -O3 -arch "$HOST_ARCH" -mmacosx-version-min="$MACOS_TARGET" \
     -install_name "@loader_path/$RAWPY_LIBRAW_NAME" \
     -compatibility_version "$RAWPY_SONAME_VER" -current_version "${RAWPY_SONAME_VER}.0"
 
@@ -227,9 +243,7 @@ build_libraw() {
   rsync -a "$SRC_COPY/libraw/" "$CACHE_DIR/prefix/include/libraw/"
   cp -f "$RAWPY_LIBRAW_NAME" "$CACHE_DIR/prefix/lib/$RAWPY_LIBRAW_NAME"
   ln -sf "$RAWPY_LIBRAW_NAME" "$CACHE_DIR/prefix/lib/libraw_r.dylib"
-  if [ -n "$PINNED" ]; then
-    printf '%s\n' "$PINNED" > "$CACHED_COMMIT_FILE"
-  fi
+  printf '%s\n' "$CACHE_KEY" > "$CACHED_COMMIT_FILE"
   local _he_tag=""
   [ "$HAS_NIKON_HE" = "1" ] && _he_tag=", Nikon HE"
   echo "Cached OpenMP LibRaw (ARW6${_he_tag}) → $CACHED_DYLIB"
@@ -238,14 +252,14 @@ build_libraw() {
 NEED_COMPILE=1
 if [ "${RAWVIEWER_LIBRAW_FORCE:-0}" = "1" ]; then
   NEED_COMPILE=1
-elif [ "$SKIP_COMPILE" = "1" ] && [ -f "$CACHED_DYLIB" ]; then
+elif [ "$SKIP_COMPILE" = "1" ] && [ -f "$CACHED_DYLIB" ] && [ "$CACHE_KEY" = "$CACHED_COMMIT" ]; then
   echo "Reusing cached OpenMP LibRaw: $CACHED_DYLIB"
   NEED_COMPILE=0
-elif [ "$SKIP_COMPILE" = "1" ] && [ -f "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp" ]; then
+elif [ "$SKIP_COMPILE" = "1" ] && [ -f "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp" ] && [ "$CACHE_KEY" = "$INSTALLED_STAMP" ]; then
   echo "Reusing previous OpenMP build: $RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp"
   cp -f "$RAWPY_DIR/${RAWPY_LIBRAW_NAME}.omp" "$CACHED_DYLIB"
   NEED_COMPILE=0
-elif [ -f "$CACHED_DYLIB" ] && { [ -z "$PINNED" ] || [ "$PINNED" = "$CACHED_COMMIT" ]; }; then
+elif [ -f "$CACHED_DYLIB" ] && [ "$CACHE_KEY" = "$CACHED_COMMIT" ]; then
   echo "Using cached OpenMP LibRaw: $CACHED_DYLIB (pin=$CACHED_COMMIT)"
   NEED_COMPILE=0
 fi
@@ -306,6 +320,25 @@ _resign_rawpy_dylibs
 
 if [ "$HAS_LIBRAW_202611_ABI" = "1" ] || [ "${RAWVIEWER_LIBRAW_REBUILD_RAWPY:-0}" = "1" ]; then
   echo "[libraw] LibRaw 202611 ABI detected — rebuilding rawpy Cython extension against $CACHE_DIR/prefix ..."
+  # rawpy's setup.py finds a "system" LibRaw ONLY through pkg-config
+  # (`pkg-config --atleast-version=0.21 libraw_r`); without a .pc file it
+  # aborts with "System LibRaw is too old or not found" and the dylib-swap
+  # fallback then leaves an ABI-mismatched _rawpy.so that cannot import.
+  _lr_hdr="$CACHE_DIR/prefix/include/libraw/libraw_version.h"
+  _lr_ver="$(awk '/define LIBRAW_MAJOR_VERSION/{a=$3} /define LIBRAW_MINOR_VERSION/{b=$3} /define LIBRAW_PATCH_VERSION/{c=$3} END{print a"."b"."c}' "$_lr_hdr")"
+  mkdir -p "$CACHE_DIR/prefix/lib/pkgconfig"
+  cat > "$CACHE_DIR/prefix/lib/pkgconfig/libraw_r.pc" << PCEOF
+prefix=$CACHE_DIR/prefix
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: libraw_r
+Description: Raw image decoder library (thread-safe, RAWviewer OpenMP build)
+Version: $_lr_ver
+Libs: -L\${libdir} -lraw_r
+Cflags: -I\${includedir}/libraw -I\${includedir}
+PCEOF
+  export PKG_CONFIG_PATH="$CACHE_DIR/prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
   CFLAGS="-I$CACHE_DIR/prefix/include -I$ENV/include" \
   CXXFLAGS="-I$CACHE_DIR/prefix/include -I$ENV/include" \
   LDFLAGS="-L$CACHE_DIR/prefix/lib -L$ENV/lib" \
@@ -313,6 +346,15 @@ if [ "$HAS_LIBRAW_202611_ABI" = "1" ] || [ "${RAWVIEWER_LIBRAW_REBUILD_RAWPY:-0}
     "$ENV/bin/python3" -m pip install --no-binary rawpy --no-deps --force-reinstall "rawpy>=0.28.0" || {
       echo "[WARNING] Source rebuild of rawpy against LibRaw 202611 failed (offline or missing Cython); falling back to dylib swap."
     }
+  # --force-reinstall uninstalls the old rawpy first, which deletes the
+  # OpenMP dylib (and libomp / libjpeg) staged above: put them back.
+  cp -f "$STAGE/$RAWPY_LIBRAW_NAME" "$RAWPY_DIR/$RAWPY_LIBRAW_NAME"
+  for _dep in libomp.dylib libjpeg.8.dylib; do
+    if [ ! -f "$RAWPY_DIR/$_dep" ] && [ -f "$STAGE/$_dep" ]; then
+      cp -f "$STAGE/$_dep" "$RAWPY_DIR/$_dep"
+    fi
+  done
+  _resign_rawpy_dylibs
 fi
 
 if ! "$ENV/bin/python3" - << EOF
@@ -332,6 +374,14 @@ then
   exit 1
 fi
 
+# Record exactly what is installed so ensure_libraw.sh can skip cheaply.
+# Fingerprint the files the stamp vouches for: `pixi install` can put the stock
+# wheel back while leaving this (unlisted) stamp file behind.
+_fp() { stat -f '%z-%m' "$1" 2>/dev/null || echo missing; }
+_RAWPY_EXT="$(ls "$RAWPY_DIR"/_rawpy*.so 2>/dev/null | head -1)"
+printf '%s\n' "${CACHE_KEY}|$(_fp "$RAWPY_DIR/$RAWPY_LIBRAW_NAME")|$(_fp "$_RAWPY_EXT")" > "$RAWPY_DIR/$STAMP_NAME"
+_lr_min="$(otool -l "$RAWPY_DIR/$RAWPY_LIBRAW_NAME" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}')"
+echo "[libraw] installed $CACHE_KEY (libraw_r minos=$_lr_min)"
 echo "LibRaw OpenMP install names:"
 otool -L "$RAWPY_DIR/$RAWPY_LIBRAW_NAME" | sed 's/^/  /'
 echo "Done. Restore stock wheel: cp $RAWPY_DIR/${RAWPY_LIBRAW_NAME}.orig $RAWPY_DIR/$RAWPY_LIBRAW_NAME"

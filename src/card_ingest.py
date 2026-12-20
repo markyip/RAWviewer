@@ -15,8 +15,10 @@ import hashlib
 import logging
 import os
 import shutil
+import stat
+import sys
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, FrozenSet, Iterable, List, Optional, Sequence
 
 from raw_file_extensions import RAW_FILE_EXTENSIONS, STANDARD_IMAGE_EXTENSIONS
 
@@ -63,6 +65,184 @@ def discover_ingest_files(src_dir: str) -> List[str]:
             if ext in _SUPPORTED_DOT_EXTS:
                 found.append(os.path.join(root, name))
     return found
+
+
+# --------------------------------------------------------------------------
+# Ingest filters: in-camera rating, protect flag, colour label, file type.
+# --------------------------------------------------------------------------
+
+KIND_RAW = "raw"
+KIND_JPEG = "jpeg"
+KIND_HEIF = "heif"
+KIND_OTHER = "other"
+INGEST_KINDS = (KIND_RAW, KIND_JPEG, KIND_HEIF, KIND_OTHER)
+_JPEG_EXTS = frozenset({".jpg", ".jpeg"})
+_HEIF_EXTS = frozenset({".heic", ".heif", ".hif", ".avif"})
+_RAW_DOT_EXTS = frozenset(f".{e}" for e in RAW_FILE_EXTENSIONS)
+
+# Where cameras put the in-camera star rating (first hit wins, highest kept):
+#   Canon CR3 / Fujifilm RAF / Nikon Z: embedded XMP xmp:Rating
+#   Sony ARW: MakerNote Sony2 Rating;  many bodies: EXIF 0x4746 Rating
+_RATING_KEYS = ("Xmp.xmp.Rating", "Exif.Image.Rating", "Exif.Sony2.Rating", "Exif.Photo.Rating")
+_LABEL_KEYS = ("Xmp.xmp.Label",)
+
+
+def file_kind(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in _RAW_DOT_EXTS:
+        return KIND_RAW
+    if ext in _JPEG_EXTS:
+        return KIND_JPEG
+    if ext in _HEIF_EXTS:
+        return KIND_HEIF
+    return KIND_OTHER
+
+
+def is_write_protected(path: str) -> bool:
+    """In-camera "Protect" (DCF): the camera sets the FAT/exFAT read-only
+    attribute on the file. Windows reports it as FILE_ATTRIBUTE_READONLY;
+    macOS' msdos/exfat drivers present it as no write permission (or the
+    user "locked" flag). No maker writes it to EXIF, so this is the only test.
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if sys.platform == "win32":
+        return bool(getattr(st, "st_file_attributes", 0) & 0x1)  # FILE_ATTRIBUTE_READONLY
+    if getattr(st, "st_flags", 0) & getattr(stat, "UF_IMMUTABLE", 0x2):
+        return True
+    return not (st.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+
+
+def _int_or_none(v) -> Optional[int]:
+    try:
+        return int(float(str(v).strip().split()[0]))
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+@dataclass
+class IngestFileInfo:
+    path: str
+    kind: str
+    protected: bool = False
+    rating: int = 0  # 0 = unrated, -1 = rejected, 1..5 stars
+    label: str = ""
+    meta_read: bool = False
+
+
+def read_ingest_info(path: str, *, with_metadata: bool = True) -> IngestFileInfo:
+    """Kind + protect flag (free), plus in-camera rating/label (reads metadata)."""
+    info = IngestFileInfo(path=path, kind=file_kind(path), protected=is_write_protected(path))
+    if not with_metadata:
+        return info
+    info.meta_read = True
+    vals: dict = {}
+    try:
+        from metadata_backend import has_pyexiv2
+
+        if has_pyexiv2():
+            import pyexiv2
+
+            with pyexiv2.Image(path) as im:
+                try:
+                    vals.update(im.read_exif() or {})
+                except Exception:
+                    pass
+                try:
+                    vals.update(im.read_xmp() or {})
+                except Exception:
+                    pass
+    except Exception:
+        vals = {}
+    ratings = [r for r in (_int_or_none(vals.get(k)) for k in _RATING_KEYS) if r is not None]
+    if ratings:
+        info.rating = -1 if min(ratings) < 0 else max(0, min(5, max(ratings)))
+    # Card sidecars (some bodies / tethering apps write NAME.xmp next to it).
+    if not ratings or not any(vals.get(k) for k in _LABEL_KEYS):
+        for side in (os.path.splitext(path)[0] + ".xmp", path + ".xmp"):
+            if os.path.isfile(side):
+                try:
+                    from raw_adjustments import parse_xmp_rating
+
+                    if not ratings:
+                        info.rating = int(parse_xmp_rating(side))
+                    with open(side, "r", encoding="utf-8", errors="ignore") as fh:
+                        txt = fh.read()
+                    import re
+
+                    m = re.search(r'xmp:Label(?:="([^"]*)"|>([^<]*)<)', txt)
+                    if m and not info.label:
+                        info.label = (m.group(1) or m.group(2) or "").strip()
+                except Exception:
+                    pass
+                break
+    for k in _LABEL_KEYS:
+        if vals.get(k) and not info.label:
+            info.label = str(vals[k]).strip()
+    return info
+
+
+@dataclass(frozen=True)
+class IngestFilter:
+    """All conditions must hold. Empty ``kinds`` / ``labels`` = any."""
+
+    min_rating: int = 0  # >= N stars (0 = no rating condition)
+    protected_only: bool = False
+    labels: FrozenSet[str] = frozenset()
+    kinds: FrozenSet[str] = frozenset()
+    skip_rejected: bool = False
+
+    def needs_metadata(self) -> bool:
+        return self.min_rating > 0 or bool(self.labels) or self.skip_rejected
+
+    def is_empty(self) -> bool:
+        return not (self.needs_metadata() or self.protected_only or self.kinds)
+
+    def matches(self, info: IngestFileInfo) -> bool:
+        if self.kinds and info.kind not in self.kinds:
+            return False
+        if self.protected_only and not info.protected:
+            return False
+        if self.skip_rejected and info.rating < 0:
+            return False
+        if self.min_rating > 0 and info.rating < self.min_rating:
+            return False
+        if self.labels and info.label.casefold() not in {l.casefold() for l in self.labels}:
+            return False
+        return True
+
+
+def filter_ingest_files(
+    files: Sequence[str],
+    flt: IngestFilter,
+    *,
+    infos: Optional[dict] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+) -> List[str]:
+    """Paths in ``files`` that pass ``flt`` (order kept). ``infos`` caches
+    IngestFileInfo per path across calls, so changing a filter in the dialog
+    does not re-read the card."""
+    if flt.is_empty():
+        return list(files)
+    cache = infos if infos is not None else {}
+    out: List[str] = []
+    meta = flt.needs_metadata()
+    n = len(files)
+    for i, p in enumerate(files):
+        if cancel_check is not None and cancel_check():
+            break
+        info = cache.get(p)
+        if info is None or (meta and not info.meta_read):
+            info = read_ingest_info(p, with_metadata=meta)
+            cache[p] = info
+        if flt.matches(info):
+            out.append(p)
+        if progress_cb is not None and (i % 25 == 0 or i == n - 1):
+            progress_cb(i + 1, n)
+    return out
 
 
 def _sha256_file(path: str, cancel_check: Optional[Callable[[], bool]] = None) -> str:
@@ -140,14 +320,18 @@ def ingest_card_folder(
     copy_sidecars: bool = True,
     cancel_check: Optional[Callable[[], bool]] = None,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    files: Optional[Iterable[str]] = None,
 ) -> IngestSummary:
     """Copy and SHA-256-verify photos from ``src_dir`` into ``dst_root``.
 
     ``subfolder_template`` supports ``{date}`` (YYYY-MM-DD) or empty string for
     a flat copy directly into ``dst_root``.
+
+    ``files`` restricts the copy to an already discovered (e.g. filtered)
+    subset of the card; omitted = everything supported under ``src_dir``.
     """
     summary = IngestSummary()
-    files = discover_ingest_files(src_dir)
+    files = list(files) if files is not None else discover_ingest_files(src_dir)
     summary.total_found = len(files)
     if not files:
         return summary

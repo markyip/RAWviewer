@@ -461,6 +461,8 @@ class FilmStripBar(QFrame):
         if cell is not None:
             self._clear_cell_thumbnail(cell)
             cell._filmstrip_path = path
+            self._set_cell_color_label(cell, self._color_label_for_path(path))
+            self._set_cell_rating(cell, self._rating_for_path(path))
             if self._try_apply_cache_for_cell(idx, path, cell):
                 self._recompute_slot_starts()
                 return
@@ -795,7 +797,8 @@ class FilmStripBar(QFrame):
         y = max(0, (self._content.height() - ROW_H) // 2)
         cell.setFixedSize(w, ROW_H)
         cell.setGeometry(x, y, w, ROW_H)
-        self._position_bookmark_badge(cell)
+        self._position_rating_badge(cell)
+        self._position_color_label_badge(cell)
 
     def _on_scroll(self, _value: int) -> None:
         self._reload_timer.start(16)
@@ -839,6 +842,12 @@ class FilmStripBar(QFrame):
             badge = getattr(cell, "_bookmark_badge", None)
             if badge is not None:
                 badge.hide()
+            rbadge = getattr(cell, "_rating_badge", None)
+            if rbadge is not None:
+                rbadge.hide()
+            cbadge = getattr(cell, "_color_label_badge", None)
+            if cbadge is not None:
+                cbadge.hide()
             cell.setObjectName("filmstrip_cell")
             cell.setStyleSheet("")
             cell.hide()
@@ -915,35 +924,130 @@ class FilmStripBar(QFrame):
         self._update_selection_style()
         self.committed.emit(idx)
 
-    def _position_bookmark_badge(self, cell: QLabel) -> None:
-        badge = getattr(cell, "_bookmark_badge", None)
+    def _position_rating_badge(self, cell: QLabel) -> None:
+        badge = getattr(cell, "_rating_badge", None)
         if badge is None or not badge.isVisible():
             return
-        size = 14
-        margin = 2
+        badge.adjustSize()
+        bw = max(18, badge.sizeHint().width() + 6)
+        bh = 15
+        margin = 3
+        badge.setFixedSize(bw, bh)
+        badge.move(
+            max(0, cell.width() - bw - margin),
+            max(0, cell.height() - bh - margin),
+        )
+        badge.raise_()
+
+    def _rating_for_path(self, path: str) -> int:
+        if not path:
+            return 0
+        meta = self._metadata_cache.get(path)
+        if isinstance(meta, dict) and "rating" in meta:
+            try:
+                return max(0, min(5, int(meta.get("rating") or 0)))
+            except (TypeError, ValueError):
+                return 0
+        viewer = getattr(self, "_viewer", None)
+        if viewer is not None and hasattr(viewer, "_gallery_path_rating"):
+            try:
+                return max(0, min(5, int(viewer._gallery_path_rating(path) or 0)))
+            except Exception:
+                pass
+        return 0
+
+    def _set_cell_rating(self, cell: QLabel, rating: int) -> None:
+        badge = getattr(cell, "_rating_badge", None)
+        r = max(0, min(5, int(rating or 0)))
+        if r >= 1:
+            if badge is None:
+                badge = QLabel(cell)
+                badge.setObjectName("filmstrip_rating_badge")
+                badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                badge.setStyleSheet(
+                    "background: rgba(20, 18, 15, 200);"
+                    " color: #D9A441;"
+                    " border: 1px solid rgba(217, 164, 65, 110);"
+                    " border-radius: 4px;"
+                    " font-size: 10px;"
+                    " font-weight: 700;"
+                    " padding: 0px 3px;"
+                )
+                cell._rating_badge = badge
+            badge.setText(f"★{r}")
+            badge.setToolTip(f"{r} star{'s' if r != 1 else ''}")
+            badge.show()
+            self._position_rating_badge(cell)
+        elif badge is not None:
+            badge.hide()
+
+    def _position_bookmark_badge(self, cell: QLabel) -> None:
+        badge = getattr(cell, "_bookmark_badge", None)
+        if badge is not None:
+            badge.hide()
+
+    def _position_color_label_badge(self, cell: QLabel) -> None:
+        badge = getattr(cell, "_color_label_badge", None)
+        if badge is None or not badge.isVisible():
+            return
+        size = 9
+        margin = 4
         badge.setFixedSize(size, size)
         badge.move(
-            max(0, cell.width() - size - margin),
+            margin,
             max(0, cell.height() - size - margin),
         )
         badge.raise_()
 
-    def _set_cell_bookmarked(self, cell: QLabel, bookmarked: bool) -> None:
-        badge = getattr(cell, "_bookmark_badge", None)
-        if bookmarked:
+    def _color_label_for_path(self, path: str) -> str:
+        if not path:
+            return ""
+        meta = self._metadata_cache.get(path)
+        if isinstance(meta, dict) and "color_label" in meta:
+            return str(meta.get("color_label") or "")
+        viewer = getattr(self, "_viewer", None)
+        if viewer is not None and hasattr(viewer, "_gallery_path_color_label"):
+            try:
+                return str(viewer._gallery_path_color_label(path) or "")
+            except Exception:
+                pass
+        return ""
+
+    def _set_cell_color_label(self, cell: QLabel, label: str) -> None:
+        badge = getattr(cell, "_color_label_badge", None)
+        rgb = None
+        if label:
+            try:
+                from xmp_catalog import COLOR_LABEL_RGB
+
+                rgb = COLOR_LABEL_RGB.get(label)
+            except Exception:
+                rgb = None
+        if rgb:
             if badge is None:
-                badge = QLabel("★", cell)
-                badge.setObjectName("filmstrip_batch_badge")
-                badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                cell._bookmark_badge = badge
+                badge = QLabel(cell)
+                badge.setObjectName("filmstrip_color_label_badge")
+                cell._color_label_badge = badge
+            r, g, b = rgb
+            badge.setStyleSheet(
+                f"background: rgb({r},{g},{b});"
+                " border: 1px solid rgba(20, 18, 15, 220);"
+                " border-radius: 4px;"
+            )
+            badge.setToolTip(f"{label} label")
             badge.show()
-            self._position_bookmark_badge(cell)
+            self._position_color_label_badge(cell)
         elif badge is not None:
             badge.hide()
 
+    def _set_cell_bookmarked(self, cell: QLabel, bookmarked: bool) -> None:
+        badge = getattr(cell, "_bookmark_badge", None)
+        if badge is not None:
+            badge.hide()
+
     def set_bookmarked_norm_paths(self, norm_paths: Set[str]) -> None:
-        """Show star badges on filmstrip cells that are bookmarked (norm paths)."""
-        self._bookmarked_norm = set(norm_paths or set())
+        """Retired bookmark badges (no-op for backwards compatibility)."""
+        self._bookmarked_norm = set()
         self._update_selection_style()
 
     @staticmethod
@@ -966,7 +1070,9 @@ class FilmStripBar(QFrame):
             cell.setStyleSheet("")
             cell.style().unpolish(cell)
             cell.style().polish(cell)
-            self._set_cell_bookmarked(cell, bookmarked)
+            self._set_cell_bookmarked(cell, False)
+            self._set_cell_rating(cell, self._rating_for_path(path))
+            self._set_cell_color_label(cell, self._color_label_for_path(path))
 
     def _scroll_to_index_centered(self) -> None:
         if not self._files or self._pending_index < 0 or not self._starts:

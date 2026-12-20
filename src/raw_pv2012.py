@@ -16,6 +16,7 @@ from typing import Optional
 import numpy as np
 
 from raw_tone_curve import apply_tone_curve_perceptual
+from rawviewer_core_bridge import rust_chroma_blend, rust_tone_ratio
 
 PROCESS_VERSION = "11.0"
 TONE_CURVE_NAME_2012 = "Linear"
@@ -127,8 +128,116 @@ def _highlight_mask_scene_linear(driver: np.ndarray) -> np.ndarray:
     return _smoothstep01((driver - _HIGHLIGHT_MASK_LO) / span)
 
 
+# Local (edge-aware) Shadows mask. A per-pixel luminance mask makes Shadows
+# a global tone curve: every pixel's gain depends on its own brightness, so
+# within a dark region the darker texture is lifted MORE than the lighter
+# texture next to it -- local contrast collapses (measured -25% midtone
+# high-pass energy at Shadows +100 on two real files: the "grey veil").
+# Driving the mask from an edge-aware base layer of log luminance (guided
+# filter) gives every pixel of a dark region about the same gain, so its
+# texture survives, while strong edges (window vs room) still separate
+# regions. RAWVIEWER_LOCAL_SHADOWS=0 restores the per-pixel mask.
+#
+# The radius is a fixed fraction of the WHOLE image's long edge, so preview,
+# export and thumbnails get the same relative filter. The banded export does
+# not filter per band (the radius is far beyond the band overlap): it builds
+# the mask once on the whole pre-tone image (local_shadow_mask_lum) and gives
+# each band its slice.
+_LOCAL_BASE_EDGE = 512
+_LOCAL_BASE_RADIUS = 8  # at _LOCAL_BASE_EDGE px long edge (~1.5% of it)
+_LOCAL_BASE_EPS = 0.35  # stops^2: edges stronger than ~0.6 stop are kept
+_LOCAL_BASE_EPS_LN = _LOCAL_BASE_EPS * float(np.log(2.0)) ** 2  # same, in ln units
+
+
+def _local_shadows_enabled() -> bool:
+    import os
+
+    return os.environ.get("RAWVIEWER_LOCAL_SHADOWS", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
+def _local_base_radius_px(ref_long_edge: int) -> int:
+    return max(1, int(round(_LOCAL_BASE_RADIUS * float(ref_long_edge) / _LOCAL_BASE_EDGE)))
+
+
+def _local_log_lum_base(
+    lum: np.ndarray, ref_long_edge: Optional[int] = None, *, fast: bool = False
+) -> np.ndarray:
+    """Edge-aware base layer of NATURAL-log luminance (guided filter).
+
+    Coefficients are computed at a resolution step tied to the radius (the
+    standard fast guided filter) and applied to the full-res guide; ``fast``
+    (live drag) uses a coarser step.
+    """
+    import cv2
+
+    L = cv2.log(np.ascontiguousarray(np.maximum(lum, 0.0), dtype=np.float32) + np.float32(1e-4))
+    r = _local_base_radius_px(ref_long_edge or max(L.shape[:2]))
+    # Coefficients at reduced resolution (fast guided filter). Safe because
+    # this always runs on a WHOLE image (the banded export precomputes it via
+    # local_shadow_mask_lum), and a, b are smooth at the radius scale: a
+    # step of r/12 is visually exact; live drag uses r/6.
+    s = max(1, min(8, r // (6 if fast else 12)))
+    if min(L.shape[:2]) < 16 * s:
+        s = 1
+    Ls = (
+        cv2.resize(L, (L.shape[1] // s, L.shape[0] // s), interpolation=cv2.INTER_AREA)
+        if s > 1
+        else L
+    )
+    rs = max(1, r // s)
+    k = (2 * rs + 1, 2 * rs + 1)
+    box = lambda x: cv2.boxFilter(x, -1, k, borderType=cv2.BORDER_REFLECT)  # noqa: E731
+    m = box(cv2.merge([Ls, Ls * Ls]))
+    mean_i = m[..., 0]
+    var_i = np.maximum(m[..., 1] - mean_i * mean_i, 0.0)
+    a = var_i / (var_i + _LOCAL_BASE_EPS_LN)
+    ab = box(cv2.merge([a, mean_i - a * mean_i]))
+    a, b = ab[..., 0], ab[..., 1]
+    if s > 1:
+        size = (L.shape[1], L.shape[0])
+        a = cv2.resize(np.ascontiguousarray(a), size, interpolation=cv2.INTER_LINEAR)
+        b = cv2.resize(np.ascontiguousarray(b), size, interpolation=cv2.INTER_LINEAR)
+    return a * L + b
+
+
+def _local_mask_lum_from_lum(
+    lum: np.ndarray, ref_long_edge: Optional[int] = None, *, fast: bool = False
+) -> np.ndarray:
+    import cv2
+
+    return cv2.exp(np.ascontiguousarray(_local_log_lum_base(lum, ref_long_edge, fast=fast)))
+
+
+def local_shadow_mask_lum(img: np.ndarray, adj: dict) -> Optional[np.ndarray]:
+    """Whole-image local Shadows mask luminance, or None when not needed.
+
+    The banded export computes this once on the full pre-tone image and hands
+    each band its slice, so bands need no extra overlap for the mask's large
+    radius (a ~100 px overlap made the whole export tail ~30% slower).
+    """
+    if abs(float(adj.get("Shadows2012", 0.0) or 0.0)) < 1e-6 or not _local_shadows_enabled():
+        return None
+    import cv2
+
+    rgb = np.ascontiguousarray(img, dtype=np.float32)
+    if rgb.ndim != 3 or rgb.shape[2] != 3 or min(rgb.shape[:2]) < 16:
+        return None
+    w = np.asarray(_LUM_WEIGHTS, dtype=np.float32).reshape(1, 3)
+    lum = cv2.transform(rgb, w)
+    lum = lum[..., 0] if lum.ndim == 3 else lum
+    return _local_mask_lum_from_lum(lum, max(lum.shape))
+
+
 def apply_regional_linear_exposure(
-    img: np.ndarray, shadows: float, highlights: float
+    img: np.ndarray,
+    shadows: float,
+    highlights: float,
+    *,
+    ref_long_edge: Optional[int] = None,
+    fast: bool = False,
+    shadow_mask_lum: Optional[np.ndarray] = None,
 ) -> tuple[np.ndarray, Optional[np.ndarray]]:
     """Exposure-like regional gain in scene-linear RGB.
 
@@ -146,9 +255,16 @@ def apply_regional_linear_exposure(
     lum = _luminance(rgb).astype(np.float32)
     log2_gain = np.zeros_like(lum, dtype=np.float32)
     if abs(sh) > 1e-6:
-        # Deep underexposure is a luminance problem — keep Rec.709 lum.
+        # Deep underexposure is a luminance problem — keep Rec.709 lum, but
+        # measured on the local base layer (see _local_log_lum_base).
+        if shadow_mask_lum is not None and shadow_mask_lum.shape == lum.shape:
+            mask_lum = shadow_mask_lum  # precomputed on the whole image (banded export)
+        elif _local_shadows_enabled() and lum.ndim == 2 and min(lum.shape) >= 16:
+            mask_lum = _local_mask_lum_from_lum(lum, ref_long_edge, fast=fast)
+        else:
+            mask_lum = lum
         log2_gain = log2_gain + (sh * _SHADOW_LINEAR_MAX_STOPS) * _shadow_mask_scene_linear(
-            lum
+            mask_lum
         )
     if abs(hi) > 1e-6:
         # hi > 0 brightens highlights; hi < 0 compresses (recovery), same
@@ -179,9 +295,7 @@ def _damp_chroma_after_lift(
     import cv2
 
     smooth_luma = apply_guided_filter(luma_2d, luma_2d, 10, 0.003)
-    edge_w = _luma_edge_weight(smooth_luma.astype(np.float32), soft=0.008)
-    damp_strength = 0.6 * (1.0 - edge_w)
-    damp = 1.0 - (region_weight * damp_strength * lift_frac)[..., np.newaxis]
+    edge_w = _luma_edge_weight(smooth_luma.astype(np.float32, copy=False), soft=0.008)
     luma = luma_2d[..., np.newaxis]
     chroma = out - luma
     h, w = chroma.shape[:2]
@@ -192,6 +306,11 @@ def _damp_chroma_after_lift(
         ch = np.ascontiguousarray(ds[..., c])
         ds[..., c] = apply_guided_filter(ch, ch, 2, 0.0005)
     chroma_lf = cv2.resize(ds, (w, h), interpolation=cv2.INTER_LINEAR)
+    blended = rust_chroma_blend(chroma, chroma_lf, luma_2d, edge_w, region_weight, lift_frac)
+    if blended is not None:
+        return blended
+    damp_strength = 0.6 * (1.0 - edge_w)
+    damp = 1.0 - (region_weight * damp_strength * lift_frac)[..., np.newaxis]
     return luma + chroma_lf + (chroma - chroma_lf) * damp
 
 
@@ -207,6 +326,9 @@ def _damp_chroma_after_lift(
 _PERCEPTUAL_WHITE = float(
     np.interp(1.0 / 1.25, _BASE_CURVE_XY[:, 0], _BASE_CURVE_XY[:, 1])
 )  # ~0.813
+
+
+_LUM_WEIGHTS = (0.2126, 0.7152, 0.0722)
 
 
 def _luminance(rgb: np.ndarray) -> np.ndarray:
@@ -229,11 +351,11 @@ def _region_weight_shadows(y: np.ndarray) -> np.ndarray:
 
 
 def _apply_base_curve(y: np.ndarray) -> np.ndarray:
-    yi = np.clip(y, 0.0, 1.0) * (_LUT_SIZE - 1)
+    yi = np.clip(y, 0.0, 1.0) * np.float32(_LUT_SIZE - 1)
     lo = np.floor(yi).astype(np.int32)
     hi = np.minimum(lo + 1, _LUT_SIZE - 1)
-    frac = yi - lo
-    return _BASE_LUT[lo] * (1.0 - frac) + _BASE_LUT[hi] * frac
+    frac = yi - lo.astype(np.float32)
+    return _BASE_LUT[lo] * (np.float32(1.0) - frac) + _BASE_LUT[hi] * frac
 
 
 def _scene_to_perceptual(lum: np.ndarray) -> np.ndarray:
@@ -346,8 +468,13 @@ def apply_pv2012_tone_rgb(
     *,
     preview_lite: bool = False,
     settle_fast: bool = False,
+    ref_long_edge: Optional[int] = None,
+    shadow_mask_lum: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Hue-preserving PV2012 tone; ratio capped in perceptual space.
+
+    ``ref_long_edge``: long edge of the whole image when ``img`` is a row band
+    of it (banded export), so spatial filters keep the whole-image scale.
 
     Shadows/Highlights first get an Exposure-like scene-linear regional gain
     (masked stops), then Contrast/Whites/Blacks + curves run through the
@@ -365,7 +492,14 @@ def apply_pv2012_tone_rgb(
     """
     shadows = float(adj.get("Shadows2012", 0.0))
     highlights = float(adj.get("Highlights2012", 0.0))
-    img, linear_gain = apply_regional_linear_exposure(img, shadows, highlights)
+    img, linear_gain = apply_regional_linear_exposure(
+        img,
+        shadows,
+        highlights,
+        ref_long_edge=ref_long_edge,
+        fast=bool(preview_lite),
+        shadow_mask_lum=shadow_mask_lum,
+    )
 
     skip_chroma_damp = bool(preview_lite or settle_fast)
 
@@ -413,7 +547,7 @@ def apply_pv2012_tone_rgb(
     # touch specifically for noise-scale jitter, not a substitute for the
     # region-scale chroma damp below.
     if preview_lite:
-        y0 = np.clip(y0_raw.astype(np.float32), 0.0, None)
+        y0 = np.clip(y0_raw.astype(np.float32, copy=False), 0.0, None)
     else:
         from raw_chroma_denoise import apply_guided_filter
 
@@ -442,6 +576,17 @@ def apply_pv2012_tone_rgb(
         blacks=float(adj.get("Blacks2012", 0.0)),
     )
 
+    out, ratio = _tone_ratio(img, y0, y1, not skip_chroma_damp)
+    if skip_chroma_damp:
+        return np.maximum(out, 0.0, out=out)
+    return _finish_tone(out, ratio, lum, y_curve)
+
+
+def _tone_ratio(img, y0, y1, keep_ratio):
+    result = rust_tone_ratio(img, y0, y1, _RATIO_EPS, _MIN_TONE_RATIO, _MAX_TONE_RATIO,
+                             keep_ratio=keep_ratio)
+    if result is not None:
+        return result
     # Shared epsilon (not a shared hard floor): identity (y1 == y0) maps to
     # exactly ratio 1.0 at every luminance -- the old max(y, 0.03) floor on
     # both sides met that requirement too, but at the cost of clamping the
@@ -462,38 +607,26 @@ def apply_pv2012_tone_rgb(
     # the knee, but stays strictly increasing in the raw ratio, so slider
     # positions above ~50 remain distinguishable (measured 7.06 vs 7.97 at
     # the levels above).
-    _knee = 4.0
+    _knee = np.float32(4.0)
     over = ratio > _knee
-    ratio = np.where(
-        over,
-        _knee
-        + (_MAX_TONE_RATIO - _knee)
-        * np.tanh((ratio - _knee) / (_MAX_TONE_RATIO - _knee)),
-        ratio,
-    )
+    if np.any(over):
+        span = np.float32(_MAX_TONE_RATIO - 4.0)
+        ratio = ratio.copy()
+        ratio[over] = _knee + span * np.tanh((ratio[over] - _knee) / span)
 
-    # Black-point anchor: taper the lift back toward 1.0 as y0 approaches
-    # black. First tuning ramped over y0 in [0, 0.004] (noise floor only) --
-    # in practice near-black CONTENT just above that band (~7-9 stops under
-    # middle grey: black fabric, deep interior shadow) still took the full
-    # 16x cap, flattening every dark region into the same mid-grey veil,
-    # reported twice as "grey shade/casting". Ramping over [0.001, 0.012]
-    # instead gives a film-toe-like response: absolute black pinned at 0,
-    # ~6.5-stops-under content lifts moderately (still several times more
-    # than the old 3.0-cap engine), and the 5-7-stops-under detail band
-    # (y0 >= ~0.012, scene-linear >= ~0.004) keeps the full recovery range
-    # the Shadows/Blacks rework was built for.
-    t = np.clip((y0 - 0.001) / (0.012 - 0.001), 0.0, 1.0)
-    anchor = t * t * (3.0 - 2.0 * t)
-    # Anchor LIFT only (ratio > 1). Tapering the darkening side too made
-    # near-black pixels darken LESS than slightly-brighter neighbours at
-    # Blacks < 0 -- a real 2-LSB tone inversion at the band edge (caught by
-    # testplan/auto/t_tone_engine.py monotonicity). Darkening needs no
-    # anchor: img * ratio at img ~ 0 stays ~ 0, so there is no grey-veil or
-    # blowup risk in that direction.
-    ratio = np.where(ratio > 1.0, 1.0 + (ratio - 1.0) * anchor, ratio)
-    out = img * ratio[..., np.newaxis]
+    t = np.clip((y0 - np.float32(0.001)) * np.float32(1.0 / (0.012 - 0.001)), 0.0, 1.0)
+    anchor = t * t * (np.float32(3.0) - np.float32(2.0) * t)
+    lifted = ratio > np.float32(1.0)
+    if np.any(lifted):
+        ratio = np.where(lifted, np.float32(1.0) + (ratio - np.float32(1.0)) * anchor, ratio)
+    out = np.empty_like(img)
+    for c in range(img.shape[-1]):
+        np.multiply(img[:, :, c], ratio, out=out[:, :, c])
 
+    return out, ratio
+
+
+def _finish_tone(out, ratio, lum, y_curve):
     # Shadow lift amplifies demosaic/sensor chroma noise — pull chroma
     # toward luma in proportion to how much a pixel was actually lifted.
     #
@@ -502,7 +635,7 @@ def apply_pv2012_tone_rgb(
     # _apply_whites_blacks), and gating on `sh` left a Blacks-only push
     # completely undamped -- the exact same colored-speckle failure mode,
     # just reachable without touching Shadows at all.
-    if np.any(ratio > 1.0 + 1e-6) and not skip_chroma_damp:
+    if np.any(ratio > 1.0 + 1e-6):
         sw = _region_weight_shadows(y_curve)
         # Anchor on the POST-lift luminance: with the pre-lift ``lum`` here,
         # a lifted neutral pixel's uniform (out - lum) offset -- which is the
@@ -520,4 +653,4 @@ def apply_pv2012_tone_rgb(
             out, luma_2d=luma_2d, region_weight=sw, lift_frac=lift_frac
         )
 
-    return np.clip(out, 0.0, None)
+    return np.maximum(out, 0.0, out=out)

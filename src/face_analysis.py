@@ -48,9 +48,11 @@ FACE_MASK_PARTS: Tuple[Tuple[str, str, str], ...] = (
 
 # Subtle, tasteful optional starter adjustments (applied only when user opts in).
 FACE_PART_STARTER_ADJUSTMENTS: Dict[str, Dict[str, float]] = {
-    "face_skin": {"Clarity": -18.0},
-    "eyes": {"Exposure2012": 0.25, "Clarity": 18.0, "Sharpness": 20.0},
-    "eyebrows": {"Contrast": 15.0, "Clarity": 15.0},
+    # Mask-pipeline keys (raw_mask_layers): "Clarity2012" / "Contrast2012",
+    # not the slider labels -- unknown keys are silently ignored.
+    "face_skin": {"Clarity2012": -18.0},
+    "eyes": {"Exposure2012": 0.25, "Clarity2012": 18.0, "Sharpness": 20.0},
+    "eyebrows": {"Contrast2012": 15.0, "Clarity2012": 15.0},
     "lips": {"Saturation": 14.0},
     "teeth": {"Exposure2012": 0.20, "Saturation": -28.0},
     "full_face": {"Exposure2012": 0.20},
@@ -809,14 +811,14 @@ def generate_face_part_mask(
     # Optional 0-MB Guided Filter edge-snap onto luminance edges (same pass as AI masks).
     if edge_snap and kind in ("face_skin", "full_face", "lips"):
         try:
-            from raw_ai_masks import guided_filter_edge_snap
+            from raw_ai_masks import edge_snap_alpha
 
             ref = (
                 cv2.resize(rgb_u8, (w, h), interpolation=cv2.INTER_AREA)
                 if (src_h, src_w) != (h, w)
                 else rgb_u8
             )
-            snapped = guided_filter_edge_snap(mask, ref.astype(np.float32) / 255.0)
+            snapped = edge_snap_alpha(mask, ref)
             if snapped is not None and float(snapped.max()) > 0.05:
                 mask = np.clip(snapped, 0.0, 1.0).astype(np.float32)
         except Exception:

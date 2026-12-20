@@ -1,19 +1,22 @@
 [workspace]
 name = "rawviewer"
-version = "3.1.0"
+version = "3.2.0"
 description = "RAWviewer - Professional RAW Image Viewer with Semantic Search"
 authors = ["Mark Yip"]
 channels = ["conda-forge"]
-# pyexiv2 arm64 wheels target macOS 14+ (macosx_14_0_arm64); Intel wheels use
-# macosx_13_0_x86_64. Pin __osx via per-platform virtual packages (pixi >= 0.73).
+# RAWviewer requires macOS 15+ (build.py LSMinimumSystemVersion, LibRaw
+# MACOSX_DEPLOYMENT_TARGET). Pin __osx via per-platform virtual packages
+# (pixi >= 0.73) so the solver may pick packages built for macOS 15.
 platforms = [
     "win-64",
-    { platform = "osx-arm64", macos = "14.0" },
-    { platform = "osx-64", macos = "14.0" },
+    { platform = "osx-arm64", macos = "15.0" },
+    { platform = "osx-64", macos = "15.0" },
 ]
 
 [tasks]
 start = "python src/main.py"
+# Pinned OpenMP LibRaw shared by dev runs and the .app (no-op when in place).
+ensure-libraw = "bash scripts/libraw/ensure_libraw.sh"
 start-windowless = "pythonw src/main.py"
 build-rust = "bash scripts/build_rust_core.sh"
 
@@ -47,7 +50,17 @@ exifread = ">=3.5.0"
 psutil = ">=5.9.0"
 qtawesome = ">=1.2.0"
 pycountry = "*"
-opencv-python-headless = ">=4.10,<5"
+# contrib build (not plain headless): cv2.mcc / CCheckerDetector powers
+# Auto-Detect in the ColorChecker calibration dialog (9d9ee55). A merge
+# (6b007bc) silently swapped it back to plain headless, which broke
+# Auto-Detect while its test only SKIPped. Never install both: they ship
+# the same cv2 module.
+# OpenCV 5.1: KleidiCV HAL on arm64; measured on the app's own calls:
+# exp/log -47 % (Shadows mask), remap -37 % (noise-stack align),
+# guidedFilter -18 % (AI-mask edge snap). macOS wheels need macOS 15 (the app
+# minimum). Code stays 4.x-compatible (color_calibration.mcc_process,
+# semantic_search Caffe face net) in case a pin has to roll back.
+opencv-contrib-python-headless = ">=5.1,<6"
 lensfunpy = ">=1.18.0"
 huggingface_hub = "*"
 requests = "*"
@@ -75,9 +88,25 @@ comtypes = "*"
 "winrt-Windows.ApplicationModel.DataTransfer" = "*"
 "winrt-Windows.Storage" = "*"
 
-# macOS EXIF (Exiv2). After `pixi install`, ensure native libs: brew install inih gettext
+# macOS EXIF (Exiv2). After `pixi install`, ensure native libs: brew install inih gettext brotli
+# (needed to import pyexiv2 in dev; the .app bundles macOS-15-safe copies).
 # Note: pyexiv2 2.16+ dropped prebuilt macosx_14_0_arm64 wheels, so keep >=2.15.4.
 # For macOS Plus AI denoise (NAFNet), install onnxruntime in the Plus packaging env.
+# pyexiv2's macOS wheel links Homebrew gettext/brotli, which Homebrew builds
+# for the build Mac's macOS (26+). build.py swaps the bundled copies for these
+# conda-forge builds (macOS 11+) so the app runs on its minimum macOS.
+[target.osx-arm64.dependencies]
+libintl = "*"
+libbrotlidec = "*"
+
+[target.osx-64.dependencies]
+libintl = "*"
+libbrotlidec = "*"
+
+[target.osx-arm64.tasks]
+# Dev runs decode with the same pinned LibRaw as the packaged app.
+start = { cmd = "python src/main.py", depends-on = ["ensure-libraw"] }
+
 [target.osx-arm64.pypi-dependencies]
 pyexiv2 = ">=2.15.4"
 pyobjc-framework-Cocoa = "*"

@@ -48,6 +48,8 @@ _BROWSE = [
         "Rate and cull",
         [
             ("0 – 5", "Star rating (0 clears it)"),
+            ("6 – 9 / Shift + 6", "Color label (Red / Yellow / Green / Blue / Purple; repeat clears)"),
+            ("K", "Edit XMP keywords"),
             ("↓", "Move to Discard (single view, not while editing)"),
             ("Shift + ↓", "Gallery: move the selection to Discard"),
             ("Delete", "Delete photo(s)"),
@@ -57,9 +59,13 @@ _BROWSE = [
     (
         "Look closer",
         [
-            ("H", "Histogram"),
+            ("H", "Histogram (double-click for RAW sensor histogram)"),
+            ("Shift+H", "Vectorscope / histogram (right-click the card for 2× zoom)"),
             ("J", "Clipping: blown highlights, crushed shadows"),
+            ("V", "Focus peaking (sharp edges)"),
+            ("[ / ] / \\", "Quick ±1 EV exposure check (\\ resets)"),
             ("G", "Composition guide (cycles)"),
+            ("Shift+G", "Golden spiral: turn to the next corner"),
             ("F", "Focus point"),
             ("M", "Location map"),
             ("P", "RAW recovery preview — Reconstruct + polish, not HS sliders (fit only, this session)"),
@@ -68,6 +74,10 @@ _BROWSE = [
     (
         "In the gallery",
         [
+            ("Ctrl / ⌘ + F", "Focus floating Search & Smart Facets drawer"),
+            ("Shift + P", "Named People & face clustering"),
+            ("Shift + M", "Album Location Map"),
+            ("Ctrl / ⌘ + Shift + I", "Verified memory-card ingest (SHA-256)"),
             ("Ctrl / ⌘ + click", "Add or remove one photo from the selection"),
             ("Shift + click", "Select everything between two photos"),
             ("↑ / ↓", "Scroll"),
@@ -91,21 +101,21 @@ _EDITOR = [
             ("D / B", "Dodge / Burn brush (hold)"),
             ("X", "Eraser (hold on Global, tap on Masks)"),
             ("H", "Heal (hold)"),
-            ("P", "Masks: add to a mask — tap to arm, tap again to put away"),
-            ("M", "Show what is masked"),
+            ("P", "Masks: paint into mask — tap to arm, tap again to put away (hold Alt / Option to flip Paint ↔ Erase)"),
+            ("M", "Dodge / Burn mask overlay"),
             ("Two-finger scroll", "Brush size, while a brush is armed"),
         ],
     ),
     (
         "Masks",
         [
+            ("O / Shift + O", "Toggle mask overlay / cycle 5 Lightroom overlay modes"),
+            ("I", "Invert the selected mask"),
             ("Click the eye", "Hide a mask's overlay (the edit still applies)"),
             ("Click the value", "Reset that slider to 0"),
-            ("M", "Show or hide the mask overlay"),
             ("Delete", "Delete the selected mask"),
             ("Drag a mask onto another", "Combine them into one mask"),
-            ("Drag a part out", "Separate it again"),
-            ("Ctrl / ⌘ + Z", "Undo"),
+            ("Ctrl / ⌘ + Z / Shift + Z", "Undo / Redo"),
         ],
     ),
     (
@@ -113,6 +123,7 @@ _EDITOR = [
         [
             ("J", "Clipping warnings"),
             ("G", "Composition guide"),
+            ("Shift+G", "Golden spiral: turn it"),
             ("F", "Focus point"),
         ],
     ),

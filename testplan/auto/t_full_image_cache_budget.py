@@ -17,6 +17,7 @@ The byte budget has to remain the thing that stops it.
 
 import os
 import sys
+from unittest.mock import patch
 
 import numpy as np
 
@@ -39,9 +40,16 @@ _app = QApplication.instance() or QApplication([])
 
 
 def main() -> int:
-    from image_cache import get_image_cache
+    from image_cache import ImageCache, MemoryMonitor
 
-    cache = get_image_cache()
+    # The old hard cap is only distinguishable when available RAM is high.
+    # Make both cases reproducible on busy machines and sandboxed runners.
+    with patch.dict(os.environ, RAWVIEWER_FULL_IMAGE_CACHE_ITEMS=""):
+        with patch.object(MemoryMonitor, "get_memory_info", return_value={"system_available_gb": 2.0}):
+            low = MemoryMonitor().get_recommended_cache_sizes()
+            check("low-memory count stays conservative", low["full_images"] == 5)
+        with patch.object(MemoryMonitor, "get_memory_info", return_value={"system_available_gb": 6.0}):
+            cache = ImageCache(persistent_cache_enabled=False)
     lru = cache.full_image_cache
 
     check(
@@ -100,12 +108,10 @@ def main() -> int:
     )
 
     # --- the cap is still overridable for zoomed-culling workflows ---
-    import image_cache as ic
-
-    check(
-        "RAWVIEWER_FULL_IMAGE_CACHE_ITEMS still overrides",
-        "RAWVIEWER_FULL_IMAGE_CACHE_ITEMS" in open(ic.__file__, encoding="utf-8").read(),
-    )
+    with patch.dict(os.environ, RAWVIEWER_FULL_IMAGE_CACHE_ITEMS="11"):
+        with patch.object(MemoryMonitor, "get_memory_info", return_value={"system_available_gb": 2.0}):
+            check("RAWVIEWER_FULL_IMAGE_CACHE_ITEMS still overrides",
+                  MemoryMonitor().get_recommended_cache_sizes()["full_images"] == 11)
 
     for key in list(lru.cache.keys()):
         lru.remove(key)

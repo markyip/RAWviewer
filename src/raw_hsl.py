@@ -131,6 +131,30 @@ def apply_hsl_adjustments(display_linear: np.ndarray, adj: dict[str, float]) -> 
     if not active:
         return display_linear
 
+    # Fast fused Rust path: evaluate exact active bands in registers during a
+    # single multi-threaded RGB -> HSV -> HSL -> RGB pass (zero full-frame temps).
+    if display_linear.ndim == 3 and display_linear.shape[2] == 3:
+        try:
+            from rawviewer_core_bridge import rust_hsl_adjust_f32
+
+            active_bands = []
+            for color, center, width in _HSL_BANDS:
+                hv = float(adj.get(f"HueAdjustment{color}", 0.0))
+                sv = float(adj.get(f"SaturationAdjustment{color}", 0.0))
+                lv = float(adj.get(f"LuminanceAdjustment{color}", 0.0))
+                if abs(hv) < 1e-4 and abs(sv) < 1e-4 and abs(lv) < 1e-4:
+                    continue
+                active_bands.append(
+                    (center, 1.0 / max(width, 1e-3), (hv / 100.0) * 35.0, sv / 100.0, (lv / 100.0) * 0.35)
+                )
+            if active_bands:
+                bands_arr = np.asarray(active_bands, dtype=np.float32)
+                rust_out = rust_hsl_adjust_f32(display_linear, bands_arr)
+                if rust_out is not None:
+                    return rust_out
+        except Exception:
+            pass
+
     rgb = np.clip(display_linear.astype(np.float32), 0.0, 1.0)
     h, s, v = _rgb_to_hsv(rgb)
     dh = np.zeros_like(h)

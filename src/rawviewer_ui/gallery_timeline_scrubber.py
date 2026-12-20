@@ -263,7 +263,11 @@ class GalleryTimelineScrubber(QWidget):
             return
         if reveal:
             self._reveal()
-        self._sync_callout()
+            self._sync_callout()
+        else:
+            # Silent tracking (e.g. while another date indicator is showing):
+            # keep the rail's position current but no second date callout.
+            self._callout.hide()
         self.update()
 
     def reposition_in_parent(self) -> None:

@@ -79,9 +79,63 @@ def edit_base_highlight_brightness_gain(cam_mul) -> float:
     return float(max(mul3) / lo)
 
 
-def linearize_reconstruct_edit_base(rgb, cam_mul) -> np.ndarray:
+def wb_multipliers_valid(cam_mul) -> bool:
+    """True when ``cam_mul`` has three positive R/G/B multipliers."""
+    try:
+        return len([m for m in (cam_mul or [])[:3] if float(m) > 0]) == 3
+    except (TypeError, ValueError):
+        return False
+
+
+def measure_reconstruct_browse_gain(file_path: str, edit_params: dict, recon_u16) -> float:
+    """Browse-scale gain measured from pixels, for files whose WB multipliers
+    LibRaw does not report.
+
+    Some DNGs (Pixel phones: WB from AsShotWhiteXY, no AsShotNeutral) come
+    back from rawpy with ``camera_whitebalance == [0, 1, 0, 0]``, so
+    :func:`edit_base_highlight_brightness_gain` cannot compute max/min and
+    returned 1.0 -- while LibRaw still max-normalised the real multipliers,
+    so Adjust opened ~0.75 EV darker than the viewer. Decode once more with
+    clipped highlights (the browse scale) and take the median ratio on
+    mid-tone pixels that neither decode clips. Costs one extra postprocess,
+    only for such files.
+    """
+
+    from enhanced_raw_processor import _rawpy_global_lock
+    from rawpy_gil import rawpy_imread_warm, warm_file_head
+
+    params = dict(edit_params)
+    params["highlight_mode"] = 0
+    params["half_size"] = True
+    warm_file_head(file_path)
+    with _rawpy_global_lock:
+        ctx = rawpy_imread_warm(file_path)
+    with ctx as raw:
+        browse = raw.postprocess(**params)
+    recon = np.asarray(recon_u16)
+    if browse.shape[:2] != recon.shape[:2]:
+        import cv2
+
+        recon = cv2.resize(
+            recon,
+            (browse.shape[1], browse.shape[0]),
+            interpolation=cv2.INTER_AREA,
+        )
+    if browse.shape != recon.shape:
+        return 1.0
+    b = browse[..., 1].astype(np.float32)
+    r = recon[..., 1].astype(np.float32)
+    ok = (r > 0.02 * 65535) & (b > 0.02 * 65535) & (b < 0.9 * 65535)
+    if int(ok.sum()) < 500:
+        return 1.0
+    gain = float(np.median(b[ok] / r[ok]))
+    return gain if 0.5 < gain < 8.0 else 1.0
+
+
+def linearize_reconstruct_edit_base(rgb, cam_mul, *, gain: float | None = None) -> np.ndarray:
     """uint16 Reconstruct postprocess → scene-linear float32 at browse scale."""
-    gain = edit_base_highlight_brightness_gain(cam_mul)
+    if gain is None:
+        gain = edit_base_highlight_brightness_gain(cam_mul)
     return np.asarray(rgb, dtype=np.float32) * (gain / 65535.0)
 
 

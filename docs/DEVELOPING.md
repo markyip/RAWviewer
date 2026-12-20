@@ -66,10 +66,25 @@ scripts\Launch\windows\build_windows.bat
 
 | Your Mac | Official `.zip` | Build from source |
 |----------|-----------------|-------------------|
-| macOS 13 Ventura (Intel) | ✅ | `build_macos_full.sh` or Pixi |
-| macOS 13 Ventura (Apple Silicon) | ✅ | Use **`build_macos_full.sh`** (Pixi needs 14+) |
-| macOS 14 Sonoma+ | ✅ | Pixi or `build_macos.sh` |
-| macOS 12 Monterey or older | ❌ | ❌ |
+| macOS 15 Sequoia or newer | ✅ | Pixi or `build_macos.sh` |
+| macOS 14 Sonoma or older | ❌ (use RAWviewer 3.1) | ❌ |
+
+RAWviewer 3.2 requires **macOS 15+** (`MACOS_MIN_VERSION` in `build.py`,
+`RAWVIEWER_MACOS_MIN` in the LibRaw build, `macos = "15.0"` in `pixi.toml`).
+The build checks every bundled library against that minimum and swaps or
+fails on anything built for a newer macOS: Homebrew libraries are built for
+the build Mac's own macOS, so one stray Homebrew dylib would stop the app
+launching on older systems.
+
+### LibRaw: one build for dev and the app
+
+`scripts/libraw/ensure_libraw.sh` installs the pinned OpenMP LibRaw
+(`scripts/libraw/PIN.txt`) into the pixi env's rawpy. It runs from
+`launch_dev*.sh`, `pixi run start` and `build_macos.sh`, so dev runs and the
+packaged app always decode with the same LibRaw. It is a no-op (≈0.05 s) when
+rawpy's stamp matches the pin and macOS target, and re-installs after a
+re-pin, a target change, or a `pixi install` that restored stock rawpy
+(LibRaw 0.22). Run it by hand with `pixi run ensure-libraw`.
 
 ## Automatic memory tuning
 

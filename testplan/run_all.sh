@@ -16,7 +16,18 @@ run() {
   local name="$1"; shift
   echo ""
   echo "=== $name ==="
-  if PYTHONPATH=src $PY "$@"; then
+  # A suite may list several test files. `python a.py b.py` only runs a.py
+  # (the rest become its argv), which silently skipped 23 files; run each.
+  local all_py=1 f ok=1
+  for f in "$@"; do [[ "$f" == *.py ]] || all_py=0; done
+  if [[ $all_py -eq 1 && $# -gt 1 ]]; then
+    for f in "$@"; do
+      PYTHONPATH=src $PY "$f" || { echo "    ^ FAILED: $f"; ok=0; }
+    done
+  else
+    PYTHONPATH=src $PY "$@" || ok=0
+  fi
+  if [[ $ok -eq 1 ]]; then
     echo "--- $name: OK"
   else
     echo "--- $name: FAILED"
@@ -124,6 +135,34 @@ run "camera profile decode signature" testplan/auto/t_profile_decode_signature.p
 run "colorchecker auto-detect (cv2.mcc)" testplan/auto/t_colorchecker_autodetect.py
 run "AI masks (raw_ai_masks)" testplan/auto/t_ai_masks.py testplan/auto/t_ai_af_prior.py testplan/auto/t_depth_blur.py
 run "v3.2 AI / Upscale / Cold Tiles / i18n / People upgrades" testplan/auto/t_v32_upgrades.py
+# Suites that existed but were never listed here (found 2026-12-19).
+run "shortcut tooltips / cheat sheet" testplan/auto/t_shortcut_tooltips.py
+run "lite packaging (no torch, opencv-contrib)" testplan/auto/t_lite_packaging_no_torch.py
+run "RAW colour: viewer vs Adjust (per camera)" testplan/auto/t_raw_color_before_after.py
+run "local shadows (texture kept)" testplan/auto/t_local_shadows.py
+run "noise reduction stack (multi-frame)" testplan/auto/t_noise_stacking.py
+run "merge failure / cancel / timeout" testplan/auto/t_merge_failure_timeout.py
+run "XMP interop with Lightroom/ACR sidecars" testplan/auto/t_xmp_adobe_interop.py
+run "camera match (Adjust starts from camera tone)" testplan/auto/t_camera_match.py
+run "Card ingest filters (rating, protect, label, type)" testplan/auto/t_card_ingest_filters.py
+run "Duplicate finder (identical, same picture, near)" testplan/auto/t_duplicate_finder.py
+run "Performance followups and native parity" testplan/auto/t_perf_followups.py
+run "Rust edit kernels parity & stage cache" testplan/auto/t_rust_edit_kernels.py
+run "Linear DNG (noise stack + AI denoise export)" testplan/auto/t_linear_dng.py
+run "AI denoise for JPEG/HEIC + HEIF edit base" testplan/auto/t_raster_ai_denoise.py
+run "Smart Search OCR + hybrid ranking" testplan/auto/t_search_ocr_hybrid.py
+run "Multilingual search (SigLIP 2)" testplan/auto/t_siglip2_search.py
+run "Windows integration (Open with, Share, DPI, CI)" testplan/auto/t_windows_integration.py
+run "Vectorscope + Fujifilm AF point" testplan/auto/t_vectorscope.py
+run "golden spiral guide" testplan/auto/t_golden_spiral_grid.py
+run "X-Trans RAF compatibility" testplan/auto/t_xtrans_raf.py
+run "dev/app LibRaw + macOS minimum alignment" testplan/auto/t_build_alignment.py
+run "Vision subject masks after face analysis" testplan/auto/t_vision_after_faces.py
+run "smart subject fusion" testplan/auto/t_smart_subject_fusion.py
+run "zoom / pan gestures" testplan/auto/t_zoom_pan_gestures.py
+run "macOS system share picker" testplan/auto/t_macos_system_share_picker.py
+run "async auto-sort + face detection" testplan/auto/t_async_autosort_face.py
+run "previously unregistered suites" testplan/auto/t_adjust_adaptive_edge.py testplan/auto/t_adjust_section_order.py testplan/auto/t_ai_denoise_gating.py testplan/auto/t_app_settings.py testplan/auto/t_auto_straighten.py testplan/auto/t_brush_resize_gesture.py testplan/auto/t_chrome_icons.py testplan/auto/t_color_calibration.py testplan/auto/t_color_labels_complete.py testplan/auto/t_coreml_multiarray_bridge.py testplan/auto/t_crop_overlay.py testplan/auto/t_custom_models_and_unified_ai.py testplan/auto/t_display_brightness.py testplan/auto/t_dpreview_samples.py testplan/auto/t_edit_base_max_edge.py testplan/auto/t_effects_vignette_dehaze.py testplan/auto/t_face_masks_and_blink.py testplan/auto/t_gallery_context_menu.py testplan/auto/t_gallery_hover_expand.py testplan/auto/t_gallery_scroll_date_bubble.py testplan/auto/t_gallery_search_overlay_and_timeline.py testplan/auto/t_gaps_and_mask_fixes.py testplan/auto/t_hdr_motion_deghost.py testplan/auto/t_hold_to_paint.py testplan/auto/t_hsl_correctness.py testplan/auto/t_libraw_cache_stamp.py testplan/auto/t_lightroom_masking.py testplan/auto/t_lut_cube.py testplan/auto/t_macos_open_dialog.py testplan/auto/t_mask_alpha_store_res.py testplan/auto/t_memory_pressure_backoff.py testplan/auto/t_module_import_smoke.py testplan/auto/t_move_resilience.py testplan/auto/t_params_supported_user_wb.py testplan/auto/t_pv2012_preview_lite.py testplan/auto/t_queue_reprioritise.py testplan/auto/t_range_masks.py testplan/auto/t_review_fixes.py testplan/auto/t_sidecar_progressive.py testplan/auto/t_unpack_stash_lru.py testplan/auto/t_wb_picker_coords.py testplan/auto/t_xmp_root_cache.py
 
 if [ "$FAST" = "0" ]; then
   # Perf first: it must measure on a quiet machine, not one still hot from

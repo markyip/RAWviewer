@@ -47,6 +47,18 @@ def apply_vignette(
     y_start = y_range[0] if (y_range is not None and len(y_range) == 2) else 0
     y_end = y_start + h
 
+    if img.shape[2] == 3:
+        try:
+            from rawviewer_core_bridge import rust_vignette_f32
+
+            rust_out = rust_vignette_f32(
+                img, a, mid, y_start=y_start, full_h=full_h
+            )
+            if rust_out is not None:
+                return rust_out
+        except Exception:
+            pass
+
     # Radius normalized so image corners are 1.0 (edge midpoints ≈ 0.71).
     yy, xx = np.ogrid[y_start:y_end, 0:w]
     cy = (full_h - 1) * 0.5
@@ -72,34 +84,32 @@ def apply_vignette(
     return np.clip(out, 0.0, None).astype(np.float32)
 
 
-def apply_dehaze(img: np.ndarray, amount: float, *, preview: bool = False) -> np.ndarray:
-    """Lite dark-channel dehaze / haze. ``amount`` in [-100, 100].
+def compute_dehaze_guide(
+    img: np.ndarray, *, preview: bool = False
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Compute the full-res transmission map ``t`` and atmospheric light ``A`` once.
 
-    Positive = remove haze (Dark Channel Prior–inspired, downsampled guide).
-    Negative = add a soft atmospheric wash. Keeps Mac/Win parity with cv2+numpy
-    only — no ML weights.
+    Allows banded display workers to slice ``t[y0:y1]`` per band instead of
+    disabling banding whenever Dehaze is non-zero.
     """
-    a = float(amount)
-    if abs(a) < 1e-3 or img is None or img.ndim != 3:
-        return img
+    if img is None or img.ndim != 3:
+        return None
     try:
         import cv2
     except Exception:
-        return img
+        return None
 
-    src = np.clip(img, 0.0, None).astype(np.float32)
-    h, w = src.shape[:2]
-    # Work on a guide at most ~640 long edge for speed; upsample transmission.
+    h, w = img.shape[:2]
     max_edge = 480 if preview else 720
     scale = min(1.0, float(max_edge) / float(max(h, w)))
     if scale < 0.999:
         small = cv2.resize(
-            src,
+            np.clip(img, 0.0, None).astype(np.float32, copy=False),
             (max(8, int(w * scale)), max(8, int(h * scale))),
             interpolation=cv2.INTER_AREA,
         )
     else:
-        small = src
+        small = np.clip(img, 0.0, None).astype(np.float32, copy=False)
 
     # Dark channel (min over RGB, then min-filter)
     dark = small.min(axis=2)
@@ -117,12 +127,47 @@ def apply_dehaze(img: np.ndarray, amount: float, *, preview: bool = False) -> np
     omega = 0.95
     t = 1.0 - omega * (dark / np.maximum(A.max(), 1e-3))
     t = np.clip(t, 0.12, 1.0).astype(np.float32)
-    # Soften transmission
     t = cv2.GaussianBlur(t, (0, 0), sigmaX=2.0 if preview else 3.0)
 
     if scale < 0.999:
         t = cv2.resize(t, (w, h), interpolation=cv2.INTER_LINEAR)
+    return np.ascontiguousarray(t, dtype=np.float32), A
 
+
+def apply_dehaze(
+    img: np.ndarray,
+    amount: float,
+    *,
+    preview: bool = False,
+    guide: tuple[np.ndarray, np.ndarray] | None = None,
+) -> np.ndarray:
+    """Lite dark-channel dehaze / haze. ``amount`` in [-100, 100].
+
+    Positive = remove haze (Dark Channel Prior–inspired, downsampled guide).
+    Negative = add a soft atmospheric wash. Keeps Mac/Win parity with cv2+numpy
+    only — no ML weights.
+    """
+    a = float(amount)
+    if abs(a) < 1e-3 or img is None or img.ndim != 3:
+        return img
+
+    if guide is None:
+        guide = compute_dehaze_guide(img, preview=preview)
+    if guide is None:
+        return img
+    t, A = guide
+
+    if img.shape[2] == 3:
+        try:
+            from rawviewer_core_bridge import rust_dehaze_blend_f32
+
+            rust_out = rust_dehaze_blend_f32(img, t, A, a)
+            if rust_out is not None:
+                return rust_out
+        except Exception:
+            pass
+
+    src = np.clip(img, 0.0, None).astype(np.float32)
     strength = abs(a) / 100.0
     if a > 0:
         # Dehaze: J = (I - A)/t + A, blended by strength

@@ -516,9 +516,56 @@ class SettingsDialog(QDialog):
         self.auto_updates_cb = QCheckBox("Automatically check for new releases on launch", page)
         form.addRow("Updates", self.auto_updates_cb)
 
+        if sys.platform == "win32":
+            form.addRow("Explorer", self._build_open_with_row(page))
+
         lay.addLayout(form)
         lay.addStretch(1)
         return page
+
+    def _build_open_with_row(self, page: QWidget) -> QWidget:
+        """Windows: repair / remove RAWviewer in Explorer's "Open with" (the
+        installer's keys). Acts at once on click (registry, current user
+        only); it is not part of Apply/OK and never sets a default app."""
+        import windows_file_assoc as wfa
+
+        row = QWidget(page)
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        btn = QPushButton(row)
+        status = QLabel(row)
+        status.setWordWrap(True)
+
+        def _sync(note: str = ""):
+            on = wfa.is_registered()
+            btn.setText("Remove from \"Open with\"" if on else "Repair \"Open with\"")
+            status.setText(
+                (note + " " if note else "")
+                + (
+                    "Listed in Open with. To make it the default, use Windows Settings > Apps > Default apps."
+                    if on
+                    else "Not listed in Open with (the installer adds it). Your default app is not changed."
+                )
+            )
+
+        def _toggle():
+            note = ""
+            try:
+                if wfa.is_registered():
+                    wfa.unregister()
+                    note = "Removed."
+                else:
+                    n = wfa.register()
+                    note = f"Repaired for {n} file types."
+            except Exception as exc:
+                QMessageBox.warning(self, "Open with", f"Could not update Explorer's \"Open with\":\n{exc}")
+            _sync(note)
+
+        btn.clicked.connect(_toggle)
+        h.addWidget(btn)
+        h.addWidget(status, 1)
+        _sync()
+        return row
 
     def _build_gallery_tab(self) -> QWidget:
         page = QWidget(self)
@@ -711,7 +758,7 @@ class SettingsDialog(QDialog):
 
         grid = QGridLayout()
         grid.setSpacing(6)
-        self.ai_semantic_cb = QCheckBox("Semantic Search (MobileCLIP)", feat_card)
+        self.ai_semantic_cb = QCheckBox("Semantic Search", feat_card)
         self.ai_face_cb = QCheckBox("Face Detection & People", feat_card)
         self.ai_masks_cb = QCheckBox("AI Masks (Object / Sky / Depth / SAM)", feat_card)
         self.ai_export_cb = QCheckBox("AI Export Enhance (Denoise & Upscale)", feat_card)
@@ -727,6 +774,23 @@ class SettingsDialog(QDialog):
         grid.addWidget(self.edge_snap_cb, 2, 0)
         grid.addWidget(self.apple_vision_cb, 2, 1)
         fc_lay.addLayout(grid)
+
+        sm_row = QHBoxLayout()
+        sm_lbl = QLabel("Search model:", feat_card)
+        sm_lbl.setStyleSheet("border: none;")
+        self.search_model_combo = QComboBox(feat_card)
+        from app_settings import SEARCH_MODELS
+
+        for key, label in SEARCH_MODELS:
+            self.search_model_combo.addItem(label, key)
+        self.search_model_combo.setToolTip(
+            "SigLIP 2 understands queries in Chinese, Japanese, Korean, Spanish, "
+            "French and many more languages. Switching downloads the model once "
+            "and re-indexes your folders in the background."
+        )
+        sm_row.addWidget(sm_lbl)
+        sm_row.addWidget(self.search_model_combo, 1)
+        fc_lay.addLayout(sm_row)
         lay.addWidget(feat_card)
 
         # ---- Built-in Local AI Models ----
@@ -850,6 +914,7 @@ class SettingsDialog(QDialog):
         self.ai_export_cb.setChecked(bool(p["ai_export_enabled"]))
         self.edge_snap_cb.setChecked(bool(p["ai_mask_edge_snap"]))
         self.apple_vision_cb.setChecked(bool(p["prefer_apple_vision"]))
+        self._set_combo_data(self.search_model_combo, str(p.get("search_model", "mobileclip")))
 
     def values(self) -> Dict[str, Any]:
         return {
@@ -874,6 +939,7 @@ class SettingsDialog(QDialog):
             "ai_export_enabled": bool(self.ai_export_cb.isChecked()),
             "ai_mask_edge_snap": bool(self.edge_snap_cb.isChecked()),
             "prefer_apple_vision": bool(self.apple_vision_cb.isChecked()),
+            "search_model": str(self.search_model_combo.currentData() or "mobileclip"),
         }
 
     # ------------------------------------------------ live telemetry & ops
@@ -1067,6 +1133,17 @@ class SettingsDialog(QDialog):
         )
 
     def _on_clear_map_cache(self) -> None:
+        # Same confirm-first pattern as the other destructive buttons here:
+        # downloaded tiles are what make the Map view work offline.
+        ans = QMessageBox.question(
+            self,
+            "Clear Map Tiles",
+            "Delete all downloaded map tiles?\n\n"
+            "Maps will need an internet connection to load again until the "
+            "tiles are re-downloaded.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
         freed = clear_map_tile_cache()
         self.refresh_memory_stats()
         QMessageBox.information(

@@ -252,9 +252,13 @@ def main():
 
     print("Automatic ColorChecker detection (cv2.mcc)")
     if not hasattr(cv2, "mcc"):
-        print("  SKIP  cv2.mcc not available (opencv-python-headless build)")
-        print("\n0 failure(s)")
-        return 0
+        # A FAIL, not a SKIP: pixi.toml ships opencv-contrib-python-headless
+        # precisely for this. A merge once swapped it back to the plain build
+        # and Auto-Detect stayed broken because this line only skipped.
+        print("  FAIL  cv2.mcc not available -- the env has plain opencv-python-headless;"
+              " pixi.toml must use opencv-contrib-python-headless")
+        print("\n1 failure(s)")
+        return 1
     test_mcc_available()
     test_upright()
     test_rotated_180()

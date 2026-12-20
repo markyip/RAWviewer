@@ -9,6 +9,7 @@ import os
 from rawpy_gil import rawpy_imread_warm
 import tempfile
 import threading
+from contextlib import contextmanager
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -71,6 +72,10 @@ DEFAULT_ADJUSTMENTS: Dict[str, float] = {
     # unified_image_processor.decode_raw_edit_base), not a per-tick pipeline
     # adjustment -- see raw_lens_correction.py.
     "LensCorrectionEnabled": 0.0,
+    # Camera Match (camera_match.py): on by default for new edits so Adjust
+    # opens looking like the camera JPEG. Sidecars written before it existed
+    # load with it OFF (load_adjustments_for_file) so their look is unchanged.
+    "CameraMatch": 1.0,
     "DenoiseMethod": 0.0,
     # Geometry (see raw_transform.py): straighten + keystone perspective +
     # per-edge crop insets. Applied once at the head of both pipelines;
@@ -210,6 +215,10 @@ def is_pv2012_tone_slider(key: str) -> bool:
     return key in _PV2012_TONE_SLIDER_KEYS
 
 CRS_NS = "http://adobe.com/camera-raw-settings/1.0/"
+# RAWviewer's own develop keys (no Adobe equivalent) live in a private
+# namespace so they can never clash with a current or future Adobe name.
+# Sidecars written before 3.2 kept them under crs:; both are read.
+RV_NS = "https://rawviewer.app/ns/1.0/"
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 X_NS = "adobe:ns:meta/"
 XMP_NS = "http://ns.adobe.com/xap/1.0/"
@@ -707,6 +716,7 @@ def _write_xmp_rating_locked(xmp_path: str, rating: int) -> None:
     ET.register_namespace("x", X_NS)
     ET.register_namespace("rdf", RDF_NS)
     ET.register_namespace("crs", CRS_NS)
+    ET.register_namespace("rv", RV_NS)
     ET.register_namespace("xmp", XMP_NS)
     ET.register_namespace("dc", DC_NS)
 
@@ -745,7 +755,7 @@ def _write_xmp_rating_locked(xmp_path: str, rating: int) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             tree.write(f, encoding="utf-8", xml_declaration=True)
-        os.replace(tmp_path, xmp_path)
+        _replace_with_retry(tmp_path, xmp_path)
     except BaseException:
         try:
             os.remove(tmp_path)
@@ -812,7 +822,9 @@ def _sidecar_description_is_empty(desc: ET.Element) -> bool:
     rating_attr = f"{{{XMP_NS}}}Rating"
     label_attr = f"{{{XMP_NS}}}Label"
     try:
-        if int(desc.attrib.get(rating_attr) or 0) > 0:
+        # != 0, not > 0: a Bridge/Lightroom reject is "-1" and must keep
+        # the sidecar alive.
+        if int(desc.attrib.get(rating_attr) or 0) != 0:
             return False
     except ValueError:
         if desc.attrib.get(rating_attr):
@@ -865,6 +877,7 @@ def _write_xmp_label_locked(xmp_path: str, label: str) -> None:
     ET.register_namespace("x", X_NS)
     ET.register_namespace("rdf", RDF_NS)
     ET.register_namespace("crs", CRS_NS)
+    ET.register_namespace("rv", RV_NS)
     ET.register_namespace("xmp", XMP_NS)
     ET.register_namespace("dc", DC_NS)
 
@@ -912,6 +925,7 @@ def _write_xmp_keywords_locked(xmp_path: str, keywords: list[str]) -> None:
     ET.register_namespace("x", X_NS)
     ET.register_namespace("rdf", RDF_NS)
     ET.register_namespace("crs", CRS_NS)
+    ET.register_namespace("rv", RV_NS)
     ET.register_namespace("xmp", XMP_NS)
     ET.register_namespace("dc", DC_NS)
 
@@ -1095,12 +1109,12 @@ def _parse_crs_child_text_from_xmp(xmp_path: str, local_name: str) -> str:
     return ""
 
 def parse_creative_lut_name_from_xmp(xmp_path: str) -> str:
-    """Read crs:CreativeLUTName (string basename of a managed .cube)."""
+    """Read rv:CreativeLUTName (or pre-3.2 crs:): basename of a managed .cube."""
     return _parse_crs_string_from_xmp(xmp_path, "CreativeLUTName")
 
 
 def parse_creative_lut_space_from_xmp(xmp_path: str) -> str:
-    """Read crs:CreativeLUTWorkingSpace (``Rec709`` / ``Linear``)."""
+    """Read rv:CreativeLUTWorkingSpace (or pre-3.2 crs:): ``Rec709`` / ``Linear``."""
     return _parse_crs_string_from_xmp(xmp_path, "CreativeLUTWorkingSpace")
 
 
@@ -1230,6 +1244,12 @@ def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
         parsed = load_adjustments_from_xmp(xmp_path)
         parsed.pop(AS_SHOT_TEMP_KEY, None)
         adj.update(parsed)
+        # Edits authored before Camera Match existed (crs:CameraMatch absent
+        # but other edits present) keep the look they were made with.
+        if "CameraMatch" not in parse_xmp_adjustments(xmp_path) and not is_default_adjustments_for_sidecar(
+            {**adj, "CameraMatch": 1.0}
+        ):
+            adj["CameraMatch"] = 0.0
     if not has_xmp_temp:
         adj["Temperature"] = as_shot
     if not (xmp_path and os.path.isfile(xmp_path)):
@@ -1462,9 +1482,41 @@ def adjustments_equal(a: Dict[str, float], b: Dict[str, float]) -> bool:
             return False
     return True
 
+def _adobe_interop_on_read(adjustments: dict, strings: dict) -> None:
+    """Translate Adobe crs semantics that differ from RAWviewer's (in place).
+
+    * Crop: Adobe stores edge COORDINATES (CropRight/CropBottom = 1.0 means
+      no crop) gated by crs:HasCrop; RAWviewer works in per-edge INSETS.
+      Lightroom writes CropRight="1" CropBottom="1" in nearly every sidecar,
+      which used to be read as a 100% inset (clamped to 45%): every
+      Lightroom-edited photo opened with its right and bottom cut off.
+      A sidecar is Adobe-semantics when it carries crs:HasCrop or our
+      RVCropFormat marker; otherwise it is a legacy RAWviewer inset sidecar.
+    * White balance: crs:WhiteBalance "As Shot"/"Auto" means Temperature/Tint
+      are Adobe's own computed values, not a user choice -- they would import
+      as a WB shift against RAWviewer's as-shot reference, so drop them.
+    """
+    has_crop = strings.get("HasCrop", "").lower()
+    adobe_crop = bool(has_crop) or _RV_CROP_FORMAT_KEY in strings
+    if adobe_crop:
+        if has_crop == "false" or (has_crop == "" and _RV_CROP_FORMAT_KEY not in strings):
+            for k in ("CropLeft", "CropTop", "CropRight", "CropBottom", "CropAngle"):
+                adjustments.pop(k, None)
+        else:
+            if "CropRight" in adjustments:
+                adjustments["CropRight"] = max(0.0, 1.0 - float(adjustments["CropRight"]))
+            if "CropBottom" in adjustments:
+                adjustments["CropBottom"] = max(0.0, 1.0 - float(adjustments["CropBottom"]))
+    wb = strings.get("WhiteBalance", "").strip().lower()
+    if wb in ("as shot", "auto"):
+        adjustments.pop("Temperature", None)
+        adjustments.pop("Tint", None)
+
+
 def parse_xmp_adjustments(xmp_path: str) -> dict[str, float]:
     """Parse Lightroom-compatible crs adjustment sliders from an XMP sidecar file."""
     adjustments = {}
+    strings: dict[str, str] = {}
     try:
         root = _cached_xmp_root(xmp_path)
         if root is None:
@@ -1476,45 +1528,61 @@ def parse_xmp_adjustments(xmp_path: str) -> dict[str, float]:
             'crs': 'http://adobe.com/camera-raw-settings/1.0/'
         }
         
-        # 1. Search attributes on rdf:Description elements
-        for desc in root.findall('.//rdf:Description', ns):
-            for key, val in desc.attrib.items():
-                local_key = key
-                if '}' in key:
-                    ns_uri, local_key = key.split('}', 1)
-                    if ns_uri != '{' + ns['crs']:
+        # crs: first, then rv: (RAWviewer's own keys; wins over a legacy
+        # crs: copy of the same key).
+        for want_uri, want_prefix in ((CRS_NS, 'crs'), (RV_NS, 'rv')):
+            # 1. Attributes on rdf:Description elements
+            for desc in root.findall('.//rdf:Description', ns):
+                for key, val in desc.attrib.items():
+                    local_key = key
+                    if '}' in key:
+                        ns_uri, local_key = key.split('}', 1)
+                        if ns_uri != '{' + want_uri:
+                            continue
+                    elif ':' in key:
+                        prefix, local_key = key.split(':', 1)
+                        if prefix != want_prefix:
+                            continue
+                    elif want_prefix != 'crs':
                         continue
-                elif ':' in key:
-                    prefix, local_key = key.split(':', 1)
-                    if prefix != 'crs':
-                        continue
-                
-                try:
-                    adjustments[local_key] = float(val)
-                except ValueError:
-                    pass
-                    
-        # 2. Search child elements in crs namespace under rdf:Description
-        for desc in root.findall('.//rdf:Description', ns):
-            for child in desc:
-                tag = child.tag
-                local_key = tag
-                if '}' in tag:
-                    ns_uri, local_key = tag.split('}', 1)
-                    if ns_uri != '{' + ns['crs']:
-                        continue
-                elif ':' in tag:
-                    prefix, local_key = tag.split(':', 1)
-                    if prefix != 'crs':
-                        continue
-                if child.text:
+
+                    if want_prefix == 'rv':
+                        strings[local_key] = str(val).strip()
+                    else:
+                        strings.setdefault(local_key, str(val).strip())
                     try:
-                        adjustments[local_key] = float(child.text.strip())
+                        adjustments[local_key] = float(val)
                     except ValueError:
                         pass
+
+            # 2. Child elements under rdf:Description
+            for desc in root.findall('.//rdf:Description', ns):
+                for child in desc:
+                    tag = child.tag
+                    local_key = tag
+                    if '}' in tag:
+                        ns_uri, local_key = tag.split('}', 1)
+                        if ns_uri != '{' + want_uri:
+                            continue
+                    elif ':' in tag:
+                        prefix, local_key = tag.split(':', 1)
+                        if prefix != want_prefix:
+                            continue
+                    elif want_prefix != 'crs':
+                        continue
+                    if child.text:
+                        try:
+                            adjustments[local_key] = float(child.text.strip())
+                        except ValueError:
+                            pass
     except Exception:
         pass
     
+    for ours, adobe in _ADOBE_ALIASES.items():
+        if ours not in adjustments and adobe in adjustments:
+            adjustments[ours] = adjustments[adobe]
+    _adobe_interop_on_read(adjustments, strings)
+
     relevant_keys = RELEVANT_ADJUSTMENT_KEYS
     out = {k: v for k, v in adjustments.items() if k in relevant_keys}
     if "Defringe" not in out:
@@ -1545,6 +1613,16 @@ def write_xmp_adjustments(xmp_path: str, adj: Dict[str, float]) -> None:
 
 # crs: attributes / children that RAWviewer authors. Everything else on the
 # rdf:Description is left untouched on merge write.
+# Adobe-compatible names for keys RAWviewer stores under its own name (read
+# when ours is absent -- i.e. a Lightroom/ACR sidecar -- and written too).
+_ADOBE_ALIASES = {
+    "LuminanceNoiseReduction": "LuminanceSmoothing",
+    "LensCorrectionEnabled": "LensProfileEnable",
+}
+# Marks a sidecar whose crs:Crop* use Adobe semantics (edge coordinates,
+# right/bottom = 1 - inset). Older RAWviewer sidecars stored insets.
+_RV_CROP_FORMAT_KEY = "RVCropFormat"
+
 _OUR_CRS_ATTR_LOCALS = frozenset(RELEVANT_ADJUSTMENT_KEYS) | frozenset(
     {
         "DefringePurpleAmount",
@@ -1553,6 +1631,13 @@ _OUR_CRS_ATTR_LOCALS = frozenset(RELEVANT_ADJUSTMENT_KEYS) | frozenset(
         "ToneCurveName2012",
         "CreativeLUTName",
         "CreativeLUTWorkingSpace",
+        # Adobe-interop flags/aliases RAWviewer writes alongside its own keys.
+        "HasSettings",
+        "HasCrop",
+        "WhiteBalance",
+        "LuminanceSmoothing",
+        "LensProfileEnable",
+        _RV_CROP_FORMAT_KEY,
     }
 )
 _OUR_CRS_CHILD_LOCALS = frozenset(
@@ -1568,6 +1653,33 @@ _OUR_CRS_CHILD_LOCALS = frozenset(
         "CreativeLUTWorkingSpace",
     }
 )
+
+
+# Keys with no Adobe equivalent: written under rv:, read from rv: or crs:.
+_RV_ONLY_LOCALS = frozenset(
+    {
+        "AnamorphicRatio",
+        "CameraMatch",
+        "CreativeLUTAmount",
+        "CreativeLUTName",
+        "CreativeLUTWorkingSpace",
+        "DenoiseDetail",
+        "DenoiseMethod",
+        "Distortion",
+        "DodgeBurnStrength",
+        "LensCorrectionEnabled",  # Adobe alias LensProfileEnable stays crs:
+        "LuminanceNoiseReduction",  # Adobe alias LuminanceSmoothing stays crs:
+        _RV_CROP_FORMAT_KEY,
+        "DodgeBurnMask",
+        "SpotHealMask",
+        "RVMaskLayers",
+    }
+)
+
+
+def _dev_ns(local: str) -> str:
+    """Namespace URI a develop key is written under."""
+    return RV_NS if local in _RV_ONLY_LOCALS else CRS_NS
 
 
 def _crs_local_name(tag_or_attr: str) -> str:
@@ -1612,6 +1724,13 @@ def _strip_our_crs_fields(desc: ET.Element) -> None:
             # Only strip crs-scoped attrs (never dc:/xmp: with same local name).
             if attr.startswith(f"{{{CRS_NS}}}") or attr.startswith("crs:"):
                 desc.attrib.pop(attr, None)
+    # Everything in rv: is RAWviewer's.
+    for attr in list(desc.attrib.keys()):
+        if attr.startswith(f"{{{RV_NS}}}") or attr.startswith("rv:"):
+            desc.attrib.pop(attr, None)
+    for child in list(desc):
+        if child.tag.startswith(f"{{{RV_NS}}}") or child.tag.startswith("rv:"):
+            desc.remove(child)
     for child in list(desc):
         local = _crs_local_name(child.tag)
         if local not in _OUR_CRS_CHILD_LOCALS:
@@ -1627,12 +1746,15 @@ def _sidecar_has_foreign_content(desc: ET.Element) -> bool:
     rating_attr = f"{{{XMP_NS}}}Rating"
     if rating_attr in desc.attrib:
         try:
-            if int(desc.attrib.get(rating_attr) or 0) > 0:
+            # != 0: a reject ("-1") is content worth keeping too.
+            if int(desc.attrib.get(rating_attr) or 0) != 0:
                 return True
         except ValueError:
             return True
     for attr, val in desc.attrib.items():
         if attr in (f"{{{RDF_NS}}}about", rating_attr):
+            continue
+        if attr.startswith(f"{{{RV_NS}}}"):
             continue
         local = _crs_local_name(attr)
         if attr.startswith(f"{{{CRS_NS}}}"):
@@ -1648,12 +1770,37 @@ def _sidecar_has_foreign_content(desc: ET.Element) -> bool:
                 return True
     for child in desc:
         local = _crs_local_name(child.tag)
+        if child.tag.startswith(f"{{{RV_NS}}}"):
+            continue
         if child.tag.startswith(f"{{{CRS_NS}}}"):
             if local not in _OUR_CRS_CHILD_LOCALS:
                 return True
         else:
             return True
     return False
+
+
+def _replace_with_retry(src: str, dst: str, attempts: int = 8) -> None:
+    """os.replace, retrying the transient Windows sharing violation.
+
+    On Windows a rename onto a file that another process has open without
+    FILE_SHARE_DELETE (Lightroom/Bridge reading the sidecar, the search
+    indexer, antivirus, OneDrive/Dropbox sync) fails with PermissionError
+    (WinError 5/32) for a few ms to ~1 s. POSIX never raises it here, so the
+    retry only ever engages on Windows.
+    """
+    import time as _time
+
+    delay = 0.02
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or i == attempts - 1:
+                raise
+            _time.sleep(delay)
+            delay = min(delay * 2.0, 0.4)
 
 
 def _write_xmp_tree_atomic(root: ET.Element, xmp_path: str) -> None:
@@ -1667,7 +1814,7 @@ def _write_xmp_tree_atomic(root: ET.Element, xmp_path: str) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             tree.write(f, encoding="utf-8", xml_declaration=True)
-        os.replace(tmp_path, xmp_path)
+        _replace_with_retry(tmp_path, xmp_path)
     except BaseException:
         try:
             os.remove(tmp_path)
@@ -1684,6 +1831,7 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
     ET.register_namespace("x", X_NS)
     ET.register_namespace("rdf", RDF_NS)
     ET.register_namespace("crs", CRS_NS)
+    ET.register_namespace("rv", RV_NS)
     ET.register_namespace("xmp", XMP_NS)
     ET.register_namespace("dc", DC_NS)
 
@@ -1706,8 +1854,9 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
         rating_attr = f"{{{XMP_NS}}}Rating"
         if existing_rating > 0:
             desc.set(rating_attr, str(existing_rating))
-        else:
-            desc.attrib.pop(rating_attr, None)
+        # else: leave xmp:Rating as found. A Bridge/Lightroom reject is "-1",
+        # which RAWviewer reads as 0; popping it here silently un-rejected
+        # the photo whenever its edits were reset.
         if not _sidecar_has_foreign_content(desc) and existing_rating <= 0:
             if os.path.isfile(xmp_path):
                 os.remove(xmp_path)
@@ -1746,7 +1895,47 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
             continue
         if key == "Temperature" and value <= 0:
             value = default
-        desc.set(f"{{{CRS_NS}}}{key}", _format_xmp_value(key, value))
+        if key in ("CropLeft", "CropTop", "CropRight", "CropBottom"):
+            continue  # written below with Adobe semantics
+        desc.set(f"{{{_dev_ns(key)}}}{key}", _format_xmp_value(key, value))
+        if key in _ADOBE_ALIASES:
+            desc.set(f"{{{CRS_NS}}}{_ADOBE_ALIASES[key]}", _format_xmp_value(key, value))
+
+    # Lightroom/ACR interop flags. HasSettings marks the sidecar as carrying
+    # develop settings; WhiteBalance="Custom" makes Adobe honour our
+    # Temperature/Tint (without it they are treated as As Shot).
+    desc.set(f"{{{CRS_NS}}}HasSettings", "True")
+    if f"{{{CRS_NS}}}Temperature" in desc.attrib or f"{{{CRS_NS}}}Tint" in desc.attrib:
+        desc.set(f"{{{CRS_NS}}}WhiteBalance", "Custom")
+
+    # Crop: Adobe edge coordinates + HasCrop (see _adobe_interop_on_read).
+    insets = {
+        k: max(0.0, float(merged.get(k, 0.0) or 0.0))
+        for k in ("CropLeft", "CropTop", "CropRight", "CropBottom")
+    }
+    if any(v > 1e-4 for v in insets.values()):
+        desc.set(f"{{{CRS_NS}}}CropLeft", _format_crop(insets["CropLeft"]))
+        desc.set(f"{{{CRS_NS}}}CropTop", _format_crop(insets["CropTop"]))
+        desc.set(f"{{{CRS_NS}}}CropRight", _format_crop(1.0 - insets["CropRight"]))
+        desc.set(f"{{{CRS_NS}}}CropBottom", _format_crop(1.0 - insets["CropBottom"]))
+        # Exact in Lightroom for an axis-aligned crop; with straighten or
+        # keystone RAWviewer's auto-inscribed frame differs from Adobe's, so
+        # leave HasCrop off there (Lightroom then shows the uncropped frame
+        # rather than a wrong crop).
+        from raw_transform import has_geometry
+
+        if not has_geometry({k: v for k, v in merged.items() if k not in insets}):
+            desc.set(f"{{{CRS_NS}}}HasCrop", "True")
+        desc.set(f"{{{RV_NS}}}{_RV_CROP_FORMAT_KEY}", "2")
+
+    # CameraMatch is written even at its default (on): a sidecar with edits
+    # but no CameraMatch is read as a pre-Camera-Match edit and loads with it
+    # OFF (so old looks don't change), which would flip every new edit off on
+    # its next open.
+    desc.set(
+        f"{{{RV_NS}}}CameraMatch",
+        _format_xmp_value("CameraMatch", float(merged.get("CameraMatch", 1.0))),
+    )
 
     defringe = float(merged.get("Defringe", 0.0))
     if defringe > 1e-4:
@@ -1767,6 +1956,7 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
         points = deserialize_tone_curve_points(serial)
         if len(points) < 2 or not tone_curve_serial_is_active(serial):
             return
+        desc.set(f"{{{CRS_NS}}}ToneCurveName2012", "Custom")
         tc = ET.SubElement(desc, f"{{{CRS_NS}}}{tag}")
         seq = ET.SubElement(tc, f"{{{RDF_NS}}}Seq")
         for x, y in points:
@@ -1782,21 +1972,21 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
 
     mask_serial = str(merged.get(MASK_KEY, "") or "")
     if mask_serial:
-        db = ET.SubElement(desc, f"{{{CRS_NS}}}DodgeBurnMask")
+        db = ET.SubElement(desc, f"{{{RV_NS}}}DodgeBurnMask")
         db.text = mask_serial
 
     from raw_spot_heal import MASK_KEY as HEAL_MASK_KEY
 
     heal_serial = str(merged.get(HEAL_MASK_KEY, "") or "")
     if heal_serial:
-        heal = ET.SubElement(desc, f"{{{CRS_NS}}}SpotHealMask")
+        heal = ET.SubElement(desc, f"{{{RV_NS}}}SpotHealMask")
         heal.text = heal_serial
 
     from raw_mask_layers import MASK_LAYERS_KEY
 
     mask_layers_serial = str(merged.get(MASK_LAYERS_KEY, "") or "")
     if mask_layers_serial:
-        mask_layers_el = ET.SubElement(desc, f"{{{CRS_NS}}}RVMaskLayers")
+        mask_layers_el = ET.SubElement(desc, f"{{{RV_NS}}}RVMaskLayers")
         mask_layers_el.text = mask_layers_serial
 
     from raw_lut import (
@@ -1810,10 +2000,10 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
     lut_name = str(merged.get(LUT_NAME_KEY, "") or "").strip()
     lut_amt = float(merged.get(LUT_AMOUNT_KEY, 0.0) or 0.0)
     if lut_name and abs(lut_amt) > 1e-4:
-        desc.set(f"{{{CRS_NS}}}CreativeLUTName", lut_name)
+        desc.set(f"{{{RV_NS}}}CreativeLUTName", lut_name)
         space = lut_working_space(merged)
         # Persist explicitly so older builds that assumed Linear can detect Rec709.
-        desc.set(f"{{{CRS_NS}}}CreativeLUTWorkingSpace", space or LUT_SPACE_DEFAULT)
+        desc.set(f"{{{RV_NS}}}CreativeLUTWorkingSpace", space or LUT_SPACE_DEFAULT)
 
     _write_xmp_tree_atomic(root, xmp_path)
 
@@ -1825,6 +2015,10 @@ def write_xmp_adjustments_for_file(image_path: str, adj: Dict[str, float]) -> No
     if not xmp_path:
         raise ValueError("Invalid image path")
     write_xmp_adjustments(xmp_path, adj)
+
+
+def _format_crop(v: float) -> str:
+    return f"{min(1.0, max(0.0, float(v))):.6f}".rstrip("0").rstrip(".") or "0"
 
 
 def _format_xmp_value(key: str, value: float) -> str:
@@ -1992,7 +2186,52 @@ def band_ranges(h: int, n_workers: int, pad_px: int = 0) -> list:
 
 
 _BANDED_EXECUTOR = None
-_BANDED_EXECUTOR_LOCK = None
+_BANDED_EXECUTOR_LOCK = threading.Lock()
+_CV_BAND_LOCK = threading.Lock()
+_CV_BAND_USERS = 0
+_CV_PREVIOUS_THREADS = 1
+
+
+@contextmanager
+def banded_opencv():
+    """OpenCV's pool setting is process-wide, not per worker or export."""
+    import cv2
+    global _CV_BAND_USERS, _CV_PREVIOUS_THREADS
+    with _CV_BAND_LOCK:
+        if not _CV_BAND_USERS:
+            _CV_PREVIOUS_THREADS = cv2.getNumThreads()
+            # OpenCV's macOS GCD backend still reports all cores for 1;
+            # zero explicitly disables parallel regions on every backend.
+            if _CV_PREVIOUS_THREADS > 1:
+                cv2.setNumThreads(0)
+        _CV_BAND_USERS += 1
+    try:
+        yield
+    finally:
+        with _CV_BAND_LOCK:
+            _CV_BAND_USERS -= 1
+            if not _CV_BAND_USERS and _CV_PREVIOUS_THREADS > 1:
+                cv2.setNumThreads(_CV_PREVIOUS_THREADS)
+
+
+def run_bands(fn, bands):
+    from concurrent.futures import wait
+    from rawviewer_core_bridge import rust_thread_limit
+
+    def run(band):
+        with rust_thread_limit(1):
+            return fn(band)
+
+    # Drain even on error before restoring OpenCV settings or releasing inputs.
+    with banded_opencv():
+        pool = banded_executor()
+        futures = []
+        try:
+            for band in bands:
+                futures.append(pool.submit(run, band))
+        finally:
+            wait(futures)
+        return [f.result() for f in futures]
 
 
 def banded_executor():
@@ -2004,11 +2243,7 @@ def banded_executor():
     between calls; concurrent callers share it safely (Executor.map is
     thread-safe).
     """
-    global _BANDED_EXECUTOR, _BANDED_EXECUTOR_LOCK
-    import threading
-
-    if _BANDED_EXECUTOR_LOCK is None:
-        _BANDED_EXECUTOR_LOCK = threading.Lock()
+    global _BANDED_EXECUTOR
     with _BANDED_EXECUTOR_LOCK:
         if _BANDED_EXECUTOR is None:
             from concurrent.futures import ThreadPoolExecutor
@@ -2042,16 +2277,7 @@ def _apply_adjustments_to_srgb_banded(
         out_u8 = (np.clip(out, 0.0, 1.0) * 255.0).astype(np.uint8)
         return out_u8[pad_top : pad_top + (y1 - y0)]
 
-    import cv2
-
-    prev_threads = cv2.getNumThreads()
-    # Avoid oversubscription: cv2's own internal (IPP/TBB) threading would
-    # otherwise compete with our outer thread pool for the same cores.
-    cv2.setNumThreads(1)
-    try:
-        results = list(banded_executor().map(_process_band, bands))
-    finally:
-        cv2.setNumThreads(prev_threads)
+    results = run_bands(_process_band, bands)
 
     return np.concatenate(results, axis=0)
 

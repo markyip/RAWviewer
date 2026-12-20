@@ -286,7 +286,7 @@ This clears local cache and session state only — **not** your photos or XMP si
 
 ## Troubleshooting
 
-**Requirements:** Windows 10+ · macOS 13+ · 8 GB RAM (16 GB+ recommended for Plus with large folders).
+**Requirements:** Windows 10+ · macOS 15+ · 8 GB RAM (16 GB+ recommended for Plus with large folders).
 
 <details>
 <summary><strong>All platforms</strong></summary>
@@ -313,7 +313,8 @@ To clear cache: **`scripts\Launch\windows\clear_cache.bat`** (Windows) · **`scr
 | Installer stuck on "Downloading models" (**Plus**) | Models (~700 MB) can take several minutes. Check firewall, VPN, or proxy if it fails — browsing still works; open gallery **Search** later to retry |
 | Opened Setup again instead of the app | Launch **RAWviewer** from the Desktop shortcut — not **`RAWviewer_Setup.exe`** |
 | AI search missing after install (**Plus**) | Open gallery **Search** → accept the download prompt |
-| RAWviewer not in Open with | Re-run the installer (repair), or reinstall |
+| RAWviewer not in Open with | **Settings → General → Explorer → Repair "Open with"**, or re-run the installer |
+| Gallery stutters while Defender scans | Add a Defender exclusion for the cache folder `%USERPROFILE%\.rawviewer_cache` (Windows Security → Virus & threat protection → Manage settings → Exclusions). It holds only thumbnails and the search index; your photos stay scanned |
 | Leftover cache after uninstall | Run **`uninstall.bat`** again, or delete `%USERPROFILE%\.rawviewer_cache` manually |
 | Out of memory during AI indexing | Use **Standard** on 8 GB PCs, or see [memory tuning](docs/DEVELOPING.md#automatic-memory-tuning) |
 | Low-RAM PC OOMs when relaunch restores the last folder | Restoring the last folder/file is **intentional**. On 8 GB PCs under pressure, use **Standard**, or opt out with `RAWVIEWER_DISABLE_SESSION_RESTORE=1` |

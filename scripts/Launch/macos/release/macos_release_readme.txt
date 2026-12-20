@@ -1,7 +1,7 @@
 RAWviewer for macOS — START HERE
 ================================
 
-Requires macOS 13 Ventura or newer.
+Requires macOS 15 Sequoia or newer.
 
 INSTALL
 -------

@@ -296,7 +296,8 @@ def main() -> int:
             left = list(_EDIT_BASE_LRU.keys())
             _EDIT_BASE_LRU.clear()
         check("trim_edit_base_lru keeps one newest entry", left == ["b"], str(left))
-        check("trim_edit_base_lru reports bytes", freed == 10, str(freed))
+        # Documented contract: returns how many entries are KEPT (callers ignore it).
+        check("trim_edit_base_lru reports entries kept", freed == 1, str(freed))
 
     finally:
         _restore()

@@ -28,6 +28,7 @@ PIXI_PYTHON="${REPO_ROOT}/.pixi/envs/default/bin/python"
 if command -v pixi >/dev/null 2>&1 && [ -f "${REPO_ROOT}/pixi.toml" ] && [ -x "$PIXI_PYTHON" ]; then
     export PATH="${REPO_ROOT}/.pixi/envs/default/bin:${PATH}"
     echo "[launch_dev_lite] Using pixi env (.pixi/envs/default)"
+    bash "${REPO_ROOT}/scripts/libraw/ensure_libraw.sh" || echo "[launch_dev_lite] WARNING: pinned LibRaw not installed; decoding with whatever rawpy has."
 elif [ -f "${REPO_ROOT}/rawviewer_env/bin/activate" ]; then
     # shellcheck source=/dev/null
     source "${REPO_ROOT}/rawviewer_env/bin/activate"

@@ -11,6 +11,9 @@ const CORE_ABI_VERSION: u32 = 1;
 
 #[inline]
 fn resolve_threads(requested: u32, rows: usize) -> usize {
+    if requested == 1 || rows <= 1 {
+        return 1;
+    }
     let hw = thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
@@ -20,6 +23,21 @@ fn resolve_threads(requested: u32, rows: usize) -> usize {
         (requested as usize).min(16)
     };
     max_t.max(1).min(rows.max(1))
+}
+
+// A band is already running on the application's persistent worker pool.
+// Don't start and immediately join a new OS thread for a single chunk.
+#[inline]
+fn dispatch<'s, 'env: 's>(
+    scope: &'s thread::Scope<'s, 'env>,
+    threads: usize,
+    work: impl FnOnce() + Send + 's,
+) {
+    if threads == 1 {
+        work();
+    } else {
+        scope.spawn(work);
+    }
 }
 
 #[no_mangle]
@@ -87,7 +105,7 @@ pub unsafe extern "C" fn rv_scale_bayer_u16(
             let start = idx * chunk_elems;
             let src_chunk = &src[start..start + dst_chunk.len()];
             let chunk_rows = dst_chunk.len() / w;
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 for y in 0..chunk_rows {
                     let row_off = y * w;
                     let srow = &src_chunk[row_off..row_off + w];
@@ -140,7 +158,7 @@ pub unsafe extern "C" fn rv_gamma_u16_to_u8(
         for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let start = i * chunk;
             let schunk = &src[start..start + dchunk.len()];
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 for (d, &v) in dchunk.iter_mut().zip(schunk.iter()) {
                     *d = unsafe { *lut.get_unchecked(v as usize) };
                 }
@@ -266,7 +284,7 @@ pub unsafe extern "C" fn rv_bayer_half_decode(
             for (ci, dchunk) in dst.chunks_mut(chunk_elems).enumerate() {
                 let y_start = ci * rows_per_chunk;
                 let y_len = dchunk.len() / (w2 * 3);
-                s.spawn(move || {
+                dispatch(s, threads, move || {
                     for ly in 0..y_len {
                         let y2 = y_start + ly;
                         let my = y2 * 2;
@@ -304,7 +322,7 @@ pub unsafe extern "C" fn rv_bayer_half_decode(
             for (ci, dchunk) in dst.chunks_mut(chunk_elems).enumerate() {
                 let y_start = ci * rows_per_chunk;
                 let y_len = dchunk.len() / (w2 * 3);
-                s.spawn(move || {
+                dispatch(s, threads, move || {
                     for ly in 0..y_len {
                         let y2 = y_start + ly;
                         let my = y2 * 2;
@@ -381,7 +399,7 @@ pub unsafe extern "C" fn rv_bayer_sensor_histogram(
 
     // Precompute a 65536-entry bin LUT per CFA channel (0..255) + clip flags.
     // Log2 scale over 12 stops: norm in (0, 1] -> bin = ((log2(norm) + 12) / 12 * 255).
-    let mut bin_luts = vec![[0u8; 65536]; 4];
+    let mut bin_luts = vec![0u8; 4 * 65536];
     let mut hi_thresh = [65535u16; 4];
     let mut lo_thresh = [0u16; 4];
     for c in 0..4 {
@@ -389,7 +407,7 @@ pub unsafe extern "C" fn rv_bayer_sensor_histogram(
         let span = (white - bk).max(1.0);
         hi_thresh[c] = (bk + span * 0.992).clamp(0.0, 65535.0) as u16;
         lo_thresh[c] = (bk + span * 0.0005).clamp(0.0, 65535.0) as u16;
-        let lut = &mut bin_luts[c];
+        let lut = &mut bin_luts[c * 65536..(c + 1) * 65536];
         for v in 0..65536usize {
             let fv = v as f64;
             if fv <= bk {
@@ -423,7 +441,7 @@ pub unsafe extern "C" fn rv_bayer_sensor_histogram(
         for (ti, slot) in partials.iter_mut().enumerate() {
             let p_start = ti * pairs_per_thread;
             let p_end = ((ti + 1) * pairs_per_thread).min(row_pairs);
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 let (hr, hg, hb, st) = slot;
                 for p in p_start..p_end {
                     let y0 = p * stride;
@@ -444,7 +462,7 @@ pub unsafe extern "C" fn rv_bayer_sensor_histogram(
                         for k in 0..4 {
                             let (ci, role) = roles[k];
                             let v = vals[k];
-                            let bin = unsafe { *bin_luts_ref[ci].get_unchecked(v as usize) } as usize;
+                            let bin = unsafe { *bin_luts_ref.get_unchecked(ci * 65536 + v as usize) } as usize;
                             match role {
                                 0 => hr[bin] += 1,
                                 2 => hb[bin] += 1,
@@ -534,7 +552,7 @@ pub unsafe extern "C" fn rv_encode_dithered_u8(
             let y_start = ci * rows_per_chunk;
             let y_len = dchunk.len() / (w * 3);
             let schunk = &display[y_start * w * 3..(y_start + y_len) * w * 3];
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 for ly in 0..y_len {
                     let trow = &tile[((y_start + ly) % th) * tw..((y_start + ly) % th + 1) * tw];
                     let srow = &schunk[ly * w * 3..(ly + 1) * w * 3];
@@ -581,7 +599,7 @@ pub unsafe extern "C" fn rv_encode_bt709_u16(
         for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let start = i * chunk;
             let schunk = &display[start..start + dchunk.len()];
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 for (d, &v) in dchunk.iter_mut().zip(schunk.iter()) {
                     let idx = (v * 65535.0 + 0.5).clamp(0.0, 65535.0) as usize;
                     *d = unsafe { *curve16.get_unchecked(idx) };
@@ -624,7 +642,7 @@ pub unsafe extern "C" fn rv_focus_peaking_rgba(
             let y_start = ci * rows_per_chunk;
             let y_len = lchunk.len() / w;
             let schunk = &rgb[y_start * w * 3..(y_start + y_len) * w * 3];
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 for i in 0..lchunk.len() {
                     let off = i * 3;
                     let r = unsafe { *schunk.get_unchecked(off) as u32 };
@@ -645,7 +663,7 @@ pub unsafe extern "C" fn rv_focus_peaking_rgba(
         for (ci, dchunk) in dst.chunks_mut(rows_per_chunk * w * 4).enumerate() {
             let y_start = ci * rows_per_chunk;
             let y_len = dchunk.len() / (w * 4);
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 for ly in 0..y_len {
                     let y = y_start + ly;
                     let out_row = &mut dchunk[ly * w * 4..(ly + 1) * w * 4];
@@ -773,9 +791,850 @@ pub unsafe extern "C" fn rv_apply_u8_lut(
         for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let start = i * chunk;
             let schunk = &src[start..start + dchunk.len()];
-            s.spawn(move || {
+            dispatch(s, threads, move || {
                 for (d, &v) in dchunk.iter_mut().zip(schunk.iter()) {
                     *d = unsafe { *lut.get_unchecked(v as usize) };
+                }
+            });
+        }
+    });
+    0
+}
+
+#[inline(always)]
+fn rgb_to_hsv_f32(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let v = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    let diff = v - mn;
+    let s = if v > 0.0 { diff / v } else { 0.0 };
+    let mut h = if diff == 0.0 {
+        0.0
+    } else if v == r {
+        60.0 * (g - b) / diff
+    } else if v == g {
+        120.0 + 60.0 * (b - r) / diff
+    } else {
+        240.0 + 60.0 * (r - g) / diff
+    };
+    if h < 0.0 {
+        h += 360.0;
+    }
+    (h, s, v)
+}
+
+#[inline(always)]
+fn hsv_to_rgb_f32(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
+    if s <= 0.0 {
+        return (v, v, v);
+    }
+    let hh = (h.rem_euclid(360.0)) / 60.0;
+    let sector = hh.floor() as i32;
+    let f = hh - sector as f32;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - s * f);
+    let t = v * (1.0 - s * (1.0 - f));
+    match sector {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    }
+}
+
+/// Apply a 3D .cube LUT (layout `[B, G, R, 3]`, float32) with trilinear interpolation.
+#[no_mangle]
+pub unsafe extern "C" fn rv_apply_cube_lut_f32(
+    src_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    lut_ptr: *const f32,
+    lut_size: usize,
+    dmin_ptr: *const f32,
+    dmax_ptr: *const f32,
+    amount: f32,
+    n_threads: u32,
+) -> i32 {
+    if src_ptr.is_null()
+        || dst_ptr.is_null()
+        || lut_ptr.is_null()
+        || dmin_ptr.is_null()
+        || dmax_ptr.is_null()
+        || n_pixels == 0
+        || lut_size < 2
+    {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+    let lut = slice::from_raw_parts(lut_ptr, lut_size * lut_size * lut_size * 3);
+    let dmin = slice::from_raw_parts(dmin_ptr, 3);
+    let dmax = slice::from_raw_parts(dmax_ptr, 3);
+
+    let dmin0 = dmin[0];
+    let dmin1 = dmin[1];
+    let dmin2 = dmin[2];
+    let inv0 = 1.0 / (dmax[0] - dmin0).max(1e-6);
+    let inv1 = 1.0 / (dmax[1] - dmin1).max(1e-6);
+    let inv2 = 1.0 / (dmax[2] - dmin2).max(1e-6);
+    let n = lut_size;
+    let n_m1 = (n - 1) as f32;
+    let full_strength = amount >= 1.0 - 1e-4;
+    let inv_amount = 1.0 - amount;
+
+    let threads = resolve_threads(n_threads, (n_pixels / 16384).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let start = i * px_per_thread * 3;
+            let schunk = &src[start..start + dchunk.len()];
+            dispatch(s, threads, move || {
+                let count = dchunk.len() / 3;
+                for p in 0..count {
+                    let base = p * 3;
+                    let r = unsafe { *schunk.get_unchecked(base) }.clamp(0.0, 1.0);
+                    let g = unsafe { *schunk.get_unchecked(base + 1) }.clamp(0.0, 1.0);
+                    let b = unsafe { *schunk.get_unchecked(base + 2) }.clamp(0.0, 1.0);
+
+                    let xr = ((r - dmin0) * inv0).clamp(0.0, 1.0) * n_m1;
+                    let xg = ((g - dmin1) * inv1).clamp(0.0, 1.0) * n_m1;
+                    let xb = ((b - dmin2) * inv2).clamp(0.0, 1.0) * n_m1;
+
+                    let r0 = xr.floor() as usize;
+                    let g0 = xg.floor() as usize;
+                    let b0 = xb.floor() as usize;
+                    let r1 = (r0 + 1).min(n - 1);
+                    let g1 = (g0 + 1).min(n - 1);
+                    let b1 = (b0 + 1).min(n - 1);
+                    let fr = xr - r0 as f32;
+                    let fg = xg - g0 as f32;
+                    let fb = xb - b0 as f32;
+                    let ifr = 1.0 - fr;
+                    let ifg = 1.0 - fg;
+                    let ifb = 1.0 - fb;
+
+                    let i000 = ((b0 * n + g0) * n + r0) * 3;
+                    let i100 = ((b0 * n + g0) * n + r1) * 3;
+                    let i010 = ((b0 * n + g1) * n + r0) * 3;
+                    let i110 = ((b0 * n + g1) * n + r1) * 3;
+                    let i001 = ((b1 * n + g0) * n + r0) * 3;
+                    let i101 = ((b1 * n + g0) * n + r1) * 3;
+                    let i011 = ((b1 * n + g1) * n + r0) * 3;
+                    let i111 = ((b1 * n + g1) * n + r1) * 3;
+
+                    for c in 0..3 {
+                        let c000 = unsafe { *lut.get_unchecked(i000 + c) };
+                        let c100 = unsafe { *lut.get_unchecked(i100 + c) };
+                        let c010 = unsafe { *lut.get_unchecked(i010 + c) };
+                        let c110 = unsafe { *lut.get_unchecked(i110 + c) };
+                        let c001 = unsafe { *lut.get_unchecked(i001 + c) };
+                        let c101 = unsafe { *lut.get_unchecked(i101 + c) };
+                        let c011 = unsafe { *lut.get_unchecked(i011 + c) };
+                        let c111 = unsafe { *lut.get_unchecked(i111 + c) };
+
+                        let c00 = c000 * ifr + c100 * fr;
+                        let c10 = c010 * ifr + c110 * fr;
+                        let c01 = c001 * ifr + c101 * fr;
+                        let c11 = c011 * ifr + c111 * fr;
+                        let c0 = c00 * ifg + c10 * fg;
+                        let c1 = c01 * ifg + c11 * fg;
+                        let mapped = c0 * ifb + c1 * fb;
+
+                        let out_v = if full_strength {
+                            mapped.clamp(0.0, 1.0)
+                        } else {
+                            let orig = if c == 0 { r } else if c == 1 { g } else { b };
+                            (orig * inv_amount + mapped * amount).clamp(0.0, 1.0)
+                        };
+                        unsafe { *dchunk.get_unchecked_mut(base + c) = out_v };
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Apply 3 independent 256-entry uint8 LUTs (R, G, B) to an interleaved RGB u8 buffer.
+#[no_mangle]
+pub unsafe extern "C" fn rv_apply_rgb_lut_u8(
+    src_ptr: *const u8,
+    dst_ptr: *mut u8,
+    n_pixels: usize,
+    lut_r_ptr: *const u8,
+    lut_g_ptr: *const u8,
+    lut_b_ptr: *const u8,
+    n_threads: u32,
+) -> i32 {
+    if src_ptr.is_null()
+        || dst_ptr.is_null()
+        || lut_r_ptr.is_null()
+        || lut_g_ptr.is_null()
+        || lut_b_ptr.is_null()
+        || n_pixels == 0
+    {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+    let lr = slice::from_raw_parts(lut_r_ptr, 256);
+    let lg = slice::from_raw_parts(lut_g_ptr, 256);
+    let lb = slice::from_raw_parts(lut_b_ptr, 256);
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let start = i * px_per_thread * 3;
+            let schunk = &src[start..start + dchunk.len()];
+            dispatch(s, threads, move || {
+                let count = dchunk.len() / 3;
+                for p in 0..count {
+                    let b = p * 3;
+                    unsafe {
+                        *dchunk.get_unchecked_mut(b) = *lr.get_unchecked(*schunk.get_unchecked(b) as usize);
+                        *dchunk.get_unchecked_mut(b + 1) = *lg.get_unchecked(*schunk.get_unchecked(b + 1) as usize);
+                        *dchunk.get_unchecked_mut(b + 2) = *lb.get_unchecked(*schunk.get_unchecked(b + 2) as usize);
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Apply 3 independent 65536-entry uint16 LUTs (R, G, B) to an interleaved RGB u16 buffer.
+#[no_mangle]
+pub unsafe extern "C" fn rv_apply_rgb_lut_u16(
+    src_ptr: *const u16,
+    dst_ptr: *mut u16,
+    n_pixels: usize,
+    lut_r_ptr: *const u16,
+    lut_g_ptr: *const u16,
+    lut_b_ptr: *const u16,
+    n_threads: u32,
+) -> i32 {
+    if src_ptr.is_null()
+        || dst_ptr.is_null()
+        || lut_r_ptr.is_null()
+        || lut_g_ptr.is_null()
+        || lut_b_ptr.is_null()
+        || n_pixels == 0
+    {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+    let lr = slice::from_raw_parts(lut_r_ptr, 65536);
+    let lg = slice::from_raw_parts(lut_g_ptr, 65536);
+    let lb = slice::from_raw_parts(lut_b_ptr, 65536);
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let start = i * px_per_thread * 3;
+            let schunk = &src[start..start + dchunk.len()];
+            dispatch(s, threads, move || {
+                let count = dchunk.len() / 3;
+                for p in 0..count {
+                    let b = p * 3;
+                    unsafe {
+                        *dchunk.get_unchecked_mut(b) = *lr.get_unchecked(*schunk.get_unchecked(b) as usize);
+                        *dchunk.get_unchecked_mut(b + 1) = *lg.get_unchecked(*schunk.get_unchecked(b + 1) as usize);
+                        *dchunk.get_unchecked_mut(b + 2) = *lb.get_unchecked(*schunk.get_unchecked(b + 2) as usize);
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused display-linear f32 -> 8-bit BT.709 encode via 65536-entry u8 LUT.
+#[no_mangle]
+pub unsafe extern "C" fn rv_encode_bt709_u8(
+    linear_ptr: *const f32,
+    n_vals: usize,
+    gamma_lut_u8_ptr: *const u8,
+    out_ptr: *mut u8,
+    n_threads: u32,
+) -> i32 {
+    if linear_ptr.is_null() || gamma_lut_u8_ptr.is_null() || out_ptr.is_null() || n_vals == 0 {
+        return -1;
+    }
+    let src = slice::from_raw_parts(linear_ptr, n_vals);
+    let lut = slice::from_raw_parts(gamma_lut_u8_ptr, 65536);
+    let dst = slice::from_raw_parts_mut(out_ptr, n_vals);
+
+    let threads = resolve_threads(n_threads, (n_vals / 65536).max(1));
+    let chunk = (n_vals + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
+            let start = i * chunk;
+            let schunk = &src[start..start + dchunk.len()];
+            dispatch(s, threads, move || {
+                for (d, &v) in dchunk.iter_mut().zip(schunk.iter()) {
+                    let idx = (v * 65535.0 + 0.5).clamp(0.0, 65535.0) as usize;
+                    *d = unsafe { *lut.get_unchecked(idx) };
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Post-crop radial vignette in display-linear RGB f32 (matches raw_effects.apply_vignette).
+#[no_mangle]
+pub unsafe extern "C" fn rv_vignette_f32(
+    src_ptr: *const f32,
+    dst_ptr: *mut f32,
+    h: usize,
+    w: usize,
+    y_start: usize,
+    full_h: usize,
+    amount: f32,
+    midpoint: f32,
+    n_threads: u32,
+) -> i32 {
+    if src_ptr.is_null() || dst_ptr.is_null() || h == 0 || w < 2 {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, h * w * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, h * w * 3);
+
+    let fh = full_h.max(h);
+    let cy = (fh as f64 - 1.0) * 0.5;
+    let cx = (w as f64 - 1.0) * 0.5;
+    let inv_corner = 1.0 / (cx * cx + cy * cy).sqrt().max(1.0);
+
+    let u = midpoint.clamp(0.0, 100.0) / 100.0;
+    let inner = (0.35 * u + 0.65 * u * u) * 0.93;
+    let inv_span = 1.0 / (1.0 - inner).max(0.05);
+    let strength = amount.abs() / 100.0;
+    let darken = amount < 0.0;
+
+    let threads = resolve_threads(n_threads, (h / 16).max(1));
+    let rows_per_thread = (h + threads - 1) / threads;
+    let row_stride = w * 3;
+
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(rows_per_thread * row_stride).enumerate() {
+            let r0 = ti * rows_per_thread;
+            let schunk = &src[r0 * row_stride..r0 * row_stride + dchunk.len()];
+            let n_rows = dchunk.len() / row_stride;
+            dispatch(s, threads, move || {
+                for ry in 0..n_rows {
+                    let dy = (y_start + r0 + ry) as f64 - cy;
+                    let dy2 = dy * dy;
+                    let row_off = ry * row_stride;
+                    for x in 0..w {
+                        let dx = x as f64 - cx;
+                        let r = ((dx * dx + dy2).sqrt() * inv_corner) as f32;
+                        let t = ((r - inner) * inv_span).clamp(0.0, 1.0);
+                        let wgt = strength * (t * t * (3.0 - 2.0 * t));
+                        let base = row_off + x * 3;
+                        if darken {
+                            let keep = 1.0 - wgt;
+                            for c in 0..3 {
+                                let v = unsafe { *schunk.get_unchecked(base + c) }.max(0.0);
+                                unsafe { *dchunk.get_unchecked_mut(base + c) = (v * keep).max(0.0) };
+                            }
+                        } else {
+                            for c in 0..3 {
+                                let v = unsafe { *schunk.get_unchecked(base + c) }.max(0.0);
+                                let out_v = v + (1.0 - v.min(1.0)) * wgt;
+                                unsafe { *dchunk.get_unchecked_mut(base + c) = out_v.max(0.0) };
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused RGB -> HSV -> exact active-band HSL adjustments -> RGB in a single pass.
+/// `bands_ptr` is `n_bands * 5` floats: `[center_deg, inv_width, dh_deg, ds_scale, dv_offset]` per active band.
+#[no_mangle]
+pub unsafe extern "C" fn rv_hsl_adjust_f32(
+    src_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    bands_ptr: *const f32,
+    n_bands: usize,
+    n_threads: u32,
+) -> i32 {
+    if src_ptr.is_null() || dst_ptr.is_null() || bands_ptr.is_null() || n_pixels == 0 || n_bands == 0 {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+    let bands_flat = slice::from_raw_parts(bands_ptr, n_bands * 5);
+    let mut bands = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 16];
+    let nb = n_bands.min(16);
+    for i in 0..nb {
+        let o = i * 5;
+        bands[i] = (
+            bands_flat[o],
+            bands_flat[o + 1],
+            bands_flat[o + 2],
+            bands_flat[o + 3],
+            bands_flat[o + 4],
+        );
+    }
+
+    let threads = resolve_threads(n_threads, (n_pixels / 16384).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let start = i * px_per_thread * 3;
+            let schunk = &src[start..start + dchunk.len()];
+            dispatch(s, threads, move || {
+                let count = dchunk.len() / 3;
+                for p in 0..count {
+                    let b = p * 3;
+                    let r = unsafe { *schunk.get_unchecked(b) }.clamp(0.0, 1.0);
+                    let g = unsafe { *schunk.get_unchecked(b + 1) }.clamp(0.0, 1.0);
+                    let bl = unsafe { *schunk.get_unchecked(b + 2) }.clamp(0.0, 1.0);
+
+                    let (h, sv, v) = rgb_to_hsv_f32(r, g, bl);
+                    let mut dh = 0.0f32;
+                    let mut ds = 0.0f32;
+                    let mut dv = 0.0f32;
+                    let mut w_sum = 0.0f32;
+
+                    for bi in 0..nb {
+                        let (center, inv_w, bh, bs, bv) = bands[bi];
+                        let d_raw = (h - center).abs();
+                        let d = d_raw.min(360.0 - d_raw);
+                        let t = (1.0 - d * inv_w).clamp(0.0, 1.0);
+                        if t > 0.0 {
+                            let w = t * t * (3.0 - 2.0 * t);
+                            w_sum += w;
+                            dh += w * bh;
+                            ds += w * bs;
+                            dv += w * bv;
+                        }
+                    }
+
+                    let denom = w_sum.max(1e-6);
+                    let h2 = (h + dh / denom).rem_euclid(360.0);
+                    let s2 = (sv * (1.0 + ds / denom)).clamp(0.0, 1.0);
+                    let v2 = (v + dv / denom).clamp(0.0, 1.0);
+                    let (ro, go, bo) = hsv_to_rgb_f32(h2, s2, v2);
+                    unsafe {
+                        *dchunk.get_unchecked_mut(b) = ro.clamp(0.0, 1.0);
+                        *dchunk.get_unchecked_mut(b + 1) = go.clamp(0.0, 1.0);
+                        *dchunk.get_unchecked_mut(b + 2) = bo.clamp(0.0, 1.0);
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused linear -> sRGB LUT -> HSV S-scale (Saturation/Vibrance) -> sRGB decode LUT -> linear.
+#[no_mangle]
+pub unsafe extern "C" fn rv_sat_vibrance_f32(
+    src_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    sat_val: f32,
+    vib_val: f32,
+    enc_lut_ptr: *const f32,
+    dec_lut_ptr: *const f32,
+    lut_len: usize,
+    n_threads: u32,
+) -> i32 {
+    if src_ptr.is_null()
+        || dst_ptr.is_null()
+        || enc_lut_ptr.is_null()
+        || dec_lut_ptr.is_null()
+        || n_pixels == 0
+        || lut_len < 2
+    {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+    let enc_lut = slice::from_raw_parts(enc_lut_ptr, lut_len);
+    let dec_lut = slice::from_raw_parts(dec_lut_ptr, lut_len);
+    let lut_max = (lut_len - 1) as f32;
+    let sat_k = if sat_val.abs() > 1e-4 { sat_val / 100.0 } else { 0.0 };
+    let vib_k = if vib_val.abs() > 1e-4 { vib_val / 100.0 } else { 0.0 };
+
+    let threads = resolve_threads(n_threads, (n_pixels / 16384).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let start = i * px_per_thread * 3;
+            let schunk = &src[start..start + dchunk.len()];
+            dispatch(s, threads, move || {
+                let count = dchunk.len() / 3;
+                for p in 0..count {
+                    let b = p * 3;
+                    let r_idx = (unsafe { *schunk.get_unchecked(b) }.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
+                    let g_idx = (unsafe { *schunk.get_unchecked(b + 1) }.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
+                    let b_idx = (unsafe { *schunk.get_unchecked(b + 2) }.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
+
+                    let re = unsafe { *enc_lut.get_unchecked(r_idx) };
+                    let ge = unsafe { *enc_lut.get_unchecked(g_idx) };
+                    let be = unsafe { *enc_lut.get_unchecked(b_idx) };
+
+                    let (h, sv, v) = rgb_to_hsv_f32(re, ge, be);
+                    let scale = 1.0 + sat_k + vib_k * (1.0 - sv);
+                    let s2 = (sv * scale).clamp(0.0, 1.0);
+                    let (ro, go, bo) = hsv_to_rgb_f32(h, s2, v);
+
+                    let dr_idx = (ro.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
+                    let dg_idx = (go.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
+                    let db_idx = (bo.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
+
+                    unsafe {
+                        *dchunk.get_unchecked_mut(b) = *dec_lut.get_unchecked(dr_idx);
+                        *dchunk.get_unchecked_mut(b + 1) = *dec_lut.get_unchecked(dg_idx);
+                        *dchunk.get_unchecked_mut(b + 2) = *dec_lut.get_unchecked(db_idx);
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+// The caller parallelizes row bands. Do not start a second pool here.
+// Each plane has n elements, each RGB image has 3*n, outputs are exclusive.
+fn valid_rgb_len(n: usize) -> bool {
+    n > 0 && n <= isize::MAX as usize / (3 * std::mem::size_of::<f32>())
+}
+
+/// # Safety
+/// Inputs must be readable aligned f32 planes or RGB images as described above.
+/// dst must be a disjoint writable RGB image.
+#[no_mangle]
+pub unsafe extern "C" fn rv_chroma_blend_f32(
+    chroma: *const f32, low: *const f32, luma: *const f32, edge: *const f32,
+    region: *const f32, lift: *const f32, dst: *mut f32, n: usize,
+) -> i32 {
+    if !valid_rgb_len(n) || dst.is_null()
+        || [chroma, low, luma, edge, region, lift].iter().any(|p| p.is_null()) {
+        return -1;
+    }
+    let dst = slice::from_raw_parts_mut(dst, 3*n);
+    for (i, px) in dst.chunks_exact_mut(3).enumerate() {
+        let damp = 1.0 - *region.add(i) * (0.6 * (1.0 - *edge.add(i))) * *lift.add(i);
+        let y = *luma.add(i);
+        for c in 0..3 {
+            let lf = *low.add(3*i+c);
+            px[c] = y + lf + (*chroma.add(3*i+c) - lf) * damp;
+        }
+    }
+    0
+}
+
+/// # Safety
+/// src/dst are RGB, y0/y1 and optional ratio are planes. Outputs must not overlap
+/// each other or inputs. All pointers except ratio must be valid and aligned.
+#[no_mangle]
+pub unsafe extern "C" fn rv_tone_ratio_f32(
+    src: *const f32, y0: *const f32, y1: *const f32, dst: *mut f32,
+    ratio: *mut f32, n: usize, eps: f32, floor: f32, ceiling: f32,
+) -> i32 {
+    if !valid_rgb_len(n) || src.is_null() || y0.is_null() || y1.is_null() || dst.is_null() {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src, n * 3);
+    let dst = slice::from_raw_parts_mut(dst, n * 3);
+    let y0 = slice::from_raw_parts(y0, n);
+    let y1 = slice::from_raw_parts(y1, n);
+    let span = ceiling - 4.0;
+    let gain = |i: usize| {
+        let y = y0[i];
+        let mut r = (y1[i] + eps) / (y + eps);
+        if r < floor { r = floor; }
+        if r > 4.0 { r = 4.0 + span * ((r - 4.0) / span).tanh(); }
+        let t = ((y - 0.001) * (1.0 / 0.011)).clamp(0.0, 1.0);
+        let lifted = 1.0 + (r - 1.0) * (t * t * (3.0 - 2.0 * t));
+        if r > 1.0 { lifted } else { r }
+    };
+    // Only interactive previews omit the ratio. Exports already parallelize bands.
+    if ratio.is_null() && n >= 256 * 1024 {
+        let threads = resolve_threads(0, (n / 131072).min(4));
+        let chunk = n.div_ceil(threads);
+        thread::scope(|scope| {
+            for (k, band) in dst.chunks_mut(3 * chunk).enumerate() {
+                dispatch(scope, threads, move || {
+                    for (j, px) in band.chunks_exact_mut(3).enumerate() {
+                        let i = k * chunk + j;
+                        let r = gain(i);
+                        for c in 0..3 { px[c] = src[3*i+c] * r; }
+                    }
+                });
+            }
+        });
+    } else {
+        for i in 0..n {
+            let r = gain(i);
+            if !ratio.is_null() { *ratio.add(i) = r; }
+            for c in 0..3 { dst[3*i+c] = src[3*i+c] * r; }
+        }
+    }
+    0
+}
+
+/// # Safety
+/// acc and sum are disjoint, writable RGB and scalar buffers, respectively.
+/// frame and weight are separate readable RGB and scalar buffers.
+#[no_mangle]
+pub unsafe extern "C" fn rv_stack_accumulate_f32(
+    acc: *mut f32, sum: *mut f32, frame: *const f32, weight: *const f32, n: usize,
+) -> i32 {
+    if !valid_rgb_len(n) || acc.is_null() || sum.is_null() || frame.is_null() || weight.is_null() {
+        return -1;
+    }
+    let acc = slice::from_raw_parts_mut(acc, 3*n);
+    let sum = slice::from_raw_parts_mut(sum, n);
+    for i in 0..n {
+        let w = *weight.add(i);
+        sum[i] += w;
+        for c in 0..3 { acc[3*i+c] += *frame.add(3*i+c) * w; }
+    }
+    0
+}
+
+/// Parallel BT.709 luminance plane from clipped RGB f32 `[0, 1]`.
+#[no_mangle]
+pub unsafe extern "C" fn rv_rgb_luma_f32(
+    src_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels) || src_ptr.is_null() || dst_ptr.is_null() {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels);
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(px_per_thread).enumerate() {
+            let start = ti * px_per_thread * 3;
+            let schunk = &src[start..start + dchunk.len() * 3];
+            dispatch(s, threads, move || {
+                for (i, d) in dchunk.iter_mut().enumerate() {
+                    let b = i * 3;
+                    let r = unsafe { *schunk.get_unchecked(b) }.clamp(0.0, 1.0);
+                    let g = unsafe { *schunk.get_unchecked(b + 1) }.clamp(0.0, 1.0);
+                    let bl = unsafe { *schunk.get_unchecked(b + 2) }.clamp(0.0, 1.0);
+                    *d = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused full-res Dehaze / Haze transmission blend + positive midtone contrast restore.
+#[no_mangle]
+pub unsafe extern "C" fn rv_dehaze_blend_f32(
+    src_ptr: *const f32,
+    t_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    amount: f32,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels) || src_ptr.is_null() || t_ptr.is_null() || dst_ptr.is_null() {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let t_plane = slice::from_raw_parts(t_ptr, n_pixels);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+
+    let strength = amount.abs() / 100.0;
+    let inv_strength = 1.0 - strength;
+    let positive = amount > 0.0;
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let p0 = ti * px_per_thread;
+            let count = dchunk.len() / 3;
+            let schunk = &src[p0 * 3..(p0 + count) * 3];
+            let tchunk = &t_plane[p0..p0 + count];
+            dispatch(s, threads, move || {
+                if positive {
+                    let boost_k = 0.12 * strength;
+                    for p in 0..count {
+                        let b = p * 3;
+                        let s0 = unsafe { *schunk.get_unchecked(b) }.max(0.0);
+                        let s1 = unsafe { *schunk.get_unchecked(b + 1) }.max(0.0);
+                        let s2 = unsafe { *schunk.get_unchecked(b + 2) }.max(0.0);
+                        let inv_t = 1.0 / unsafe { *tchunk.get_unchecked(p) }.max(0.12);
+
+                        let o0 = s0 * inv_strength + ((s0 - a0) * inv_t + a0) * strength;
+                        let o1 = s1 * inv_strength + ((s1 - a1) * inv_t + a1) * strength;
+                        let o2 = s2 * inv_strength + ((s2 - a2) * inv_t + a2) * strength;
+
+                        let luma = 0.2126 * o0 + 0.7152 * o1 + 0.0722 * o2;
+                        let mid = ((luma - 0.15) * (1.0 / 0.70)).clamp(0.0, 1.0);
+                        let boost = 1.0 + boost_k * mid;
+                        unsafe {
+                            *dchunk.get_unchecked_mut(b) = (o0 * boost).max(0.0);
+                            *dchunk.get_unchecked_mut(b + 1) = (o1 * boost).max(0.0);
+                            *dchunk.get_unchecked_mut(b + 2) = (o2 * boost).max(0.0);
+                        }
+                    }
+                } else {
+                    let haze_k = strength * 0.85;
+                    for p in 0..count {
+                        let b = p * 3;
+                        let s0 = unsafe { *schunk.get_unchecked(b) }.max(0.0);
+                        let s1 = unsafe { *schunk.get_unchecked(b + 1) }.max(0.0);
+                        let s2 = unsafe { *schunk.get_unchecked(b + 2) }.max(0.0);
+                        let hm = haze_k * (1.0 - unsafe { *tchunk.get_unchecked(p) });
+                        let keep = 1.0 - hm;
+                        unsafe {
+                            *dchunk.get_unchecked_mut(b) = (s0 * keep + a0 * hm).max(0.0);
+                            *dchunk.get_unchecked_mut(b + 1) = (s1 * keep + a1 * hm).max(0.0);
+                            *dchunk.get_unchecked_mut(b + 2) = (s2 * keep + a2 * hm).max(0.0);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused luminance unsharp mask combine for Sharpness and Clarity2012.
+#[no_mangle]
+pub unsafe extern "C" fn rv_unsharp_luma_f32(
+    src_ptr: *const f32,
+    y_ptr: *const f32,
+    blurred_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    amount: f32,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels)
+        || src_ptr.is_null()
+        || y_ptr.is_null()
+        || blurred_ptr.is_null()
+        || dst_ptr.is_null()
+    {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let y_plane = slice::from_raw_parts(y_ptr, n_pixels);
+    let b_plane = slice::from_raw_parts(blurred_ptr, n_pixels);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let p0 = ti * px_per_thread;
+            let count = dchunk.len() / 3;
+            let schunk = &src[p0 * 3..(p0 + count) * 3];
+            let ychunk = &y_plane[p0..p0 + count];
+            let bchunk = &b_plane[p0..p0 + count];
+            dispatch(s, threads, move || {
+                for p in 0..count {
+                    let y = unsafe { *ychunk.get_unchecked(p) };
+                    let bl = unsafe { *bchunk.get_unchecked(p) };
+                    let y2 = (y + (y - bl) * amount).clamp(0.0, 1.0);
+                    let scale = y2 / y.max(1e-4);
+                    let b = p * 3;
+                    unsafe {
+                        let r = (*schunk.get_unchecked(b)).clamp(0.0, 1.0);
+                        let g = (*schunk.get_unchecked(b + 1)).clamp(0.0, 1.0);
+                        let bv = (*schunk.get_unchecked(b + 2)).clamp(0.0, 1.0);
+                        *dchunk.get_unchecked_mut(b) = (r * scale).clamp(0.0, 1.0);
+                        *dchunk.get_unchecked_mut(b + 1) = (g * scale).clamp(0.0, 1.0);
+                        *dchunk.get_unchecked_mut(b + 2) = (bv * scale).clamp(0.0, 1.0);
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused purple/green chromatic defringe pass with luminance-edge gating.
+#[no_mangle]
+pub unsafe extern "C" fn rv_defringe_f32(
+    src_ptr: *const f32,
+    lum_ptr: *const f32,
+    blurred_lum_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    strength: f32,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels)
+        || src_ptr.is_null()
+        || lum_ptr.is_null()
+        || blurred_lum_ptr.is_null()
+        || dst_ptr.is_null()
+    {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let lum_plane = slice::from_raw_parts(lum_ptr, n_pixels);
+    let blum_plane = slice::from_raw_parts(blurred_lum_ptr, n_pixels);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = (n_pixels + threads - 1) / threads;
+
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let p0 = ti * px_per_thread;
+            let count = dchunk.len() / 3;
+            let schunk = &src[p0 * 3..(p0 + count) * 3];
+            let lchunk = &lum_plane[p0..p0 + count];
+            let bchunk = &blum_plane[p0..p0 + count];
+            dispatch(s, threads, move || {
+                for p in 0..count {
+                    let b = p * 3;
+                    let r = unsafe { *schunk.get_unchecked(b) }.clamp(0.0, 1.0);
+                    let g = unsafe { *schunk.get_unchecked(b + 1) }.clamp(0.0, 1.0);
+                    let bl = unsafe { *schunk.get_unchecked(b + 2) }.clamp(0.0, 1.0);
+                    let lum = unsafe { *lchunk.get_unchecked(p) };
+                    let blum = unsafe { *bchunk.get_unchecked(p) };
+
+                    let fringe = (r + bl - 2.0 * g).abs();
+                    let span = r.max(g).max(bl) - r.min(g).min(bl);
+                    let color_mask = (fringe / (span + 1e-4)).clamp(0.0, 1.0);
+                    let edge = (lum - blum).abs();
+                    let edge_weight = edge / (edge + 0.04);
+                    let factor = 1.0 - (color_mask * edge_weight * strength) * 0.9;
+
+                    unsafe {
+                        *dchunk.get_unchecked_mut(b) = (lum + (r - lum) * factor).max(0.0);
+                        *dchunk.get_unchecked_mut(b + 1) = (lum + (g - lum) * factor).max(0.0);
+                        *dchunk.get_unchecked_mut(b + 2) = (lum + (bl - lum) * factor).max(0.0);
+                    }
                 }
             });
         }

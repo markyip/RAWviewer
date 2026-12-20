@@ -600,3 +600,26 @@ def calibrate_camera_curves_and_hsl(
         "hsl_sat": sat_shifts,
         "hsl_lum": lum_shifts,
     }
+
+
+def mcc_process(detector, image_bgr, n_charts: int = 3) -> bool:
+    """Run ``cv2.mcc.CCheckerDetector.process`` for a 24-patch chart, any OpenCV.
+
+    The binding changed shape between major versions:
+      * OpenCV 4.x contrib: ``process(image, chartType, nc=1, ...)``
+      * OpenCV 5.x:         ``process(image, nc)`` (24-patch only)
+    Calling the 5.x shape on 4.x passes ``n_charts`` as the chart TYPE (3 is
+    not a valid type) and calling the 4.x shape on 5.x passes ``mcc.MCC24``
+    (== 0) as the chart COUNT -- both fail silently. One call site, picked by
+    the installed major version.
+    """
+    import cv2
+    import cv2.mcc as mcc
+
+    try:
+        major = int(str(cv2.__version__).split(".")[0])
+    except ValueError:
+        major = 4
+    if major >= 5:
+        return bool(detector.process(image_bgr, int(n_charts)))
+    return bool(detector.process(image_bgr, mcc.MCC24, int(n_charts)))

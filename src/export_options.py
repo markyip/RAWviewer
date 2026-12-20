@@ -50,7 +50,7 @@ def template_context_for_path(
 ) -> dict[str, Any]:
     stem, _src_ext = os.path.splitext(os.path.basename(source_path or "image"))
     fmt = (export_format or "jpeg").strip().lower()
-    ext = {"jpeg": "jpg", "jpg": "jpg", "webp": "webp", "tiff16": "tif", "tif": "tif", "tiff": "tif"}.get(
+    ext = {"jpeg": "jpg", "jpg": "jpg", "webp": "webp", "tiff16": "tif", "tif": "tif", "tiff": "tif", "dng_linear": "dng", "dng": "dng"}.get(
         fmt, "jpg"
     )
     try:

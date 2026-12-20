@@ -226,6 +226,51 @@ def test_face_picker_dialog_and_adjust_panel_button():
     print("  OK   FaceMaskPickerDialog UI & AdjustPanel Face / Portrait button")
 
 
+def test_starter_adjustment_keys_are_mask_keys():
+    """Starter presets must use keys the mask pipeline renders (was "Clarity")."""
+    from face_analysis import FACE_PART_STARTER_ADJUSTMENTS
+    from raw_mask_layers import _all_fingerprint_keys
+
+    allowed = set(_all_fingerprint_keys())
+    for part, adj in FACE_PART_STARTER_ADJUSTMENTS.items():
+        bad = sorted(k for k in adj if k not in allowed)
+        assert not bad, f"{part}: unknown mask keys {bad}"
+    print("  OK   face starter adjustments use mask pipeline keys")
+
+
+def test_burst_ranking_compares_like_with_like():
+    """Eye and background sharpness are normalised per burst before blending.
+
+    They are measured at different resolutions, so raw values are on different
+    scales: a frame with a sharp background used to beat the frame with the
+    sharpest eyes just because the background number was bigger.
+    """
+    import burst_sharpness as bs
+    import face_analysis as fa
+
+    roi = {"A.jpg": 1000.0, "B.jpg": 2000.0}
+    eyes = {"A.jpg": 400.0, "B.jpg": 200.0}
+    imgs = {k: np.full((64, 64, 3), i, dtype=np.uint8) for i, k in enumerate(roi)}
+    by_val = {int(v[0, 0, 0]): k for k, v in imgs.items()}
+    orig_score, orig_fa = bs.score_image_sharpness, fa.analyze_faces_and_blinks
+    try:
+        bs.score_image_sharpness = lambda rgb, af_boxes=None: (roi[by_val[int(rgb[0, 0, 0])]], "center")
+
+        def _fake(rgb, **_k):
+            f = _make_synthetic_face(1, blinking=False)
+            v = eyes[by_val[int(rgb[0, 0, 0])]]
+            f.eyes_sharpness = v
+            return fa.PhotoFaceSummary(1, 0, 1, 0.34, v, [f])
+
+        fa.analyze_faces_and_blinks = _fake
+        ranked = bs.rank_burst_by_sharpness(["A.jpg", "B.jpg"], lambda p: imgs[p])
+        assert ranked[0].path == "A.jpg", ranked  # sharpest eyes wins
+        assert abs(ranked[0].score - 85.0) < 1e-6 and abs(ranked[1].score - 65.0) < 1e-6, ranked
+    finally:
+        bs.score_image_sharpness, fa.analyze_faces_and_blinks = orig_score, orig_fa
+    print("  OK   burst ranking normalises eye vs background sharpness per burst")
+
+
 if __name__ == "__main__":
     print("Running Face Masks & Blink Detection test suite...")
     test_ear_and_blink_classification()
@@ -233,4 +278,6 @@ if __name__ == "__main__":
     test_burst_ranking_penalizes_blinks()
     test_sqlite_blink_storage_and_search_filters()
     test_face_picker_dialog_and_adjust_panel_button()
+    test_starter_adjustment_keys_are_mask_keys()
+    test_burst_ranking_compares_like_with_like()
     print("ALL FACE MASKS & BLINK DETECTION TESTS PASSED")

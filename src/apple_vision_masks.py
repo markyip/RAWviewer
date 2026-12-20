@@ -209,6 +209,20 @@ def _iter_index_set(index_set) -> List[int]:
     return out
 
 
+
+def _objc_ret(value):
+    """First element of a PyObjC ``*_error_`` return, whichever form it has.
+
+    Without Vision's bridge metadata loaded, PyObjC returns the bare result;
+    once any module imports the ``Vision`` framework package (face analysis,
+    semantic search), the same call returns ``(result, error)`` for the rest
+    of the process. Code that assumed the bare form silently broke after
+    face analysis had run (the tuple was treated as a pixel buffer).
+    """
+    if isinstance(value, tuple):
+        return value[0] if value else None
+    return value
+
 def _run_vision_request(rgb: np.ndarray):
     jpg = _rgb_to_jpeg_bytes(rgb)
     if not jpg:
@@ -216,7 +230,7 @@ def _run_vision_request(rgb: np.ndarray):
     ns_data = _NS_DATA_CLS.dataWithBytes_length_(jpg, len(jpg))
     handler = _VN_HANDLER_CLS.alloc().initWithData_options_(ns_data, None)
     req = _VN_REQ_CLS.alloc().init()
-    ok = handler.performRequests_error_([req], None)
+    ok = _objc_ret(handler.performRequests_error_([req], None))
     if not ok:
         return None, None
     results = req.results() or []
@@ -228,8 +242,10 @@ def _run_vision_request(rgb: np.ndarray):
 def _render_instances(obs, handler, index_set, target_hw: Tuple[int, int]) -> Optional[np.ndarray]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        pb = obs.generateScaledMaskForImageForInstances_fromRequestHandler_error_(
-            index_set, handler, None
+        pb = _objc_ret(
+            obs.generateScaledMaskForImageForInstances_fromRequestHandler_error_(
+                index_set, handler, None
+            )
         )
     return _pixel_buffer_to_alpha(pb, target_hw)
 

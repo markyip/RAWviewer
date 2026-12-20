@@ -525,7 +525,7 @@ env-var force-on path).
 | Midpoint | `PostCropVignetteMidpoint` | 0 … 100 (default 50) | Corner-normalized radius: lower = larger falloff (toward center); higher = packed at corners |
 | Dehaze | `Dehaze` | −100 … +100 | Whole-frame; display-linear |
 | Dodge/Burn Effect Strength | `DodgeBurnStrength` | 0.50 … 3.00 stops | Stops at full mask; Brush Flow is paint-only; alone without a mask is still “default” for Reset |
-| Dodge/Burn mask | `crs:DodgeBurnMask` | base64 PNG | Custom element |
+| Dodge/Burn mask | `rv:DodgeBurnMask` (pre-3.2: `crs:`) | base64 PNG | Custom element |
 
 Vignette/dehaze always run on the **full preview frame** (banded display must not re-center the radial map per row band).
 

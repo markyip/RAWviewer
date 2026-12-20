@@ -145,10 +145,10 @@ def test_profile_save_describe_delete_roundtrip() -> None:
 def test_mcc_autodetect_finds_a_synthetic_chart() -> None:
     """Guards the nc-vs-chart-type trap in CCheckerDetector.process().
 
-    The binding is ``process(image[, nc])`` where nc is the NUMBER OF CHARTS to
-    look for. The original code passed ``mcc.MCC24`` -- an enum whose value is
-    0 -- so it asked for zero charts and could never detect anything, silently,
-    because the caller swallows failures. Skips when cv2.mcc is unavailable
+    OpenCV 5's binding is ``process(image[, nc])`` (nc = NUMBER OF CHARTS) and
+    OpenCV 4's is ``process(image, chartType[, nc])``. Using either shape on
+    the other version fails silently (the caller swallows failures), so all
+    callers go through color_calibration.mcc_process. Skips when cv2.mcc is unavailable
     (plain opencv-python-headless rather than the contrib build).
     """
     try:
@@ -170,16 +170,24 @@ def test_mcc_autodetect_finds_a_synthetic_chart() -> None:
             img[y : y + ph, x : x + pw] = COLORCHECKER_24_REF[r * 6 + c].astype(np.uint8)
 
     bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+    from color_calibration import mcc_process
+
     det = mcc.CCheckerDetector.create()
-    assert det.process(bgr, 3), "MCC failed to detect an ideal synthetic chart"
+    assert mcc_process(det, bgr, 3), "MCC failed to detect an ideal synthetic chart"
     assert len(det.getListColorChecker()) >= 1
 
-    # The original call shape must stay broken-by-construction, so this test
-    # fails loudly if someone reintroduces it.
+    # The wrong-version call shape must stay broken, so a raw process() call
+    # that ignores the 4-vs-5 signature split fails loudly here.
     stale = mcc.CCheckerDetector.create()
-    assert not stale.process(bgr, mcc.MCC24), (
-        "mcc.MCC24 no longer evaluates to nc=0 -- revisit auto_detect()'s call"
-    )
+    major = int(cv2.__version__.split(".")[0])
+    if major >= 5:
+        assert not stale.process(bgr, mcc.MCC24), "MCC24 (== 0) must not work as a chart count"
+    else:
+        try:
+            wrong = stale.process(bgr, 3)  # 5.x shape on 4.x: 3 is not a chart type
+        except Exception:
+            wrong = False
+        assert not wrong, "process(img, 3) unexpectedly worked on OpenCV 4"
 
 
 def test_validation_rejects_non_chart_region() -> None:

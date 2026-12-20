@@ -286,7 +286,7 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 
 ## 疑難排解
 
-**系統需求：** Windows 10+ · macOS 13+ · 8 GB RAM（Plus + 大型資料夾建議 16 GB+）。
+**系統需求：** Windows 10+ · macOS 15+ · 8 GB RAM（Plus + 大型資料夾建議 16 GB+）。
 
 <details>
 <summary><strong>所有平台</strong></summary>

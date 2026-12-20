@@ -4,7 +4,7 @@ Build script for RAW Image Viewer Windows/macOS executable
 Handles dependency installation and executable creation.
 """
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 
 import os
 import subprocess
@@ -17,6 +17,10 @@ from pathlib import Path
 
 # Repository root (directory containing this script)
 REPO_ROOT = Path(__file__).resolve().parent
+
+# Minimum macOS for the packaged app. Keep in sync with
+# scripts/libraw/build_libraw_openmp.sh (RAWVIEWER_MACOS_MIN) and pixi.toml.
+MACOS_MIN_VERSION = os.environ.get("RAWVIEWER_MACOS_MIN", "15.0")
 _BUILD_T0 = time.time()
 
 
@@ -317,7 +321,7 @@ def update_macos_plist(app_path, profile: str = "full"):
         )
         
         # macOS specific flags
-        plist['LSMinimumSystemVersion'] = '13.0'
+        plist['LSMinimumSystemVersion'] = MACOS_MIN_VERSION
         plist['NSHighResolutionCapable'] = True
         plist['LSSupportsOpeningDocumentsInPlace'] = True
         plist['LSApplicationCategoryType'] = 'public.app-category.photography'
@@ -577,6 +581,40 @@ def _windows_setup_exe_name(accel: str, *, profile: str = "full") -> str:
     return f"RAWviewer_Setup_{suffix}"
 
 
+def build_windows_share_helper() -> Path | None:
+    """Build src/windows_share_helper (the .NET Share-sheet bridge), if possible.
+
+    The Windows install ships ``src/`` as-is, and main.py looks for
+    ``src/windows_share_helper/bin/Release/<tfm>/WindowsShareHelper.exe``.
+    Without it Share falls back to the in-process WinRT / shell / clipboard
+    paths, so a missing .NET 8 SDK is a warning, not a failure. The helper is
+    framework-dependent: users without the .NET 8 Desktop Runtime get the
+    same fallbacks.
+    """
+    proj = REPO_ROOT / "src" / "windows_share_helper" / "WindowsShareHelper.csproj"
+    out = (
+        proj.parent / "bin" / "Release" / "net8.0-windows10.0.19041.0" / "WindowsShareHelper.exe"
+    )
+    dotnet = shutil.which("dotnet")
+    if not proj.is_file():
+        return None
+    if not dotnet:
+        if out.is_file():
+            print(f"[INFO] Share helper: using existing {out}")
+            return out
+        print(
+            "[WARN] .NET 8 SDK not found: WindowsShareHelper.exe not built. "
+            "Share will use the WinRT / Explorer / clipboard fallbacks."
+        )
+        return None
+    print("[INFO] Building WindowsShareHelper.exe (dotnet build -c Release)...")
+    if not run_command([dotnet, "build", str(proj), "-c", "Release", "-nologo", "-v", "q"]) or not out.is_file():
+        print("[WARN] WindowsShareHelper build failed; Share will use the fallbacks.")
+        return None
+    print(f"[INFO] Share helper ready: {out} ({out.stat().st_size:,} bytes)")
+    return out
+
+
 def build_windows_launcher_stub(icon_path: str | None) -> tuple[Path, Path]:
     """Build a tiny onedir RAWviewer.exe that launches pixi in the install directory.
 
@@ -669,7 +707,11 @@ def _macos_rawpy_openmp_binaries() -> list[Path]:
 def _darwin_real_libintl_candidates(exe_path: Path | None = None) -> list[Path]:
     """Candidate gettext libintl dylibs that export ``_libintl_bindtextdomain``."""
     candidates: list[Path] = []
-    # Prefer stable Homebrew cellar paths (avoid `brew --prefix`, which may hit
+    # Prefer the pixi env's conda-forge gettext: it is built for macOS 11,
+    # whereas Homebrew builds for the build Mac's macOS, which would raise the
+    # app's real minimum (see _darwin_enforce_min_macos).
+    candidates.append(REPO_ROOT / ".pixi" / "envs" / "default" / "lib" / "libintl.8.dylib")
+    # Then stable Homebrew cellar paths (avoid `brew --prefix`, which may hit
     # the network JSON API and fail in offline/CI sandboxes).
     for prefix in (
         Path("/opt/homebrew/opt/gettext"),
@@ -758,6 +800,191 @@ def _dylib_undefined_symbols(path: Path) -> set[str]:
     except Exception:
         return set()
     return {line.strip() for line in out.splitlines() if line.strip()}
+
+
+def _macho_minos(path: Path) -> str | None:
+    """Minimum macOS a Mach-O file was built for (LC_BUILD_VERSION / VERSION_MIN)."""
+    try:
+        out = subprocess.check_output(["otool", "-l", str(path)], text=True, stderr=subprocess.DEVNULL)
+    except Exception:
+        return None
+    lines = out.splitlines()
+    for i, line in enumerate(lines):
+        tok = line.strip()
+        if tok in ("cmd LC_BUILD_VERSION", "cmd LC_VERSION_MIN_MACOSX"):
+            for nxt in lines[i + 1 : i + 6]:
+                parts = nxt.split()
+                if parts and parts[0] in ("minos", "version"):
+                    return parts[1]
+    return None
+
+
+def _ver_tuple(v: str) -> tuple:
+    return tuple(int(x) for x in v.split(".") if x.isdigit())
+
+
+# Homebrew-built leaf libraries pulled in by pyexiv2's wheel that have no
+# conda-forge build. Their imports are long-standing libc / libc++ symbols
+# (checked below against _RETAG_ALLOWED_IMPORT_PREFIXES), so lowering the
+# build-version tag is safe; anything else must come from a proper build.
+_RETAG_OK = {"libinih.0.dylib", "libINIReader.0.dylib"}
+_RETAG_ALLOWED_IMPORTS = {
+    "__DefaultRuneLocale", "___assert_rtn", "___maskrune", "___stack_chk_fail",
+    "___stack_chk_guard", "_fclose", "_ferror", "_fgets", "_fopen", "_strchr",
+    "_strlen", "__Unwind_Resume", "__ZSt9terminatev", "__ZdlPv", "__Znwm",
+    "___cxa_allocate_exception", "___cxa_begin_catch", "___cxa_free_exception",
+    "___cxa_throw", "___gxx_personality_v0", "___tolower", "_ini_parse",
+    "_ini_parse_string_length", "_memcmp", "_memcpy", "_memmove", "_strtod",
+    "_strtol", "_strtoll", "_strtoul", "_strtoull",
+}
+# libc++ std::string / exception types present in every macOS since 10.x.
+_RETAG_ALLOWED_IMPORT_PREFIXES = (
+    "__ZNKSt3__112basic_string", "__ZNSt3__112basic_string", "__ZNSt3__19to_string",
+    "__ZNSt11logic_error", "__ZNSt12length_error", "__ZNSt12out_of_range",
+    "__ZNSt20bad_array_new_length", "__ZTISt", "__ZTVSt",
+)
+
+
+def _retag_safe(path: Path) -> bool:
+    for sym in _dylib_undefined_symbols(path):
+        if sym in _RETAG_ALLOWED_IMPORTS or sym.startswith(_RETAG_ALLOWED_IMPORT_PREFIXES):
+            continue
+        print(f"[ERROR] {path.name} imports {sym}; not known to exist on macOS {MACOS_MIN_VERSION}")
+        return False
+    return True
+
+
+def _darwin_enforce_min_macos(exe_path: Path) -> None:
+    """Make every bundled Mach-O loadable on MACOS_MIN_VERSION, or fail the build.
+
+    dyld refuses a library built for a newer macOS than the running one, so a
+    single Homebrew dependency (Homebrew builds for the build Mac's OS) is
+    enough to stop the app launching on its advertised minimum. For each
+    offender: use the pixi env's conda-forge build of the same library when
+    there is one; re-tag the allow-listed leaf libraries; otherwise fail.
+    """
+    if platform.system() != "Darwin":
+        return
+    target = _ver_tuple(MACOS_MIN_VERSION)
+    env_lib = REPO_ROOT / ".pixi" / "envs" / "default" / "lib"
+    sdk = "15.0"
+    try:
+        sdk = subprocess.check_output(["xcrun", "--show-sdk-version"], text=True).strip() or sdk
+    except Exception:
+        pass
+    fixed, failed = [], []
+    for f in sorted(exe_path.rglob("*")):
+        if f.is_symlink() or not f.is_file():
+            continue
+        if f.suffix not in (".dylib", ".so") and not os.access(f, os.X_OK):
+            continue
+        minos = _macho_minos(f)
+        if not minos or _ver_tuple(minos) <= target:
+            continue
+        repl = env_lib / f.name
+        if repl.is_file():
+            repl = repl.resolve()
+            rmin = _macho_minos(repl)
+            if rmin and _ver_tuple(rmin) <= target:
+                shutil.copy2(repl, f)
+                subprocess.run(["install_name_tool", "-id", f"@rpath/{f.name}", str(f)],
+                               check=False, capture_output=True)
+                _codesign_adhoc(f)
+                _bundle_env_deps(f)
+                fixed.append(f"{f.relative_to(exe_path)}: {minos} -> conda-forge {rmin}")
+                continue
+        if f.name in _RETAG_OK and _retag_safe(f):
+            tmp = f.with_name(f.name + ".retag")
+            r = subprocess.run(
+                ["vtool", "-set-build-version", "macos", MACOS_MIN_VERSION, sdk,
+                 "-replace", "-output", str(tmp), str(f)],
+                capture_output=True, text=True,
+            )
+            if r.returncode == 0 and tmp.is_file():
+                os.replace(tmp, f)
+                _codesign_adhoc(f)
+                fixed.append(f"{f.relative_to(exe_path)}: {minos} -> re-tagged {MACOS_MIN_VERSION}")
+                continue
+            tmp.unlink(missing_ok=True)
+        failed.append(f"{f.relative_to(exe_path)} (built for macOS {minos})")
+    for line in fixed:
+        print(f"[OK] macOS {MACOS_MIN_VERSION} compat: {line}")
+    if failed:
+        raise RuntimeError(
+            f"These bundled binaries need a newer macOS than {MACOS_MIN_VERSION} and "
+            "would stop the app launching there:\n  " + "\n  ".join(failed)
+            + "\nRebuild them with MACOSX_DEPLOYMENT_TARGET, or add a conda-forge "
+            "package that provides them to pixi.toml."
+        )
+    print(f"[OK] every bundled binary loads on macOS {MACOS_MIN_VERSION}+")
+
+
+def _bundle_env_deps(dylib: Path, _seen: set | None = None) -> list[str]:
+    """Copy the pixi-env libraries *dylib* loads via @rpath next to it.
+
+    A conda-forge library copied into the bundle after PyInstaller's analysis
+    (gettext, brotli) brings no dependencies: conda's libintl needs conda's GNU
+    libiconv (``_libiconv``), and without a copy beside it dyld falls back to
+    /usr/lib/libiconv.2.dylib, which lacks that symbol, so ``import cv2``
+    fails at launch. conda libraries carry LC_RPATH @loader_path/, so a copy in
+    the same folder is what dyld will find.
+    """
+    seen = _seen if _seen is not None else set()
+    env_lib = REPO_ROOT / ".pixi" / "envs" / "default" / "lib"
+    added: list[str] = []
+    try:
+        deps = subprocess.check_output(["otool", "-L", str(dylib)], text=True).splitlines()[2:]
+    except Exception:
+        return added
+    for line in deps:
+        dep = line.strip().split(" ", 1)[0]
+        if not dep.startswith("@rpath/"):
+            continue
+        name = dep.split("/", 1)[1]
+        dest = dylib.parent / name
+        src = env_lib / name
+        if dest.exists() or not src.is_file() or dest in seen:
+            continue
+        seen.add(dest)
+        shutil.copy2(src.resolve(), dest)
+        subprocess.run(["install_name_tool", "-id", f"@rpath/{name}", str(dest)],
+                       check=False, capture_output=True)
+        _codesign_adhoc(dest)
+        added.append(str(dest))
+        added += _bundle_env_deps(dest, seen)
+    return added
+
+
+def _darwin_retag_launcher_sdk(exe_path: Path) -> None:
+    """Tag the app's launcher as built for MACOS_MIN_VERSION's SDK.
+
+    macOS picks libmalloc defaults from the *main executable's* SDK version.
+    PyInstaller's bootloader is linked against the macOS 11 SDK, which gets the
+    legacy policy with no large-allocation cache: every new image-sized NumPy
+    / OpenCV buffer is a fresh, zero-filled mapping (72 MB array: 5.8 ms vs
+    1.1 ms). Measured on this app: edit render -30 %, cold RAW navigation
+    -8 % mean / -9 % p95. Only LC_BUILD_VERSION changes; the code is the same.
+    """
+    if platform.system() != "Darwin":
+        return
+    macos_dir = exe_path / "Contents" / "MacOS"
+    for launcher in macos_dir.iterdir() if macos_dir.is_dir() else []:
+        if launcher.is_symlink() or not launcher.is_file() or not os.access(launcher, os.X_OK):
+            continue
+        tmp = launcher.with_name(launcher.name + ".sdk")
+        r = subprocess.run(
+            ["vtool", "-set-build-version", "macos", MACOS_MIN_VERSION, MACOS_MIN_VERSION,
+             "-replace", "-output", str(tmp), str(launcher)],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0 or not tmp.is_file():
+            tmp.unlink(missing_ok=True)
+            print(f"[WARNING] could not re-tag launcher SDK ({launcher.name}): {r.stderr.strip()[:200]}")
+            continue
+        os.chmod(tmp, launcher.stat().st_mode)
+        os.replace(tmp, launcher)
+        _codesign_adhoc(launcher)
+        print(f"[OK] launcher {launcher.name} tagged for macOS {MACOS_MIN_VERSION} SDK (modern malloc policy)")
 
 
 def _dylib_links_libintl(path: Path) -> bool:
@@ -858,6 +1085,8 @@ def _ensure_macos_pyexiv2_libintl_in_app(exe_path: Path) -> None:
             capture_output=True,
         )
         _codesign_adhoc(dest)
+        for extra in _bundle_env_deps(dest):
+            print(f"[OK] bundled dependency of {dest.name}: {extra}")
         if not _libintl_exports_bindtextdomain(dest):
             raise RuntimeError(f"Frameworks libintl missing gettext symbols: {dest}")
         print(f"[OK] Frameworks/Resources libintl is real gettext: {dest}")
@@ -930,6 +1159,7 @@ def _ensure_macos_pyexiv2_libintl_in_app(exe_path: Path) -> None:
             capture_output=True,
         )
         _codesign_adhoc(local_intl)
+        _bundle_env_deps(local_intl)
         _rewrite_libintl_dep(libexiv2, "@loader_path/libintl.8.dylib")
         if not _libintl_exports_bindtextdomain(local_intl):
             raise RuntimeError(f"pyexiv2 local libintl missing gettext symbols: {local_intl}")
@@ -1356,6 +1586,8 @@ def main():
     elif platform.system() == "Windows":
         add_data_args.append('--add-data "uninstall.bat;."')
         add_data_args.append('--add-data "scripts;scripts"')
+        # Before src/ is bundled: the share helper lives inside it.
+        build_windows_share_helper()
         
         # Prepare installer pixi.toml variants (CUDA+CuPy, DirectML, Lite).
         cuda_manifest = _prepare_windows_pixi_manifest("cuda", profile="full")
@@ -1421,6 +1653,18 @@ def main():
         "--hidden-import", "rawviewer_profile",
         "--hidden-import", "build_profile",
         "--hidden-import", "app_version",
+        # 3.2 modules imported lazily inside functions: listed so a refactor
+        # that hides the import from analysis cannot drop them.
+        "--hidden-import", "camera_match",
+        "--hidden-import", "duplicate_finder",
+        "--hidden-import", "rawviewer_ui.duplicate_finder_dialog",
+        "--hidden-import", "rawviewer_ui.minimal_icons",
+        "--hidden-import", "linear_dng",
+        "--hidden-import", "noise_stacking",
+        "--hidden-import", "photo_ocr",
+        "--hidden-import", "siglip2_search",
+        "--hidden-import", "windows_file_assoc",
+        "--hidden-import", "tifffile",
         "--name", app_bundle_name
     ]
     # Bundle compiled Rust hybrid compute core (src/_native/librawviewer_core.*) if present.
@@ -1651,6 +1895,8 @@ def main():
             _prune_built_app(exe_path, args.profile)
             _ensure_macos_pyexiv2_libintl_in_app(exe_path)
             _ensure_macos_openmp_libraw_in_app(exe_path)
+            _darwin_enforce_min_macos(exe_path)
+            _darwin_retag_launcher_sdk(exe_path)
             if _env_flag("RAWVIEWER_BUILD_FAST_SIGN"):
                 print("Re-signing macOS app (executable only, fast)...")
                 macos_exe = exe_path / "Contents" / "MacOS" / app_bundle_name

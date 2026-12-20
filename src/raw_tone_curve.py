@@ -297,6 +297,25 @@ def build_point_curve_lut(points: list[tuple[float, float]]) -> np.ndarray | Non
     return fit(grid).astype(np.float32)
 
 
+_SERIAL_LUT_CACHE: dict = {}
+
+
+def _lut_for_serial(serial: str) -> np.ndarray | None:
+    """Point-curve LUT for a serialized curve, memoised (small, bounded)."""
+    lut = _SERIAL_LUT_CACHE.get(serial)
+    if lut is None:
+        points = deserialize_tone_curve_points(serial)
+        if not points or is_identity_tone_curve_points(points):
+            return None
+        lut = build_point_curve_lut(points)
+        if lut is None:
+            return None
+        if len(_SERIAL_LUT_CACHE) > 32:
+            _SERIAL_LUT_CACHE.clear()
+        _SERIAL_LUT_CACHE[serial] = lut
+    return lut
+
+
 def apply_channel_curves_encoded(
     encoded: np.ndarray, adj: dict[str, float], max_val: float
 ) -> np.ndarray:
@@ -312,18 +331,65 @@ def apply_channel_curves_encoded(
     pay no cost here.
     """
     active: list[tuple[int, np.ndarray]] = []
+    # Camera Match (camera_match.py): one curve on R, G and B alike, applied
+    # before the user's own channel curves -- a base "profile" tone.
+    from camera_match import camera_match_lut
+
+    cm_lut = camera_match_lut(adj)
+    if cm_lut is not None:
+        active.extend((c, cm_lut) for c in range(3))
     for i, key in enumerate(CHANNEL_CURVE_KEYS):
         serial = str(adj.get(key, "") or "")
         if not serial:
             continue
-        points = deserialize_tone_curve_points(serial)
-        if not points or is_identity_tone_curve_points(points):
-            continue
-        lut = build_point_curve_lut(points)
+        lut = _lut_for_serial(serial)
         if lut is not None:
             active.append((i, lut))
     if not active:
         return encoded
+
+    # Fast integer 1D LUT path: compose per-channel curves into 3 tiny 1D LUTs
+    # and apply directly without allocating a full-frame float32 RGB buffer.
+    if encoded.ndim == 3 and encoded.shape[2] == 3 and encoded.dtype in (np.uint8, np.uint16):
+        is_u8 = encoded.dtype == np.uint8
+        n_entries = 256 if is_u8 else 65536
+        scale = float(n_entries - 1)
+        ch_luts = [None, None, None]
+        for ch, lut in active:
+            if ch_luts[ch] is None:
+                ch_luts[ch] = np.linspace(0.0, 1.0, n_entries, dtype=np.float32)
+            ch_luts[ch] = _lookup_lut(ch_luts[ch], lut)
+        tables = []
+        identity = None
+        for c in range(3):
+            if ch_luts[c] is None:
+                if identity is None:
+                    identity = np.arange(n_entries, dtype=encoded.dtype)
+                tables.append(identity)
+            else:
+                tables.append(
+                    np.round(np.clip(ch_luts[c], 0.0, 1.0) * scale).astype(encoded.dtype)
+                )
+        try:
+            if is_u8:
+                from rawviewer_core_bridge import rust_apply_rgb_lut_u8
+
+                rust_out = rust_apply_rgb_lut_u8(encoded, tables[0], tables[1], tables[2])
+            else:
+                from rawviewer_core_bridge import rust_apply_rgb_lut_u16
+
+                rust_out = rust_apply_rgb_lut_u16(encoded, tables[0], tables[1], tables[2])
+            if rust_out is not None:
+                return rust_out
+        except Exception:
+            pass
+        out = np.empty_like(encoded)
+        for c in range(3):
+            if ch_luts[c] is None:
+                out[..., c] = encoded[..., c]
+            else:
+                out[..., c] = tables[c][encoded[..., c]]
+        return out
 
     out = encoded.astype(np.float32) / float(max_val)
     for channel, lut in active:
@@ -412,8 +478,7 @@ def apply_tone_curve_perceptual(y: np.ndarray, adj: dict[str, float]) -> np.ndar
     """Point curve (from LR XMP) then parametric regions."""
     out = y.astype(np.float32)
     serial = str(adj.get(TONE_CURVE_SERIAL_KEY, "") or "")
-    points = deserialize_tone_curve_points(serial)
-    lut = build_point_curve_lut(points)
+    lut = _lut_for_serial(serial) if serial else None
     if lut is not None:
         out = _lookup_lut(out, lut)
     out = apply_parametric_tone_curve(out, adj)

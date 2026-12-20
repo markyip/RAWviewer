@@ -122,6 +122,9 @@ class _FrameRow(QWidget):
         return self.weight_slider.value() / 10.0
 
 
+_PREVIEW_SLOW_MS = 30000
+
+
 class HDRPanoramaDialog(QDialog):
     """Configure and preview a merge, then run it at full resolution."""
 
@@ -455,6 +458,18 @@ class HDRPanoramaDialog(QDialog):
             self.deghost_cb.toggled.connect(lambda _v: self._schedule_render())
             lay.addWidget(self.deghost_cb)
 
+        if self.mode == "noise_stack":
+            self.dng_cb = QCheckBox("Save as linear DNG (keeps RAW latitude in Lightroom / ACR)", self)
+            self.dng_cb.setChecked(True)
+            self.dng_cb.setStyleSheet(f"color: {theme.INK}; font-size: 13px;")
+            self.dng_cb.setToolTip(
+                "Writes the averaged, still scene-linear result as a 16-bit linear DNG, "
+                "so white balance, exposure and highlight recovery keep working in any "
+                "RAW editor. Off: a 16-bit TIFF in display colour. "
+                "JPEG/HEIF stacks are always saved as TIFF."
+            )
+            lay.addWidget(self.dng_cb)
+
         if self.mode in ("panorama", "hdr_panorama"):
             proj_row = QHBoxLayout()
             proj_row.addWidget(QLabel("Projection:"))
@@ -688,6 +703,17 @@ class HDRPanoramaDialog(QDialog):
         engine = self._engine
         self.status_lbl.setText("Rendering preview…")
 
+        def _slow_note(g=gen) -> None:
+            # A merge step that cannot be interrupted (cv2.Stitcher) can run
+            # for minutes on hard input; say so rather than look frozen.
+            if not self._closing and self._rendering and g == self._generation:
+                self.status_lbl.setText(
+                    "Preview is taking longer than usual (difficult alignment?). "
+                    "You can keep waiting, change options, or run the merge anyway."
+                )
+
+        QTimer.singleShot(_PREVIEW_SLOW_MS, _slow_note)
+
         def work():
             try:
                 rgb, labels = engine.render(opts)
@@ -859,6 +885,11 @@ class HDRPanoramaDialog(QDialog):
     def should_correct_parallax(self) -> bool:
         """Focus stacking only: True if local optical-flow refinement is on."""
         cb = getattr(self, "parallax_cb", None)
+        return bool(cb.isChecked()) if cb is not None else False
+
+    def should_save_dng(self) -> bool:
+        """Noise stack: True to write a linear DNG instead of a TIFF."""
+        cb = getattr(self, "dng_cb", None)
         return bool(cb.isChecked()) if cb is not None else False
 
     def should_deghost(self) -> bool:

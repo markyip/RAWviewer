@@ -21,6 +21,7 @@ Environment toggles:
   ``cudaGraphicsGLRegisterImage`` (Phase 2c; falls back to GL_TEX / pixmap).
 """
 
+import math
 import os
 import sys
 from typing import Any
@@ -573,6 +574,62 @@ class RgbGlImageItem(QGraphicsObject):
         painter.drawImage(QPointF(0.0, 0.0), self._qimage)
 
 
+def pinch_zoom_factor(value: float) -> float:
+    """Scale factor for one macOS pinch event (``value`` = magnification delta).
+
+    exp() tracks the fingers 1:1 like Preview / Photos and is symmetric:
+    spreading then pinching by the same amount returns to the same scale.
+    (The old ``1 + 0.5*value`` moved at half finger speed.)
+    """
+    return float(math.exp(max(-1.0, min(1.0, float(value)))))
+
+
+def wheel_zoom_factor(angle_dy: int, pixel_dy: int = 0) -> float:
+    """Ctrl+wheel zoom factor proportional to the delta: 1.25x per 120 notch."""
+    d = float(angle_dy or 0)
+    if not d:
+        d = float(pixel_dy or 0) * 1.5  # pixelDelta-only devices: ~80 px per notch
+    if not d:
+        return 1.0
+    return float(1.25 ** max(-2.0, min(2.0, d / 120.0)))
+
+
+class WheelNavGate:
+    """Turn fit-mode scroll into photo navigation: one photo per gesture.
+
+    Phased devices (macOS trackpads, Magic Mouse) report ScrollBegin /
+    Update / End then ScrollMomentum. Navigating per event with a time
+    cooldown let a single flick's ~1 s of inertia step through several
+    photos. Here a phased gesture fires once, after ``threshold`` units of
+    travel, and momentum is ignored. Classic wheels (NoScrollPhase) fire per
+    notch; the host's cooldown still debounces those.
+    """
+
+    def __init__(self, threshold: int = 60) -> None:
+        self.threshold = int(threshold)
+        self._accum = 0
+        self._fired = False
+
+    def feed(self, phase, delta: int) -> int:
+        P = Qt.ScrollPhase
+        if phase == P.ScrollMomentum:
+            return 0
+        if phase == P.ScrollBegin:
+            self._accum, self._fired = 0, False
+        if phase == P.ScrollEnd:
+            self._accum, self._fired = 0, False
+            return 0
+        if phase == P.NoScrollPhase:
+            return -1 if delta > 0 else (1 if delta < 0 else 0)
+        if self._fired or not delta:
+            return 0
+        self._accum += int(delta)
+        if abs(self._accum) >= self.threshold:
+            self._fired = True
+            return -1 if self._accum > 0 else 1
+        return 0
+
+
 class GpuImageView(QGraphicsView):
     """Hardware-accelerated single image viewport.
 
@@ -630,6 +687,7 @@ class GpuImageView(QGraphicsView):
         # Attributes read from event()/viewportEvent() must exist before super().__init__()
         # because Qt may deliver events during construction.
         self._fit_mode = True
+        self._wheel_nav_gate = WheelNavGate()
         self._wheel_navigate_in_fit = True
         self._zoom_intent_100 = False
         self._zoom_locked = False
@@ -1009,25 +1067,35 @@ class GpuImageView(QGraphicsView):
         self._gradient_guide_item = item
 
     def _extract_current_bw_background(self, h: int, w: int):
-        """Return uint8 (h, w) grayscale copy of currently displayed photo for Color-on-B&W overlay."""
+        """Return uint8 (h, w) grayscale copy of currently displayed photo for Color-on-B&W overlay.
+
+        Cached on (pixmap cacheKey, h, w): the overlay is rebuilt on every
+        brush dab / gradient drag tick, but the photo underneath only changes
+        when a new preview lands -- re-reading and converting a full pixmap per
+        tick was the bulk of Color-on-B&W's cost.
+        """
         try:
             import numpy as np
 
             pm = self._item.pixmap()
             if pm is None or pm.isNull():
                 return None
+            key = (int(pm.cacheKey()), int(h), int(w))
+            cached = getattr(self, "_bw_background_cache", None)
+            if cached is not None and cached[0] == key:
+                return cached[1]
             qimg = pm.toImage().scaled(
                 w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
             ).convertToFormat(QImage.Format.Format_RGBA8888)
             ptr = qimg.constBits()
             ptr.setsize(h * w * 4)
             arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4))
-            gray = (
-                0.299 * arr[..., 0].astype(np.float32)
-                + 0.587 * arr[..., 1].astype(np.float32)
-                + 0.114 * arr[..., 2].astype(np.float32)
-            )
-            return np.clip(gray, 0, 255).astype(np.uint8)
+            import cv2
+
+            gray = cv2.cvtColor(arr, cv2.COLOR_RGBA2GRAY)  # same BT.601 weights
+            gray.setflags(write=False)  # shared across ticks: callers must not mutate
+            self._bw_background_cache = (key, gray)
+            return gray
         except Exception:
             return None
 
@@ -2286,7 +2354,8 @@ class GpuImageView(QGraphicsView):
             self._sync_brush_cursor_at_view_center()
 
     def _ensure_brush_cursor_pixmap(self) -> None:
-        """Soft radial preview: size from radius, opacity from flow. No hard ring."""
+        """Brush cursor: soft radial fill (opacity from flow, falloff from
+        feather) plus Lightroom-style outer size ring and inner core ring."""
         r = float(getattr(self, "_dodge_burn_brush_radius", 40.0))
         flow = float(getattr(self, "_dodge_burn_brush_flow", 0.55))
         feather = float(getattr(self, "_dodge_burn_brush_feather", 0.70))
@@ -2898,7 +2967,7 @@ class GpuImageView(QGraphicsView):
             if self._zoom_in_blocked():
                 event.accept()
                 return True
-            self.zoom_by(1.0 + event.value() * 0.5)
+            self.zoom_by(pinch_zoom_factor(event.value()))
             event.accept()
             return True
         if gtype == Qt.NativeGestureType.SmartZoomNativeGesture:
@@ -3081,8 +3150,10 @@ class GpuImageView(QGraphicsView):
             if self._zoom_in_blocked():
                 event.accept()
                 return
-            # Control + Scroll: Zoom smoothly
-            self.zoom_by(1.25 if delta > 0 else 0.8)
+            # Control + Scroll: zoom in proportion to the delta, so one
+            # mouse notch (120) is still 1.25x but a trackpad / hi-res wheel
+            # sending many small deltas zooms smoothly instead of 25% a tick.
+            self.zoom_by(wheel_zoom_factor(event.angleDelta().y(), event.pixelDelta().y()))
             event.accept()
             return
 
@@ -3094,7 +3165,9 @@ class GpuImageView(QGraphicsView):
 
         if self._fit_mode:
             # Fit-to-window: navigate images (Qt: delta > 0 = up, delta < 0 = down)
-            self.wheelNavigate.emit(-1 if delta > 0 else 1)
+            direction = self._wheel_nav_gate.feed(event.phase(), delta)
+            if direction:
+                self.wheelNavigate.emit(direction)
             event.accept()
             return
 

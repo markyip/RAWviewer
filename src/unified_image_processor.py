@@ -6,6 +6,7 @@
 """
 
 import os
+import sys
 from rawpy_gil import rawpy_imread_warm
 from collections import OrderedDict
 
@@ -130,7 +131,7 @@ def release_edit_base_cache() -> int:
         for value in _EDIT_BASE_LRU.values():
             try:
                 arr = value[0] if isinstance(value, tuple) else value
-                freed += int(getattr(arr, "nbytes", 0) or 0)
+                freed += int(getattr(getattr(arr, "mosaic", arr), "nbytes", 0) or 0)
             except Exception:
                 pass
         _EDIT_BASE_LRU.clear()
@@ -144,6 +145,32 @@ def trim_edit_base_lru(max_items: int = 1) -> int:
         while len(_EDIT_BASE_LRU) > keep:
             _EDIT_BASE_LRU.popitem(last=False)
         return len(_EDIT_BASE_LRU)
+
+
+_HEIF_EXTS = (".heic", ".heif", ".hif", ".avif")
+
+
+def _decode_heif_edit_base(file_path: str):
+    """HEIF/HEIC/AVIF via pillow-heif (OpenCV cannot read them).
+
+    10/12-bit files stay deep (float32 [0, 1]); 8-bit stay uint8, matching the
+    other raster bases. libheif applies the container's rotation/mirror
+    (irot/imir), which is the picture's real orientation in HEIF, so the
+    result is already upright.
+    """
+    try:
+        import pillow_heif
+
+        hf = pillow_heif.open_heif(file_path, convert_hdr_to_8bit=False)
+        arr = np.asarray(hf)
+    except Exception:
+        return None
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        return None
+    arr = arr[..., :3]
+    if arr.dtype == np.uint16:
+        return arr.astype(np.float32) / 65535.0
+    return np.ascontiguousarray(arr.astype(np.uint8, copy=False))
 
 
 def _normalise_raster_edit_base(img):
@@ -425,27 +452,43 @@ class UnifiedImageProcessor:
 
     def _stash_unpacked_raw(self, file_path: str, unpacked) -> None:
         key = os.path.normcase(os.path.abspath(file_path))
+        identity = getattr(unpacked, "source_identity", None)
+        if identity is not None and identity != (key, *_edit_base_file_ident(file_path)):
+            return
         max_slots = _unpack_stash_max_slots()
         with self._unpacked_raw_lock:
             if key in self._unpacked_raw_slots:
                 del self._unpacked_raw_slots[key]
             self._unpacked_raw_slots[key] = unpacked
-            while len(self._unpacked_raw_slots) > max_slots:
+            # Also cap high-resolution mosaics regardless of the slot override.
+            while (len(self._unpacked_raw_slots) > max_slots or
+                   sum(getattr(getattr(u, "mosaic", None), "nbytes", 0)
+                       for u in self._unpacked_raw_slots.values()) > 384 * 1024**2):
                 self._unpacked_raw_slots.popitem(last=False)
 
     def _peek_unpacked_raw(self, file_path: str):
         """Return stashed unpack without consuming it (Adjust can share browse stash)."""
+        return self._lookup_unpacked_raw(file_path, consume=False)
+
+    def _take_unpacked_raw(self, file_path: str):
+        return self._lookup_unpacked_raw(file_path, consume=True)
+
+    def _lookup_unpacked_raw(self, file_path: str, *, consume: bool):
         key = os.path.normcase(os.path.abspath(file_path))
         with self._unpacked_raw_lock:
             unpacked = self._unpacked_raw_slots.get(key)
             if unpacked is not None:
-                self._unpacked_raw_slots.move_to_end(key)
-            return unpacked
-
-    def _take_unpacked_raw(self, file_path: str):
-        key = os.path.normcase(os.path.abspath(file_path))
-        with self._unpacked_raw_lock:
-            return self._unpacked_raw_slots.pop(key, None)
+                if consume:
+                    self._unpacked_raw_slots.pop(key)
+                else:
+                    self._unpacked_raw_slots.move_to_end(key)
+        identity = getattr(unpacked, "source_identity", None)
+        if identity is not None and identity != (key, *_edit_base_file_ident(file_path)):
+            with self._unpacked_raw_lock:
+                if self._unpacked_raw_slots.get(key) is unpacked:
+                    del self._unpacked_raw_slots[key]
+            return None
+        return unpacked
 
     @staticmethod
     def _adjustment_fingerprint(adj: dict, shape) -> tuple:
@@ -790,6 +833,15 @@ class UnifiedImageProcessor:
                 use_full_resolution=use_full_resolution,
                 apply_lens_correction=apply_lens_correction,
             )
+            if result is not None:
+                # Fit the Camera Match curve here, on the decode worker, so
+                # the Adjust panel / export only do a cache lookup.
+                try:
+                    from camera_match import ensure_curve
+
+                    ensure_curve(file_path, result)
+                except Exception:
+                    pass
             if result is not None and not use_full_resolution:
                 result = cap_working_edit_base(result)
                 with _EDIT_BASE_LRU_LOCK:
@@ -820,6 +872,18 @@ class UnifiedImageProcessor:
         )
 
         try:
+            # Linear DNGs this app wrote (noise stack / AI denoise): read the
+            # 16-bit data directly with its BaselineExposure headroom, so the
+            # result reopens exactly as it was saved. LibRaw would rescale it
+            # to the data maximum and ignore BaselineExposure.
+            try:
+                from linear_dng import read_rawviewer_linear_dng
+
+                own_dng = read_rawviewer_linear_dng(file_path, half_size=not use_full_resolution)
+            except Exception:
+                own_dng = None
+            if own_dng is not None:
+                return own_dng
             if not is_raw_file(file_path):
                 try:
                     import cv2
@@ -835,6 +899,11 @@ class UnifiedImageProcessor:
                     # the RAW branch below returns. So >8-bit sources are
                     # normalised to float32 and travel the same high-precision
                     # path, while 8-bit files stay uint8 and cost nothing.
+                    if os.path.splitext(file_path)[1].lower() in _HEIF_EXTS:
+                        heif = _decode_heif_edit_base(file_path)
+                        # Upright already (libheif applies irot/imir): skip
+                        # the EXIF rotation below, which would turn it twice.
+                        return heif
                     raw_img = cv2.imread(file_path, cv2.IMREAD_UNCHANGED)
                     img = _normalise_raster_edit_base(raw_img)
                     if img is None:
@@ -936,6 +1005,9 @@ class UnifiedImageProcessor:
                             rgb_image = None
 
                     if rgb_image is None:
+                        from rawpy_gil import warm_file_head
+
+                        warm_file_head(file_path)
                         with _rawpy_global_lock:
                             raw_ctx = rawpy_imread_warm(file_path)
                         with raw_ctx as raw:
@@ -951,10 +1023,39 @@ class UnifiedImageProcessor:
                         mul = get_corrected_camera_wb(file_path) or cam_mul_for_scale
                         if mul is None and edit_params.get("user_wb"):
                             mul = edit_params.get("user_wb")
+                        # Process-pool decode returns only pixels; read lightweight
+                        # header WB once rather than triggering a 2nd AHD postprocess.
+                        if mul is None and rgb_image is not None and rgb_image.dtype == np.uint16:
+                            try:
+                                from rawpy_gil import warm_file_head
+
+                                warm_file_head(file_path)
+                                with _rawpy_global_lock:
+                                    raw_hdr = rawpy_imread_warm(file_path)
+                                with raw_hdr as _rh:
+                                    mul = list(_rh.camera_whitebalance or [])
+                            except Exception:
+                                mul = None
                     except Exception:
                         mul = cam_mul_for_scale
                     if rgb_image is not None and rgb_image.dtype == np.uint16:
-                        rgb_image = linearize_reconstruct_edit_base(rgb_image, mul)
+                        measured = None
+                        if int(edit_params.get("highlight_mode", 0) or 0) > 0:
+                            from raw_tone_recovery import (
+                                measure_reconstruct_browse_gain,
+                                wb_multipliers_valid,
+                            )
+
+                            if not wb_multipliers_valid(mul):
+                                try:
+                                    measured = measure_reconstruct_browse_gain(
+                                        file_path, edit_params, rgb_image
+                                    )
+                                except Exception:
+                                    measured = None
+                        rgb_image = linearize_reconstruct_edit_base(
+                            rgb_image, mul, gain=measured
+                        )
                 except Exception as libraw_err:
                     _unsup_cls = getattr(
                         sys.modules.get("rawpy"), "LibRawFileUnsupportedError", None
@@ -1310,10 +1411,11 @@ class UnifiedImageProcessor:
 
             # Prefer the fast unpack path so a later full decode can reuse
             # the mosaic (same stash as fit-view half in _process_raw_image).
+            # no_auto_bright=True is required by fast_raw_decode.params_supported_half.
             half_params = {
                 "half_size": True,
                 "use_camera_wb": True,
-                "no_auto_bright": False,
+                "no_auto_bright": True,
                 "output_bps": 8,
                 "user_flip": 0,
             }
@@ -1329,13 +1431,15 @@ class UnifiedImageProcessor:
                         self._stash_unpacked_raw(file_path, unpacked)
             if rgb is None:
                 import rawpy
+                from rawpy_gil import warm_file_head
 
+                warm_file_head(file_path)
                 with _rawpy_global_lock:
                     with rawpy_imread_warm(file_path) as raw:
                         rgb = raw.postprocess(
                             half_size=True,
                             use_camera_wb=True,
-                            no_auto_bright=False,
+                            no_auto_bright=True,
                             output_bps=8,
                         )
             if rgb is None or rgb.size == 0:

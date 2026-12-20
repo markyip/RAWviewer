@@ -6,6 +6,15 @@ import numpy as np
 
 
 def _luma(img: np.ndarray) -> np.ndarray:
+    if img.ndim == 3 and img.shape[2] == 3:
+        try:
+            from rawviewer_core_bridge import rust_rgb_luma_f32
+
+            y = rust_rgb_luma_f32(img)
+            if y is not None:
+                return y
+        except Exception:
+            pass
     from raw_tone_recovery import _luminance
 
     return _luminance(img)
@@ -43,6 +52,18 @@ def _unsharp_luma(img: np.ndarray, sigma: float, amount: float) -> np.ndarray:
     # Skip the redundant copy astype() does when img is already float32
     # (measured ~17ms/call at 32MP); clip() below allocates once regardless.
     img32 = img if img.dtype == np.float32 else img.astype(np.float32)
+    if img32.ndim == 3 and img32.shape[2] == 3:
+        try:
+            from rawviewer_core_bridge import rust_rgb_luma_f32, rust_unsharp_luma_f32
+
+            y = rust_rgb_luma_f32(img32)
+            if y is not None:
+                blurred = _gaussian_blur_luma(y, sigma)
+                rust_out = rust_unsharp_luma_f32(img32, y, blurred, float(amount))
+                if rust_out is not None:
+                    return rust_out
+        except Exception:
+            pass
     work = np.clip(img32, 0.0, 1.0)
     if not work.flags["C_CONTIGUOUS"]:
         work = np.ascontiguousarray(work)
@@ -112,13 +133,28 @@ def apply_defringe(display_linear: np.ndarray, amount: float) -> np.ndarray:
     if val <= 0.0:
         return display_linear
     s = val / 100.0
+    if display_linear.ndim == 3 and display_linear.shape[2] == 3:
+        try:
+            from rawviewer_core_bridge import rust_defringe_f32, rust_rgb_luma_f32
+
+            img32 = (
+                display_linear
+                if display_linear.dtype == np.float32
+                else display_linear.astype(np.float32)
+            )
+            lum2d = rust_rgb_luma_f32(img32)
+            if lum2d is not None:
+                blurred_lum = _gaussian_blur_luma(lum2d, 1.5)
+                rust_out = rust_defringe_f32(img32, lum2d, blurred_lum, s)
+                if rust_out is not None:
+                    return rust_out
+        except Exception:
+            pass
     img = np.clip(display_linear.astype(np.float32), 0.0, 1.0)
     lum2d = _luma(img)
 
     r, g, b = img[:, :, 0:1], img[:, :, 1:2], img[:, :, 2:3]
-    purple = np.clip(r + b - 2.0 * g, 0.0, None)
-    green = np.clip(2.0 * g - r - b, 0.0, None)
-    fringe = np.maximum(purple, green)
+    fringe = np.abs(r + b - np.float32(2.0) * g)
     # np.max/min(img, axis=-1) is ~8x slower than a direct 3-way elementwise
     # chain for a size-3 last axis (measured 356ms vs 45ms at 32MP) -- numpy's
     # generic axis-reduce machinery doesn't specialize for this shape.
@@ -138,7 +174,8 @@ def apply_defringe(display_linear: np.ndarray, amount: float) -> np.ndarray:
         np.subtract(img[:, :, c], lum2d, out=out[:, :, c])
         np.multiply(out[:, :, c], factor2d, out=out[:, :, c])
         np.add(out[:, :, c], lum2d, out=out[:, :, c])
-    return np.clip(out, 0.0, None)
+    np.clip(out, 0.0, None, out=out)
+    return out
 
 
 def apply_detail_enhancements(display_linear: np.ndarray, merged: dict[str, float]) -> np.ndarray:

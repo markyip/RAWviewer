@@ -2251,8 +2251,34 @@ class MobileCLIPONNXBackend:
         gc.collect()
 
 
+# Image/text embedding families the index can use (rows key on MODEL_ID).
+_EMBEDDING_MODEL_PREFIXES = ("mobileclip-", "siglip2-")
+
+
+# An OCR photo slower than this (load + recognise) is logged with the split.
+OCR_SLOW_PHOTO_S = float(os.environ.get("RAWVIEWER_OCR_SLOW_LOG_S", "2.0") or 2.0)
+
+
+def _embedding_family(model_name: str) -> str:
+    return "siglip2" if (model_name or "").startswith("siglip2-") else "mobileclip"
+
+
 def resolve_mobileclip_backend() -> Any:
-    """Prefer platform-native; then ONNX; then Core ML fallback."""
+    """The Smart Search embedding backend.
+
+    Settings -> AI & Models -> Search model picks SigLIP 2 (multilingual) via
+    RAWVIEWER_SEARCH_MODEL=siglip2; otherwise MobileCLIP: platform-native
+    first, then ONNX, then Core ML fallback.
+    """
+    try:
+        from siglip2_search import SigLIP2ONNXBackend, search_model_choice
+
+        if search_model_choice() == "siglip2":
+            # Returned even when not downloaded yet, like the MobileCLIP
+            # branch below, so the download prompt can fetch it.
+            return SigLIP2ONNXBackend()
+    except Exception:
+        pass
     if sys.platform == "darwin":
         # Prefer Core ML on macOS (single shipped class: MobileCLIPCoreMLBackend / S2)
         for cls in (MobileCLIPCoreMLBackend,):
@@ -2532,7 +2558,9 @@ def _semantic_text_variants(text: str) -> List[str]:
         return out
     word = tokens[0]
     low = word.lower()
-    if len(low) < 3 or not low.isalpha():
+    if len(low) < 3 or not low.isalpha() or not low.isascii():
+        # Plurals and the English prompt only make sense for English words;
+        # "a photo of 狗" / "狗s" would only blur a multilingual query.
         return out
     if low.endswith("s") and len(low) > 3 and not low.endswith("ss"):
         add(word[:-1])
@@ -2866,14 +2894,14 @@ class SemanticImageIndex:
         conn.execute(
             """
             UPDATE semantic_index
-            SET semantic_ready = 1, dim = 0, embedding = ?, updated_at = ?
-            WHERE file_path = ? AND model_name = ? AND file_size = ? AND mtime_ns = ?
+            SET semantic_ready = 1, dim = 0, embedding = ?, updated_at = ?, model_name = ?
+            WHERE file_path = ? AND file_size = ? AND mtime_ns = ?
             """,
             (
                 b"",
                 float(time.time()),
-                canonical_fp,
                 self.model_name,
+                canonical_fp,
                 int(st.st_size),
                 self._mtime_ns_from_stat(st),
             ),
@@ -2981,6 +3009,24 @@ class SemanticImageIndex:
             "CREATE INDEX IF NOT EXISTS idx_custom_pred_model_label "
             "ON custom_model_predictions(model_id, label)"
         )
+        # Vectors of the Search model that is NOT active (MobileCLIP vs
+        # SigLIP 2), kept so switching back swaps them in instead of
+        # re-embedding the library. One row per file and model family; only
+        # restored while the file is unchanged (size + mtime).
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS semantic_embedding_store (
+                file_path TEXT NOT NULL,
+                family TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                dim INTEGER NOT NULL,
+                embedding BLOB NOT NULL,
+                file_size INTEGER NOT NULL,
+                mtime_ns INTEGER NOT NULL,
+                PRIMARY KEY (file_path, family)
+            )
+            """
+        )
         # Backward-compatible migration for existing DBs created before GPS fields.
         cols = {
             r[1]
@@ -3030,6 +3076,13 @@ class SemanticImageIndex:
             self._conn.execute("ALTER TABLE semantic_index ADD COLUMN face_count INTEGER")
         if "orientation" not in cols:
             self._conn.execute("ALTER TABLE semantic_index ADD COLUMN orientation INTEGER")
+        # Text in the photo (signs, documents), from on-device OCR. ocr_sig is
+        # "size:mtime_ns" of the file it was read from, so an edited file is
+        # read again.
+        if "ocr_text" not in cols:
+            self._conn.execute("ALTER TABLE semantic_index ADD COLUMN ocr_text TEXT")
+        if "ocr_sig" not in cols:
+            self._conn.execute("ALTER TABLE semantic_index ADD COLUMN ocr_sig TEXT")
         self._conn.commit()
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_semantic_signature_model ON semantic_index(file_signature, model_name)"
@@ -3062,7 +3115,7 @@ class SemanticImageIndex:
         return resolve_mobileclip_backend().available()
 
     def semantic_backend_error(self) -> str:
-        if self.model_name.startswith("mobileclip-"):
+        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
             backend = self._mobileclip_backend or resolve_mobileclip_backend()
             return backend.availability_error()
         return (
@@ -3071,7 +3124,7 @@ class SemanticImageIndex:
         )
 
     def mobileclip_supports_hub_download(self) -> bool:
-        if not self.model_name.startswith("mobileclip-"):
+        if not self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
             return False
         backend = self.backend
         return bool(getattr(backend, "SUPPORTS_HUB_DOWNLOAD", False))
@@ -3079,7 +3132,7 @@ class SemanticImageIndex:
     def download_semantic_backend_assets(
         self, progress_callback: Optional[Callable[[str], None]] = None
     ) -> str:
-        if self.model_name.startswith("mobileclip-"):
+        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
             backend = self._mobileclip_backend or resolve_mobileclip_backend()
             path = backend.download_assets(progress_callback=progress_callback)
             self._mobileclip_backend = backend
@@ -3905,6 +3958,10 @@ class SemanticImageIndex:
                     _FACE_DETECTOR_NET = None
                     _FACE_DETECTOR_LOCK = threading.Lock()
 
+                # OpenCV 5 removed the Caffe importer; skip this fallback there
+                # (before downloading 10 MB of Caffe weights it could never load).
+                if not hasattr(cv2.dnn, "readNetFromCaffe"):
+                    return 0
                 if _FACE_DETECTOR_NET is None:
                     with _FACE_DETECTOR_LOCK:
                         if _FACE_DETECTOR_NET is None:
@@ -4040,21 +4097,21 @@ class SemanticImageIndex:
         conn.execute(
             """
             UPDATE semantic_index
-            SET semantic_ready = -1, dim = 0, embedding = ?, updated_at = ?
-            WHERE file_path = ? AND model_name = ? AND file_size = ? AND mtime_ns = ?
+            SET semantic_ready = -1, dim = 0, embedding = ?, updated_at = ?, model_name = ?
+            WHERE file_path = ? AND file_size = ? AND mtime_ns = ?
             """,
             (
                 b"",
                 float(time.time()),
-                canonical_fp,
                 self.model_name,
+                canonical_fp,
                 int(st.st_size),
                 self._mtime_ns_from_stat(st),
             ),
         )
 
     def _encode_image(self, file_path: str) -> np.ndarray:
-        if self.model_name.startswith("mobileclip-"):
+        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
             backend = self._mobileclip_backend or resolve_mobileclip_backend()
             err = backend.availability_error()
             if err:
@@ -4078,7 +4135,7 @@ class SemanticImageIndex:
         paths = [p for p in (file_paths or []) if p]
         if not paths:
             return []
-        if self.model_name.startswith("mobileclip-"):
+        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
             backend = self._mobileclip_backend or resolve_mobileclip_backend()
             err = backend.availability_error()
             if err:
@@ -4093,7 +4150,7 @@ class SemanticImageIndex:
     def _semantic_batch_cache_key(self, accel_detail: str = "") -> str:
         ep = ""
         try:
-            if self.model_name.startswith("mobileclip-"):
+            if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
                 backend = self._mobileclip_backend or resolve_mobileclip_backend()
                 self._mobileclip_backend = backend
                 if isinstance(backend, MobileCLIPONNXBackend):
@@ -4127,7 +4184,7 @@ class SemanticImageIndex:
             return 1
 
         is_coreml = False
-        if self.model_name.startswith("mobileclip-"):
+        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
             backend = self._mobileclip_backend or resolve_mobileclip_backend()
             self._mobileclip_backend = backend
             is_coreml = isinstance(backend, MobileCLIPCoreMLBackend)
@@ -4313,7 +4370,7 @@ class SemanticImageIndex:
         return int(best_batch)
 
     def _encode_text(self, text: str) -> np.ndarray:
-        if self.model_name.startswith("mobileclip-"):
+        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
             backend = self._mobileclip_backend or resolve_mobileclip_backend()
             err = backend.availability_error()
             if err:
@@ -5155,6 +5212,7 @@ class SemanticImageIndex:
         skipped = skipped_companions
         failed = 0
         pending_for_semantic: List[tuple[str, os.stat_result]] = []
+        other_family_items: List[tuple[str, os.stat_result]] = []
         progress_album_total = album_total if album_total > 0 else total
         progress_indexed_base = max(0, album_indexed_base)
         
@@ -5189,7 +5247,7 @@ class SemanticImageIndex:
                 chunk = unique_canonical[i:i+chunk_size]
                 qs = ",".join(["?"] * len(chunk))
                 cursor = conn.execute(
-                    f"SELECT file_path, file_mtime, file_size, semantic_ready, dim, gps_lat, city FROM semantic_index WHERE file_path IN ({qs})",
+                    f"SELECT file_path, file_mtime, file_size, semantic_ready, dim, gps_lat, city, model_name FROM semantic_index WHERE file_path IN ({qs})",
                     chunk
                 )
                 for row in cursor.fetchall():
@@ -5199,7 +5257,8 @@ class SemanticImageIndex:
                         "semantic_ready": row[3],
                         "dim": row[4],
                         "gps_lat": row[5],
-                        "city": row[6]
+                        "city": row[6],
+                        "model_name": row[7],
                     }
             logger.info(f"[INDEX] Pre-fetch completed in {time.time() - t0:.4f}s. Found {len(existing_meta)} matches in database.")
 
@@ -5227,9 +5286,20 @@ class SemanticImageIndex:
                         row = existing_meta[canonical_fp]
                         sr = int(row["semantic_ready"] or 0)
                         dim = _coerce_int(self._row_value(row, "dim"))
+                        other_family = (
+                            # Embedded by the other model family (Search model
+                            # switched in Settings): swap in a stored vector
+                            # for this one, or re-embed.
+                            bool(run_semantic_embeddings)
+                            and sr == 1
+                            and _embedding_family(str(row.get("model_name") or ""))
+                            != _embedding_family(self.model_name)
+                        )
                         needs_semantic = (sr == 0) or (
                             bool(run_semantic_embeddings) and sr == 1 and dim == 0
-                        )
+                        ) or other_family
+                        if other_family:
+                            other_family_items.append((canonical_fp, st))
                         if needs_semantic:
                             pending_for_semantic.append((canonical_fp, st))
                         else:
@@ -5239,6 +5309,19 @@ class SemanticImageIndex:
                     continue
 
             logger.info(f"[INDEX] Needs metadata extraction: {len(to_extract)} files. Already indexed & skipped: {skipped} files.")
+
+            # Changed files (already in the index, new size/mtime): any vector
+            # kept for the other Search model is stale now.
+            changed = [cp for cp, _st in to_extract if cp in existing_meta]
+            for i in range(0, len(changed), 900):
+                part = changed[i : i + 900]
+                try:
+                    conn.execute(
+                        f"DELETE FROM semantic_embedding_store WHERE file_path IN ({','.join(['?'] * len(part))})",
+                        part,
+                    )
+                except sqlite3.Error:
+                    break
 
             # 1.3 Parallel extraction of metadata
             total_extract = len(to_extract)
@@ -5351,7 +5434,39 @@ class SemanticImageIndex:
                     total_face,
                 )
 
+            # Phase 1.9: Search model switched back -- swap stored vectors in
+            # (and keep the outgoing model's) instead of re-embedding.
+            if other_family_items:
+                restored = self._swap_family_embeddings(conn, other_family_items)
+                if restored:
+                    pending_for_semantic = [it for it in pending_for_semantic if it[0] not in restored]
+                    total_sem = len(pending_for_semantic)
+                    indexed += len(restored)
+                    logger.info(
+                        "[INDEX] Restored %d stored %s embeddings (no re-embed needed)",
+                        len(restored),
+                        _embedding_family(self.model_name),
+                    )
+
             # Phase 2: semantic embeddings (search-critical). Run before face scan.
+            if total_sem > 0 and run_semantic_embeddings and self.model_name.startswith(
+                _EMBEDDING_MODEL_PREFIXES
+            ):
+                try:
+                    backend_err = (self._mobileclip_backend or resolve_mobileclip_backend()).availability_error()
+                except Exception as exc:
+                    backend_err = str(exc) or "backend unavailable"
+                if backend_err:
+                    # Model files not on disk (e.g. Search model just switched
+                    # to SigLIP 2 and the download was declined). Leave these
+                    # rows untouched -- encoding would fail per photo and mark
+                    # each one unindexable (-1) for good, and the metadata-only
+                    # path would wipe the other model's embeddings.
+                    logger.warning(
+                        "[INDEX] Semantic pass skipped for %d files: %s", total_sem, backend_err
+                    )
+                    pending_for_semantic = []
+                    total_sem = 0
             if total_sem > 0:
                 self._wait_if_paused()
                 if run_semantic_embeddings:
@@ -5368,7 +5483,7 @@ class SemanticImageIndex:
                     sem_gpu_accel = False
                     sem_accel_detail = "unknown"
                     try:
-                        if self.model_name.startswith("mobileclip-"):
+                        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
                             backend = self._mobileclip_backend or resolve_mobileclip_backend()
                             self._mobileclip_backend = backend
                             if isinstance(backend, MobileCLIPONNXBackend):
@@ -5404,7 +5519,7 @@ class SemanticImageIndex:
                         sem_accel_detail,
                     )
                     try:
-                        if self.model_name.startswith("mobileclip-"):
+                        if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
                             backend = self._mobileclip_backend or resolve_mobileclip_backend()
                             self._mobileclip_backend = backend
                             if isinstance(backend, MobileCLIPONNXBackend):
@@ -5456,9 +5571,14 @@ class SemanticImageIndex:
                         self._wait_if_paused()
                         batch_items = pending_for_semantic[batch_start : batch_start + batch_size]
                         batch_paths = [cp for cp, _ in batch_items]
+                        batch_model = self.model_name
                         try:
                             t_batch_neural = time.time()
                             vecs = self._encode_images_best_effort(batch_paths)
+                            if self.model_name != batch_model:
+                                # Search model switched in Settings mid-batch:
+                                # these vectors belong to the old model.
+                                raise IndexAborted("search model changed")
                             t_batch_dur = time.time() - t_batch_neural
                             t_encode_cpu += t_batch_dur
                             if t_batch_dur > 0.5:
@@ -5472,15 +5592,15 @@ class SemanticImageIndex:
                                 conn.execute(
                                     """
                                     UPDATE semantic_index
-                                    SET dim = ?, embedding = ?, semantic_ready = 1, updated_at = ?
-                                    WHERE file_path = ? AND model_name = ? AND file_size = ? AND mtime_ns = ?
+                                    SET dim = ?, embedding = ?, semantic_ready = 1, updated_at = ?, model_name = ?
+                                    WHERE file_path = ? AND file_size = ? AND mtime_ns = ?
                                     """,
                                     (
                                         int(vec.size),
                                         self._to_blob(vec),
                                         float(time.time()),
-                                        canonical_fp,
                                         self.model_name,
+                                        canonical_fp,
                                         int(st.st_size),
                                         self._mtime_ns_from_stat(st),
                                     ),
@@ -5500,6 +5620,8 @@ class SemanticImageIndex:
                                     progress_album_total,
                                     format_index_progress("Semantic", int(progress_indexed_base + total_sem * 0.1 + i * 0.9), progress_album_total),
                                 )
+                        except IndexAborted:
+                            raise
                         except Exception as batch_exc:
                             logger.warning(
                                 "[INDEX] Batch semantic encode failed (size=%d): %s. Falling back to per-image.",
@@ -5511,6 +5633,8 @@ class SemanticImageIndex:
                                 try:
                                     t_single_neural = time.time()
                                     vec = self._encode_image(canonical_fp)
+                                    if self.model_name != batch_model:
+                                        raise IndexAborted("search model changed")
                                     t_neural_dur = time.time() - t_single_neural
                                     t_encode_cpu += t_neural_dur
                                     if t_neural_dur > 0.5:
@@ -5520,15 +5644,15 @@ class SemanticImageIndex:
                                     conn.execute(
                                         """
                                         UPDATE semantic_index
-                                        SET dim = ?, embedding = ?, semantic_ready = 1, updated_at = ?
-                                        WHERE file_path = ? AND model_name = ? AND file_size = ? AND mtime_ns = ?
+                                        SET dim = ?, embedding = ?, semantic_ready = 1, updated_at = ?, model_name = ?
+                                        WHERE file_path = ? AND file_size = ? AND mtime_ns = ?
                                         """,
                                         (
                                             int(vec.size),
                                             self._to_blob(vec),
                                             float(time.time()),
-                                            canonical_fp,
                                             self.model_name,
+                                            canonical_fp,
                                             int(st.st_size),
                                             self._mtime_ns_from_stat(st),
                                         ),
@@ -5539,6 +5663,8 @@ class SemanticImageIndex:
                                     if batch_writes >= commit_every:
                                         conn.commit()
                                         batch_writes = 0
+                                except IndexAborted:
+                                    raise
                                 except Exception as e:
                                     logger.warning(
                                         "[INDEX] Skipping semantic embedding for %s: %s",
@@ -5665,6 +5791,15 @@ class SemanticImageIndex:
                     progress_indexed_base=progress_indexed_base,
                 )
 
+            # Phase 3b: text in photos (signs, menus, documents) for search.
+            self._run_ocr_pass(
+                [self._canonical_path(p) for p in filtered_paths if p],
+                conn,
+                progress_callback,
+                progress_album_total=progress_album_total,
+                progress_indexed_base=progress_indexed_base,
+            )
+
             # Phase 4: per-model opt-in custom classifiers (manual trigger by default).
             try:
                 from custom_models import enabled_custom_models
@@ -5697,6 +5832,278 @@ class SemanticImageIndex:
             "faces_deferred": int(faces_deferred),
             "faces_pending": total_face if faces_deferred else 0,
         }
+
+    def _run_ocr_pass(
+        self,
+        canonical_paths: Sequence[str],
+        conn,
+        progress_callback: ProgressCallback = None,
+        *,
+        progress_album_total: int = 0,
+        progress_indexed_base: int = 0,
+    ) -> int:
+        """Read text in each indexed photo once (per file version).
+
+        Runs after embeddings and faces, pauses with the indexer, and is
+        skipped where no on-device OCR exists (photo_ocr.ocr_enabled()).
+        Returns the number of files read.
+        """
+        try:
+            import photo_ocr
+        except Exception:
+            return 0
+        if not canonical_paths or not photo_ocr.ocr_enabled():
+            return 0
+        import logging
+
+        logger = logging.getLogger(__name__)
+        pending: List[tuple] = []
+        paths = list(dict.fromkeys(canonical_paths))
+        for start in range(0, len(paths), 500):
+            chunk = paths[start : start + 500]
+            ph = ",".join(["?"] * len(chunk))
+            for fp, size, mns, sig in conn.execute(
+                f"SELECT file_path, file_size, mtime_ns, ocr_sig FROM semantic_index WHERE file_path IN ({ph})",
+                chunk,
+            ).fetchall():
+                want = f"{_coerce_int(size)}:{_coerce_int(mns)}"
+                if sig != want:
+                    pending.append((fp, want))
+        if not pending:
+            return 0
+        logger.info("[INDEX] Reading text in %d photos (OCR)", len(pending))
+        # Decode + Vision per photo is heavy, like the face scan: hold the
+        # gallery load throttle (pausing for the gallery still drops it).
+        self._acquire_load_throttle()
+        t0 = time.time()
+        done = 0
+        failures_in_row = 0
+        slow_logged = 0
+        for i, (fp, want) in enumerate(pending, 1):
+            self._wait_if_paused()
+            t_load = time.perf_counter()
+            img = photo_ocr.load_image_for_ocr(fp)
+            load_s = time.perf_counter() - t_load
+            rec_s = 0.0
+            if img is None:
+                # Unreadable file: remember that for this version of the file
+                # (a changed file has a new signature and is read again).
+                text = ""
+            else:
+                t_rec = time.perf_counter()
+                text = photo_ocr.recognize_text(img)
+                rec_s = time.perf_counter() - t_rec
+            if load_s + rec_s > OCR_SLOW_PHOTO_S and slow_logged < 20:
+                # Two unexplained 60 s+ passes were seen in development and
+                # never reproduced: say which half was slow when it happens.
+                slow_logged += 1
+                logger.warning(
+                    "[INDEX][OCR] slow photo %s: load %.2fs (%s) + recognise %.2fs (%s px, %d chars)",
+                    os.path.basename(fp),
+                    load_s,
+                    os.path.splitext(fp)[1].lower() or "?",
+                    rec_s,
+                    "x".join(str(d) for d in getattr(img, "shape", ())[:2]) or "-",
+                    len(text or ""),
+                )
+            if img is not None:
+                if text is None:
+                    # The recogniser itself failed: store nothing, so the
+                    # file is read on a later run; stop if it keeps failing.
+                    failures_in_row += 1
+                    if failures_in_row >= 5:
+                        logger.warning("[INDEX] OCR failing repeatedly; skipping the rest of this pass")
+                        break
+                    continue
+            failures_in_row = 0
+            conn.execute(
+                "UPDATE semantic_index SET ocr_text = ?, ocr_sig = ? WHERE file_path = ?",
+                (text[:4000], want, fp),
+            )
+            done += 1
+            if i % 20 == 0:
+                conn.commit()
+                if progress_callback:
+                    progress_callback(
+                        int(progress_indexed_base),
+                        int(progress_album_total),
+                        format_index_progress("Text", i, len(pending)),
+                    )
+        conn.commit()
+        logger.info("[INDEX] OCR read %d photos in %.1fs", done, time.time() - t0)
+        return done
+
+    def reset_embedding_backend(self) -> None:
+        """Forget the resolved backend after Settings changes the search model."""
+        old = self._mobileclip_backend
+        self._mobileclip_backend = None
+        self._model_name = None
+        if old is not None and hasattr(old, "release_gpu_sessions"):
+            try:
+                old.release_gpu_sessions()
+            except Exception:
+                pass
+
+    @staticmethod
+    def semantic_models_missing(backend_error: str) -> bool:
+        """True when the backend only lacks downloadable model files."""
+        e = backend_error or ""
+        return "Missing MobileCLIP" in e or "Missing SigLIP 2" in e
+
+    def semantic_min_score(self, default: float = 0.20) -> float:
+        """Cosine below which a photo does not match, for the active model
+        (SigLIP's cosines run lower than CLIP's)."""
+        try:
+            return float(getattr(self.backend, "MIN_SCORE", default))
+        except Exception:
+            return default
+
+    def search_is_multilingual(self) -> bool:
+        return bool(getattr(self.backend, "MULTILINGUAL", False))
+
+    def index_photo_text(self, file_paths: Sequence[str], progress_callback: ProgressCallback = None) -> int:
+        """Read text in photos that are indexed but not yet read (catch-up
+        for libraries indexed before OCR existed; build_index only sees the
+        files it is given). Own connection; pauses and aborts with indexing.
+        Returns the number of photos read."""
+        import sqlite3
+
+        try:
+            import photo_ocr
+
+            if not photo_ocr.ocr_enabled():
+                return 0
+        except Exception:
+            return 0
+        paths, _ = self._filter_duplicate_raw_companions(list(file_paths or []))
+        if not paths:
+            return 0
+        conn = sqlite3.connect(self.db_path, timeout=60.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=60000")
+        try:
+            return self._run_ocr_pass([self._canonical_path(p) for p in paths if p], conn, progress_callback)
+        except IndexAborted:
+            return 0
+        finally:
+            self._release_load_throttle()
+            conn.close()
+
+    def search_ocr_text(
+        self, query: str, candidate_paths: Sequence[str], top_k: int = 500
+    ) -> List[SearchHit]:
+        """Photos whose recognised text matches ``query`` (no embeddings needed)."""
+        import photo_ocr
+
+        terms = photo_ocr.query_terms(query)
+        if not terms:
+            return []
+        hits = []
+        limit = max(1, int(top_k))
+        path_map = {self._canonical_path(p): p for p in candidate_paths if p}
+        for r in self._fetch_rows_for_paths(candidate_paths, include_embedding=False):
+            t = photo_ocr.terms_match_score(terms, str(self._row_value(r, "ocr_text") or ""))
+            if t >= 1.0:  # every content word written in the photo
+                hits.append(self._hit_from_row(r, 0.5, path_map))
+                if len(hits) == limit:  # equal scores, preserve input order
+                    break
+        return hits
+
+    def _hit_from_row(self, r, score: float, path_map: Optional[Dict[str, str]] = None) -> SearchHit:
+        """SearchHit for an index row; ``path_map`` (canonical -> caller's
+        path) returns the caller's spelling of the path."""
+        fp = str(r["file_path"])
+        if path_map:
+            fp = path_map.get(self._canonical_path(fp), fp)
+        return SearchHit(
+            file_path=fp,
+            score=float(score),
+            file_name=str(r["file_name"] or os.path.basename(fp)),
+            capture_time=str(r["capture_time"] or ""),
+            camera_model=str(r["camera_model"] or ""),
+            lens_model=str(r["lens_model"] or ""),
+            iso=_coerce_int(r["iso"]),
+            gps_lat=_coerce_float(r["gps_lat"]),
+            gps_lon=_coerce_float(r["gps_lon"]),
+            city=str(r["city"] or ""),
+            landmark=str(r["landmark"] or ""),
+            admin1=str(r["admin1"] or ""),
+            country=str(r["country"] or ""),
+            country_code=str(r["country_code"] or ""),
+            face_count=_coerce_int(r["face_count"]),
+        )
+
+    def _swap_family_embeddings(self, conn, items) -> set:
+        """Keep the outgoing family's vectors; restore stored ones for the
+        active family where the file is unchanged. Returns restored paths."""
+        cur_family = _embedding_family(self.model_name)
+        restored: set = set()
+        for start in range(0, len(items), 400):
+            chunk = items[start : start + 400]
+            ph = ",".join(["?"] * len(chunk))
+            paths = [cp for cp, _ in chunk]
+            current = {
+                r[0]: r
+                for r in conn.execute(
+                    f"SELECT file_path, model_name, dim, embedding, file_size, mtime_ns "
+                    f"FROM semantic_index WHERE file_path IN ({ph}) AND semantic_ready = 1",
+                    paths,
+                ).fetchall()
+            }
+            stored = {
+                r[0]: r
+                for r in conn.execute(
+                    f"SELECT file_path, model_name, dim, embedding, file_size, mtime_ns "
+                    f"FROM semantic_embedding_store WHERE family = ? AND file_path IN ({ph})",
+                    [cur_family, *paths],
+                ).fetchall()
+            }
+            for cp, st in chunk:
+                size, mns = int(st.st_size), self._mtime_ns_from_stat(st)
+                cur = current.get(cp)
+                if cur is not None and cur[2] and cur[3] and _embedding_family(str(cur[1] or "")) != cur_family:
+                    # Stamped with the size/mtime the vector was made from
+                    # (the index row's), not today's stat: a file edited
+                    # since must not get it back later.
+                    conn.execute(
+                        "INSERT OR REPLACE INTO semantic_embedding_store "
+                        "(file_path, family, model_name, dim, embedding, file_size, mtime_ns) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (cp, _embedding_family(str(cur[1])), str(cur[1]), int(cur[2]), cur[3], int(cur[4] or 0), int(cur[5] or 0)),
+                    )
+                got = stored.get(cp)
+                if got is None:
+                    continue
+                if str(got[1] or "") != self.model_name:
+                    # Same family, other variant (e.g. another MobileCLIP
+                    # size, other dim): keep it for that variant, re-embed.
+                    continue
+                if int(got[4]) != size or int(got[5]) != mns or not got[2]:
+                    # File changed since that vector was made: useless now.
+                    conn.execute(
+                        "DELETE FROM semantic_embedding_store WHERE file_path = ? AND family = ?",
+                        (cp, cur_family),
+                    )
+                    continue
+                c = conn.execute(
+                    "UPDATE semantic_index SET dim = ?, embedding = ?, model_name = ?, "
+                    "semantic_ready = 1, updated_at = ? WHERE file_path = ? AND file_size = ? AND mtime_ns = ?",
+                    (int(got[2]), got[3], str(got[1]), float(time.time()), cp, size, mns),
+                )
+                if c.rowcount:
+                    restored.add(cp)
+                    # Live in semantic_index again: no second copy.
+                    conn.execute(
+                        "DELETE FROM semantic_embedding_store WHERE file_path = ? AND family = ?",
+                        (cp, cur_family),
+                    )
+        conn.commit()
+        return restored
+
+    def _row_from_other_family(self, row) -> bool:
+        """Row embedded by the other Search model (MobileCLIP vs SigLIP 2)."""
+        name = str(self._row_value(row, "model_name") or "")
+        return bool(name) and _embedding_family(name) != _embedding_family(self.model_name)
 
     def get_index_coverage(self, file_paths: Sequence[str]) -> Dict[str, int]:
         """
@@ -5754,7 +6161,7 @@ class SemanticImageIndex:
                 continue
             sr = _coerce_int(self._row_value(row, "semantic_ready"))
             dim = _coerce_int(self._row_value(row, "dim"))
-            if sr == 1 and dim > 0:
+            if sr == 1 and dim > 0 and not self._row_from_other_family(row):
                 embeddable += 1
             elif sr == -1:
                 skipped += 1
@@ -5804,7 +6211,9 @@ class SemanticImageIndex:
             row = row_map.get(cp)
             sr = _coerce_int(self._row_value(row, 'semantic_ready')) if row else 0
             dim = _coerce_int(self._row_value(row, 'dim')) if row else 0
-            if (not row) or sr == 0 or (sr == 1 and dim == 0):
+            if (not row) or sr == 0 or (sr == 1 and dim == 0) or (
+                sr == 1 and self._row_from_other_family(row)
+            ):
                 pending.append(original)
                 continue
 
@@ -5915,8 +6324,11 @@ class SemanticImageIndex:
             row = row_map.get(cp)
             sr = _coerce_int(self._row_value(row, "semantic_ready")) if row else 0
             dim = _coerce_int(self._row_value(row, "dim")) if row else 0
-            # Match get_pending_paths: missing row, metadata-only (sr=0), or no embedding yet.
-            if (not row) or sr == 0 or (sr == 1 and dim == 0):
+            # Match get_pending_paths: missing row, metadata-only (sr=0), no
+            # embedding yet, or embedded by the other Search model family.
+            if (not row) or sr == 0 or (sr == 1 and dim == 0) or (
+                sr == 1 and self._row_from_other_family(row)
+            ):
                 pending.append(original)
 
         return pending
@@ -5994,6 +6406,14 @@ class SemanticImageIndex:
         it and let the recovered row take the name.
         """
         try:
+            # The other Search model's stored vector moves with the file.
+            self._conn.execute(
+                "UPDATE OR REPLACE semantic_embedding_store SET file_path = ? WHERE file_path = ?",
+                (new_path, old_path),
+            )
+        except Exception:
+            pass
+        try:
             self._conn.execute(
                 "UPDATE semantic_index SET file_path = ?, file_name = ? WHERE file_path = ?",
                 (new_path, os.path.basename(new_path), old_path),
@@ -6012,7 +6432,7 @@ class SemanticImageIndex:
                     "[SEMANTIC] could not re-key %s -> %s", old_path, new_path, exc_info=True
                 )
 
-    def _fetch_rows_for_paths(self, paths: Sequence[str]) -> List[MetadataRow]:
+    def _fetch_rows_for_paths(self, paths: Sequence[str], *, include_embedding: bool = True) -> List[MetadataRow]:
         """Bulk fetch rows for a list of paths using optimized batch queries."""
         if not paths:
             return []
@@ -6049,10 +6469,11 @@ class SemanticImageIndex:
             # prefer the current model's row so that semantic_ready/embedding are
             # correct; otherwise fall back to any row for the path.
             query = f"""
-                SELECT file_path, file_name, file_signature, dim, embedding, capture_time, 
+                SELECT file_path, file_name, file_signature, dim,
+                       {"embedding" if include_embedding else "NULL AS embedding"}, capture_time,
                        camera_model, lens_model, iso, gps_lat, gps_lon, width, height, 
                        city, landmark, admin1, country, country_code, face_count, semantic_ready,
-                       file_size, file_mtime, mtime_ns, model_name
+                       file_size, file_mtime, mtime_ns, model_name, ocr_text
                 FROM semantic_index
                 WHERE file_path IN ({placeholders})
                 ORDER BY
@@ -6339,16 +6760,16 @@ class SemanticImageIndex:
             return list(rows), ""
 
         # Normalize numeric filters so both styles work:
-        # - iso<800
-        # - iso < 800
+        # - iso<800 / rating>=3 / stars>=4
+        # - iso < 800 / rating >= 3
         raw = re.sub(
-            r"\b(iso|year|month|width|height)\s*(<=|>=|=|<|>)\s*(\d+)\b",
+            r"\b(iso|year|month|width|height|rating|stars?)\s*(<=|>=|=|<|>)\s*(\d+)\b",
             lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}",
             raw,
             flags=re.I,
         )
         raw = re.sub(
-            r"\b(iso|year|month|width|height)\s*:\s*(\d+)\b",
+            r"\b(iso|year|month|width|height|rating|stars?)\s*:\s*(\d+)\b",
             lambda m: f"{m.group(1)}={m.group(2)}",
             raw,
             flags=re.I,
@@ -6363,7 +6784,7 @@ class SemanticImageIndex:
         semantic_terms: List[str] = []
         filtered = list(rows)
 
-        num_pat = re.compile(r"^(iso|year|month|width|height)\s*(<=|>=|=|<|>)\s*(\d+)$", re.I)
+        num_pat = re.compile(r"^(iso|year|month|width|height|rating|stars?)\s*(<=|>=|=|<|>)\s*(\d+)$", re.I)
         date_like_pat = re.compile(r"^\d{4}(?:[:-]\d{1,2}){0,2}$")
 
         for token in parts:
@@ -6385,6 +6806,93 @@ class SemanticImageIndex:
                     filtered = [r for r in filtered if self._contains_loose(str(r["lens_model"] or ""), needle)]
                 continue
 
+            if low.startswith(("color:", "colour:")):
+                matched = True
+                rest = t.split(":", 1)[1].strip().lower()
+                if rest in ("any", "*"):
+                    filtered = [
+                        r for r in filtered
+                        if str(self._row_value(r, "color_label") or "").strip()
+                    ]
+                elif rest in ("none", "unlabeled", "empty"):
+                    filtered = [
+                        r for r in filtered
+                        if not str(self._row_value(r, "color_label") or "").strip()
+                    ]
+                elif rest:
+                    wanted_colors = {
+                        s.strip().lower()
+                        for s in re.split(r"[,;/|]", rest)
+                        if s.strip()
+                    }
+                    filtered = [
+                        r for r in filtered
+                        if str(self._row_value(r, "color_label") or "").strip().lower() in wanted_colors
+                    ]
+                continue
+
+            if low in ("has:color", "has:colour", "has:color_label"):
+                matched = True
+                filtered = [
+                    r for r in filtered
+                    if str(self._row_value(r, "color_label") or "").strip()
+                ]
+                continue
+
+            if low in ("no:color", "no:colour", "no:color_label"):
+                matched = True
+                filtered = [
+                    r for r in filtered
+                    if not str(self._row_value(r, "color_label") or "").strip()
+                ]
+                continue
+
+            if low.startswith(("keyword:", "keywords:", "kw:", "subject:")):
+                matched = True
+                rest = t.split(":", 1)[1].strip().lower()
+                if rest:
+                    needles = [s.strip() for s in re.split(r"[,;/|]", rest) if s.strip()]
+                    filtered = [
+                        r for r in filtered
+                        if any(
+                            self._contains_loose(str(self._row_value(r, "keywords_text") or ""), ndl)
+                            for ndl in needles
+                        )
+                    ]
+                continue
+
+            if low in ("has:keyword", "has:keywords", "has:kw"):
+                matched = True
+                filtered = [
+                    r for r in filtered
+                    if str(self._row_value(r, "keywords_text") or "").strip()
+                ]
+                continue
+
+            if low in ("no:keyword", "no:keywords", "no:kw"):
+                matched = True
+                filtered = [
+                    r for r in filtered
+                    if not str(self._row_value(r, "keywords_text") or "").strip()
+                ]
+                continue
+
+            if low in ("has:rating", "has:stars", "rated"):
+                matched = True
+                filtered = [
+                    r for r in filtered
+                    if _coerce_int(self._row_value(r, "rating")) > 0
+                ]
+                continue
+
+            if low in ("no:rating", "no:stars", "unrated"):
+                matched = True
+                filtered = [
+                    r for r in filtered
+                    if _coerce_int(self._row_value(r, "rating")) <= 0
+                ]
+                continue
+
             if low.startswith(("label:", "tag:", "class:", "model:")):
                 matched = True
                 needle = t.split(":", 1)[1].strip().lower()
@@ -6392,6 +6900,7 @@ class SemanticImageIndex:
                     filtered = [
                         r for r in filtered
                         if self._contains_loose(str(self._row_value(r, "custom_labels") or ""), needle)
+                        or str(self._row_value(r, "color_label") or "").strip().lower() == needle
                     ]
                 continue
 
@@ -6574,6 +7083,8 @@ class SemanticImageIndex:
                     filtered = [r for r in filtered if _ok(_coerce_int(self._row_value(r, "width")))]
                 elif key == "height":
                     filtered = [r for r in filtered if _ok(_coerce_int(self._row_value(r, "height")))]
+                elif key in ("rating", "star", "stars"):
+                    filtered = [r for r in filtered if _ok(_coerce_int(self._row_value(r, "rating")))]
                 continue
 
             if date_like_pat.match(low):
@@ -6598,8 +7109,8 @@ class SemanticImageIndex:
                 semantic_terms.append(t)
 
         filtered, semantic_terms = self._auto_match_metadata_keywords(filtered, semantic_terms)
-        # Auto-match bare search terms against installed custom model labels
-        # (e.g. typing "F-35" or "Typhoon" works instantly even without MobileCLIP).
+        # Auto-match bare search terms against installed custom model labels & XMP keywords
+        # (e.g. typing "F-35", "Typhoon", or a keyword works instantly even without MobileCLIP).
         if semantic_terms and filtered:
             remaining_terms: List[str] = []
             for term in semantic_terms:
@@ -6608,6 +7119,7 @@ class SemanticImageIndex:
                     label_hits = [
                         r for r in filtered
                         if self._contains_loose(str(self._row_value(r, "custom_labels") or ""), needle)
+                        or self._contains_loose(str(self._row_value(r, "keywords_text") or ""), needle)
                     ]
                     if label_hits:
                         filtered = label_hits
@@ -6956,22 +7468,67 @@ class SemanticImageIndex:
             hits.sort(key=lambda h: h.capture_time, reverse=True)
             return hits[: max(1, int(top_k))]
 
-        query_vecs = self._encode_semantic_query(semantic_query)
-        if not query_vecs:
+        # Hybrid ranking. The image embedding ranks by what the photo looks
+        # like; words matter too: text read in the photo (OCR) and the place
+        # names already indexed. A strong word match keeps a photo even below
+        # the embedding threshold ("pharmacy" finds the shop sign), and boosts
+        # one that also looks right. MobileCLIP's text tower is English-only,
+        # so a query in another language ranks by the words alone.
+        import photo_ocr
+
+        has_terms = bool(photo_ocr.query_terms(semantic_query))
+        words_only = photo_ocr.is_non_latin_query(semantic_query) and not getattr(
+            self.backend, "MULTILINGUAL", False
+        )
+        query_vecs = [] if words_only else self._encode_semantic_query(semantic_query)
+        if not query_vecs and not has_terms:
             return []
 
+        def _word_score(r) -> tuple:
+            """(boost 0..1, every content word present?) from the photo's text
+            and its place names."""
+            if not has_terms:
+                return 0.0, False
+            ocr = str(self._row_value(r, "ocr_text") or "")
+            t_ocr = photo_ocr.text_match_score(semantic_query, ocr) if ocr else 0.0
+            places = " ".join(
+                str(self._row_value(r, k) or "") for k in ("landmark", "city", "admin1", "country")
+            ).strip()
+            t_place = photo_ocr.text_match_score(semantic_query, places) if places else 0.0
+            return max(t_ocr, 0.8 * t_place), (t_ocr >= 1.0 or t_place >= 1.0)
+
+        # Rows embedded by another model family (the user switched Smart
+        # Search between MobileCLIP and SigLIP 2) live in a different vector
+        # space -- MobileCLIP L14 and SigLIP 2 are both 768-d, so the length
+        # check alone would not catch it. Treat them as not yet embedded.
+        cur_family = _embedding_family(self.model_name)
+        # Word/place boost in the model's score units: MobileCLIP matches sit
+        # around 0.20-0.35, SigLIP 2's around 0.07-0.13.
+        try:
+            word_boost = float(getattr(self.backend, "WORD_BOOST", 0.1)) if query_vecs else 0.1
+        except Exception:
+            word_boost = 0.1
         scores: List[SearchHit] = []
         for r in rows:
-            if not self._row_semantic_ready(r):
-                continue
-            vec = self._from_blob(cast(bytes, r["embedding"]), _coerce_int(r["dim"]))
-            if vec.size == 0:
-                continue
-            score = self._semantic_similarity(query_vecs, vec)
-            # Semantic query should filter out clearly non-matching images.
-            # Keep strict filtering (not just ranking) by removing sub-threshold scores.
-            if score <= float(min_score):
-                continue
+            words, all_words = _word_score(r)
+            score = None
+            if (
+                query_vecs
+                and self._row_semantic_ready(r)
+                and _embedding_family(str(self._row_value(r, "model_name") or "")) == cur_family
+            ):
+                vec = self._from_blob(cast(bytes, r["embedding"]), _coerce_int(r["dim"]))
+                if vec.size:
+                    score = self._semantic_similarity(query_vecs, vec)
+            if score is None or score <= float(min_score):
+                # Semantic query should filter out clearly non-matching images
+                # -- unless every content word of the query is written in the
+                # photo or names its place. A partial match only boosts.
+                if not all_words:
+                    continue
+                score = float(min_score) + 0.2 * word_boost + word_boost * words
+            else:
+                score = score + word_boost * words
             scores.append(
                 SearchHit(
                     file_path=str(
@@ -7216,6 +7773,30 @@ class SemanticImageIndex:
                         r["blink_count"] = st_b[1]
                         if _coerce_int(r.get("face_count")) <= 0 and st_b[0] > 0:
                             r["face_count"] = st_b[0]
+            try:
+                from image_cache import get_image_cache
+
+                exif_map = get_image_cache().get_multiple_exif(row_paths, fast_mode=True)
+                if exif_map:
+                    for r in rows:
+                        fp = str(r.get("file_path") or "")
+                        ex = exif_map.get(fp)
+                        if isinstance(ex, dict):
+                            cl = str(ex.get("color_label") or "")
+                            if not cl and isinstance(ex.get("exif_data"), dict):
+                                cl = str(ex["exif_data"].get("color_label") or "")
+                            if cl:
+                                r["color_label"] = cl
+                            rt = _coerce_int(ex.get("rating"))
+                            if rt > 0:
+                                r["rating"] = rt
+                            kws = ex.get("keywords")
+                            if not kws and isinstance(ex.get("exif_data"), dict):
+                                kws = ex["exif_data"].get("keywords")
+                            if isinstance(kws, (list, tuple)) and kws:
+                                r["keywords_text"] = " | ".join(str(k) for k in kws if k)
+            except Exception:
+                pass
         except Exception:
             pass
         return rows
@@ -7260,6 +7841,13 @@ class SemanticImageIndex:
                     "country": str(exif_data.get("country") or ""),
                     "country_code": str(exif_data.get("country_code") or ""),
                     "face_count": 0,
+                    "rating": _coerce_int(exif.get("rating") or exif_data.get("rating")),
+                    "color_label": str(exif.get("color_label") or exif_data.get("color_label") or ""),
+                    "keywords_text": " | ".join(
+                        str(k)
+                        for k in (exif.get("keywords") or exif_data.get("keywords") or [])
+                        if k
+                    ),
                 }
             )
         return out
@@ -7335,6 +7923,74 @@ class SemanticImageIndex:
         )
         if commit:
             db.commit()
+
+    def facet_counts_for_paths(self, paths: Sequence[str]) -> Dict[str, Any]:
+        """Place, custom-label and blink counts for ``paths`` (gallery Smart Facets).
+
+        Safe to call from a worker thread: it reads through a private, query-only
+        connection instead of ``self._conn``, which the UI thread also uses. It
+        never writes (unlike ``_fetch_rows_for_paths``, which re-keys moved rows).
+        """
+        out: Dict[str, Any] = {"places": {}, "labels": {}, "blink_photos": 0}
+        canon = sorted({self._canonical_path(p) for p in (paths or ()) if p})
+        if not canon or not self.db_path or not os.path.isfile(self.db_path):
+            return out
+        places: Dict[str, int] = {}
+        labels: Dict[str, int] = {}
+        blink_paths: set = set()
+        place_seen: set = set()
+        try:
+            conn = sqlite3.connect(self.db_path, timeout=30.0)
+        except sqlite3.Error:
+            return out
+        try:
+            conn.execute("PRAGMA query_only=1")
+            chunk = 800
+            for i in range(0, len(canon), chunk):
+                part = canon[i : i + chunk]
+                qs = ",".join("?" for _ in part)
+                try:
+                    for fp, city, country in conn.execute(
+                        f"SELECT file_path, city, country FROM semantic_index "
+                        f"WHERE file_path IN ({qs})",
+                        part,
+                    ):
+                        # Defensive: count each photo once even if a path repeats.
+                        if fp in place_seen:
+                            continue
+                        city_s = str(city or "").strip()
+                        place = city_s.split(",")[0].strip() if city_s else str(country or "").strip()
+                        if place:
+                            place_seen.add(fp)
+                            places[place] = places.get(place, 0) + 1
+                except sqlite3.Error:
+                    pass
+                try:
+                    for (lbl,) in conn.execute(
+                        f"SELECT label FROM custom_model_predictions "
+                        f"WHERE file_path IN ({qs})",
+                        part,
+                    ):
+                        s_lbl = str(lbl or "").strip()
+                        if s_lbl:
+                            labels[s_lbl] = labels.get(s_lbl, 0) + 1
+                except sqlite3.Error:
+                    pass
+                try:
+                    for (fp,) in conn.execute(
+                        f"SELECT file_path FROM face_blink_status "
+                        f"WHERE blink_count > 0 AND file_path IN ({qs})",
+                        part,
+                    ):
+                        blink_paths.add(fp)
+                except sqlite3.Error:
+                    pass
+        finally:
+            conn.close()
+        out["places"] = places
+        out["labels"] = labels
+        out["blink_photos"] = len(blink_paths)
+        return out
 
     def get_custom_predictions_for_paths(
         self,
@@ -7475,13 +8131,15 @@ class SemanticImageIndex:
                             labeled += 1
                             if spec.write_xmp_keywords:
                                 try:
-                                    from xmp_catalog import read_xmp_catalog, write_xmp_catalog
+                                    from raw_adjustments import (
+                                        load_keywords_for_file,
+                                        write_keywords_for_file,
+                                    )
 
-                                    cat = read_xmp_catalog(fp) or {}
-                                    kws = list(cat.get("keywords") or [])
+                                    kws = list(load_keywords_for_file(fp) or [])
                                     if lbl not in kws:
                                         kws.append(lbl)
-                                        write_xmp_catalog(fp, keywords=kws)
+                                        write_keywords_for_file(fp, kws)
                                 except Exception:
                                     pass
                     except Exception as exc:

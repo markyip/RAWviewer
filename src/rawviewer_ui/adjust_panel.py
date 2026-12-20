@@ -208,48 +208,51 @@ def _apply_tool_icon(
     name: str,
     *,
     color: str | None = None,
-    size: int = 12,
+    size: int = 13,
 ) -> None:
-    """Leading glyph for a labelled tool button — text stays the name.
+    """Leading minimalist geometric line glyph for a tool button — text stays the name."""
+    icon = QIcon()
+    if name and not name.startswith("fa5"):
+        try:
+            from rawviewer_ui.minimal_icons import minimal_icon
 
-    Matches Compare / WB / Burst: one quiet FA icon, same ink as the label,
-    and a no-op when qtawesome is missing so the button still reads.
-    """
-    icon = _qta_icon_safe(name, color=color or theme.INK_MUTED, size=size)
+            icon = minimal_icon(name, size=size, color=color or theme.INK_MUTED)
+        except Exception:
+            icon = QIcon()
+    if icon.isNull():
+        icon = _qta_icon_safe(name, color=color or theme.INK_MUTED, size=size)
     if icon.isNull():
         return
     btn.setIcon(icon)
     btn.setIconSize(QSize(size, size))
 
 
-# Quiet glyphs for the Adjust tool rows. Kept as a table so create / edit /
-# Global brushes stay in one place and tests that assert button *text* are
-# unaffected (icons ride beside the label, they do not replace it).
+# Unified minimalist geometric line icons for every Adjust & Mask tool.
 _MASK_CREATE_ICONS = {
-    "brush": "fa5s.paint-brush",
-    "linear": "fa5s.grip-lines",
-    "radial": "fa5s.bullseye",
-    "face": "fa5s.user",
-    "ai_click": "fa5s.crosshairs",
-    "subject": "fa5s.magic",
-    "sky": "fa5s.cloud",
-    "depth": "fa5s.mountain",
-    "bokeh": "fa5s.dot-circle",
-    "luma": "fa5s.adjust",
-    "color": "fa5s.eye-dropper",
+    "brush": "brush",
+    "linear": "linear",
+    "radial": "radial",
+    "face": "face",
+    "ai_click": "ai_click",
+    "subject": "subject",
+    "sky": "sky",
+    "depth": "depth",
+    "bokeh": "bokeh",
+    "luma": "luma",
+    "color": "color",
 }
 _MASK_EDIT_ICONS = {
-    "paint": "fa5s.paint-brush",
-    "erase": "fa5s.eraser",
-    "invert": "fa5s.adjust",
-    "duplicate": "fa5s.copy",
-    "delete": "fa5s.times",
+    "paint": "brush",
+    "erase": "erase",
+    "invert": "invert",
+    "duplicate": "duplicate",
+    "delete": "delete",
 }
 _LOCAL_BRUSH_ICONS = {
-    "dodge": "fa5s.sun",
-    "burn": "fa5s.fire",
-    "erase": "fa5s.eraser",
-    "heal": "fa5s.band-aid",
+    "dodge": "dodge",
+    "burn": "burn",
+    "erase": "erase",
+    "heal": "heal",
 }
 
 
@@ -438,6 +441,9 @@ class _LutThumbWorker(QRunnable):
         amount: float,
         space: str,
         signals: _LutThumbSignals,
+        *,
+        is_cancelled=None,
+        chunk_size: int = 6,
     ):
         super().__init__()
         self.setAutoDelete(True)
@@ -447,9 +453,10 @@ class _LutThumbWorker(QRunnable):
         self.amount = float(amount)
         self.space = str(space)
         self.signals = signals
+        self.is_cancelled = is_cancelled
+        self.chunk_size = max(1, int(chunk_size))
 
     def run(self) -> None:
-        out = None
         try:
             import numpy as np
 
@@ -464,12 +471,36 @@ class _LutThumbWorker(QRunnable):
                 tiny = np.clip(
                     np.asarray(tiny, dtype=np.float32) * 255.0 + 0.5, 0, 255
                 ).astype(np.uint8)
-            out = render_lut_chooser_previews(
-                tiny, self.lut_names, amount=self.amount, space=self.space
-            )
+
+            names = self.lut_names
+            if not names:
+                out = render_lut_chooser_previews(
+                    tiny, [], amount=self.amount, space=self.space
+                )
+                self.signals.finished.emit(self.token, out)
+                return
+
+            # Emit incremental chunks so the first visible LUT cards paint
+            # immediately and switching photos cancels stale work early.
+            for start in range(0, len(names), self.chunk_size):
+                if self.is_cancelled is not None and self.is_cancelled():
+                    return
+                chunk = names[start : start + self.chunk_size]
+                batch = render_lut_chooser_previews(
+                    tiny, chunk, amount=self.amount, space=self.space,
+                    is_cancelled=self.is_cancelled,
+                )
+                if start > 0 and isinstance(batch, dict):
+                    batch.pop("", None)
+                if self.is_cancelled is not None and self.is_cancelled():
+                    return
+                if batch:
+                    self.signals.finished.emit(self.token, batch)
         except Exception:
-            out = None
-        self.signals.finished.emit(self.token, out)
+            try:
+                self.signals.finished.emit(self.token, None)
+            except RuntimeError:
+                pass  # panel destroyed while a cube was loading
 
 
 def _u8_rgb_to_pixmap(rgb) -> QPixmap | None:
@@ -1544,7 +1575,7 @@ def apply_adjust_splitter_dock(splitter: QSplitter, image_widget, panel, side: s
     if panel.isVisible() and splitter.width() > 1:
         panel_w = max(
             int(panel.minimumWidth() or 0),
-            int(getattr(panel, "_PANEL_W", 440) or 440),
+            int(getattr(panel, "_PANEL_W", 468) or 468),
             int(old_panel_w or 0),
         )
         image_w = max(120, max(splitter.width(), 1) - panel_w)
@@ -1564,9 +1595,9 @@ class ImageAdjustPanelWidget(QWidget):
   - ``sliderReleased``: final preview + ``editing_finished`` (XMP write).
     """
 
-    # Wide enough for label + slider + value (+ AUTO / picker) without
-    # clipping or forcing horizontal scroll on typical layouts.
-    _PANEL_W = 440
+    # Wide enough for label + slider + value (+ AUTO / picker) and 2-column
+    # tool grids without clipping or forcing horizontal scroll.
+    _PANEL_W = 468
     _PANEL_H = 520
     _PREVIEW_THROTTLE_MS = 80
 
@@ -1685,7 +1716,7 @@ class ImageAdjustPanelWidget(QWidget):
         self._dock_side = ADJUST_DOCK_DEFAULT
 
         self.setMinimumWidth(self._PANEL_W)
-        self.setMaximumWidth(560)
+        self.setMaximumWidth(620)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         # Inherit darkroom palette so any child without an explicit color
         # still gets cream ink on Surface — never system light WindowText.
@@ -2505,6 +2536,30 @@ class ImageAdjustPanelWidget(QWidget):
         self._lens_correction_row_widget.hide()  # shown only once a profile match is confirmed
         self.sect_transform.add_widget(self._lens_correction_row_widget)
 
+        # Camera Match (camera_match.py): start from the camera JPEG's tone
+        # instead of LibRaw's flat render. On by default for new edits.
+        cm_row = QHBoxLayout()
+        cm_row.setContentsMargins(0, 2, 0, 2)
+        cm_label = QLabel("Camera match")
+        cm_label.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+        cm_label.setMinimumWidth(78)
+        cm_row.addWidget(cm_label)
+        self._camera_match_btn = QPushButton("On")
+        self._camera_match_btn.setObjectName("adjust_nr_btn")
+        self._camera_match_btn.setCheckable(True)
+        self._camera_match_btn.setChecked(True)
+        self._camera_match_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._camera_match_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._camera_match_btn.setToolTip(
+            "Start from the camera's own tone (fitted to its embedded JPEG) "
+            "instead of the flat RAW rendering. Sliders still edit the RAW data."
+        )
+        self._camera_match_btn.toggled.connect(self._on_camera_match_toggled)
+        cm_row.addWidget(self._camera_match_btn, 1)
+        cm_w = QWidget()
+        cm_w.setLayout(cm_row)
+        self.sect_light.add_widget(cm_w)
+
         # Recovery-look button removed (2026-07): the editor's default
         # display transform now matches the browse render exactly (dcraw
         # BT.709 + highlight clip, see raw_edit_pipeline), which eliminated
@@ -2528,51 +2583,55 @@ class ImageAdjustPanelWidget(QWidget):
         db_mode_lbl = QLabel("Mode")
         db_mode_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
         db_mode_lbl.setMinimumWidth(78)
-        db_row.addWidget(db_mode_lbl)
+        db_row.addWidget(db_mode_lbl, 0, Qt.AlignmentFlag.AlignTop)
         self._dodge_btn = QPushButton("Dodge (D)")
         self._burn_btn = QPushButton("Burn (B)")
         self._erase_btn = QPushButton("Eraser (X)")
         self._heal_btn = QPushButton("Heal (H)")
-        # All four brushes sit in one Mode row. Heal used to live on its own
-        # labelled row, which read as a separate kind of thing; it is the same
-        # kind of thing -- a brush you arm, that shares Brush Size and Flow
-        # and the same mask overlay. What differs (it ignores Effect Strength
-        # and Edge Assist) is a property of the tool, not a reason to file it
-        # somewhere else.
-        for btn, tip in (
+        # 2×2 grid keeps all four brushes comfortably inside the panel width
+        # without ever pushing Heal or right-hand slider readouts past the edge.
+        db_mode_grid = QGridLayout()
+        db_mode_grid.setContentsMargins(0, 0, 0, 0)
+        db_mode_grid.setSpacing(5)
+        for idx_btn, (btn, tip) in enumerate(
             (
-                self._dodge_btn,
-                "Dodge (D) — brush to brighten; soft falloff, edge-snaps on release.\n"
-                "Hold the key and sweep to paint — no mouse button needed.\n"
-                "Two-finger scroll changes Brush Size; Ctrl+scroll zooms.",
-            ),
-            (
-                self._burn_btn,
-                "Burn (B) — brush to darken; soft falloff, edge-snaps on release.\n"
-                "Hold the key and sweep to paint — no mouse button needed.\n"
-                "Two-finger scroll changes Brush Size; Ctrl+scroll zooms.",
-            ),
-            (
-                self._erase_btn,
-                "Eraser (X) — remove dodge/burn and heal paint under the brush,\n"
-                "along with the effect inside it. Not limited by Edge Assist,\n"
-                "so it can reach paint that spilled across an edge.\n"
-                "Two-finger scroll changes Brush Size; Ctrl+scroll zooms.",
-            ),
-            (
-                self._heal_btn,
-                "Heal (H) — brush to remove smudges / dust (OpenCV inpaint at full strength).\n"
-                "Only Brush Size and Brush Flow apply; Effect Strength and Edge\n"
-                "Assist are for Dodge/Burn. Paint the defect; release to fill\n"
-                "from neighbors. Two-finger scroll changes Brush Size.",
-            ),
+                (
+                    self._dodge_btn,
+                    "Dodge (D) — brush to brighten; soft falloff, edge-snaps on release.\n"
+                    "Hold the key and sweep to paint — no mouse button needed.\n"
+                    "Two-finger scroll changes Brush Size; Ctrl+scroll zooms.",
+                ),
+                (
+                    self._burn_btn,
+                    "Burn (B) — brush to darken; soft falloff, edge-snaps on release.\n"
+                    "Hold the key and sweep to paint — no mouse button needed.\n"
+                    "Two-finger scroll changes Brush Size; Ctrl+scroll zooms.",
+                ),
+                (
+                    self._erase_btn,
+                    "Eraser (X) — remove dodge/burn and heal paint under the brush,\n"
+                    "along with the effect inside it. Not limited by Edge Assist,\n"
+                    "so it can reach paint that spilled across an edge.\n"
+                    "Two-finger scroll changes Brush Size; Ctrl+scroll zooms.",
+                ),
+                (
+                    self._heal_btn,
+                    "Heal (H) — brush to remove smudges / dust (OpenCV inpaint at full strength).\n"
+                    "Only Brush Size and Brush Flow apply; Effect Strength and Edge\n"
+                    "Assist are for Dodge/Burn. Paint the defect; release to fill\n"
+                    "from neighbors. Two-finger scroll changes Brush Size.",
+                ),
+            )
         ):
             btn.setObjectName("adjust_db_btn")
             btn.setCheckable(True)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.setToolTip(tip)
-            db_row.addWidget(btn, 1)
+            db_mode_grid.addWidget(btn, idx_btn // 2, idx_btn % 2)
+        db_mode_grid.setColumnStretch(0, 1)
+        db_mode_grid.setColumnStretch(1, 1)
+        db_row.addLayout(db_mode_grid, 1)
         _apply_tool_icon(self._dodge_btn, _LOCAL_BRUSH_ICONS["dodge"])
         _apply_tool_icon(self._burn_btn, _LOCAL_BRUSH_ICONS["burn"])
         _apply_tool_icon(self._erase_btn, _LOCAL_BRUSH_ICONS["erase"])
@@ -2629,7 +2688,7 @@ class ImageAdjustPanelWidget(QWidget):
             "Always available, with or without a tool armed -- arming one just\n"
             "turns it on for you. Shortcut: M"
         )
-        _apply_tool_icon(self._db_show_mask_btn, "fa5.eye")
+        _apply_tool_icon(self._db_show_mask_btn, "eye")
         self._db_show_mask_btn.toggled.connect(self._on_mask_btn_toggled)
         db_actions_row.addWidget(self._db_show_mask_btn, 1)
 
@@ -2646,7 +2705,7 @@ class ImageAdjustPanelWidget(QWidget):
             "Shared by Dodge/Burn and Mask Add; not used by Heal or Erase "
             "(either brush system)."
         )
-        _apply_tool_icon(self._db_edge_btn, "fa5s.vector-square")
+        _apply_tool_icon(self._db_edge_btn, "edge_assist")
         db_actions_row.addWidget(self._db_edge_btn, 1)
         db_container_layout.addLayout(db_actions_row)
 
@@ -2840,16 +2899,18 @@ class ImageAdjustPanelWidget(QWidget):
         btn = QPushButton()
         btn.setObjectName("adjust_compare_btn")
         btn.setCheckable(True)
-        btn.setFixedSize(22, 22)
-        btn.setIconSize(QSize(13, 13))
+        btn.setFixedSize(24, 24)
+        btn.setIconSize(QSize(14, 14))
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.setToolTip(
             "Compare with original — split view; drag the divider."
             " Click again to exit."
         )
-        self._compare_icon_default = _qta_icon_safe("fa5s.columns", color=theme.INK_MUTED)
-        self._compare_icon_active = _qta_icon_safe("fa5s.columns", color=theme.EMBER)
+        from rawviewer_ui.minimal_icons import minimal_icon
+
+        self._compare_icon_default = minimal_icon("compare", size=14, color=theme.INK_MUTED)
+        self._compare_icon_active = minimal_icon("compare", size=14, color=theme.EMBER)
         btn.setIcon(self._compare_icon_default)
         btn.toggled.connect(self._on_compare_toggled)
         row.addWidget(btn)
@@ -2864,12 +2925,12 @@ class ImageAdjustPanelWidget(QWidget):
         """
         btn = QPushButton()
         btn.setObjectName("adjust_compare_btn")
-        btn.setFixedSize(22, 22)
-        btn.setIconSize(QSize(13, 13))
+        btn.setFixedSize(24, 24)
+        btn.setIconSize(QSize(14, 14))
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.setToolTip("Export baked image — same formats as the Export button on Global.")
-        _apply_tool_icon(btn, "fa5s.file-export", color=theme.INK_MUTED, size=13)
+        _apply_tool_icon(btn, "export", color=theme.INK_MUTED, size=14)
         btn.clicked.connect(self._on_header_export_clicked)
         row.addWidget(btn)
         self._header_export_btn = btn
@@ -2886,8 +2947,8 @@ class ImageAdjustPanelWidget(QWidget):
         """Move the panel to the other splitter edge (left ↔ right)."""
         btn = QPushButton()
         btn.setObjectName("adjust_compare_btn")
-        btn.setFixedSize(22, 22)
-        btn.setIconSize(QSize(13, 13))
+        btn.setFixedSize(24, 24)
+        btn.setIconSize(QSize(14, 14))
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.clicked.connect(self._on_dock_button_clicked)
@@ -2906,14 +2967,14 @@ class ImageAdjustPanelWidget(QWidget):
             return
         if self._dock_side == "left":
             btn.setToolTip("Move Adjust panel to the right")
-            icon_name = "fa5s.arrow-right"
+            icon_name = "dock_right"
             fallback = "→"
         else:
             btn.setToolTip("Move Adjust panel to the left")
-            icon_name = "fa5s.arrow-left"
+            icon_name = "dock_left"
             fallback = "←"
         btn.setText("")
-        _apply_tool_icon(btn, icon_name, color=theme.INK_MUTED, size=13)
+        _apply_tool_icon(btn, icon_name, color=theme.INK_MUTED, size=14)
         if btn.icon().isNull():
             btn.setText(fallback)
 
@@ -3708,12 +3769,15 @@ class ImageAdjustPanelWidget(QWidget):
         return str(item.text() or "")
 
     def _refresh_looks_list(self, select_lut: str | None = None) -> None:
-        from raw_lut import list_managed_luts
+        from raw_lut import list_managed_luts, lut_file_stamp, luts_dir
         from raw_xmp_presets import list_managed_presets
 
         lw = getattr(self, "_looks_list", None)
         if lw is None:
             return
+        self._lut_thumb_token += 1
+        root = luts_dir()
+        self._lut_thumb_stamps = {}
         wanted_lut = (
             select_lut
             if select_lut is not None
@@ -3726,6 +3790,7 @@ class ImageAdjustPanelWidget(QWidget):
             self._lut_thumb_rows = {}
             entries: list[tuple[str, str]] = []
             for name in list_managed_luts():
+                self._lut_thumb_stamps[name] = lut_file_stamp(os.path.join(root, name))
                 entries.append((name, "cube"))
             for name in list_managed_presets():
                 entries.append((name, "xmp"))
@@ -3994,15 +4059,17 @@ class ImageAdjustPanelWidget(QWidget):
             name_lbl.setEnabled(has_lut)
 
     def _on_lut_space_changed(self, _index: int = 0) -> None:
+        self._lut_thumb_token = getattr(self, "_lut_thumb_token", 0) + 1
         if self._block_emit:
             return
+        self._apply_cached_lut_thumbs()
         self._schedule_lut_thumbs()
         self._emit_preview_and_save()
 
     def _lut_thumb_image_token(self) -> str:
         """Cache token for as-shot LUT thumbs. File-only — not Adjust preview gen."""
         path = str(getattr(self, "_lut_thumb_path", "") or "")
-        return f"{path}#as_shot"
+        return f"{path}#as_shot:{getattr(self, '_lut_thumb_source_stamp', None)}"
 
     def _lut_thumb_space(self) -> str:
         from raw_lut import LUT_SPACE_DEFAULT
@@ -4033,6 +4100,12 @@ class ImageAdjustPanelWidget(QWidget):
         **_unused,
     ) -> None:
         """Debounced LUT thumbs from a tiny as-shot display of this photo."""
+        from raw_lut import lut_file_stamp
+
+        # Invalidate before the debounce, including when the next photo is
+        # already fully cached and won't need to start a replacement worker.
+        self._lut_thumb_token = getattr(self, "_lut_thumb_token", 0) + 1
+        self._lut_thumb_source_stamp = lut_file_stamp(path) if path else generation
         self._lut_thumb_display_u8 = display_u8
         self._lut_thumb_path = str(path or "")
         self._lut_thumb_source_gen = int(generation)
@@ -4052,7 +4125,7 @@ class ImageAdjustPanelWidget(QWidget):
 
         cache = getattr(self, "_lut_thumb_cache", None)
         rows = getattr(self, "_lut_thumb_rows", None) or {}
-        if not cache or not rows:
+        if cache is None or not rows:
             return False
         if getattr(self, "_lut_thumb_display_u8", None) is None:
             for row in rows.values():
@@ -4063,17 +4136,20 @@ class ImageAdjustPanelWidget(QWidget):
         space = self._lut_thumb_space()
         all_hit = True
         for lut_id, row in rows.items():
-            key = lut_preview_cache_key(token, lut_id, amount, space)
+            key = lut_preview_cache_key(token, lut_id, amount, space) + (
+                getattr(self, "_lut_thumb_stamps", {}).get(lut_id),
+            )
             pm = cache.get(key)
             if pm is None:
                 all_hit = False
+                row.set_preview(None)
                 continue
             cache.move_to_end(key)
             row.set_preview(pm)
         return all_hit
 
     def _start_lut_thumb_worker(self) -> None:
-        from raw_lut import LUT_PREVIEW_AMOUNT, list_managed_luts
+        from raw_lut import LUT_PREVIEW_AMOUNT, lut_preview_cache_key
 
         display = getattr(self, "_lut_thumb_display_u8", None)
         if display is None:
@@ -4082,33 +4158,49 @@ class ImageAdjustPanelWidget(QWidget):
             return
         self._lut_thumb_token = int(getattr(self, "_lut_thumb_token", 0)) + 1
         token = self._lut_thumb_token
+        space = self._lut_thumb_space()
+        source = self._lut_thumb_image_token()
+        keys = {
+            name: lut_preview_cache_key(source, name, LUT_PREVIEW_AMOUNT, space)
+            + (self._lut_thumb_stamps.get(name),)
+            for name in self._lut_thumb_rows
+        }
+        self._lut_thumb_request = (source, space, keys)
+        active = getattr(self, "_lut_active_name", "")
+        viewport = self._looks_list.viewport().rect()
+        missing = [name for name, key in keys.items() if name and key not in self._lut_thumb_cache]
+        missing.sort(key=lambda name: (
+            name != active, not viewport.intersects(self._lut_thumb_rows[name].geometry())
+        ))
         worker = _LutThumbWorker(
             token,
             display,
-            list_managed_luts(),
+            missing,
             LUT_PREVIEW_AMOUNT,
-            self._lut_thumb_space(),
+            space,
             self._lut_thumb_signals,
+            is_cancelled=lambda t=token: int(getattr(self, "_lut_thumb_token", 0)) != t,
         )
         QThreadPool.globalInstance().start(worker)
 
     def _on_lut_thumbs_ready(self, token: int, previews) -> None:
-        from raw_lut import LUT_PREVIEW_AMOUNT, lut_preview_cache_key
-
         if int(token) != int(getattr(self, "_lut_thumb_token", 0)):
             return
-        if not previews:
+        request = getattr(self, "_lut_thumb_request", None)
+        if not previews or request is None:
             return
-        token_s = self._lut_thumb_image_token()
-        amount = LUT_PREVIEW_AMOUNT
-        space = self._lut_thumb_space()
+        source, space, keys = request
+        if source != self._lut_thumb_image_token() or space != self._lut_thumb_space():
+            return
         cache = self._lut_thumb_cache
         rows = getattr(self, "_lut_thumb_rows", {}) or {}
         for lut_id, arr in previews.items():
+            key = keys.get(lut_id)
+            if key is None:
+                continue
             pm = _u8_rgb_to_pixmap(arr)
             if pm is None:
                 continue
-            key = lut_preview_cache_key(token_s, lut_id, amount, space)
             cache[key] = pm
             cache.move_to_end(key)
             row = rows.get(lut_id)
@@ -4307,6 +4399,7 @@ class ImageAdjustPanelWidget(QWidget):
             self._set_lens_correction_checked(
                 float(merged.get("LensCorrectionEnabled", 0.0)) > 0.5
             )
+            self._set_camera_match_checked(float(merged.get("CameraMatch", 1.0)) > 0.5)
             if self._tone_curve_row is not None:
                 for name, key in _CHANNEL_CURVE_KEYS_BY_NAME.items():
                     self._channel_curve_cache[name] = str(merged.get(key, "") or "")
@@ -4498,6 +4591,21 @@ class ImageAdjustPanelWidget(QWidget):
         if removed:
             self.set_camera_profile_active("")
             self.camera_profile_removed.emit()
+
+    def _set_camera_match_checked(self, on: bool) -> None:
+        btn = getattr(self, "_camera_match_btn", None)
+        if btn is None:
+            return
+        btn.blockSignals(True)
+        btn.setChecked(bool(on))
+        btn.setText("On" if on else "Off")
+        btn.blockSignals(False)
+
+    def _on_camera_match_toggled(self, checked: bool) -> None:
+        self._set_camera_match_checked(checked)
+        if self._block_emit:
+            return
+        self.editing_finished.emit(self.get_adjustments())
 
     def _on_lens_correction_toggled(self, checked: bool) -> None:
         if self._block_emit:
@@ -4721,6 +4829,8 @@ class ImageAdjustPanelWidget(QWidget):
         out["LensCorrectionEnabled"] = (
             1.0 if lens_btn is not None and lens_btn.isChecked() else 0.0
         )
+        cm_btn = getattr(self, "_camera_match_btn", None)
+        out["CameraMatch"] = 1.0 if cm_btn is None or cm_btn.isChecked() else 0.0
         out["AnamorphicRatio"] = float(getattr(self, "_anamorphic_ratio", 1.0) or 1.0)
         if self._tone_curve_row is not None:
             self._channel_curve_cache[self._current_curve_channel] = (
@@ -5412,22 +5522,25 @@ class ImageAdjustPanelWidget(QWidget):
         compose_row = QHBoxLayout(self._mask_compose_wrap)
         compose_row.setContentsMargins(0, 0, 0, 0)
         compose_row.setSpacing(5)
-        self._mask_comp_add_btn = QPushButton("+ Add")
-        self._mask_comp_sub_btn = QPushButton("− Subtract")
-        self._mask_comp_int_btn = QPushButton("∩ Intersect")
-        for btn, blend, tip in (
+        self._mask_comp_add_btn = QPushButton("Add")
+        self._mask_comp_sub_btn = QPushButton("Subtract")
+        self._mask_comp_int_btn = QPushButton("Intersect")
+        for btn, blend, icon_name, tip in (
             (
                 self._mask_comp_add_btn,
+                "add",
                 "add",
                 "Add a new component (Brush, Gradient, Range, or AI) to the selected mask.",
             ),
             (
                 self._mask_comp_sub_btn,
                 "subtract",
+                "subtract",
                 "Subtract a component (Brush, Gradient, Range, or AI) from the selected mask.",
             ),
             (
                 self._mask_comp_int_btn,
+                "intersect",
                 "intersect",
                 "Intersect the selected mask with a new component — keeps only overlapping pixels.",
             ),
@@ -5436,6 +5549,7 @@ class ImageAdjustPanelWidget(QWidget):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.setToolTip(tip)
+            _apply_tool_icon(btn, icon_name, size=12)
             btn.clicked.connect(
                 lambda _c=False, b=blend, w=btn: self._open_mask_component_menu(b, w)
             )
@@ -5456,7 +5570,7 @@ class ImageAdjustPanelWidget(QWidget):
             "Show or hide the mask overlay on the photo (O or M).\n"
             "Press Shift+O to cycle overlay verification modes."
         )
-        _apply_tool_icon(self._mask_show_overlay_btn, "fa5s.eye")
+        _apply_tool_icon(self._mask_show_overlay_btn, "eye")
         self._mask_show_overlay_btn.toggled.connect(self._on_mask_overlay_mirror_toggled)
         ov_row.addWidget(self._mask_show_overlay_btn)
 
@@ -5530,9 +5644,11 @@ class ImageAdjustPanelWidget(QWidget):
             if is_ai and not ai_available:
                 continue
             btn = self._make_mask_create_button(kind, label)
-            create_grid.addWidget(btn, slot // 3, slot % 3)
+            create_grid.addWidget(btn, slot // 2, slot % 2)
             self._mask_create_buttons[kind] = btn
             slot += 1
+        create_grid.setColumnStretch(0, 1)
+        create_grid.setColumnStretch(1, 1)
         col.addLayout(create_grid)
 
         # What the picked tool is waiting for. The armed button lights, but
@@ -5670,7 +5786,7 @@ class ImageAdjustPanelWidget(QWidget):
             "Off disables the adjustment while keeping the mask in the list "
             "(unlike the eye, which only hides the coloured overlay)."
         )
-        _apply_tool_icon(self._mask_effect_btn, "fa5s.power-off")
+        _apply_tool_icon(self._mask_effect_btn, "effect")
         self._mask_effect_btn.toggled.connect(self._on_mask_effect_toggled)
         # Assembled after the AI/gradient rows below so the sections read in
         # working order: what you have, how to make one, what to do to it.
@@ -5843,13 +5959,19 @@ class ImageAdjustPanelWidget(QWidget):
         # the odd one out there: every other tool made a new mask, while
         # Paint added to the selected one. Next to Erase, which removes
         # coverage from the same mask, what it does is self-evident.
+        # Two spacious rows so "Add to this mask (P)" + "Erase (X)" + actions
+        # never crowd or clip horizontally inside the panel.
         tools_row.addWidget(self._mask_paint_btn, 1)
         tools_row.addWidget(self._mask_erase_btn, 1)
-        tools_row.addWidget(self._mask_invert_btn, 1)
-        tools_row.addWidget(self._mask_effect_btn, 1)
-        tools_row.addWidget(self._mask_dup_btn)
-        tools_row.addWidget(self._mask_del_btn)
         col.addLayout(tools_row)
+
+        tools_row_2 = QHBoxLayout()
+        tools_row_2.setSpacing(5)
+        tools_row_2.addWidget(self._mask_invert_btn, 1)
+        tools_row_2.addWidget(self._mask_effect_btn, 1)
+        tools_row_2.addWidget(self._mask_dup_btn)
+        tools_row_2.addWidget(self._mask_del_btn)
+        col.addLayout(tools_row_2)
 
         # Brush controls, mirrored from the Local section. Local lives on the
         # GLOBAL tab, so while masking they were on the other page: you had to
@@ -5916,7 +6038,7 @@ class ImageAdjustPanelWidget(QWidget):
             self._mask_edge_btn.setToolTip(
                 "Keep brush paint on the subject under the cursor."
             )
-        _apply_tool_icon(self._mask_edge_btn, "fa5s.vector-square")
+        _apply_tool_icon(self._mask_edge_btn, "edge_assist")
         brush_col.addWidget(self._mask_edge_btn)
 
         col.addWidget(brush_wrap)
@@ -7611,6 +7733,19 @@ class ImageAdjustPanelWidget(QWidget):
                     lambda _checked=False, f=fmt, d=denoise, u=upscale: self._request_export(f, d, u),
                 )
                 act.setToolTip(tip)
+            if denoise and not upscale and is_raw:
+                # Lightroom-style Denoise: the denoised RAW data as a linear
+                # DNG, edits not baked in, full RAW latitude kept.
+                ai_menu.addSeparator()
+                act = ai_menu.addAction(
+                    "Linear DNG (denoised RAW, unedited)",
+                    lambda _checked=False: self._request_export("dng_linear", True, False),
+                )
+                act.setToolTip(
+                    "Writes the AI-denoised, still scene-linear RAW data as a DNG that opens "
+                    "in Lightroom / ACR / RAWviewer with full white balance and exposure "
+                    "latitude. Your edits are not baked in."
+                )
             export_menu.addMenu(ai_menu)
         if ai_variants:
             export_menu.addSeparator()

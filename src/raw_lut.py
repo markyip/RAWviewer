@@ -17,7 +17,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -39,7 +39,15 @@ class CubeLUT:
     domain_max: np.ndarray
 
 
-_LUT_CACHE: dict[str, CubeLUT] = {}
+_LUT_CACHE: dict[str, tuple[tuple[int, int, int], CubeLUT]] = {}
+
+
+def lut_file_stamp(path: str) -> tuple[int, int, int] | None:
+    try:
+        stat = os.stat(path)
+        return stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns
+    except OSError:
+        return None
 
 
 def luts_dir() -> str:
@@ -184,13 +192,14 @@ def parse_cube_file(path: str) -> CubeLUT:
 
 def load_managed_lut(name: str) -> Optional[CubeLUT]:
     path = managed_lut_path(name)
-    if not name or not os.path.isfile(path):
+    stamp = lut_file_stamp(path)
+    if not name or stamp is None:
         return None
     cached = _LUT_CACHE.get(path)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
     lut = parse_cube_file(path)
-    _LUT_CACHE[path] = lut
+    _LUT_CACHE[path] = (stamp, lut)
     return lut
 
 
@@ -217,6 +226,14 @@ def apply_cube_lut(img: np.ndarray, lut: CubeLUT, amount: float = 100.0) -> np.n
     if a <= 1e-4:
         return img
     a = min(1.0, max(0.0, a))
+    try:
+        from rawviewer_core_bridge import rust_apply_cube_lut_f32
+
+        rust_out = rust_apply_cube_lut_f32(img, lut.data, lut.domain_min, lut.domain_max, a)
+        if rust_out is not None:
+            return rust_out
+    except Exception:
+        pass
     rgb = np.clip(img.astype(np.float32, copy=False), 0.0, 1.0)
     # Map into LUT domain.
     span = np.maximum(lut.domain_max - lut.domain_min, 1e-6)
@@ -233,9 +250,9 @@ def apply_cube_lut(img: np.ndarray, lut: CubeLUT, amount: float = 100.0) -> np.n
     r1 = np.minimum(r0 + 1, n - 1)
     g1 = np.minimum(g0 + 1, n - 1)
     b1 = np.minimum(b0 + 1, n - 1)
-    fr = coords[..., 0] - r0
-    fg = coords[..., 1] - g0
-    fb = coords[..., 2] - b0
+    fr = coords[..., 0] - r0.astype(np.float32)
+    fg = coords[..., 1] - g0.astype(np.float32)
+    fb = coords[..., 2] - b0.astype(np.float32)
 
     def sample(bi, gi, ri):
         return grid[bi, gi, ri]
@@ -440,6 +457,7 @@ def render_lut_chooser_previews(
     *,
     amount: float = LUT_PREVIEW_AMOUNT,
     space: str = LUT_SPACE_DEFAULT,
+    is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> dict[str, np.ndarray]:
     """Map ``lut_id`` → uint8 RGB. Empty ``lut_id`` is identity (no LUT)."""
     if base_u8 is None:
@@ -452,6 +470,8 @@ def render_lut_chooser_previews(
     tiny = np.ascontiguousarray(tiny)
     out: dict[str, np.ndarray] = {"": tiny}
     for name in lut_names:
+        if is_cancelled is not None and is_cancelled():
+            return {}
         if not name:
             continue
         out[str(name)] = apply_lut_to_preview_uint8(tiny, name, amount, space)

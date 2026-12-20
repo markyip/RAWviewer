@@ -169,6 +169,8 @@ def _detect_faces_vision_macos(rgb: np.ndarray) -> Optional[List[Tuple[float, fl
         handler = handler_cls.alloc().initWithData_options_(ns_data, None)
         req = req_cls.alloc().init()
         ok = handler.performRequests_error_([req], None)
+        if isinstance(ok, tuple):  # (ok, error) once Vision metadata is loaded
+            ok = ok[0] if ok else False
         if not ok:
             return None
         results = req.results() or []
@@ -223,12 +225,12 @@ def detect_faces_in_rgb(
 
     # Tier 2: OpenCV YuNet if cached by semantic_search.
     try:
-        from semantic_search import _get_yunet_detector
+        from semantic_search import _yunet_model_path
 
-        det = _get_yunet_detector()
-        if det is not None:
+        model_path = _yunet_model_path()
+        if model_path and os.path.isfile(model_path) and hasattr(cv2, "FaceDetectorYN"):
+            det = cv2.FaceDetectorYN.create(model_path, "", (dw, dh), 0.6, 0.3, 50)
             bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
-            det.setInputSize((dw, dh))
             _ok, faces = det.detect(bgr)
             if faces is not None and len(faces) > 0:
                 out: List[Tuple[float, float, float, float, float]] = []
@@ -239,23 +241,40 @@ def detect_faces_in_rgb(
                     nw, nh = min(1.0 - nx, fw / dw), min(1.0 - ny, fh / dh)
                     if max(nw, nh) >= min_face_frac and score >= 0.55:
                         out.append((nx, ny, nw, nh, score))
-                return out
+                if out:
+                    return out
     except Exception:
         pass
 
     # Tier 3: Universal bundled OpenCV Haar frontal face cascade (0 MB).
+    bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+    return [
+        (bx, by, bw, bh, conf)
+        for (bx, by, bw, bh), conf in _detect_faces_haar(bgr, min_face_frac=min_face_frac)
+    ]
+
+
+def _detect_faces_haar(
+    bgr: np.ndarray,
+    *,
+    min_face_frac: float = 0.03,
+) -> List[Tuple[Tuple[float, float, float, float], float]]:
+    """Universal 0-MB OpenCV Haar cascade face detector returning ((x,y,w,h), conf)."""
     cascade = _get_haar_cascade()
-    if cascade is None:
+    if cascade is None or bgr is None or getattr(bgr, "ndim", 0) < 2:
         return []
-    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    dh, dw = bgr.shape[:2]
+    if dh < 24 or dw < 24:
+        return []
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
     gray = cv2.equalizeHist(gray)
     min_px = max(24, int(round(min(dh, dw) * min_face_frac)))
     rects = cascade.detectMultiScale(
         gray, scaleFactor=1.12, minNeighbors=5, minSize=(min_px, min_px)
     )
-    out = []
+    out: List[Tuple[Tuple[float, float, float, float], float]] = []
     for (fx, fy, fw, fh) in (rects if rects is not None else ()):
-        out.append((fx / dw, fy / dh, fw / dw, fh / dh, 0.85))
+        out.append(((fx / dw, fy / dh, fw / dw, fh / dh), 0.85))
     return out
 
 

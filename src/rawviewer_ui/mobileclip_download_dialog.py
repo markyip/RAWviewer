@@ -24,9 +24,11 @@ class MobileCLIPDownloadDialog(QDialog):
     download_requested = pyqtSignal()
     _DIALOG_WIDTH = 460
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, model_name=None, size_mb=None):
         super().__init__(parent)
         self._download_started = False
+        self._model_label = model_name or "MobileCLIP"
+        self._size_mb = int(size_mb) if size_mb else 150
 
         flags = Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
         if sys.platform == "darwin":
@@ -144,8 +146,8 @@ class MobileCLIPDownloadDialog(QDialog):
         layout.addWidget(title)
 
         message = QLabel(
-            "Semantic search needs a one-time download of MobileCLIP models "
-            "(~150 MB, internet required). Files are saved under your home folder "
+            f"Semantic search needs a one-time download of {self._model_label} models "
+            f"(~{self._size_mb} MB, internet required). Files are saved under your home folder "
             "and used offline after that."
         )
         message.setWordWrap(True)

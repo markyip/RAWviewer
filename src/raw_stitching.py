@@ -582,6 +582,10 @@ def _estimate_bracket_gain(ref_gray: np.ndarray, mov_gray: np.ndarray) -> float:
     return 1.0
 
 
+# Rows per band in the full-resolution half of HDR motion compensation.
+_HDR_MC_BAND_ROWS = 512
+
+
 def _motion_compensate_hdr_bracket(
     ref_rgb: np.ndarray,
     ref_gray: np.ndarray,
@@ -691,47 +695,69 @@ def _motion_compensate_hdr_bracket(
         fy = flow_fwd[:, :, 1].astype(np.float32)
         conf = conf_s
 
-    # Smooth deadzone under 0.75 px so stationary background stays bit-sharp.
-    mag_full = np.hypot(fx, fy)
-    deadzone = np.clip((mag_full - 0.25) / 0.50, 0.0, 1.0).astype(np.float32)
-    fx = fx * deadzone
-    fy = fy * deadzone
-
-    # Warp mov_rgb onto ref coordinates.
-    full_x, full_y = np.meshgrid(
-        np.arange(w, dtype=np.float32),
-        np.arange(h, dtype=np.float32),
-    )
-    warped_rgb = cv2.remap(
-        mov_rgb,
-        full_x + fx,
-        full_y + fy,
-        interpolation=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_REFLECT,
-    )
-
-    # Guard against unnecessary or harmful warping:
-    # - On unclipped reference pixels, ONLY accept the warped pixel when it
-    #   genuinely improves alignment over the unwarped pixel (zero regression
-    #   on static backgrounds or disoccluded edges).
-    # - On clipped reference pixels (where highlight/shadow recovery lives),
-    #   accept the warped pixel when bidirectional flow confidence is high.
-    orig_mapped = np.clip(mov_rgb * np.float32(gain), 0.0, 1.0)
-    warp_mapped = np.clip(warped_rgb * np.float32(gain), 0.0, 1.0)
-    orig_err = np.max(np.abs(orig_mapped - ref_rgb), axis=-1)
-    warp_err = np.max(np.abs(warp_mapped - ref_rgb), axis=-1)
-    unclipped_ref = (ref_gray > 0.06) & (ref_gray < 0.94)
-    use_warp = (
-        ((~unclipped_ref) & (conf >= 0.35))
-        | (unclipped_ref & (warp_err + 0.015 < orig_err) & (conf >= 0.25))
-    )
-    blend_m = cv2.GaussianBlur(use_warp.astype(np.float32), (0, 0), 1.0)[..., None]
-    out_rgb = warped_rgb * blend_m + mov_rgb * (1.0 - blend_m)
-    # Confidence only penalizes pixels that were actually warped (or had large
-    # unresolved motion); static unwarped pixels keep conf=1.0 and rely on the
-    # standard post-warp RGB residual check.
-    effective_conf = np.where(blend_m[:, :, 0] > 0.1, conf, 1.0).astype(np.float32)
-    return np.clip(out_rgb, 0.0, 1.0).astype(np.float32), effective_conf
+    # Everything below is per-pixel except one small Gaussian (sigma 1.0) on
+    # the accept mask, so it runs in row bands with a halo instead of on whole
+    # frames: at 24 MP the whole-frame version held a dozen full-size float32
+    # temporaries (maps, warped RGB, two gain-mapped copies, error planes) --
+    # several GB per bracket. Bands give identical output at a fraction of the
+    # peak. Sources stay whole: remap may pull from anywhere in mov_rgb.
+    mov_rgb = np.asarray(mov_rgb, dtype=np.float32)
+    ref_rgb = np.asarray(ref_rgb, dtype=np.float32)
+    gain32 = np.float32(gain)
+    out_rgb = np.empty((h, w, mov_rgb.shape[2]), dtype=np.float32)
+    effective_conf = np.empty((h, w), dtype=np.float32)
+    halo = 4  # OpenCV's float Gaussian kernel radius at sigma 1.0
+    band = max(64, int(_HDR_MC_BAND_ROWS))
+    cols = np.arange(w, dtype=np.float32)
+    for y0 in range(0, h, band):
+        y1 = min(h, y0 + band)
+        a0 = max(0, y0 - halo)
+        a1 = min(h, y1 + halo)
+        bfx = fx[a0:a1]
+        bfy = fy[a0:a1]
+        # Smooth deadzone under 0.75 px so stationary background stays bit-sharp.
+        deadzone = np.clip((np.hypot(bfx, bfy) - 0.25) / 0.50, 0.0, 1.0).astype(np.float32)
+        map_x = cols[None, :] + bfx * deadzone
+        map_y = np.arange(a0, a1, dtype=np.float32)[:, None] + bfy * deadzone
+        del deadzone
+        # Warp mov_rgb onto ref coordinates.
+        warped = cv2.remap(
+            mov_rgb,
+            map_x,
+            map_y,
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REFLECT,
+        )
+        del map_x, map_y
+        # Guard against unnecessary or harmful warping:
+        # - On unclipped reference pixels, ONLY accept the warped pixel when it
+        #   genuinely improves alignment over the unwarped pixel (zero regression
+        #   on static backgrounds or disoccluded edges).
+        # - On clipped reference pixels (where highlight/shadow recovery lives),
+        #   accept the warped pixel when bidirectional flow confidence is high.
+        mov_b = mov_rgb[a0:a1]
+        ref_b = ref_rgb[a0:a1]
+        orig_err = np.max(np.abs(np.clip(mov_b * gain32, 0.0, 1.0) - ref_b), axis=-1)
+        warp_err = np.max(np.abs(np.clip(warped * gain32, 0.0, 1.0) - ref_b), axis=-1)
+        ref_g = ref_gray[a0:a1]
+        conf_b = conf[a0:a1]
+        unclipped_ref = (ref_g > 0.06) & (ref_g < 0.94)
+        use_warp = ((~unclipped_ref) & (conf_b >= 0.35)) | (
+            unclipped_ref & (warp_err + 0.015 < orig_err) & (conf_b >= 0.25)
+        )
+        del orig_err, warp_err, unclipped_ref
+        blend = cv2.GaussianBlur(use_warp.astype(np.float32), (0, 0), 1.0)
+        i0, i1 = y0 - a0, y1 - a0
+        bm = blend[i0:i1, :, None]
+        res = warped[i0:i1] * bm + mov_b[i0:i1] * (1.0 - bm)
+        np.clip(res, 0.0, 1.0, out=res)
+        out_rgb[y0:y1] = res
+        # Confidence only penalizes pixels that were actually warped (or had
+        # large unresolved motion); static unwarped pixels keep conf=1.0 and
+        # rely on the standard post-warp RGB residual check.
+        effective_conf[y0:y1] = np.where(blend[i0:i1] > 0.1, conf_b[i0:i1], 1.0)
+        del warped, blend, res, use_warp
+    return out_rgb, effective_conf
 
 
 def merge_hdr_exposure_fusion(

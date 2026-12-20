@@ -3,7 +3,8 @@ XMP persistence for raw_mask_layers.MaskLayerStack -- own schema (decided
 against attempting a Lightroom MaskGroupBasedCorrections round-trip for v1;
 see docs/FEATURE_FEASIBILITY.md and the plan's XMP decision).
 
-Shape: a single ``crs:RVMaskLayers`` child element (RAWviewer-private,
+Shape: a single ``rv:RVMaskLayers`` child element (RAWviewer-private namespace;
+sidecars before 3.2 used ``crs:RVMaskLayers``, still read;
 additive to the existing crs: attributes, following the exact same
 child-element pattern as crs:DodgeBurnMask / crs:SpotHealMask) whose text
 is a JSON list, one entry per layer:

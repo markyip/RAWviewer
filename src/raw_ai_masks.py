@@ -680,6 +680,161 @@ def segment_subject(
     return alpha
 
 
+def fuse_subject_mattes(
+    candidates: list,
+    prompts: Optional[list] = None,
+    *,
+    core: float = 0.6,
+    grow: float = 0.35,
+) -> tuple[Optional[np.ndarray], dict]:
+    """Blend subject mattes from several models into one.
+
+    ``candidates`` is ``[(name, alpha, weight), ...]`` (alpha float in 0..1,
+    all the same HxW). ``prompts`` are (x, y) points in that space that are
+    known to be ON the subject -- the camera AF point and face centres.
+
+    1. Each candidate keeps only the connected parts that touch a prompt
+       (one model's stray background blob cannot leak in). A candidate that
+       touches no prompt is kept at half weight: it may still be right.
+    2. Weighted per-pixel vote of the soft mattes.
+    3. Hysteresis: confident core (>= ``core``) plus anything >= ``grow``
+       connected to the core or a prompt; soft edges come from the vote.
+
+    Returns ``(alpha, info)``; info has the sources used and their mean
+    pairwise IoU ("agreement") so callers can log or surface low confidence.
+    """
+    import cv2
+
+    cands = [
+        (str(n), np.clip(np.asarray(a, dtype=np.float32), 0.0, 1.0), float(w))
+        for n, a, w in candidates
+        if a is not None and np.asarray(a).ndim == 2 and float(w) > 0
+    ]
+    info: dict = {"sources": [n for n, _a, _w in cands], "agreement": None}
+    if not cands:
+        return None, info
+    shape = cands[0][1].shape
+    cands = [(n, a, w) for n, a, w in cands if a.shape == shape]
+    h, w_img = shape
+    pts = []
+    for x, y in prompts or []:
+        xi, yi = int(round(float(x))), int(round(float(y)))
+        if 0 <= xi < w_img and 0 <= yi < h:
+            pts.append((xi, yi))
+
+    def _keep_prompted(a: np.ndarray) -> tuple[np.ndarray, bool]:
+        if not pts:
+            return a, True
+        n_lab, lab = cv2.connectedComponents((a > grow).astype(np.uint8), connectivity=8)
+        hit = {int(lab[y, x]) for x, y in pts if lab[y, x] > 0}
+        if not hit:
+            return a, False
+        return np.where(np.isin(lab, list(hit)), a, 0.0).astype(np.float32), True
+
+    acc = np.zeros(shape, np.float32)
+    wsum = 0.0
+    bins = []
+    for _n, a, wt in cands:
+        a2, touched = _keep_prompted(a)
+        wt = wt if touched else wt * 0.5
+        acc += a2 * wt
+        wsum += wt
+        bins.append(a2 > 0.5)
+    fused = acc / max(wsum, 1e-6)
+    if len(bins) >= 2:
+        ious = []
+        for i in range(len(bins)):
+            for j in range(i + 1, len(bins)):
+                u = np.logical_or(bins[i], bins[j]).sum()
+                ious.append(float(np.logical_and(bins[i], bins[j]).sum() / u) if u else 1.0)
+        info["agreement"] = float(np.mean(ious))
+
+    n_lab, lab = cv2.connectedComponents((fused >= grow).astype(np.uint8), connectivity=8)
+    keep = set(np.unique(lab[fused >= core]).tolist()) | {int(lab[y, x]) for x, y in pts}
+    keep.discard(0)
+    if not keep:
+        return None, info
+    out = np.where(np.isin(lab, list(keep)), fused, 0.0).astype(np.float32)
+    # Re-normalise so a pixel every source agrees on reads as solid subject.
+    out = np.clip(out / max(float(out.max()), 1e-6), 0.0, 1.0) if out.max() < 0.999 else out
+    return out, info
+
+
+def segment_subject_smart(
+    rgb: np.ndarray,
+    target_hw: tuple,
+    focus_xy: Optional[tuple[float, float]] = None,
+    *,
+    image_key=None,
+    edge_snap: bool = True,
+    face_points: Optional[list] = None,
+) -> tuple[Optional[np.ndarray], dict]:
+    """Smart Subject: one selection blended from every subject model at hand.
+
+    Sources (each only if available, none downloaded implicitly):
+      * Apple Vision foreground instances (macOS 14+), else BiRefNet --
+        whichever ``segment_subject`` would already use, so cost is unchanged;
+      * SAM 2.1 point prompts at the camera AF point and at face centres,
+        when the Click model is on disk (one encoder pass, cached per image);
+      * face centres (``face_points`` in ``target_hw`` space; detected here
+        with face_analysis when None) as prompts for the vote.
+    Falls back to plain ``segment_subject`` when only one source exists.
+    """
+    th, tw = int(target_hw[0]), int(target_hw[1])
+    prompts: list = []
+    if focus_xy is not None:
+        prompts.append((float(focus_xy[0]), float(focus_xy[1])))
+    if face_points is None:
+        face_points = []
+        try:
+            from face_analysis import analyze_faces_and_blinks
+
+            summ = analyze_faces_and_blinks(rgb)
+            for f in summ.faces[:6]:
+                x, y, w, h = f.bbox
+                face_points.append(((x + w / 2.0) * tw, (y + h / 2.0) * th))
+        except Exception:
+            logger.debug("[AIMASK] smart subject: face prompts unavailable", exc_info=True)
+    prompts.extend(face_points or [])
+
+    candidates: list = []
+    base = segment_subject(rgb, target_hw, focus_xy=focus_xy, edge_snap=False)
+    if base is not None:
+        candidates.append(("vision" if _apple_vision_subject_available() else "birefnet", base, 1.0))
+    if prompts and op_is_ready("click"):
+        try:
+            global _bokeh_sam_predictor
+            with _bokeh_sam_lock:
+                if _bokeh_sam_predictor is None:
+                    _bokeh_sam_predictor = SamPredictor()
+                pred = _bokeh_sam_predictor
+                if pred.set_image(rgb, image_key=image_key):
+                    pts_img = [_focus_xy_in_image(p, rgb, target_hw) for p in prompts]
+                    sam = pred.predict(pts_img, [1] * len(pts_img), target_hw)
+                    if sam is not None and float(sam.mean()) > 0.002:
+                        # A point prompt is precise where it lands: slightly
+                        # outvote the salience model when they disagree.
+                        candidates.append(("sam_prompted", sam, 1.2))
+        except Exception:
+            logger.debug("[AIMASK] smart subject: SAM prompt failed", exc_info=True)
+
+    if len(candidates) < 2:
+        alpha = candidates[0][1] if candidates else None
+        info = {"sources": [c[0] for c in candidates], "agreement": None}
+    else:
+        alpha, info = fuse_subject_mattes(candidates, prompts)
+    info["prompts"] = len(prompts)
+    if alpha is None:
+        return None, info
+    if edge_snap:
+        alpha = edge_snap_alpha(alpha, rgb, is_depth=False)
+    logger.info(
+        "[AIMASK] smart subject: sources=%s prompts=%d agreement=%s",
+        info.get("sources"), len(prompts), info.get("agreement"),
+    )
+    return alpha, info
+
+
 def segment_subject_instances(
     rgb: np.ndarray,
     target_hw: tuple,

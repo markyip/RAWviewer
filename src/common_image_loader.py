@@ -390,11 +390,9 @@ def use_full_embedded_raw_preview() -> bool:
     When True (default), use camera-embedded JPEG for fit/zoom when it covers sensor resolution,
     avoiding LibRaw demosaic. Set RAWVIEWER_USE_FULL_EMBEDDED_JPEG=0 to always prefer LibRaw.
     """
-    from PyQt6.QtCore import QSettings
-    settings = QSettings("RAWviewer", "RAWviewer")
-    if settings.contains("use_embedded_jpeg_workflow"):
-        return settings.value("use_embedded_jpeg_workflow", True, type=bool)
-
+    cached = _embedded_jpeg_workflow_setting()
+    if cached is not None:
+        return bool(cached)
     v = os.environ.get("RAWVIEWER_USE_FULL_EMBEDDED_JPEG", "1").strip().lower()
     return v not in ("0", "false", "no", "off")
 
@@ -549,22 +547,24 @@ def dng_prefers_embedded_preview_first(file_path: str) -> bool:
     return "-hdr" in os.path.basename(file_path).lower()
 
 
+_NON_TIFF_FAST_EXTS = frozenset(
+    {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".avif"}
+)
+
+
 def is_tiff_file(file_path: str) -> bool:
-    """檢查是否為 TIFF 文件（包括錯誤擴展名的情況）"""
+    """Fast TIFF detection (extension + 4-byte magic sniff; avoids PIL.Image.open)."""
     file_ext = os.path.splitext(file_path)[1].lower()
-    is_tiff = file_ext in ('.tiff', '.tif')
-    
-    # 檢查文件內容以檢測錯誤擴展名的 TIFF 文件
-    if not is_tiff:
-        try:
-            from PIL import Image
-            with Image.open(file_path) as test_img:
-                if test_img.format in ('TIFF', 'TIF'):
-                    is_tiff = True
-        except Exception:
-            pass  # 不是 PIL 可讀文件或不是 TIFF
-    
-    return is_tiff
+    if file_ext in (".tiff", ".tif"):
+        return True
+    if file_ext in _NON_TIFF_FAST_EXTS:
+        return False
+    try:
+        with open(file_path, "rb") as f:
+            hdr = f.read(4)
+        return hdr in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+    except OSError:
+        return False
 
 
 def _regular_image_max_edge() -> int:

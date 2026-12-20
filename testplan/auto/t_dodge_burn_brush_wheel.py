@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dodge/Burn + Mask brush: wheel changes size/flow; preview uses flow; no hard ring."""
+"""Dodge/Burn + Mask brush: wheel changes size/flow; preview uses flow; dual-ring cursor."""
 import inspect
 import os
 import sys
@@ -45,9 +45,17 @@ def main() -> int:
         "brush preview opacity uses flow",
         "_dodge_burn_brush_flow" in ensure_src and "peak_alpha" in ensure_src,
     )
+    # The cursor became a Lightroom-style dual ring in 7762480 (outer = size,
+    # inner = unfeathered core, drawn as antialiased strokes over the soft
+    # flow fill). What must not come back is the old baked-in binary ring
+    # band in the alpha itself, which hid how soft the brush really is.
     check(
-        "brush preview has no hard size ring",
-        "ring =" not in ensure_src and "np.abs(dist - r)" not in ensure_src,
+        "brush preview keeps the soft flow fill without a baked alpha ring",
+        "np.abs(dist - r)" not in ensure_src and "circular_brush_falloff" in ensure_src,
+    )
+    check(
+        "brush preview draws the size / feather rings as strokes",
+        "drawEllipse" in ensure_src and "inner_r" in ensure_src,
     )
 
     nudge_src = inspect.getsource(ap.ImageAdjustPanelWidget.nudge_dodge_burn_brush_size)

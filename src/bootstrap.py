@@ -420,7 +420,9 @@ def _register_file_associations(target_exe: str, log) -> None:
                 ext_key = ext.lower()
                 if not ext_key.startswith("."):
                     ext_key = f".{ext_key}"
-                winreg.SetValueEx(key, ext_key, 0, winreg.REG_SZ, "RAWviewer Image")
+                # The ProgID, not the display name: Default apps resolves it
+                # under Software\\Classes.
+                winreg.SetValueEx(key, ext_key, 0, winreg.REG_SZ, FILE_ASSOC_PROGID)
 
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as key:
             winreg.SetValueEx(key, "RAWviewer", 0, winreg.REG_SZ, r"Software\RAWviewer\Capabilities")

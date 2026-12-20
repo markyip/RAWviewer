@@ -14,7 +14,6 @@ import subprocess
 import time
 import threading
 import sqlite3
-import hashlib
 import shutil
 import numpy as np
 from collections import OrderedDict
@@ -598,7 +597,7 @@ class LRUCache:
 class MemoryOnlyPersistentCache:
     """No-op persistent cache used when disk/SQLite caching is disabled."""
 
-    def get(self, file_path: str) -> Optional[Any]:
+    def get(self, file_path: str, *, source_stat=None) -> Optional[Any]:
         return None
 
     def get_multiple(self, file_paths: list, file_stats: Optional[Dict[str, Tuple[int, float]]] = None,
@@ -1188,6 +1187,43 @@ class PersistentEXIFCache:
 
                     row_verified = bool(row[12]) if len(row) > 12 and row[12] else False
 
+                    color_label_val = (exif_data.get("color_label") or "") if exif_data else ""
+                    keywords_val = (exif_data.get("keywords") or []) if exif_data else []
+                    if not exif_data and row[6]:
+                        raw_blob = row[6]
+                        has_nonempty_color = False
+                        has_nonempty_kw = False
+                        if isinstance(raw_blob, (bytes, bytearray)):
+                            has_nonempty_color = (
+                                b'"color_label"' in raw_blob
+                                and b'"color_label":""' not in raw_blob
+                                and b'"color_label": ""' not in raw_blob
+                            )
+                            has_nonempty_kw = (
+                                b'"keywords"' in raw_blob
+                                and b'"keywords":[]' not in raw_blob
+                                and b'"keywords": []' not in raw_blob
+                            )
+                        elif isinstance(raw_blob, str):
+                            has_nonempty_color = (
+                                '"color_label"' in raw_blob
+                                and '"color_label":""' not in raw_blob
+                                and '"color_label": ""' not in raw_blob
+                            )
+                            has_nonempty_kw = (
+                                '"keywords"' in raw_blob
+                                and '"keywords":[]' not in raw_blob
+                                and '"keywords": []' not in raw_blob
+                            )
+                        if has_nonempty_color or has_nonempty_kw:
+                            try:
+                                blob_dict = _decode_exif_blob(raw_blob)
+                                color_label_val = str(blob_dict.get("color_label") or "")
+                                kw_raw = blob_dict.get("keywords")
+                                keywords_val = list(kw_raw) if isinstance(kw_raw, list) else []
+                            except Exception:
+                                pass
+
                     row_dict = {
                         "orientation": row[3] if row[3] is not None else 1,
                         "camera_make": row[4] or "",
@@ -1198,8 +1234,8 @@ class PersistentEXIFCache:
                         "original_height": result_height,
                         "raw_exif_sensor_meta_ver": sensor_meta_ver,
                         "rating": rating_val if rating_val else (exif_data.get("rating", 0) if exif_data else 0),
-                        "color_label": (exif_data.get("color_label") or "") if exif_data else "",
-                        "keywords": (exif_data.get("keywords") or []) if exif_data else [],
+                        "color_label": color_label_val,
+                        "keywords": keywords_val,
                     }
                     if row_verified:
                         row_dict["verified_orientation"] = True
@@ -1396,16 +1432,34 @@ class PersistentThumbnailCache:
         # Use thread-local storage for database connections to avoid connection overhead
         self._local = threading.local()
         
-        # Cache for file stats to avoid repeated os.stat() calls
-        self._file_stats_cache = {}
-        self._file_stats_cache_lock = threading.RLock()
-        self._file_stats_cache_max_size = 1000
-
         # Paths whose moved-entry recovery already came up empty; see
         # _rekey_moved_entry. Keeps the scroll path to one extra query per
         # uncached file, ever.
         self._rekey_misses: set = set()
         self._rekey_lock = threading.RLock()
+
+        # Batched SQLite metadata commits: JPEG files are published atomically
+        # right away, while SQLite INSERT OR REPLACE rows coalesce for up to
+        # 250 ms or 32 entries so fast gallery scrolling does not fsync per tile.
+        self._pending_puts: Dict[str, Tuple[int, float, str, float]] = {}
+        self._flush_timer: Optional[threading.Timer] = None
+        self._batch_commit_max = 32
+        self._batch_flush_sec = 0.25
+        self._flush_failures = 0
+        import atexit
+        import weakref
+
+        _self_ref = weakref.ref(self)
+
+        def _flush_on_exit() -> None:
+            inst = _self_ref()
+            if inst is not None:
+                try:
+                    inst.flush()
+                except Exception:
+                    pass
+
+        atexit.register(_flush_on_exit)
 
         self._init_db()
     
@@ -1415,7 +1469,7 @@ class PersistentThumbnailCache:
             conn = sqlite3.connect(
                 self.db_path,
                 check_same_thread=False,
-                timeout=30.0
+                timeout=0.15
             )
             # Enable WAL mode for better concurrent performance
             conn.execute("PRAGMA journal_mode=WAL")
@@ -1497,12 +1551,15 @@ class PersistentThumbnailCache:
                     continue
                 with self.lock:
                     try:
-                        conn.execute(
-                            "UPDATE thumbnail_cache SET file_path = ? WHERE file_path = ?",
-                            (key, old_path),
+                        changed = conn.execute(
+                            "UPDATE thumbnail_cache SET file_path = ? WHERE file_path = ? AND cache_file = ?",
+                            (key, old_path, cache_file),
                         )
                         conn.commit()
+                        if not changed.rowcount:
+                            continue
                     except sqlite3.IntegrityError:
+                        conn.rollback()
                         continue
                 return jailed
         except Exception:
@@ -1513,35 +1570,31 @@ class PersistentThumbnailCache:
             self._rekey_misses.add(key)
         return None
 
-    def _get_file_hash(self, file_path: str) -> Tuple[int, float]:
-        """Get file size and modification time for cache validation."""
-        # Check cache first to avoid repeated os.stat() calls
-        with self._file_stats_cache_lock:
-            if file_path in self._file_stats_cache:
-                return self._file_stats_cache[file_path]
-        
+    @staticmethod
+    def _get_file_hash(file_path: str) -> Tuple[int, float]:
+        """Share one source stat across tiers, never across independent lookups."""
         try:
             stat = os.stat(file_path)
-            result = (stat.st_size, stat.st_mtime)
-            
-            # Cache the result
-            with self._file_stats_cache_lock:
-                if len(self._file_stats_cache) >= self._file_stats_cache_max_size:
-                    # Clear half of the cache (simple FIFO-like eviction)
-                    keys_to_remove = list(self._file_stats_cache.keys())[:self._file_stats_cache_max_size // 2]
-                    for key in keys_to_remove:
-                        del self._file_stats_cache[key]
-                self._file_stats_cache[file_path] = result
-            
-            return result
+            return stat.st_size, stat.st_mtime
         except OSError:
             return 0, 0
     
-    def _get_cache_file_path(self, file_path: str) -> str:
-        """Generate cache file path from source file path."""
-        # Use hash of normalized path so case variants share one disk entry on Windows.
-        path_hash = hashlib.md5(_cache_path_key(file_path).encode('utf-8')).hexdigest()
-        return os.path.join(self.cache_dir, f"{path_hash}.jpg")
+    def _discard_file(self, path: str) -> None:
+        safe = self._jailed_cache_file(path)
+        if safe:
+            try:
+                os.unlink(safe)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                import logging
+                logging.getLogger(__name__).warning("Could not remove cache file %s", safe)
+
+    def _discard_pending(self, key: str) -> bool:
+        entry = self._pending_puts.pop(key, None)
+        if entry is not None:
+            self._discard_file(entry[2])
+        return entry is not None
 
     def _jailed_cache_file(self, cache_file: str | None) -> Optional[str]:
         """Allow disk ops only for paths under this cache directory."""
@@ -1553,6 +1606,11 @@ class PersistentThumbnailCache:
         file_size, file_mtime = self._get_file_hash(file_path)
         if file_size == 0:
             return False
+        with self.lock:
+            pending = self._pending_puts.get(key)
+        if pending is not None and pending[0] == file_size and pending[1] == file_mtime:
+            cache_file = self._jailed_cache_file(pending[2])
+            return bool(cache_file) and os.path.exists(cache_file)
         try:
             conn = self._get_connection()
             cursor = conn.execute(
@@ -1569,12 +1627,30 @@ class PersistentThumbnailCache:
             pass
         return False
 
-    def get(self, file_path: str) -> Optional[bytes]:
+    def get(self, file_path: str, *, source_stat=None) -> Optional[bytes]:
         """Get cached JPEG thumbnail if still valid."""
         key = _cache_path_key(file_path)
-        file_size, file_mtime = self._get_file_hash(file_path)
+        file_size, file_mtime = source_stat or self._get_file_hash(file_path)
         if file_size == 0:
             return None
+
+        with self.lock:
+            pending = self._pending_puts.get(key)
+        if pending is not None:
+            if pending[0] == file_size and pending[1] == file_mtime:
+                cache_file = self._jailed_cache_file(pending[2])
+                if cache_file and os.path.exists(cache_file):
+                    try:
+                        with open(cache_file, "rb") as f:
+                            return f.read()
+                    except OSError:
+                        pass
+            else:
+                # Source changed since pending put; flush/drop stale pending entry.
+                with self.lock:
+                    if (self._pending_puts.get(key) == pending
+                            and self._get_file_hash(file_path) != pending[:2]):
+                        self._discard_pending(key)
         
         try:
             # Use persistent connection instead of creating new one each time
@@ -1592,8 +1668,10 @@ class PersistentThumbnailCache:
                     with open(cache_file, 'rb') as f:
                         return f.read()
                 else:
-                    # Cache file missing, remove from database
-                    self.remove(file_path)
+                    # A concurrent commit may already have replaced this generation.
+                    with conn:
+                        conn.execute("DELETE FROM thumbnail_cache WHERE file_path=? AND cache_file=?",
+                                     (key, row[2]))
             elif row is None:
                 # No row for this path -- the file may have been moved here.
                 recovered = self._rekey_moved_entry(file_path, key, file_size, file_mtime)
@@ -1605,45 +1683,120 @@ class PersistentThumbnailCache:
 
         return None
     
+    def _flush_locked(self) -> None:
+        """Commit any pending metadata rows in a single SQLite transaction.
+
+        Must be called with ``self.lock`` held.
+        """
+        timer = self._flush_timer
+        if timer is not None:
+            timer.cancel()
+            self._flush_timer = None
+        if not self._pending_puts:
+            self._flush_failures = 0
+            return
+        rows = [
+            (k, sz, mt, cf, ts)
+            for k, (sz, mt, cf, ts) in self._pending_puts.items()
+        ]
+        try:
+            with self._get_connection() as conn:
+                # Acquire the SQLite writer slot before reading the old generation.
+                conn.execute("BEGIN IMMEDIATE")
+                placeholders = ",".join("?" for _ in rows)
+                obsolete = conn.execute(
+                    f"SELECT cache_file FROM thumbnail_cache WHERE file_path IN ({placeholders})",
+                    list(self._pending_puts),
+                ).fetchall()
+                conn.executemany(
+                    "INSERT OR REPLACE INTO thumbnail_cache "
+                    "(file_path, file_size, file_mtime, cache_file, cached_time) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    rows,
+                )
+            self._pending_puts.clear()
+            self._flush_failures = 0
+        except Exception:
+            import logging
+            self._flush_failures += 1
+            logging.getLogger(__name__).warning(
+                "Thumbnail batch commit failed (attempt %d, %d pending)",
+                self._flush_failures, len(rows), exc_info=True,
+            )
+            if self._flush_failures <= 4:
+                self._schedule_flush_locked()
+            else:
+                # Regenerable thumbnails: don't retain an unbounded failed queue.
+                for key in list(self._pending_puts):
+                    self._discard_pending(key)
+                self._flush_failures = 0
+            return
+        for (path,) in obsolete:
+            self._discard_file(path)
+
+    def _schedule_flush_locked(self) -> None:
+        if self._flush_timer is not None:
+            return
+        def fire():
+            with self.lock:
+                if self._flush_timer is t:
+                    self._flush_locked()
+
+        t = threading.Timer(self._batch_flush_sec * 2**self._flush_failures, fire)
+        t.daemon = True
+        self._flush_timer = t
+        t.start()
+
+    def flush(self) -> None:
+        """Flush any batched SQLite metadata writes to disk immediately."""
+        with self.lock:
+            self._flush_locked()
+
     def put(self, file_path: str, jpeg_data: bytes) -> bool:
-        """Cache JPEG thumbnail to disk."""
+        """Cache JPEG thumbnail to disk (atomic publish + batched SQLite commit)."""
+        import tempfile
+
         key = _cache_path_key(file_path)
         file_size, file_mtime = self._get_file_hash(file_path)
         if file_size == 0:
             return False
-        
-        cache_file = self._get_cache_file_path(file_path)
-        
-        with self.lock:
-            try:
-                # Write JPEG data to disk
-                with open(cache_file, 'wb') as f:
-                    f.write(jpeg_data)
-                
-                # Update database using persistent connection
-                conn = self._get_connection()
-                conn.execute(
-                    "INSERT OR REPLACE INTO thumbnail_cache "
-                    "(file_path, file_size, file_mtime, cache_file, cached_time) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (key, file_size, file_mtime, cache_file, time.time())
-                )
-                conn.commit()
-                return True
-            except Exception as e:
-                # Clean up on error
+
+        pending = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.cache_dir, prefix="rv-tile-", delete=False) as f:
+                pending = f.name
+                f.write(jpeg_data)
+            # Immutable per-publication names keep committed metadata paired
+            # with its own bytes during batching, retries and source replacement.
+            cache_file = pending + ".jpg"
+            with self.lock:
+                if len(self._pending_puts) >= self._batch_commit_max * 2 and key not in self._pending_puts:
+                    return False
+                if self._get_file_hash(file_path) != (file_size, file_mtime):
+                    return False
+                os.replace(pending, cache_file)
+                pending = None
+                self._discard_pending(key)
+                self._pending_puts[key] = (file_size, file_mtime, cache_file, time.time())
+                if len(self._pending_puts) >= self._batch_commit_max and not self._flush_failures:
+                    self._flush_locked()
+                else:
+                    self._schedule_flush_locked()
+            return True
+        except Exception:
+            return False
+        finally:
+            if pending is not None:
                 try:
-                    safe = self._jailed_cache_file(cache_file)
-                    if safe and os.path.exists(safe):
-                        os.remove(safe)
-                except Exception:
+                    os.unlink(pending)
+                except OSError:
                     pass
-                return False
     
     def remove(self, file_path: str) -> bool:
         """Remove cached thumbnail for a file."""
         key = _cache_path_key(file_path)
         with self.lock:
+            removed_pending = self._discard_pending(key)
             try:
                 conn = self._get_connection()
                 cursor = conn.execute(
@@ -1664,7 +1817,7 @@ class PersistentThumbnailCache:
                 # Remove from database
                 cursor = conn.execute("DELETE FROM thumbnail_cache WHERE file_path = ?", (key,))
                 conn.commit()
-                return cursor.rowcount > 0
+                return removed_pending or cursor.rowcount > 0
             except Exception:
                 return False
     
@@ -1673,6 +1826,7 @@ class PersistentThumbnailCache:
         cutoff_time = time.time() - (max_age_days * 24 * 3600)
         
         with self.lock:
+            self._flush_locked()
             try:
                 conn = self._get_connection()
                 cursor = conn.execute(
@@ -1694,7 +1848,23 @@ class PersistentThumbnailCache:
                 conn.execute("DELETE FROM thumbnail_cache WHERE cached_time < ?", (cutoff_time,))
                 conn.commit()
             except Exception:
-                pass
+                return
+
+        # A crash between file publication and commit can orphan a generation.
+        # Scan outside the writer lock; never touch recent files or legacy names.
+        try:
+            grace = time.time() - 86400
+            with os.scandir(self.cache_dir) as entries:
+                candidates = [entry.path for entry in entries
+                              if entry.name.startswith("rv-tile-") and entry.is_file(follow_symlinks=False)
+                              and entry.stat().st_mtime < grace]
+            if candidates:
+                live = {row[0] for row in conn.execute("SELECT cache_file FROM thumbnail_cache")}
+                for path in candidates:
+                    if os.path.abspath(path) not in live:
+                        self._discard_file(path)
+        except (OSError, sqlite3.Error):
+            pass
 
     def get_disk_usage_bytes(self) -> int:
         """Best-effort total bytes of on-disk cache files. Stat-based (no size column
@@ -1702,6 +1872,7 @@ class PersistentThumbnailCache:
         per-request hot path."""
         total = 0
         with self.lock:
+            self._flush_locked()
             try:
                 conn = self._get_connection()
                 cursor = conn.execute("SELECT cache_file FROM thumbnail_cache")
@@ -1723,6 +1894,7 @@ class PersistentThumbnailCache:
             return 0
         freed = 0
         with self.lock:
+            self._flush_locked()
             try:
                 conn = self._get_connection()
                 cursor = conn.execute(
@@ -1759,6 +1931,9 @@ class PersistentThumbnailCache:
     def clear(self) -> None:
         """Remove all disk thumbnail cache files and database rows."""
         with self.lock:
+            for key in list(self._pending_puts):
+                self._discard_pending(key)
+            self._flush_locked()
             try:
                 conn = self._get_connection()
                 cursor = conn.execute("SELECT cache_file FROM thumbnail_cache")
@@ -1775,17 +1950,41 @@ class PersistentThumbnailCache:
             except Exception:
                 pass
 
-        with self._file_stats_cache_lock:
-            self._file_stats_cache.clear()
-
     def close(self):
         """Close the database connection for the current thread."""
+        self.flush()
         try:
             if hasattr(self, '_local') and hasattr(self._local, 'conn'):
                 self._local.conn.close()
                 del self._local.conn
         except Exception:
             pass
+
+
+def _decode_cached_tile_rgb(jpeg_bytes: bytes) -> Optional[np.ndarray]:
+    """Fast cv2.imdecode for disk-cached tiles (already oriented, 3-5x faster than PIL)."""
+    if not jpeg_bytes:
+        return None
+    try:
+        import cv2
+
+        buf = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+        bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+        if bgr is not None and bgr.size > 0:
+            return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    except Exception:
+        pass
+    try:
+        from PIL import Image, ImageOps
+        import io
+
+        pil_image = Image.open(io.BytesIO(jpeg_bytes))
+        pil_image = ImageOps.exif_transpose(pil_image)
+        if pil_image.mode != "RGB":
+            pil_image = pil_image.convert("RGB")
+        return np.array(pil_image)
+    except Exception:
+        return None
 
 
 class PersistentGridCache(PersistentThumbnailCache):
@@ -1810,6 +2009,10 @@ class PersistentGridCache(PersistentThumbnailCache):
             try:
                 # Reset thread-local connection for new DB path
                 if hasattr(self._local, 'conn'):
+                    try:
+                        self._local.conn.close()
+                    except Exception:
+                        pass
                     del self._local.conn
                     
                 conn = self._get_connection()
@@ -1855,6 +2058,10 @@ class PersistentPreviewCache(PersistentThumbnailCache):
             try:
                 # Reset thread-local connection for new DB path
                 if hasattr(self._local, 'conn'):
+                    try:
+                        self._local.conn.close()
+                    except Exception:
+                        pass
                     del self._local.conn
                     
                 conn = self._get_connection()
@@ -2580,7 +2787,8 @@ class ImageCache(QObject):
             return validated
         
         # Check disk cache for JPEG thumbnails
-        jpeg_data = self.disk_thumbnail_cache.get(file_path)
+        stat = PersistentThumbnailCache._get_file_hash(file_path) if self.persistent_cache_enabled else None
+        jpeg_data = self.disk_thumbnail_cache.get(file_path, source_stat=stat)
         if jpeg_data is not None:
             try:
                 from common_image_loader import decode_embedded_jpeg_bytes
@@ -2603,18 +2811,9 @@ class ImageCache(QObject):
         # 1. Downsample from Grid cache (512px) if available
         grid = self.grid_cache.get(key)
         if grid is None:
-            grid_jpeg = self.disk_grid_cache.get(file_path)
+            grid_jpeg = self.disk_grid_cache.get(file_path, source_stat=stat)
             if grid_jpeg is not None:
-                try:
-                    from PIL import Image, ImageOps
-                    import io
-                    pil_image = Image.open(io.BytesIO(grid_jpeg))
-                    pil_image = ImageOps.exif_transpose(pil_image)
-                    if pil_image.mode != 'RGB':
-                        pil_image = pil_image.convert('RGB')
-                    grid = np.array(pil_image)
-                except Exception:
-                    pass
+                grid = _decode_cached_tile_rgb(grid_jpeg)
         
         if grid is not None:
             try:
@@ -2642,18 +2841,9 @@ class ImageCache(QObject):
         # 2. Downsample from preview cache (memory or disk, up to ~512px) if available
         preview = self.preview_cache.get(key)
         if preview is None:
-            preview_jpeg = self.disk_preview_cache.get(file_path)
+            preview_jpeg = self.disk_preview_cache.get(file_path, source_stat=stat)
             if preview_jpeg is not None:
-                try:
-                    from PIL import Image, ImageOps
-                    import io
-                    pil_image = Image.open(io.BytesIO(preview_jpeg))
-                    pil_image = ImageOps.exif_transpose(pil_image)
-                    if pil_image.mode != 'RGB':
-                        pil_image = pil_image.convert('RGB')
-                    preview = np.array(pil_image)
-                except Exception:
-                    pass
+                preview = _decode_cached_tile_rgb(preview_jpeg)
                     
         if preview is not None:
             try:
@@ -2753,7 +2943,8 @@ class ImageCache(QObject):
             return healed
 
         # 2. Check disk grid cache
-        jpeg_data = self.disk_grid_cache.get(file_path)
+        stat = PersistentThumbnailCache._get_file_hash(file_path) if self.persistent_cache_enabled else None
+        jpeg_data = self.disk_grid_cache.get(file_path, source_stat=stat)
         if jpeg_data is not None:
             try:
                 from PIL import Image, ImageOps
@@ -2773,18 +2964,9 @@ class ImageCache(QObject):
         # 3. Dynamic Mipmap Fallback 1: Downsample from preview tier
         preview = self.preview_cache.get(key)
         if preview is None:
-            preview_jpeg = self.disk_preview_cache.get(file_path)
+            preview_jpeg = self.disk_preview_cache.get(file_path, source_stat=stat)
             if preview_jpeg is not None:
-                try:
-                    from PIL import Image, ImageOps
-                    import io
-                    pil_image = Image.open(io.BytesIO(preview_jpeg))
-                    pil_image = ImageOps.exif_transpose(pil_image)
-                    if pil_image.mode != 'RGB':
-                        pil_image = pil_image.convert('RGB')
-                    preview = np.array(pil_image)
-                except Exception:
-                    pass
+                preview = _decode_cached_tile_rgb(preview_jpeg)
         
         if preview is not None:
             try:
@@ -2812,18 +2994,9 @@ class ImageCache(QObject):
         # 4. Dynamic Mipmap Fallback 2: Upsample from Thumbnail (256px)
         thumb = self.thumbnail_cache.get(key)
         if thumb is None:
-            thumb_jpeg = self.disk_thumbnail_cache.get(file_path)
+            thumb_jpeg = self.disk_thumbnail_cache.get(file_path, source_stat=stat)
             if thumb_jpeg is not None:
-                try:
-                    from PIL import Image, ImageOps
-                    import io
-                    pil_image = Image.open(io.BytesIO(thumb_jpeg))
-                    pil_image = ImageOps.exif_transpose(pil_image)
-                    if pil_image.mode != 'RGB':
-                        pil_image = pil_image.convert('RGB')
-                    thumb = np.array(pil_image)
-                except Exception:
-                    pass
+                thumb = _decode_cached_tile_rgb(thumb_jpeg)
         
         if thumb is not None:
             try:
@@ -2884,9 +3057,10 @@ class ImageCache(QObject):
             return preview
 
         # Check disk cache for previews
-        jpeg_data = self.disk_preview_cache.get(file_path)
+        stat = PersistentThumbnailCache._get_file_hash(file_path) if self.persistent_cache_enabled else None
+        jpeg_data = self.disk_preview_cache.get(file_path, source_stat=stat)
         if jpeg_data is None:
-            jpeg_data = self.disk_grid_cache.get(file_path)
+            jpeg_data = self.disk_grid_cache.get(file_path, source_stat=stat)
         if jpeg_data is not None:
              try:
                 # cv2.imdecode over PIL: several times faster on the

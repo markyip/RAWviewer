@@ -114,53 +114,66 @@ def rank_burst_by_sharpness(
     cancel_check: Optional[Callable[[], bool]] = None,
     detect_blinks: bool = True,
 ) -> List[SharpnessRankEntry]:
-    """Score and sort ``file_paths`` sharpest-first, preferring open eyes over blinks."""
-    ranked: List[SharpnessRankEntry] = []
+    """Score and sort ``file_paths`` sharpest-first, preferring open eyes over blinks.
+
+    Scores are 0-100 and only comparable within one call. Tenengrad energy
+    depends on resolution, and the two inputs are measured at different ones
+    (the ROI score on a <=1024px downscale, eye sharpness on the face
+    detector's own working image), so blending their raw values let whichever
+    scale happened to be larger decide. Each metric is normalised to the
+    burst's best frame first -- frames of one burst share a camera and size,
+    so that ratio is meaningful -- and then blended 70/30 in favour of eyes.
+    """
+    raw: List[dict] = []
     for path in file_paths:
         if cancel_check is not None and cancel_check():
             break
+        rec = {"path": path, "roi": 0.0, "src": "center", "faces": 0, "blinks": 0,
+               "has_blink": False, "eyes": 0.0}
+        raw.append(rec)
         try:
             rgb = image_loader(path)
             if rgb is None:
-                ranked.append(SharpnessRankEntry(path=path, score=0.0, roi_source="center"))
                 continue
             boxes = af_boxes_provider(path) if af_boxes_provider is not None else None
-            sc, src_kind = score_image_sharpness(rgb, af_boxes=boxes)
-
-            face_count = 0
-            blink_count = 0
-            has_blink = False
-            eyes_sharp = 0.0
+            rec["roi"], rec["src"] = score_image_sharpness(rgb, af_boxes=boxes)
             if detect_blinks:
                 try:
                     from face_analysis import analyze_faces_and_blinks
 
                     fsum = analyze_faces_and_blinks(rgb)
-                    face_count = int(fsum.face_count)
-                    blink_count = int(fsum.blink_count)
-                    has_blink = bool(fsum.has_blink)
-                    eyes_sharp = float(fsum.max_eyes_sharpness)
-                    if face_count > 0 and eyes_sharp > 0.0:
-                        # Blend eye sharpness heavily so sharp eyes win over sharp background.
-                        sc = 0.70 * eyes_sharp + 0.30 * sc
-                        src_kind = "eyes_blink" if has_blink else "eyes"
+                    rec["faces"] = int(fsum.face_count)
+                    rec["blinks"] = int(fsum.blink_count)
+                    rec["has_blink"] = bool(fsum.has_blink)
+                    rec["eyes"] = float(fsum.max_eyes_sharpness)
                 except Exception:
                     pass
-
-            ranked.append(
-                SharpnessRankEntry(
-                    path=path,
-                    score=sc,
-                    roi_source=src_kind,
-                    face_count=face_count,
-                    blink_count=blink_count,
-                    has_blink=has_blink,
-                    eyes_sharpness=eyes_sharp,
-                )
-            )
         except Exception as exc:
             logger.debug("[BURST_SHARP] Failed scoring %s: %s", path, exc)
-            ranked.append(SharpnessRankEntry(path=path, score=0.0, roi_source="center"))
+
+    max_roi = max((r["roi"] for r in raw), default=0.0)
+    max_eyes = max((r["eyes"] for r in raw if r["faces"] > 0), default=0.0)
+    ranked: List[SharpnessRankEntry] = []
+    for r in raw:
+        roi_n = r["roi"] / max_roi if max_roi > 0 else 0.0
+        src_kind = r["src"]
+        if r["faces"] > 0 and r["eyes"] > 0.0 and max_eyes > 0:
+            # Sharp eyes win over a sharp background.
+            score = 0.70 * (r["eyes"] / max_eyes) + 0.30 * roi_n
+            src_kind = "eyes_blink" if r["has_blink"] else "eyes"
+        else:
+            score = roi_n
+        ranked.append(
+            SharpnessRankEntry(
+                path=r["path"],
+                score=100.0 * score,
+                roi_source=src_kind,
+                face_count=r["faces"],
+                blink_count=r["blinks"],
+                has_blink=r["has_blink"],
+                eyes_sharpness=r["eyes"],
+            )
+        )
 
     # In portrait bursts with both open-eye and blinked frames, always prefer open eyes first.
     ranked.sort(key=lambda e: (0 if e.has_blink else 1, e.score), reverse=True)

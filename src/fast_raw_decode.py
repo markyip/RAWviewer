@@ -52,6 +52,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from concurrent.futures import Future
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -525,6 +526,7 @@ class UnpackedRaw:
     scale_mul: np.ndarray  # dcraw scale_colors multipliers, shape (4,)
     rgb_cam: np.ndarray  # float32 3x3 camera->sRGB matrix
     white: float = 65535.0  # sensor saturation level (for true RAW sensor histogram)
+    source_identity: Optional[tuple] = None  # path, mtime_ns, size at unpack start
 
 
 def params_supported(params: Dict[str, Any], return_linear: bool = False) -> bool:
@@ -752,10 +754,8 @@ def _unpack_identity(file_path: str) -> Optional[tuple]:
         return None
 
 
-def _note_unpack_unsupported(file_path: str) -> None:
-    ident = _unpack_identity(file_path)
-    if ident is not None:
-        _session_cache_put(_UNPACK_UNSUPPORTED, ident, None)
+_UNPACK_PENDING: dict[tuple, Future] = {}
+_UNPACK_PENDING_LOCK = threading.Lock()
 
 
 def unpack_raw(
@@ -781,14 +781,34 @@ def unpack_raw(
     if _env_disabled():
         return None
     ident = _unpack_identity(file_path)
-    if ident is not None and ident in _UNPACK_UNSUPPORTED:
-        return None
-    result = _unpack_raw_impl(file_path, rawpy_lock)
-    if result is None:
-        # Every None exit means "the fast path cannot decode this file" --
-        # unsupported CFA, missing camera WB, or a LibRaw unpack error.
-        _note_unpack_unsupported(file_path)
-    return result
+    if ident is None:
+        return _unpack_raw_impl(file_path, rawpy_lock)
+    # Join before acquiring the LibRaw semaphore. Share the detached mosaic,
+    # never the native handle. Completed work is owned by the browse stash.
+    with _UNPACK_PENDING_LOCK:
+        if ident in _UNPACK_UNSUPPORTED:
+            return None
+        pending = _UNPACK_PENDING.get(ident)
+        leader = pending is None
+        if leader:
+            pending = _UNPACK_PENDING[ident] = Future()
+    if not leader:
+        return pending.result()
+    try:
+        result = _unpack_raw_impl(file_path, rawpy_lock)
+        if result is None:
+            with _UNPACK_PENDING_LOCK:
+                _session_cache_put(_UNPACK_UNSUPPORTED, ident, None)
+        else:
+            result.source_identity = ident
+        pending.set_result(result)
+        return result
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
+        with _UNPACK_PENDING_LOCK:
+            _UNPACK_PENDING.pop(ident, None)
 
 
 def _unpack_raw_impl(

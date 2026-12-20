@@ -170,9 +170,17 @@ def main() -> int:
     text5 = dlg5._message_label.text()
     check("the download says what it is doing", "download" in text5.lower())
     check("and mentions it happens once", "once" in text5.lower())
+    # Sizes come from raw_ai_masks.op_download_mb, which tracks the shipped
+    # model files (and is 0 where the OS provides the model, e.g. Apple Vision
+    # Smart Object) -- so compare against it, not against hard-coded numbers
+    # that went stale whenever a model was swapped.
+    import raw_ai_masks as _ram
+
+    subj_mb = int(_ram.op_download_mb("subject"))
+    depth_mb = int(_ram.op_download_mb("depth"))
     check(
         "Smart Object names its own size, not a shared constant",
-        "214 MB" in text5,
+        (f"{subj_mb} MB" in text5) if subj_mb > 0 else ("MB" not in text5),
         text5,
     )
 
@@ -181,7 +189,8 @@ def main() -> int:
     text5b = h5b._ai_mask_dialog._message_label.text()
     check(
         "Depth names its own size",
-        "94 MB" in text5b and "214 MB" not in text5b,
+        f"{depth_mb} MB" in text5b
+        and (subj_mb == depth_mb or subj_mb <= 0 or f"{subj_mb} MB" not in text5b),
         text5b,
     )
     end(h5b)

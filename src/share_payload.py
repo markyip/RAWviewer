@@ -229,7 +229,9 @@ def _render_edited_jpeg(
         base = proc.decode_raw_edit_base(src_path, use_full_resolution=True)
         if base is None:
             return False
-        export_adjusted_jpeg(base, adj, dest_path, quality=quality)
+        from camera_match import with_camera_match
+
+        export_adjusted_jpeg(base, with_camera_match(adj, src_path), dest_path, quality=quality)
         if not (os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0):
             return False
         if max_long_edge and max_long_edge > 0:

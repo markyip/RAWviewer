@@ -126,11 +126,12 @@ class ExportOptionsForm(QWidget):
             self.format_combo.addItem("JPEG", "jpeg")
             self.format_combo.addItem("WebP", "webp")
             self.format_combo.addItem("16-bit TIFF", "tiff16")
+            self.format_combo.currentIndexChanged.connect(self._refresh_preview)
             layout.addRow("Format", self.format_combo)
             denoise_ready, upscale_ready = queue_ai_export_availability()
             self.ai_denoise = QCheckBox("AI denoise (SCUNet) — this queue only")
             self.ai_denoise.setToolTip(
-                "Uses AI instead of the sidecar Chroma NR method. Same Plus gate as Adjust export."
+                "Uses SCUNet AI denoise instead of the sidecar Chroma NR method (configure in Settings → AI & Models)."
             )
             self.ai_upscale = QCheckBox("AI upscale 2× (Real-ESRGAN) — this queue only")
             self.ai_upscale.setToolTip("Exports at double width and height.")

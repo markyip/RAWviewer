@@ -150,11 +150,12 @@ class ColorCheckerPreviewCanvas(QWidget):
             # Detect on the display-encoded copy: MCC's patch models assume a
             # normally-rendered image, not a scene-linear one.
             img_bgr = cv2.cvtColor(src, cv2.COLOR_RGB2BGR) if src.ndim == 3 else src
-            # process(image[, nc]) -- nc is the NUMBER OF CHARTS to look for,
-            # not a chart type. Passing mcc.MCC24 here asked for nc=0 (the
-            # enum's value), so detection could never succeed. Ask for a few
-            # candidates; only the first is used.
-            success = detector.process(img_bgr, 3)
+            # The process() signature differs between OpenCV 4 and 5 (chart
+            # type vs chart count as the 2nd argument); mcc_process picks the
+            # right one. Ask for a few candidates; only the first is used.
+            from color_calibration import mcc_process
+
+            success = mcc_process(detector, img_bgr, 3)
             if success:
                 checkers = detector.getListColorChecker()
                 if checkers and len(checkers) > 0:

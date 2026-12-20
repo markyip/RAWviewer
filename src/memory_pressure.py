@@ -480,6 +480,10 @@ def apply_backoff(level: PressureLevel, *, viewer: object | None = None) -> Pres
     _cap_unpack()
     _trim_edit_base_lru()
     if viewer is not None:
+        for attr in ("_adjust_preview_stage_cache", "_adjust_preview_stage_cache_fast"):
+            cache = getattr(viewer, attr, None)
+            if cache is not None and hasattr(cache, "trim"):
+                cache.trim(level)
         _pause_viewer_preload(viewer)
 
     # Never rebuild the working Adjust buffer by changing the long-edge cap.

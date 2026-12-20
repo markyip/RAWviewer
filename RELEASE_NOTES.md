@@ -6,6 +6,11 @@
 ## 🚀 Version 3.2.0
 **Status: merged onto `main` (unifying RAWviewer into a single modular edition and combining the full 3.2 train with `3.1.0` + follow-ups).**
 
+### System Requirements
+
+- **macOS 15 Sequoia or newer** (was macOS 13). Every bundled library is now checked against that minimum at build time; earlier 3.2 builds silently required the build Mac's macOS because LibRaw and pyexiv2's Homebrew dependencies were built for it. Windows 10+ is unchanged.
+- **LibRaw 0.23 snapshot (202611, `b29395f4`)** in both dev runs and the app, kept in step automatically (`scripts/libraw/ensure_libraw.sh`).
+
 ### Lightroom-Grade Local Masking & Face / Portrait Masks
 
 - **Masks Overlay Bar & 5 Lightroom Overlay Modes (`Shift+O`):** Dedicated overlay toolbar on the Masks tab with `Overlay (O)` toggle, 5 Lightroom overlay modes (*Color Overlay*, *Color on B&W*, *White on Black*, *Image on Black*, *Image on White*), 5 tint colors (*Ember / Red / Green / White / Black*), truthful linear alpha rendering, and automatic overlay reveal when arming Erase (de-collided from Dodge/Burn `Mask (M)`).
@@ -39,6 +44,19 @@
 - **Named People (`Shift+P`) & `person:<name>` Search:** Familiar-face clustering, naming, merging, and gallery filtering (`people_clustering.py`, `people_dialog.py`).
 - **AI Upscale Strength Slider (0–100%) & Cold-Folder Edited Tile Regen:** Context-aware Real-ESRGAN blend slider in Export Options & Export Queue, plus background tile baking for cold folders with existing XMP edits.
 - **Upgraded macOS Share & Pure-Qt Maps:** Out-of-process delegate AirDrop (JPEG + RAW), Messages, auto-detected WhatsApp/LINE/Signal/Telegram/WeChat with oriented edit-baked JPEG + dual-type pasteboard, and LocateIt-style pure-Qt slippy maps + Album Location Map (`Shift+M`).
+
+### Culling, Ingest, Linear DNG & Search Additions
+
+- **Vectorscope (`Shift+H`, or right-click the histogram):** BT.709 Cb/Cr trace with 75% colour targets, a skin-tone line, and 2× zoom for low-saturation images.
+- **Golden spiral guide:** **G** now also cycles to a golden spiral that fits the photo's own shape (3:2, 16:9, 4:5, square, panorama; turned for portrait). **Shift+G** turns it to the next corner.
+- **Fujifilm AF point:** **F** now shows the focus point on X-Trans RAFs too (`Exif.Fujifilm.FocusPoint`).
+- **Ingest filters:** copy only some file types, a minimum in-camera rating, a colour label, protected (locked) shots, or skip rejects, with a live "N of M will be copied" count. Also fixes the Ingest dialog failing to open.
+- **Find Duplicates… (File menu):** identical files, the same picture saved twice (resized, re-encoded, RAW+JPEG), and visually similar shots (MobileCLIP, when indexed). Burst and tripod frames taken at different moments are kept apart. Report only: nothing is moved or deleted.
+- **Linear DNG output:** Noise Reduction Stack saves a 16-bit linear DNG by default (white balance, exposure and highlight headroom stay adjustable in Lightroom / ACR / RAWviewer), and Export → AI Denoise → **Linear DNG** writes the denoised RAW data unedited. HDR, panorama and focus stack stay 16-bit TIFF, because their result is already tone-mapped.
+- **AI Denoise for JPEG and HEIC**, and HEIC/HEIF files now open in Adjust.
+- **Search reads text in photos:** signs, menus, documents, jerseys (on-device OCR during indexing). Results blend how a photo looks with the words in it and its place names; queries in Chinese, Japanese, Korean, Cyrillic and other non-Latin scripts match by words. Already-indexed folders get their text in the background.
+- **Search in your language (optional):** Settings → AI & Models → Search model → **SigLIP 2 — multilingual** (one-time ~470 MB download). It understands queries in Chinese, Japanese, Korean, Spanish, French and many more ("海灘上的狗", "浜辺の犬", "perro en la playa"), not just words written in the photo. Your folders re-index in the background the first time you switch; switching back later is near-instant, because each photo keeps its vectors for both models. MobileCLIP stays the default.
+- **Windows:** the Share helper is built with the app when the .NET 8 SDK is present; multi-file Share reports correctly; images and gallery tiles re-fit when the window moves to a monitor with another scale; Settings can repair or remove "Open with"; Windows CI workflow. *(Written and tested with stand-ins on macOS; not yet run on Windows.)*
 
 ---
 

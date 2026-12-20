@@ -59,6 +59,7 @@ class GallerySearchOverlay(QWidget):
     scan_faces_requested = pyqtSignal()
     person_selected = pyqtSignal(str, str, list)  # (person_id, name, photo_paths)
     place_toggled = pyqtSignal(str, bool)  # (place_name, active)
+    color_label_toggled = pyqtSignal(str, bool)  # ("Red"|"Yellow"|"Green"|"Blue"|"Purple", active)
     custom_label_toggled = pyqtSignal(str, bool)  # (label, active)
     quick_filter_toggled = pyqtSignal(str, bool)  # ("rated"|"edited"|"raw"|"gps"|"blink", active)
     clear_all_requested = pyqtSignal()
@@ -78,10 +79,12 @@ class GallerySearchOverlay(QWidget):
         self._drawer_h = 0
         self._active_person_id: Optional[str] = None
         self._active_place: Optional[str] = None
+        self._active_color_label: Optional[str] = None
         self._active_custom_label: Optional[str] = None
         self._active_quick_filters: set[str] = set()
         self._face_chips: Dict[str, FaceAvatarChip] = {}
         self._place_chips: Dict[str, AnimatedFilterChip] = {}
+        self._color_chips: Dict[str, AnimatedFilterChip] = {}
         self._label_chips: Dict[str, AnimatedFilterChip] = {}
         self._quick_chips: Dict[str, AnimatedFilterChip] = {}
 
@@ -274,6 +277,23 @@ class GallerySearchOverlay(QWidget):
         pl_col.addWidget(self._places_flow_host)
         self._places_section.hide()
         d_lay.addWidget(self._places_section)
+
+        # 2b) Color Labels Section (auto-shown when any photo in folder has a color tag)
+        self._colors_section = QWidget(self._drawer_wrap)
+        cl_col = QVBoxLayout(self._colors_section)
+        cl_col.setContentsMargins(0, 0, 0, 0)
+        cl_col.setSpacing(5)
+        cl_lbl = QLabel("COLOR LABELS", self._colors_section)
+        cl_lbl.setStyleSheet(
+            f"color: {theme.INK_FAINT}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+        )
+        cl_col.addWidget(cl_lbl)
+        self._colors_flow_host = QWidget(self._colors_section)
+        self._colors_flow_host.setStyleSheet("background: transparent;")
+        self._colors_flow = FlowLayout(self._colors_flow_host, h_spacing=6, v_spacing=5)
+        cl_col.addWidget(self._colors_flow_host)
+        self._colors_section.hide()
+        d_lay.addWidget(self._colors_section)
 
         # 3) Custom Model Labels Section (auto-shown when SkySpotter/ONNX labels exist)
         self._labels_section = QWidget(self._drawer_wrap)
@@ -538,6 +558,36 @@ class GallerySearchOverlay(QWidget):
         if self._expanded:
             self.set_expanded(True, animate=False)
 
+    def set_color_labels(self, color_counts: Sequence[Tuple[str, int]]) -> None:
+        from xmp_catalog import COLOR_LABEL_RGB
+
+        self._colors_flow.clear()
+        self._color_chips.clear()
+        items = [(c, int(n)) for c, n in (color_counts or []) if c and int(n) > 0]
+        if not items:
+            self._colors_section.hide()
+            if self._active_color_label is not None:
+                self._active_color_label = None
+                self._sync_active_summary()
+        else:
+            for name, cnt in items:
+                rgb = COLOR_LABEL_RGB.get(name) or theme.EMBER_RGB
+                chip = AnimatedFilterChip(
+                    f"{name} · {cnt}",
+                    self._colors_flow_host,
+                    checkable=True,
+                    accent_color=rgb,
+                    dot_color=rgb,
+                )
+                if name == self._active_color_label:
+                    chip.setChecked(True)
+                chip.toggled.connect(lambda on, col=name: self._on_color_chip_toggled(col, on))
+                self._colors_flow.addWidget(chip)
+                self._color_chips[name] = chip
+            self._colors_section.show()
+        if self._expanded:
+            self.set_expanded(True, animate=False)
+
     def set_custom_labels(self, label_counts: Sequence[Tuple[str, int]]) -> None:
         self._labels_flow.clear()
         self._label_chips.clear()
@@ -572,9 +622,16 @@ class GallerySearchOverlay(QWidget):
     def clear_facet_selections(self, *, emit: bool = False) -> None:
         self._active_person_id = None
         self._active_place = None
+        self._active_color_label = None
         self._active_custom_label = None
         self._active_quick_filters.clear()
-        for d in (self._face_chips, self._place_chips, self._label_chips, self._quick_chips):
+        for d in (
+            self._face_chips,
+            self._place_chips,
+            self._color_chips,
+            self._label_chips,
+            self._quick_chips,
+        ):
             for ch in d.values():
                 old = ch.blockSignals(True)
                 ch.setChecked(False)
@@ -590,6 +647,7 @@ class GallerySearchOverlay(QWidget):
             (self.search_input.text() or "").strip()
             or self._active_person_id
             or self._active_place
+            or self._active_color_label
             or self._active_custom_label
             or self._active_quick_filters
         )
@@ -600,6 +658,8 @@ class GallerySearchOverlay(QWidget):
             parts.append(f"👤 {self._face_chips[self._active_person_id].display_label}")
         if self._active_place:
             parts.append(f"📍 {self._active_place}")
+        if self._active_color_label:
+            parts.append(f"● {self._active_color_label}")
         if self._active_custom_label:
             parts.append(f"✦ {self._active_custom_label}")
         if self._active_quick_filters:
@@ -655,6 +715,19 @@ class GallerySearchOverlay(QWidget):
             self._active_place = None
         self._sync_active_summary()
         self.place_toggled.emit(place, bool(checked))
+
+    def _on_color_chip_toggled(self, color_name: str, checked: bool) -> None:
+        if checked:
+            self._active_color_label = color_name
+            for k, ch in self._color_chips.items():
+                if k != color_name and ch.isChecked():
+                    old = ch.blockSignals(True)
+                    ch.setChecked(False)
+                    ch.blockSignals(old)
+        elif self._active_color_label == color_name:
+            self._active_color_label = None
+        self._sync_active_summary()
+        self.color_label_toggled.emit(color_name, bool(checked))
 
     def _on_label_chip_toggled(self, label: str, checked: bool) -> None:
         if checked:

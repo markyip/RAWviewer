@@ -260,8 +260,56 @@ def test_custom_model_import_inference_search_and_magic_wand():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_auto_sort_keeps_pairs_and_sidecars_together():
+    """RAW+JPEG pairs move as one unit; clashing sidecars get the group's new stem."""
+    import tempfile
+    from pathlib import Path
+
+    import custom_models as cm
+
+    tmp = Path(tempfile.mkdtemp(prefix="rv_autosort_"))
+    try:
+        album = tmp / "album"
+        album.mkdir()
+        for name in ("IMG_1.CR3", "IMG_1.JPG", "IMG_2.jpg", "con.jpg"):
+            (album / name).write_bytes(b"x")
+        (album / "IMG_1.xmp").write_text("shared-stem-edit")
+        (album / "IMG_2.jpg.xmp").write_text("name-style-edit")
+        # The destination already holds a sidecar named IMG_2.jpg.xmp:
+        dest2 = album / "Birds"
+        dest2.mkdir()
+        (dest2 / "IMG_2.jpg.xmp").write_text("someone else's sidecar")
+        outside = tmp / "elsewhere.jpg"
+        outside.write_bytes(b"x")
+
+        labels = {
+            str(album / "IMG_1.JPG"): "People",   # JPEG says People...
+            str(album / "IMG_1.CR3"): "Landscape",  # ...RAW says Landscape: RAW wins
+            str(album / "IMG_2.jpg"): "Birds",
+            str(album / "con.jpg"): "CON",          # Windows reserved name
+            str(outside): "Birds",                   # outside base folder: ignored
+        }
+        moves, counts = cm.plan_auto_sort_by_labels(album, labels)
+        assert counts == {"Landscape": 2, "Birds": 1, "CON_": 1}, counts
+        res = cm.execute_auto_sort_by_labels(album, labels)
+        assert res["failed"] == 0 and res["sidecars_left"] == [], res
+        land = album / "Landscape"
+        assert (land / "IMG_1.CR3").is_file() and (land / "IMG_1.JPG").is_file()
+        assert (land / "IMG_1.xmp").read_text() == "shared-stem-edit"
+        # IMG_2.jpg.xmp clashed, so the whole group took the _1 stem together.
+        assert (dest2 / "IMG_2_1.jpg").is_file()
+        assert (dest2 / "IMG_2_1.jpg.xmp").read_text() == "name-style-edit"
+        assert (dest2 / "IMG_2.jpg.xmp").read_text() == "someone else's sidecar"
+        assert (album / "CON_" / "con.jpg").is_file()
+        assert outside.is_file(), "files outside the base folder must not move"
+        print("  OK   auto-sort keeps RAW+JPEG pairs + sidecars together, no silent skips")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     print("Running Custom Models & Unified AI test suite...")
     test_unified_edition_and_ai_toggles()
     test_custom_model_import_inference_search_and_magic_wand()
+    test_auto_sort_keeps_pairs_and_sidecars_together()
     print("ALL CUSTOM MODEL & UNIFIED AI TESTS PASSED")

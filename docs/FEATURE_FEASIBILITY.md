@@ -313,7 +313,14 @@ removal quality and linear-composite handling before UI work.
 
 ---
 
-## Appendix: HE-NEF decode — not feasible (constraint, not a feature)
+## Appendix: HE-NEF decode — superseded (Dec 2026)
+
+> **Update:** LibRaw master (pinned at `b29395f4`, 0.23.0-Snapshot202611,
+> see `scripts/libraw/PIN.txt`) ships a native HE/HE\* decoder. The app now
+> decodes Z8/Z9/Z6III/Z50II HE files for viewing and editing; colour was
+> verified against the embedded camera JPEG in `docs/RAW_COLOR_AUDIT.md`.
+> The analysis below is kept for history.
+
 
 Nikon High Efficiency / HE\* (Z8/Z9/Z6III/Z50II) cannot be decoded, and this is a
 **legal wall, not an engineering backlog item**:

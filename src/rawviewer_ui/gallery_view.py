@@ -357,12 +357,12 @@ def _thumbnail_data_to_base_pixmap(thumbnail_data) -> Optional[QPixmap]:
                 bytes_per_line = arr.strides[0]
                 qimg = QImage(
                     arr.data, w, h, bytes_per_line, QImage.Format.Format_RGB888
-                ).copy()
+                )
             elif c == 4:
                 bytes_per_line = arr.strides[0]
                 qimg = QImage(
                     arr.data, w, h, bytes_per_line, QImage.Format.Format_RGBA8888
-                ).copy()
+                )
             else:
                 return None
         else:
@@ -2468,6 +2468,18 @@ class JustifiedGallery(QWidget):
                         del self._thumbnail_cache.cache[k]
         except Exception:
             pass
+
+    def refresh_for_screen_change(self) -> None:
+        """Re-fit visible tiles after the window moved to a monitor with a
+        different scale (100% -> 150% ...), so they are sharp at the new
+        device pixel ratio instead of upscaled from the old one."""
+        for w in list(self._visible_widgets.values()):
+            fp = getattr(w, "file_path", None)
+            if fp:
+                try:
+                    self.refresh_visible_tile_for_path(fp)
+                except Exception:
+                    pass
 
     def refresh_visible_tile_for_path(self, file_path: str) -> None:
         """Immediately refresh visible widgets for a path after visual-rotation changes."""
