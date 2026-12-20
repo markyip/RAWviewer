@@ -471,7 +471,7 @@ class GallerySearchOverlay(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        # Backdrop capture hides this widget briefly. That hide/show must not
+        # Backdrop capture moves this widget briefly. That must not
         # schedule another capture, or the pill flickers itself out of view.
         if self._backdrop_refreshing:
             return
@@ -523,16 +523,22 @@ class GallerySearchOverlay(QWidget):
         if parent is None or self.width() < 2 or self.height() < 2:
             return
         self._backdrop_refreshing = True
+        had_focus = self.search_input.hasFocus()
+        old_pos = self.pos()
         try:
-            self.hide()
-            grabbed = parent.grab(QRect(self.pos(), self.size()))
-            self.show()
+            # Move the pill aside instead of hide/show. Hiding drops the
+            # native first responder, so typing into the search field stops.
+            self.move(-max(self.width(), 1) - 8, old_pos.y())
+            grabbed = parent.grab(QRect(old_pos, self.size()))
+            self.move(old_pos)
             self.raise_()
             self._backdrop = _blur_pixmap(grabbed, theme.GLASS_BLUR_RADIUS)
         finally:
-            if not self.isVisible():
-                self.show()
-                self.raise_()
+            if self.pos() != old_pos:
+                self.move(old_pos)
+            self.raise_()
+            if had_focus:
+                self.search_input.setFocus()
             self._backdrop_refreshing = False
         self.update()
 

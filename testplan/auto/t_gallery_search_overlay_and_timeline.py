@@ -86,6 +86,14 @@ def test_gallery_search_overlay_facets_and_expansion():
     app.processEvents()
     assert not ov._backdrop.isNull(), "frosted search bar should capture a blurred gallery backdrop"
 
+    ov.search_input.setFocus()
+    app.processEvents()
+    ov.search_input.setText("savile")
+    ov._refresh_backdrop()
+    app.processEvents()
+    assert ov.search_input.hasFocus(), "backdrop capture must keep keyboard focus on the search field"
+    assert ov.search_input.text() == "savile", "backdrop capture must not clear the search text"
+
     hides = {"n": 0}
     orig_hide = ov.hideEvent
 
