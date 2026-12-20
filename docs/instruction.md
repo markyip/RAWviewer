@@ -36,7 +36,7 @@ keep painting into the wrong page.
 The header hint line under "Adjust" follows the page:
 
 ```
-Global:  E closes · hold D / B / X / H = Dodge / Burn / Erase / Heal · scroll = size
+Global:  E closes
 Masks:   E closes · P = Add · X = Erase · again to put away · M shows mask · scroll = size
 ```
 

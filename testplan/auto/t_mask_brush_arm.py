@@ -26,13 +26,16 @@ def test_header_hints_name_the_tools():
 
     global_hint, masks_hint = ImageAdjustPanelWidget._HEADER_HINTS
     check(
-        "Global hint names Dodge/Burn/Erase/Heal",
-        "Dodge" in global_hint and "Burn" in global_hint and "Heal" in global_hint,
+        "Global hint only says how to close",
+        global_hint == "E closes",
         global_hint,
     )
     check(
-        "Global hint separates keys with slashes",
-        "D / B / X / H" in global_hint,
+        "Global hint does not list dodge/burn hold keys",
+        "D / B / X / H" not in global_hint
+        and "Dodge" not in global_hint
+        and "Burn" not in global_hint
+        and "Heal" not in global_hint,
         global_hint,
     )
     check(

@@ -2023,9 +2023,9 @@ class ImageAdjustPanelWidget(QWidget):
         header.addWidget(reset_btn)
         pinned_layout.addLayout(header)
 
-        # Set per page below: D/B/H are dodge, burn and heal, none of which
-        # the Masks page has, and it was listing them at someone painting a
-        # mask. Same header, so it has to follow the page.
+        # Set per page below: Global only needs the close key. Masks lists
+        # the paint keys that page actually uses. Same header, so it has to
+        # follow the page.
         hint = QLabel(self._HEADER_HINTS[0])
         self._header_hint = hint
         # 9px and faint on purpose: it is discoverability for shortcuts, not
@@ -4614,26 +4614,18 @@ class ImageAdjustPanelWidget(QWidget):
         self.lens_correction_toggled.emit(bool(checked))
         self.editing_finished.emit(self.get_adjustments())
 
-    # Indexed by page: 0 = Global, 1 = Masks. The Masks page has no dodge,
-    # burn or heal, so listing D / B / H there was telling someone painting a
-    # mask about three tools that page does not have.
+    # Indexed by page: 0 = Global, 1 = Masks. Global stays quiet: dodge,
+    # burn, erase and heal live in the Local section, and listing their
+    # hold-keys on every visit crowded the header. Masks still names the
+    # keys that page uses while painting.
     _HEADER_HINTS = (
-        "E closes · hold D / B / X / H = Dodge / Burn / Erase / Heal · scroll = size",
+        "E closes",
         "E closes · P = Add · X = Erase · I = Invert · again to put away · M shows mask · scroll = size",
     )
 
     _HEADER_HINT_TIPS = (
         "While Adjust is open:\n"
-        "• E or Esc closes the editor (restores browse RAW/JPEG mode)\n"
-        "• Hold D (Dodge), B (Burn), X (Erase), or H (Heal) and sweep the "
-        "pointer over the photo to paint — no mouse button needed. Releasing "
-        "the key stops the stroke and puts the tool away. Click a tool "
-        "button instead if you want it to stay armed\n"
-        "• Eraser removes painted mask and the dodge/burn inside it, "
-        "and unlike the paint brushes it is not held back by Edge Assist\n"
-        "• With a brush tool armed, two-finger scroll changes Brush Size "
-        "(horizontal scroll changes Flow; Ctrl+scroll still zooms)\n"
-        "• Brush Flow changes how opaque the brush preview looks",
+        "• E or Esc closes the editor (restores browse RAW/JPEG mode)",
         "While the Masks page is open:\n"
         "• E or Esc closes the editor (Esc first puts an armed brush away)\n"
         "• P arms Add on the selected mask (creates one if needed); press P "
