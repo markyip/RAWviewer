@@ -17,6 +17,7 @@ import os
 
 import cv2
 import numpy as np
+from rawviewer_core_bridge import rust_nr_merge, rust_nr_split
 
 
 _RGB_TO_YCBCR_MAT = np.array(
@@ -165,6 +166,13 @@ def _shadow_weight(y: np.ndarray, *, mid: float = 0.12) -> np.ndarray:
     return mid / (mid + yf)
 
 
+def _split_for_denoise(rgb):
+    planes = rust_nr_split(rgb)
+    if planes is not None:
+        return planes
+    return _rgb_to_ycbcr(np.maximum(rgb.astype(np.float32, copy=False), 0.0))
+
+
 def apply_chroma_denoise(
     rgb_linear: np.ndarray,
     *,
@@ -187,8 +195,7 @@ def apply_chroma_denoise(
     """
     if rgb_linear is None or strength <= 0.0:
         return rgb_linear
-    img = np.clip(rgb_linear.astype(np.float32), 0.0, None)
-    y, cb, cr = _rgb_to_ycbcr(img)
+    y, cb, cr = _split_for_denoise(rgb_linear)
     if preview:
         strength *= 0.55
     s = min(strength, 1.5)
@@ -206,6 +213,9 @@ def apply_chroma_denoise(
     cr_coarse = _downsample_blur_upsample(cr_fine, factor, blur_sigma)
 
     edge_w = _luma_edge_weight(y, soft=0.03)
+    native = rust_nr_merge(y, cb_fine, cr_fine, coarse=(cb_coarse, cr_coarse, edge_w), strength=s)
+    if native is not None:
+        return native
     shadow_w = _shadow_weight(y)
     # Midtone base ≈ original mix curve; shadows lean harder into coarse.
     coarse_mix = np.clip(0.16 + s * 0.32 + shadow_w * (0.20 + s * 0.28), 0.0, 0.85)
@@ -235,12 +245,14 @@ def apply_luma_denoise(
     """
     if rgb_linear is None or strength <= 0.0:
         return rgb_linear
-    img = np.clip(rgb_linear.astype(np.float32), 0.0, None)
-    y, cb, cr = _rgb_to_ycbcr(img)
+    y, cb, cr = _split_for_denoise(rgb_linear)
     if preview:
         strength *= 0.55
     sigma_color = 0.015 + min(strength, 1.0) * 0.05
     y_d = _denoise_channel(y, sigma_color, method=method, preview=preview)
+    native = rust_nr_merge(y_d, cb, cr)
+    if native is not None:
+        return native
     return np.clip(_ycbcr_to_rgb(y_d, cb, cr), 0.0, None)
 
 

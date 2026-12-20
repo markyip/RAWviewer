@@ -51,6 +51,11 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+try:  # threaded Rust np.clip for packed float32; np.clip otherwise
+    from rust_mask_kernels import clip as _fast_clip
+except Exception:  # pragma: no cover - import guard
+    _fast_clip = np.clip
+
 logger = logging.getLogger(__name__)
 
 # Weights come straight from their upstream publishers rather than being
@@ -562,7 +567,7 @@ def _to_float_rgb(rgb: np.ndarray) -> np.ndarray:
         # Edit-base buffers are scene-linear-ish and can exceed 1.0 at
         # highlights; segmentation nets expect display-referred input, so
         # clamp rather than let specular pixels dominate the normalization.
-        out = np.clip(out, 0.0, 1.0)
+        out = _fast_clip(out, 0.0, 1.0)
     return np.ascontiguousarray(out)
 
 
@@ -1384,7 +1389,7 @@ def edge_snap_alpha(
 
     import cv2
 
-    p = np.clip(np.asarray(alpha, dtype=np.float32), 0.0, 1.0)
+    p = _fast_clip(np.asarray(alpha, dtype=np.float32), 0.0, 1.0)
     h, w = p.shape[:2]
     if h < 48 or w < 48:
         return p
@@ -1392,11 +1397,21 @@ def edge_snap_alpha(
     img = _to_float_rgb(rgb)
     if img.shape[:2] != (h, w):
         img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
-    guide = (
-        np.float32(0.299) * img[:, :, 0]
-        + np.float32(0.587) * img[:, :, 1]
-        + np.float32(0.114) * img[:, :, 2]
-    ).astype(np.float32)
+    prep = None
+    try:
+        from rust_mask_kernels import guided_prep
+
+        prep = guided_prep(np.ascontiguousarray(img, dtype=np.float32), p)
+    except Exception:
+        prep = None
+    if prep is not None:
+        guide = prep[0]
+    else:
+        guide = (
+            np.float32(0.299) * img[:, :, 0]
+            + np.float32(0.587) * img[:, :, 1]
+            + np.float32(0.114) * img[:, :, 2]
+        ).astype(np.float32)
 
     # Skip uniform / synthetic flat guides where no luminance edge exists.
     if float(guide.std()) < 1e-3:
@@ -1413,27 +1428,45 @@ def edge_snap_alpha(
         e = float(eps)
 
     ksize = (2 * r + 1, 2 * r + 1)
-    mean_I = cv2.boxFilter(guide, cv2.CV_32F, ksize)
-    mean_p = cv2.boxFilter(p, cv2.CV_32F, ksize)
-    mean_Ip = cv2.boxFilter(guide * p, cv2.CV_32F, ksize)
-    cov_Ip = mean_Ip - mean_I * mean_p
-    mean_II = cv2.boxFilter(guide * guide, cv2.CV_32F, ksize)
-    var_I = np.maximum(mean_II - mean_I * mean_I, 0.0)
-    mean_pp = cv2.boxFilter(p * p, cv2.CV_32F, ksize)
-    var_p = np.maximum(mean_pp - mean_p * mean_p, 0.0)
+    q = None
+    if prep is not None:
+        # Same maths with the element-wise steps fused in Rust; OpenCV keeps
+        # the box filters.
+        try:
+            from rust_mask_kernels import guided_coef, guided_final
 
-    a = cov_Ip / (var_I + np.float32(e))
-    b = mean_p - a * mean_I
-    mean_a = cv2.boxFilter(a, cv2.CV_32F, ksize)
-    mean_b = cv2.boxFilter(b, cv2.CV_32F, ksize)
-    q_raw = np.clip(mean_a * guide + mean_b, 0.0, 1.0).astype(np.float32)
+            _g, ip, ii, pp = prep
+            means = [cv2.boxFilter(x, cv2.CV_32F, ksize) for x in (guide, p, ip, ii, pp)]
+            coef = guided_coef(*means, e)
+            if coef is not None:
+                a, b, blend = coef
+                mean_a = cv2.boxFilter(a, cv2.CV_32F, ksize)
+                mean_b = cv2.boxFilter(b, cv2.CV_32F, ksize)
+                q = guided_final(mean_a, mean_b, guide, blend, p)
+        except Exception:
+            q = None
+    if q is None:
+        mean_I = cv2.boxFilter(guide, cv2.CV_32F, ksize)
+        mean_p = cv2.boxFilter(p, cv2.CV_32F, ksize)
+        mean_Ip = cv2.boxFilter(guide * p, cv2.CV_32F, ksize)
+        cov_Ip = mean_Ip - mean_I * mean_p
+        mean_II = cv2.boxFilter(guide * guide, cv2.CV_32F, ksize)
+        var_I = np.maximum(mean_II - mean_I * mean_I, 0.0)
+        mean_pp = cv2.boxFilter(p * p, cv2.CV_32F, ksize)
+        var_p = np.maximum(mean_pp - mean_p * mean_p, 0.0)
 
-    # R^2 correlation gate: only snap where the mask transition correlates with
-    # a real luminance edge in the guide photo (avoids turning uncorrelated
-    # regions or noise into box-filter mush).
-    r2 = np.clip((a * a * var_I) / (var_p + np.float32(1e-5)), 0.0, 1.0)
-    blend = np.clip(r2 * np.float32(1.5), 0.0, 1.0)
-    q = (blend * q_raw + (np.float32(1.0) - blend) * p).astype(np.float32)
+        a = cov_Ip / (var_I + np.float32(e))
+        b = mean_p - a * mean_I
+        mean_a = cv2.boxFilter(a, cv2.CV_32F, ksize)
+        mean_b = cv2.boxFilter(b, cv2.CV_32F, ksize)
+        q_raw = np.clip(mean_a * guide + mean_b, 0.0, 1.0).astype(np.float32)
+
+        # R^2 correlation gate: only snap where the mask transition correlates with
+        # a real luminance edge in the guide photo (avoids turning uncorrelated
+        # regions or noise into box-filter mush).
+        r2 = np.clip((a * a * var_I) / (var_p + np.float32(1e-5)), 0.0, 1.0)
+        blend = np.clip(r2 * np.float32(1.5), 0.0, 1.0)
+        q = (blend * q_raw + (np.float32(1.0) - blend) * p).astype(np.float32)
 
     if not is_depth:
         # Preserve pure interior (1.0) and pure exterior (0.0) away from the

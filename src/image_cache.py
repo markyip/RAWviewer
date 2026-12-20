@@ -1412,6 +1412,21 @@ class PersistentEXIFCache:
                 del self._local.conn
         except Exception:
             pass
+        try:
+            wlock = getattr(self, "_writer_lock", None)
+            if wlock is not None:
+                with wlock:
+                    wconn = getattr(self, "_writer_conn", None)
+                    if wconn is not None:
+                        self._writer_conn = None
+                        wconn.close()
+            else:
+                wconn = getattr(self, "_writer_conn", None)
+                if wconn is not None:
+                    self._writer_conn = None
+                    wconn.close()
+        except Exception:
+            pass
 
 
 class PersistentThumbnailCache:
@@ -1957,6 +1972,21 @@ class PersistentThumbnailCache:
             if hasattr(self, '_local') and hasattr(self._local, 'conn'):
                 self._local.conn.close()
                 del self._local.conn
+        except Exception:
+            pass
+        try:
+            wlock = getattr(self, "_writer_lock", None)
+            if wlock is not None:
+                with wlock:
+                    wconn = getattr(self, "_writer_conn", None)
+                    if wconn is not None:
+                        self._writer_conn = None
+                        wconn.close()
+            else:
+                wconn = getattr(self, "_writer_conn", None)
+                if wconn is not None:
+                    self._writer_conn = None
+                    wconn.close()
         except Exception:
             pass
 
@@ -3828,8 +3858,26 @@ class ImageCache(QObject):
         try:
             if self._libraw_preview_paths_file:
                 import json
-                with open(self._libraw_preview_paths_file, "w", encoding="utf-8") as f:
-                    json.dump(list(self.libraw_preview_paths), f)
+                import tempfile
+
+                snapshot = list(self.libraw_preview_paths)
+                parent = os.path.dirname(os.path.abspath(self._libraw_preview_paths_file))
+                os.makedirs(parent, exist_ok=True)
+                tmp_path = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        "w", dir=parent, encoding="utf-8", delete=False
+                    ) as f:
+                        tmp_path = f.name
+                        json.dump(snapshot, f)
+                    os.replace(tmp_path, self._libraw_preview_paths_file)
+                    tmp_path = None
+                finally:
+                    if tmp_path is not None:
+                        try:
+                            os.unlink(tmp_path)
+                        except OSError:
+                            pass
         except Exception:
             pass
 

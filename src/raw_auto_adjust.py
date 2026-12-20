@@ -345,7 +345,11 @@ def estimate_straighten_angle(display_rgb: np.ndarray) -> Optional[float]:
 
     Each Hough segment within ±12° of horizontal or vertical votes
     (length-weighted) for the correction that would bring it true.
-    Returns None when there is nothing lawful to align to.
+    Returns None when there is nothing lawful to align to, and 0.0 when
+    the lines say the photo is already level. Those differ: the result is
+    an ABSOLUTE angle, so "level" must replace a hand-set Straighten (it
+    used to come back as None too, and a photo rotated by hand stayed
+    rotated after Auto Straighten).
 
     ``CropAngle`` is +CCW image rotation (see raw_transform._warped_quad).
     A line whose image-space angle is +dev (CCW from +X) needs CropAngle
@@ -419,7 +423,7 @@ def estimate_straighten_angle(display_rgb: np.ndarray) -> Optional[float]:
         if med is None:
             return None
         if abs(med) < 0.08:
-            return None  # already straight enough
+            return 0.0  # already level: the absolute answer is no rotation
         # CropAngle +CCW; line at +med needs opposite rotation.
         return float(np.clip(-med, -45.0, 45.0))
     except Exception as e:

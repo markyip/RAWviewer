@@ -123,6 +123,12 @@ run "adjust section defaults" testplan/auto/t_adjust_section_defaults.py
 run "slider wheel axis" testplan/auto/t_slider_wheel_axis.py
 run "transform distortion + anamorphic" testplan/auto/t_transform_distortion.py testplan/auto/t_anamorphic_masks.py
 run "mask brush arm/disarm" testplan/auto/t_mask_brush_arm.py
+run "undo / redo steps" testplan/auto/t_undo_steps.py
+run "brush ring off image" testplan/auto/t_brush_ring_off_image.py
+run "armed tool blocks window resize" testplan/auto/t_tool_blocks_window_resize.py
+run "gradient handles" testplan/auto/t_gradient_handles.py
+run "mask create row and settings" testplan/auto/t_mask_create_row_and_settings.py
+run "adjust panel rows never squeeze" testplan/auto/t_adjust_panel_no_squeeze.py
 run "tap-to-paint + eraser reach" testplan/auto/t_tap_to_paint.py
 run "mask layers (Phase 0 perf spike)" testplan/auto/t_mask_layers.py
 run "masks tab cleanup + invert scope" testplan/auto/t_masks_ui_cleanup.py testplan/auto/t_mask_edition_gating.py
@@ -148,6 +154,12 @@ run "Card ingest filters (rating, protect, label, type)" testplan/auto/t_card_in
 run "Duplicate finder (identical, same picture, near)" testplan/auto/t_duplicate_finder.py
 run "Performance followups and native parity" testplan/auto/t_perf_followups.py
 run "Rust edit kernels parity & stage cache" testplan/auto/t_rust_edit_kernels.py
+run "Gallery navigation & queue scheduling" testplan/auto/t_gallery_navigation_improvements.py
+run "Gallery zoom steps" testplan/auto/t_gallery_zoom_steps.py
+run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_pixels.py
+run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
+run "Gallery and single-image browsing" testplan/auto/t_browse_nav_gallery_perf.py
+run "Smart Object refine" testplan/auto/t_smart_object_refine.py
 run "Linear DNG (noise stack + AI denoise export)" testplan/auto/t_linear_dng.py
 run "AI denoise for JPEG/HEIC + HEIF edit base" testplan/auto/t_raster_ai_denoise.py
 run "Smart Search OCR + hybrid ranking" testplan/auto/t_search_ocr_hybrid.py

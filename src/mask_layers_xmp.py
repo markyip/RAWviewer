@@ -255,6 +255,56 @@ def _storable_adjustments(adjustments: dict) -> dict:
     }
 
 
+def _storable_smart_refine(recipe) -> Optional[dict]:
+    """JSON-safe Smart Refine recipe, or None when the layer has none."""
+    if not isinstance(recipe, dict):
+        return None
+    out = {}
+    for key in (
+        "edge_snap",
+        "depth_enabled",
+        "color_enabled",
+        "luma_enabled",
+    ):
+        if key in recipe:
+            out[key] = bool(recipe.get(key))
+    for key in (
+        "edge_strength",
+        "depth_tolerance",
+        "color_tolerance",
+        "luma_tolerance",
+    ):
+        if key in recipe:
+            try:
+                out[key] = int(recipe.get(key))
+            except (TypeError, ValueError):
+                pass
+    for key in ("seed_luma", "seed_depth"):
+        if recipe.get(key) is None:
+            continue
+        try:
+            out[key] = float(recipe.get(key))
+        except (TypeError, ValueError):
+            pass
+    lab = recipe.get("seed_lab")
+    if lab is not None and not isinstance(lab, (str, bytes)):
+        try:
+            vals = [float(v) for v in lab]
+        except (TypeError, ValueError):
+            vals = []
+        if len(vals) == 3:
+            out["seed_lab"] = vals
+    xy = recipe.get("seed_xy")
+    if xy is not None and not isinstance(xy, (str, bytes)):
+        try:
+            vals = [float(v) for v in xy]
+        except (TypeError, ValueError):
+            vals = []
+        if len(vals) == 2:
+            out["seed_xy"] = vals
+    return out or None
+
+
 def serialize_stack(stack: Optional[MaskLayerStack]) -> str:
     """Encode as a JSON list; "" for None/empty (matches serialize_mask's contract)."""
     # Not stack.is_empty(): that reports empty when every layer is merely
@@ -298,6 +348,14 @@ def serialize_stack(stack: Optional[MaskLayerStack]) -> str:
         gparams = getattr(layer, "gradient_params", None)
         if isinstance(gparams, dict) and gparams:
             item["gradient"] = gparams
+        recipe = _storable_smart_refine(getattr(layer, "smart_refine", None))
+        if recipe is not None:
+            item["smart_refine"] = recipe
+            base = getattr(layer, "_smart_base_alpha", None)
+            if base is not None:
+                base_serial = _encode_alpha(_downscale_for_store(base))
+                if base_serial:
+                    item["smart_base"] = base_serial
         entries.append(item)
     if not entries:
         return ""
@@ -485,9 +543,20 @@ def deserialize_stack(serial: str) -> Optional[MaskLayerStack]:
         alpha = _decode_alpha(str(entry.get("alpha", "")))
         if alpha is None:
             continue
-        layers.append(
-            MaskLayer(alpha, kind=str(entry.get("kind", "") or "brush"), **common)
-        )
+        layer = MaskLayer(alpha, kind=str(entry.get("kind", "") or "brush"), **common)
+        recipe = _storable_smart_refine(entry.get("smart_refine"))
+        if recipe is not None:
+            layer.smart_refine = recipe
+            base = _decode_alpha(str(entry.get("smart_base", "") or ""))
+            if base is not None:
+                if base.shape != alpha.shape:
+                    import cv2
+
+                    base = cv2.resize(
+                        base, (alpha.shape[1], alpha.shape[0]), interpolation=cv2.INTER_LINEAR
+                    )
+                layer._smart_base_alpha = base
+        layers.append(layer)
         slots_used += 1
 
     if truncated:

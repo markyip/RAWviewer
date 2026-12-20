@@ -451,10 +451,31 @@ def noise_stack(
 
     ref = corrected(lights[0])
     scale = min(1.0, _ALIGN_EDGE / float(max(h, w)))
-    homs: List[Optional[np.ndarray]] = [np.eye(3)]
-    for i, im in enumerate(lights[1:], start=1):
-        prog(8 + 30 * i / len(lights), f"Aligning frame {i + 1}/{len(lights)}")
-        homs.append(estimate_homography(ref, corrected(im), scale) if align else np.eye(3))
+    homs: List[Optional[np.ndarray]] = [np.eye(3)] + [None] * (len(lights) - 1)
+    if align and len(lights) > 2:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        n_w = min(4, max(1, (os.cpu_count() or 2) // 2), len(lights) - 1)
+        prev_cv = cv2.getNumThreads()
+        cv2.setNumThreads(max(1, prev_cv // n_w))
+        try:
+            with ThreadPoolExecutor(max_workers=n_w, thread_name_prefix="nstack-hom") as ex:
+                futs = {
+                    ex.submit(estimate_homography, ref, corrected(im), scale): i
+                    for i, im in enumerate(lights[1:], start=1)
+                }
+                done_c = 0
+                for fut in as_completed(futs):
+                    idx_h = futs[fut]
+                    homs[idx_h] = fut.result()
+                    done_c += 1
+                    prog(8 + 30 * done_c / len(lights), f"Aligning frame {done_c + 1}/{len(lights)}")
+        finally:
+            cv2.setNumThreads(prev_cv)
+    else:
+        for i, im in enumerate(lights[1:], start=1):
+            prog(8 + 30 * i / len(lights), f"Aligning frame {i + 1}/{len(lights)}")
+            homs[i] = estimate_homography(ref, corrected(im), scale) if align else np.eye(3)
 
     # Hot pixels: only separable from real detail when the scene moved on
     # the sensor between frames (handheld). Dark frames cover the tripod case.
@@ -487,28 +508,69 @@ def noise_stack(
     try:
         if 0 <= threshold < est_aligned_bytes:
             spool = FrameSpool(est_aligned_bytes)
-        for i, im in enumerate(lights[1:], start=1):
-            prog(40 + 30 * i / len(lights), f"Warping frame {i + 1}/{len(lights)}")
+
+        def _warp_and_refine(i: int, im: np.ndarray):
             H = homs[i]
             if not _burst_compatible(H, w, h):
-                res.rejected.append(i)
-                continue
+                return i, None
             warped = cv2.warpPerspective(
                 corrected(im), H, (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_CONSTANT, borderValue=np.nan
             )
             if _aligned_similarity(ref, warped, scale) < _MIN_ALIGNED_NCC:
-                # Same framing on paper but the content differs (subject moved
-                # a lot, focus/zoom breathing): averaging would only blur.
-                res.rejected.append(i)
                 del warped
-                continue
+                return i, None
             if align and refine_flow:
                 warped = _refine_with_flow(ref, warped)
             if spool is not None:
-                aligned.append(spool.store(warped, np.float16))
+                res_frame = spool.store(
+                    warped,
+                    np.float16,
+                    check_cancel=lambda _i=i: prog(
+                        40 + 30 * _i / len(lights),
+                        f"Spooling frame {_i + 1}/{len(lights)}",
+                    ),
+                )
             else:
-                aligned.append(warped.astype(np.float16))
+                res_frame = warped.astype(np.float16)
             del warped
+            return i, res_frame
+
+        # Bound warp/flow concurrency to 2-3 workers to keep peak RSS safe on 33-45 MP bursts.
+        warp_workers = min(3, max(1, (os.cpu_count() or 2) // 2), len(lights) - 1)
+        if warp_workers > 1 and spool is None:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            prev_cv = cv2.getNumThreads()
+            cv2.setNumThreads(max(1, prev_cv // warp_workers))
+            results_by_idx: dict[int, Optional[np.ndarray]] = {}
+            try:
+                with ThreadPoolExecutor(max_workers=warp_workers, thread_name_prefix="nstack-warp") as ex:
+                    futs = {
+                        ex.submit(_warp_and_refine, i, im): i
+                        for i, im in enumerate(lights[1:], start=1)
+                    }
+                    done_w = 0
+                    for fut in as_completed(futs):
+                        idx_w, out_f = fut.result()
+                        results_by_idx[idx_w] = out_f
+                        done_w += 1
+                        prog(40 + 30 * done_w / len(lights), f"Warping frame {done_w + 1}/{len(lights)}")
+            finally:
+                cv2.setNumThreads(prev_cv)
+            for i in range(1, len(lights)):
+                out_f = results_by_idx.get(i)
+                if out_f is None:
+                    res.rejected.append(i)
+                else:
+                    aligned.append(out_f)
+        else:
+            for i, im in enumerate(lights[1:], start=1):
+                prog(40 + 30 * i / len(lights), f"Warping frame {i + 1}/{len(lights)}")
+                _, out_f = _warp_and_refine(i, im)
+                if out_f is None:
+                    res.rejected.append(i)
+                else:
+                    aligned.append(out_f)
         master = hot = None
         if res.rejected:
             res.notes.append(

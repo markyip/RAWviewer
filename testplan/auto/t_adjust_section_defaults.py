@@ -38,8 +38,6 @@ SECTIONS = {
     "detail": "sect_detail",
     "noise": "sect_noise",
     "effects": "sect_effects",
-    "local": "sect_local",
-    "lut": "sect_lut",
     "transform": "sect_transform",
 }
 

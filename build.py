@@ -1627,7 +1627,6 @@ def main():
         "--hidden-import", "rawviewer_ui.face_mask_dialog",
         "--hidden-import", "rawviewer_ui.animated_controls",
         "--hidden-import", "rawviewer_ui.gallery_search_overlay",
-        "--hidden-import", "rawviewer_ui.gallery_timeline_scrubber",
         "--hidden-import", "rawviewer_ui.hdr_panorama_dialog",
         "--hidden-import", "rawviewer_ui.location_map_overlay",
         "--hidden-import", "rawviewer_ui.export_options_dialog",

@@ -51,6 +51,14 @@ def clipping_counts(
     lo_threshold: int = DEFAULT_LO_THRESHOLD,
 ) -> tuple[int, int, int]:
     """Return (highlight_pixels, shadow_pixels, total_pixels)."""
+    try:
+        from rust_mask_kernels import clip_counts
+
+        fast = clip_counts(rgb, hi_threshold, lo_threshold)
+        if fast is not None:
+            return fast[0], fast[1], int(rgb.shape[0] * rgb.shape[1])
+    except Exception:
+        pass
     highlight, shadow = clipping_masks(
         rgb, hi_threshold=hi_threshold, lo_threshold=lo_threshold
     )

@@ -7,6 +7,9 @@
 use std::slice;
 use std::thread;
 
+mod edit_pixels;
+mod mask_kernels;
+
 const CORE_ABI_VERSION: u32 = 1;
 
 #[inline]
@@ -421,12 +424,12 @@ pub unsafe extern "C" fn rv_bayer_sensor_histogram(
         }
     }
 
-    // Channel role per 2x2 slot: 0=R, 1=G, 2=B
+    // Channel role per 2x2 slot: 0=R, 1=G, 2=B (clamped to 0..3 for FFI safety)
     let roles: [(usize, usize); 4] = [
-        (pat[0] as usize, role_of(pat[0])),
-        (pat[1] as usize, role_of(pat[1])),
-        (pat[2] as usize, role_of(pat[2])),
-        (pat[3] as usize, role_of(pat[3])),
+        ((pat[0].max(0) as usize).min(3), role_of(pat[0])),
+        ((pat[1].max(0) as usize).min(3), role_of(pat[1])),
+        ((pat[2].max(0) as usize).min(3), role_of(pat[2])),
+        ((pat[3].max(0) as usize).min(3), role_of(pat[3])),
     ];
 
     let row_pairs = h / stride;
@@ -1330,13 +1333,49 @@ pub unsafe extern "C" fn rv_chroma_blend_f32(
         || [chroma, low, luma, edge, region, lift].iter().any(|p| p.is_null()) {
         return -1;
     }
-    let dst = slice::from_raw_parts_mut(dst, 3*n);
-    for (i, px) in dst.chunks_exact_mut(3).enumerate() {
-        let damp = 1.0 - *region.add(i) * (0.6 * (1.0 - *edge.add(i))) * *lift.add(i);
-        let y = *luma.add(i);
-        for c in 0..3 {
-            let lf = *low.add(3*i+c);
-            px[c] = y + lf + (*chroma.add(3*i+c) - lf) * damp;
+    let ch_s = slice::from_raw_parts(chroma, 3 * n);
+    let low_s = slice::from_raw_parts(low, 3 * n);
+    let lum_s = slice::from_raw_parts(luma, n);
+    let edge_s = slice::from_raw_parts(edge, n);
+    let reg_s = slice::from_raw_parts(region, n);
+    let lift_s = slice::from_raw_parts(lift, n);
+    let dst_s = slice::from_raw_parts_mut(dst, 3 * n);
+
+    if n >= 256 * 1024 {
+        let threads = resolve_threads(0, (n / 131072).min(8));
+        let chunk = n.div_ceil(threads);
+        thread::scope(|scope| {
+            for (k, band) in dst_s.chunks_mut(3 * chunk).enumerate() {
+                let p0 = k * chunk;
+                let count = band.len() / 3;
+                let ch_c = &ch_s[p0 * 3..(p0 + count) * 3];
+                let low_c = &low_s[p0 * 3..(p0 + count) * 3];
+                let lum_c = &lum_s[p0..p0 + count];
+                let edge_c = &edge_s[p0..p0 + count];
+                let reg_c = &reg_s[p0..p0 + count];
+                let lift_c = &lift_s[p0..p0 + count];
+                dispatch(scope, threads, move || {
+                    for i in 0..count {
+                        let damp = 1.0 - reg_c[i] * (0.6 * (1.0 - edge_c[i])) * lift_c[i];
+                        let y = lum_c[i];
+                        let b = i * 3;
+                        for c in 0..3 {
+                            let lf = low_c[b + c];
+                            band[b + c] = y + lf + (ch_c[b + c] - lf) * damp;
+                        }
+                    }
+                });
+            }
+        });
+    } else {
+        for (i, px) in dst_s.chunks_exact_mut(3).enumerate() {
+            let damp = 1.0 - reg_s[i] * (0.6 * (1.0 - edge_s[i])) * lift_s[i];
+            let y = lum_s[i];
+            let b = i * 3;
+            for c in 0..3 {
+                let lf = low_s[b + c];
+                px[c] = y + lf + (ch_s[b + c] - lf) * damp;
+            }
         }
     }
     0
@@ -1357,36 +1396,60 @@ pub unsafe extern "C" fn rv_tone_ratio_f32(
     let dst = slice::from_raw_parts_mut(dst, n * 3);
     let y0 = slice::from_raw_parts(y0, n);
     let y1 = slice::from_raw_parts(y1, n);
+    let eps_safe = eps.max(0.0);
     let span = ceiling - 4.0;
     let gain = |i: usize| {
         let y = y0[i];
-        let mut r = (y1[i] + eps) / (y + eps);
+        let mut r = (y1[i] + eps_safe) / (y + eps_safe);
         if r < floor { r = floor; }
-        if r > 4.0 { r = 4.0 + span * ((r - 4.0) / span).tanh(); }
+        if r > 4.0 {
+            if span > 1e-6 {
+                r = 4.0 + span * ((r - 4.0) / span).tanh();
+            } else {
+                r = r.min(ceiling.max(floor));
+            }
+        }
         let t = ((y - 0.001) * (1.0 / 0.011)).clamp(0.0, 1.0);
         let lifted = 1.0 + (r - 1.0) * (t * t * (3.0 - 2.0 * t));
         if r > 1.0 { lifted } else { r }
     };
-    // Only interactive previews omit the ratio. Exports already parallelize bands.
-    if ratio.is_null() && n >= 256 * 1024 {
-        let threads = resolve_threads(0, (n / 131072).min(4));
+    if n >= 256 * 1024 {
+        let threads = resolve_threads(0, (n / 131072).min(8));
         let chunk = n.div_ceil(threads);
-        thread::scope(|scope| {
-            for (k, band) in dst.chunks_mut(3 * chunk).enumerate() {
-                dispatch(scope, threads, move || {
-                    for (j, px) in band.chunks_exact_mut(3).enumerate() {
-                        let i = k * chunk + j;
-                        let r = gain(i);
-                        for c in 0..3 { px[c] = src[3*i+c] * r; }
-                    }
-                });
-            }
-        });
+        if ratio.is_null() {
+            thread::scope(|scope| {
+                for (k, band) in dst.chunks_mut(3 * chunk).enumerate() {
+                    let p0 = k * chunk;
+                    dispatch(scope, threads, move || {
+                        for (j, px) in band.chunks_exact_mut(3).enumerate() {
+                            let i = p0 + j;
+                            let r = gain(i);
+                            for c in 0..3 { px[c] = src[3 * i + c] * r; }
+                        }
+                    });
+                }
+            });
+        } else {
+            let ratio_s = slice::from_raw_parts_mut(ratio, n);
+            thread::scope(|scope| {
+                for (k, (band, rband)) in dst.chunks_mut(3 * chunk).zip(ratio_s.chunks_mut(chunk)).enumerate() {
+                    let p0 = k * chunk;
+                    dispatch(scope, threads, move || {
+                        for (j, px) in band.chunks_exact_mut(3).enumerate() {
+                            let i = p0 + j;
+                            let r = gain(i);
+                            rband[j] = r;
+                            for c in 0..3 { px[c] = src[3 * i + c] * r; }
+                        }
+                    });
+                }
+            });
+        }
     } else {
         for i in 0..n {
             let r = gain(i);
             if !ratio.is_null() { *ratio.add(i) = r; }
-            for c in 0..3 { dst[3*i+c] = src[3*i+c] * r; }
+            for c in 0..3 { dst[3 * i + c] = src[3 * i + c] * r; }
         }
     }
     0
@@ -1635,6 +1698,356 @@ pub unsafe extern "C" fn rv_defringe_f32(
                         *dchunk.get_unchecked_mut(b + 1) = (lum + (g - lum) * factor).max(0.0);
                         *dchunk.get_unchecked_mut(b + 2) = (lum + (bl - lum) * factor).max(0.0);
                     }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Parallel scene-linear luminance -> PV2012 perceptual working space via base LUT.
+#[no_mangle]
+pub unsafe extern "C" fn rv_scene_to_perceptual_f32(
+    lum_ptr: *const f32,
+    lut_ptr: *const f32,
+    lut_len: usize,
+    dst_ptr: *mut f32,
+    n: usize,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n) || lum_ptr.is_null() || lut_ptr.is_null() || dst_ptr.is_null() || lut_len < 2 {
+        return -1;
+    }
+    let lum = slice::from_raw_parts(lum_ptr, n);
+    let lut = slice::from_raw_parts(lut_ptr, lut_len);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n);
+    let max_idx = lut_len - 1;
+    let scale = max_idx as f32;
+
+    let threads = resolve_threads(n_threads, (n / 32768).max(1));
+    let chunk = n.div_ceil(threads);
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(chunk).enumerate() {
+            let p0 = ti * chunk;
+            let lchunk = &lum[p0..p0 + dchunk.len()];
+            dispatch(s, threads, move || {
+                for (d, &lv) in dchunk.iter_mut().zip(lchunk.iter()) {
+                    let t0 = lv.max(0.0);
+                    let t = (t0 / (t0 + 0.25)).clamp(0.0, 1.0);
+                    let yi = t * scale;
+                    let lo = yi.floor() as usize;
+                    let hi = (lo + 1).min(max_idx);
+                    let frac = yi - lo as f32;
+                    let v0 = unsafe { *lut.get_unchecked(lo) };
+                    let v1 = unsafe { *lut.get_unchecked(hi) };
+                    *d = v0 * (1.0 - frac) + v1 * frac;
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Parallel linearly-interpolated 1D float32 LUT lookup on `[0, 1]` plane.
+#[no_mangle]
+pub unsafe extern "C" fn rv_apply_f32_lut(
+    src_ptr: *const f32,
+    lut_ptr: *const f32,
+    lut_len: usize,
+    dst_ptr: *mut f32,
+    n: usize,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n) || src_ptr.is_null() || lut_ptr.is_null() || dst_ptr.is_null() || lut_len < 2 {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n);
+    let lut = slice::from_raw_parts(lut_ptr, lut_len);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n);
+    let max_idx = lut_len - 1;
+    let scale = max_idx as f32;
+
+    let threads = resolve_threads(n_threads, (n / 32768).max(1));
+    let chunk = n.div_ceil(threads);
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(chunk).enumerate() {
+            let p0 = ti * chunk;
+            let schunk = &src[p0..p0 + dchunk.len()];
+            dispatch(s, threads, move || {
+                for (d, &sv) in dchunk.iter_mut().zip(schunk.iter()) {
+                    let yi = sv.clamp(0.0, 1.0) * scale;
+                    let lo = yi.floor() as usize;
+                    let hi = (lo + 1).min(max_idx);
+                    let frac = yi - lo as f32;
+                    let v0 = unsafe { *lut.get_unchecked(lo) };
+                    let v1 = unsafe { *lut.get_unchecked(hi) };
+                    *d = v0 * (1.0 - frac) + v1 * frac;
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused WB/Tint + Exposure + optional Dodge/Burn (`exp2(mask * stops)`) in one pass.
+#[no_mangle]
+pub unsafe extern "C" fn rv_wb_exposure_db_f32(
+    src_ptr: *const f32,
+    dst_ptr: *mut f32,
+    n_pixels: usize,
+    r_mul: f32,
+    g_mul: f32,
+    b_mul: f32,
+    db_mask_ptr: *const f32,
+    db_stops: f32,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels) || src_ptr.is_null() || dst_ptr.is_null() {
+        return -1;
+    }
+    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
+    let db_mask = if db_mask_ptr.is_null() {
+        None
+    } else {
+        Some(slice::from_raw_parts(db_mask_ptr, n_pixels))
+    };
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = n_pixels.div_ceil(threads);
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
+            let p0 = ti * px_per_thread;
+            let count = dchunk.len() / 3;
+            let schunk = &src[p0 * 3..(p0 + count) * 3];
+            let mchunk = db_mask.map(|m| &m[p0..p0 + count]);
+            dispatch(s, threads, move || {
+                if let Some(mc) = mchunk {
+                    for p in 0..count {
+                        let gain = (mc[p] * db_stops).exp2();
+                        let b = p * 3;
+                        unsafe {
+                            *dchunk.get_unchecked_mut(b) = *schunk.get_unchecked(b) * (r_mul * gain);
+                            *dchunk.get_unchecked_mut(b + 1) = *schunk.get_unchecked(b + 1) * (g_mul * gain);
+                            *dchunk.get_unchecked_mut(b + 2) = *schunk.get_unchecked(b + 2) * (b_mul * gain);
+                        }
+                    }
+                } else {
+                    for p in 0..count {
+                        let b = p * 3;
+                        unsafe {
+                            *dchunk.get_unchecked_mut(b) = *schunk.get_unchecked(b) * r_mul;
+                            *dchunk.get_unchecked_mut(b + 1) = *schunk.get_unchecked(b + 1) * g_mul;
+                            *dchunk.get_unchecked_mut(b + 2) = *schunk.get_unchecked(b + 2) * b_mul;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused Mertens HDR exposure-fusion weight map (well-exposedness, highlight/shadow
+/// conditioning, closed-form 3-channel saturation std, optional Laplacian contrast).
+#[no_mangle]
+pub unsafe extern "C" fn rv_hdr_mertens_weight_f32(
+    rgb_ptr: *const f32,
+    gray_ptr: *const f32,
+    ref_gray_ptr: *const f32,
+    scene_hl_ptr: *const f32,
+    scene_sh_ptr: *const f32,
+    lap_ptr: *const f32,
+    out_w_ptr: *mut f32,
+    n_pixels: usize,
+    midtone_w: f32,
+    hl_exp: f32,
+    sh_exp: f32,
+    per_image_hl: i32,
+    per_image_sh: i32,
+    contrast_w: f32,
+    sat_w: f32,
+    user_w: f32,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels)
+        || rgb_ptr.is_null()
+        || gray_ptr.is_null()
+        || ref_gray_ptr.is_null()
+        || scene_hl_ptr.is_null()
+        || scene_sh_ptr.is_null()
+        || out_w_ptr.is_null()
+    {
+        return -1;
+    }
+    let rgb = slice::from_raw_parts(rgb_ptr, n_pixels * 3);
+    let gray = slice::from_raw_parts(gray_ptr, n_pixels);
+    let ref_gray = slice::from_raw_parts(ref_gray_ptr, n_pixels);
+    let scene_hl = slice::from_raw_parts(scene_hl_ptr, n_pixels);
+    let scene_sh = slice::from_raw_parts(scene_sh_ptr, n_pixels);
+    let lap = if lap_ptr.is_null() {
+        None
+    } else {
+        Some(slice::from_raw_parts(lap_ptr, n_pixels))
+    };
+    let out_w = slice::from_raw_parts_mut(out_w_ptr, n_pixels);
+
+    let do_mid = (midtone_w - 1.0).abs() > 1e-6;
+    let do_hl = (hl_exp - 1.0).abs() > 1e-6;
+    let do_sh = (sh_exp - 1.0).abs() > 1e-6;
+    let do_con = contrast_w > 0.0 && lap.is_some();
+    let do_sat = sat_w > 0.0;
+    let pi_hl = per_image_hl != 0;
+    let pi_sh = per_image_sh != 0;
+    let inv_2sig2 = -0.5f32 / (0.2f32 * 0.2f32);
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let chunk = n_pixels.div_ceil(threads);
+    thread::scope(|s| {
+        for (ti, ochunk) in out_w.chunks_mut(chunk).enumerate() {
+            let p0 = ti * chunk;
+            let count = ochunk.len();
+            let rchunk = &rgb[p0 * 3..(p0 + count) * 3];
+            let gchunk = &gray[p0..p0 + count];
+            let rgchunk = &ref_gray[p0..p0 + count];
+            let hlchunk = &scene_hl[p0..p0 + count];
+            let shchunk = &scene_sh[p0..p0 + count];
+            let lchunk = lap.map(|l| &l[p0..p0 + count]);
+            dispatch(s, threads, move || {
+                for i in 0..count {
+                    let b = i * 3;
+                    let r = unsafe { *rchunk.get_unchecked(b) };
+                    let g = unsafe { *rchunk.get_unchecked(b + 1) };
+                    let bl = unsafe { *rchunk.get_unchecked(b + 2) };
+                    let dr = r - 0.5;
+                    let dg = g - 0.5;
+                    let db = bl - 0.5;
+                    let mut we = ((dr * dr + dg * dg + db * db) * inv_2sig2).exp();
+                    if do_mid {
+                        we = we.powf(midtone_w);
+                    }
+                    if do_hl {
+                        let hl_mod = if pi_hl {
+                            hlchunk[i]
+                        } else {
+                            hlchunk[i] * ((rgchunk[i] - gchunk[i]) * 4.0).clamp(0.0, 1.0)
+                        };
+                        we *= (1.0 + (hl_exp - 1.0) * hl_mod).max(0.0);
+                    }
+                    if do_sh {
+                        let sh_mod = if pi_sh {
+                            shchunk[i]
+                        } else {
+                            shchunk[i] * ((gchunk[i] - rgchunk[i]) * 4.0).clamp(0.0, 1.0)
+                        };
+                        we *= (1.0 + (sh_exp - 1.0) * sh_mod).max(0.0);
+                    }
+                    if do_con {
+                        let lv = unsafe { *lchunk.unwrap_unchecked().get_unchecked(i) };
+                        we *= (lv + 1e-4).powf(contrast_w);
+                    }
+                    if do_sat {
+                        let mean = (r + g + bl) * (1.0 / 3.0);
+                        let sr = r - mean;
+                        let sg = g - mean;
+                        let sb = bl - mean;
+                        let std = ((sr * sr + sg * sg + sb * sb) * (1.0 / 3.0)).sqrt();
+                        we *= (std + 1e-4).powf(sat_w);
+                    }
+                    ochunk[i] = we * user_w + 1e-12;
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Parallel in-place weighted Laplacian pyramid band accumulate: `dst[i] += band[i] * w[i]`.
+#[no_mangle]
+pub unsafe extern "C" fn rv_pyr_accum_f32(
+    dst_ptr: *mut f32,
+    band_ptr: *const f32,
+    w_ptr: *const f32,
+    n_pixels: usize,
+    channels: usize,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels) || dst_ptr.is_null() || band_ptr.is_null() || w_ptr.is_null() || (channels != 1 && channels != 3) {
+        return -1;
+    }
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * channels);
+    let band = slice::from_raw_parts(band_ptr, n_pixels * channels);
+    let w = slice::from_raw_parts(w_ptr, n_pixels);
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = n_pixels.div_ceil(threads);
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(px_per_thread * channels).enumerate() {
+            let p0 = ti * px_per_thread;
+            let count = dchunk.len() / channels;
+            let bchunk = &band[p0 * channels..(p0 + count) * channels];
+            let wchunk = &w[p0..p0 + count];
+            dispatch(s, threads, move || {
+                if channels == 3 {
+                    for p in 0..count {
+                        let wv = wchunk[p];
+                        let o = p * 3;
+                        unsafe {
+                            *dchunk.get_unchecked_mut(o) += *bchunk.get_unchecked(o) * wv;
+                            *dchunk.get_unchecked_mut(o + 1) += *bchunk.get_unchecked(o + 1) * wv;
+                            *dchunk.get_unchecked_mut(o + 2) += *bchunk.get_unchecked(o + 2) * wv;
+                        }
+                    }
+                } else {
+                    for p in 0..count {
+                        dchunk[p] += bchunk[p] * wchunk[p];
+                    }
+                }
+            });
+        }
+    });
+    0
+}
+
+/// Fused extended-dynamic-range sRGB OETF + uint16 RGBX64 pack (alpha=65535).
+#[no_mangle]
+pub unsafe extern "C" fn rv_encode_edr_rgbx64(
+    rgb_ptr: *const f32,
+    dst_ptr: *mut u16,
+    n_pixels: usize,
+    peak_display: f32,
+    scale: f32,
+    n_threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n_pixels) || rgb_ptr.is_null() || dst_ptr.is_null() {
+        return -1;
+    }
+    let rgb = slice::from_raw_parts(rgb_ptr, n_pixels * 3);
+    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 4);
+    let inv_gamma = 1.0f32 / 2.4f32;
+
+    let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
+    let px_per_thread = n_pixels.div_ceil(threads);
+    thread::scope(|s| {
+        for (ti, dchunk) in dst.chunks_mut(px_per_thread * 4).enumerate() {
+            let p0 = ti * px_per_thread;
+            let count = dchunk.len() / 4;
+            let schunk = &rgb[p0 * 3..(p0 + count) * 3];
+            dispatch(s, threads, move || {
+                for p in 0..count {
+                    let sb = p * 3;
+                    let db = p * 4;
+                    for c in 0..3 {
+                        let x = unsafe { *schunk.get_unchecked(sb + c) }.clamp(0.0, peak_display);
+                        let enc = if x <= 0.0031308 {
+                            x * 12.92
+                        } else {
+                            1.055 * x.powf(inv_gamma) - 0.055
+                        };
+                        let u = (enc * scale + 0.5).clamp(0.0, 65535.0) as u16;
+                        unsafe { *dchunk.get_unchecked_mut(db + c) = u };
+                    }
+                    unsafe { *dchunk.get_unchecked_mut(db + 3) = 65535u16 };
                 }
             });
         }

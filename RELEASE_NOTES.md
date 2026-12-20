@@ -13,9 +13,9 @@
 
 ### Lightroom-Grade Local Masking & Face / Portrait Masks
 
-- **Masks Overlay Bar & 5 Lightroom Overlay Modes (`Shift+O`):** Dedicated overlay toolbar on the Masks tab with `Overlay (O)` toggle, 5 Lightroom overlay modes (*Color Overlay*, *Color on B&W*, *White on Black*, *Image on Black*, *Image on White*), 5 tint colors (*Ember / Red / Green / White / Black*), truthful linear alpha rendering, and automatic overlay reveal when arming Erase (de-collided from Dodge/Burn `Mask (M)`).
+- **Mask overlay (`O`):** `Overlay (O)` shows or hides a colour tint on the masked area. Right-click Overlay to choose one of 5 tint colours (*Ember / Red / Green / White / Black*). The overlay uses the mask's linear alpha, and arming Erase reveals it. Dodge/Burn keeps its own `Mask (M)` toggle.
 - **Hover-to-Peek, Component Algebra & Gradients:** Hovering any mask or component in `MaskTreeWidget` previews its footprint on the canvas; explicit **`+ Add` / `− Subtract` / `∩ Intersect`** component workflow (`intersect` blend `min(out, comp)`); interactive **Linear & Radial Gradient** tools with live draggable canvas guides and XMP persistence; dual-ring brush cursor (`+`/`−`) with **`Alt`/`Option`-hold** temporary Paint ↔ Erase flip.
-- **Mask Productivity Controls:** Master **Amount slider (`0–200%`)** scaling all local adjustments proportionally, **Duplicate & Invert Mask**, **Reset Mask Sliders**, and **Copy / Paste Masks** across photos.
+- **Mask Productivity Controls:** Master **Amount slider (`0–200%`)** scaling all local adjustments proportionally, **Duplicate & Invert Mask**, **Reset Mask Sliders**, and **Copy / Paste Mask Settings** across photos.
 - **Face / Portrait Masks (`face_analysis.py`, `face_mask_dialog.py`):** 0 MB macOS Apple Vision `VNDetectFaceLandmarksRequest` (76-point landmarks, OpenCV YuNet/Haar fallback elsewhere) powering **Masks → Create new mask → Face / Portrait** (and compose bar) to build editable, Guided-Filter edge-snapped masks for **Face Skin** (eyes/brows/lips excluded), **Eyes**, **Eyebrows**, **Lips**, **Teeth**, and **Full Face** across All People or individual detected faces, with optional starter adjustments.
 - **Blink / Closed-Eyes Detection:** Rotation-invariant Eye Aspect Ratio (EAR) + eye sharpness scoring automatically deprioritizes blink frames in `burst_sharpness.py`, adds `Tools → Scan Folder for Blinks / Closed Eyes…` (cached in `face_blink_status` SQLite table), and enables `has:blink` / `no:blink` search filters.
 - **macOS Apple Vision Subject Separation & Multi-Instance Picker (`apple_vision_masks.py`):** Native `VNGenerateForegroundInstanceMaskRequest` runs in ~25 ms at 0 MB download; when 2+ subjects are detected, a thumbnail picker lets you mask All Subjects or pick any single subject individually (with BiRefNet connected-components fallback on Windows/Linux).
@@ -23,10 +23,10 @@
 - **Zero-MB Pure-OpenCV Guided Filter Edge-Snap:** Snaps upsampled AI masks (Subject, Sky, SAM, Depth, Face) onto full-resolution RAW luminance edges for cleaner hair, foliage, and horizon boundaries.
 - **Masking UX & Reliability Fixes:** Fixed painting/erasing on grouped masks and inverted masks (e.g. Blur background); added **Redo (`Ctrl+Shift+Z` / `Ctrl+Y`)** alongside Undo (`Ctrl+Z`); synced mask overlay & cleared stale SAM state on Undo, Delete, and SAM refinement; added component-level Duplicate/Delete/Move-across-groups and drag-and-drop; added `Space`+drag temporary pan while zoomed in with a mask tool armed.
 
-### Floating Gallery Search, Smart Facets, Timeline Scrubber & Theme Polish
+### Floating Gallery Search, Smart Facets, Scroll Date & Theme Polish
 
 - **Floating Top Translucent Search Pill & Smart Facets Drawer (`gallery_search_overlay.py`):** Moved gallery search into an always-visible slim translucent pill centered over the top of the gallery (with 58 px top scroll clearance). Focusing smoothly expands (`200 ms OutCubic`) a dynamic **Smart Facets Drawer** showing detected **People** circular face avatars + a 1-click **Scan Faces in Folder** action, **Geotag Places**, **Custom Model Labels**, and **Quick Filters** (*Rated / Edited / RAW / GPS / Blinks*).
-- **Google Photos-Style Timeline Scrubber (`gallery_timeline_scrubber.py`):** Right-edge interactive scrubber that adapts Year / Month / Day ticks to the folder's date span, auto-fades on scroll/hover, and lets you click or drag-scrub with a smoked-glass floating date callout.
+- **Gallery scroll date bubble:** Dragging the gallery scrollbar shows the capture date of the photo under the thumb, with a small cached thumbnail when one is already decoded.
 - **Smooth Darkroom Micro-Animations (`animated_controls.py`, `theme.py`):** Warm smoked-glass tokens (`GLASS_BG`/`GLASS_RIM`) and 60 fps `QVariantAnimation` hover/press/checked transitions across toolbar controls and gallery overlays.
 
 ### Unified Edition, In-App Settings & Custom ONNX Models

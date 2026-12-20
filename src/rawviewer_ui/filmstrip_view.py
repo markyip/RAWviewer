@@ -867,6 +867,10 @@ class FilmStripBar(QFrame):
             cell.setObjectName("filmstrip_cell")
             cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cell.setScaledContents(False)
+            cell.clicked.connect(self._on_cell_clicked)
+        cell._cached_sel = None
+        cell._cached_rating = None
+        cell._cached_color_label = None
         self._cells[index] = cell
         return cell
 
@@ -894,11 +898,6 @@ class FilmStripBar(QFrame):
             cell = self._acquire_cell(idx)
             cell.index = idx
             cell.file_path = path
-            try:
-                cell.clicked.disconnect()
-            except Exception:
-                pass
-            cell.clicked.connect(self._on_cell_clicked)
             self._active_paths.add(path)
             self._thumb_gen[path] = self._generation
             if self._prepare_cell_for_path(cell, idx, path):
@@ -1058,21 +1057,22 @@ class FilmStripBar(QFrame):
         sel = self._pending_index
         for idx, cell in self._cells.items():
             path = self._files[idx] if 0 <= idx < len(self._files) else ""
-            bookmarked = bool(
-                path
-                and self._bookmarked_norm
-                and self._norm_path(path) in self._bookmarked_norm
-            )
-            if idx == sel:
-                cell.setObjectName("filmstrip_cell_selected")
-            else:
-                cell.setObjectName("filmstrip_cell")
-            cell.setStyleSheet("")
-            cell.style().unpolish(cell)
-            cell.style().polish(cell)
+            is_sel = idx == sel
+            if getattr(cell, "_cached_sel", None) is not is_sel:
+                cell.setObjectName("filmstrip_cell_selected" if is_sel else "filmstrip_cell")
+                cell.setStyleSheet("")
+                cell.style().unpolish(cell)
+                cell.style().polish(cell)
+                cell._cached_sel = is_sel
             self._set_cell_bookmarked(cell, False)
-            self._set_cell_rating(cell, self._rating_for_path(path))
-            self._set_cell_color_label(cell, self._color_label_for_path(path))
+            rating = self._rating_for_path(path)
+            if getattr(cell, "_cached_rating", None) != rating:
+                self._set_cell_rating(cell, rating)
+                cell._cached_rating = rating
+            label = self._color_label_for_path(path)
+            if getattr(cell, "_cached_color_label", None) != label:
+                self._set_cell_color_label(cell, label)
+                cell._cached_color_label = label
 
     def _scroll_to_index_centered(self) -> None:
         if not self._files or self._pending_index < 0 or not self._starts:

@@ -90,9 +90,9 @@ class GallerySearchOverlay(QWidget):
 
         # Subtle floating elevation shadow (warm void)
         shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(24)
-        shadow.setOffset(0, 6)
-        shadow.setColor(QColor(0, 0, 0, 145))
+        shadow.setBlurRadius(18)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(0, 0, 0, 70))
         self.setGraphicsEffect(shadow)
 
         # Hover glow animation for the outer smoked-glass surface
@@ -154,6 +154,9 @@ class GallerySearchOverlay(QWidget):
         self.search_input.returnPressed.connect(self._on_return_pressed)
         self.search_input.textChanged.connect(self._on_text_changed)
         pill_lay.addWidget(self.search_input, 1)
+        self._pill_bar = pill_bar
+        pill_bar.installEventFilter(self)
+        self._icon_lbl.installEventFilter(self)
 
         # Active facet badge right inside the collapsed pill (click to clear)
         self._active_chip_btn = AnimatedFilterChip("", pill_bar, checkable=False)
@@ -194,7 +197,7 @@ class GallerySearchOverlay(QWidget):
         self._sync_toggle_icon()
         install_smooth_hover(self._toggle_btn, radius=13)
         self._toggle_btn.clicked.connect(lambda: self.set_expanded(not self._expanded, animate=True))
-        pill_lay.addWidget(self._toggle_btn)
+        self._toggle_btn.hide()
 
         outer.addWidget(pill_bar)
 
@@ -368,10 +371,24 @@ class GallerySearchOverlay(QWidget):
             self._hover_anim.start()
         super().leaveEvent(event)
 
+    def _toggle_panel_from_search_bar(self) -> None:
+        if self._expanded:
+            self.set_expanded(False, animate=True)
+            self.search_input.clearFocus()
+            return
+        self.set_expanded(True, animate=True)
+        self.search_input.setFocus()
+
     def eventFilter(self, obj, event) -> bool:
+        if (
+            obj in (self.search_input, self._pill_bar, self._icon_lbl)
+            and event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self._toggle_panel_from_search_bar()
+            return True
         if obj is self.search_input:
             if event.type() == QEvent.Type.FocusIn:
-                self.set_expanded(True, animate=True)
                 self._hover_t = 1.0
                 self.update()
             elif event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
@@ -388,13 +405,13 @@ class GallerySearchOverlay(QWidget):
         active = self._expanded or self.search_input.hasFocus() or self._has_any_filter()
         t = 1.0 if active else self._hover_t
 
-        # Warm darkroom smoked glass: slightly translucent when idle so photos flow underneath
-        bg_alpha = int(186 + 52 * t)
+        # Light glass so the photos underneath stay visible.
+        bg_alpha = int(56 + 40 * t)
         bg = QColor(*theme.SURFACE_RGB, bg_alpha)
         if self.search_input.hasFocus():
-            border = QColor(*theme.EMBER_RGB, 175)
+            border = QColor(*theme.EMBER_RGB, 140)
         else:
-            border = QColor(*theme.INK_RGB, int(24 + 34 * t))
+            border = QColor(*theme.INK_RGB, int(28 + 28 * t))
 
         radius = 16.0 if self._drawer_h > 4 else (self._PILL_H * 0.5)
         p.setBrush(QBrush(bg))

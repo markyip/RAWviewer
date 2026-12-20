@@ -17,6 +17,8 @@ colour would say nothing.
 
 from __future__ import annotations
 
+import re
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor, QFont, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
@@ -90,7 +92,7 @@ _EDITOR = [
     (
         "The panel",
         [
-            ("E / Esc", "Close the Adjust panel"),
+            ("E / Esc", "Close the Adjust panel (Esc first puts an armed brush away)"),
             ("← / →", "Nudge the focused slider"),
             ("Space", "Fit to window ↔ 100%"),
         ],
@@ -99,23 +101,25 @@ _EDITOR = [
         "Retouch",
         [
             ("D / B", "Dodge / Burn brush (hold)"),
-            ("X", "Eraser (hold on Global, tap on Masks)"),
+            ("X", "Erase strokes — rub out your own painting (hold on Local, tap on Masks)"),
             ("H", "Heal (hold)"),
             ("P", "Masks: paint into mask — tap to arm, tap again to put away (hold Alt / Option to flip Paint ↔ Erase)"),
             ("M", "Dodge / Burn mask overlay"),
-            ("Two-finger scroll", "Brush size, while a brush is armed"),
+            ("Two-finger scroll", "Brush size while a brush is armed (sideways: Flow; Ctrl + scroll still zooms)"),
         ],
     ),
     (
         "Masks",
         [
-            ("O / Shift + O", "Toggle mask overlay / cycle 5 Lightroom overlay modes"),
+            ("O", "Show / hide the mask overlay (right-click Overlay for its colour)"),
+            ("Drag a gradient's handles", "Pin moves · centre line / just outside a radial rotates · outer lines feather · Shift snaps 15°"),
             ("I", "Invert the selected mask"),
             ("Click the eye", "Hide a mask's overlay (the edit still applies)"),
             ("Click the value", "Reset that slider to 0"),
             ("Delete", "Delete the selected mask"),
             ("Drag a mask onto another", "Combine them into one mask"),
-            ("Ctrl / ⌘ + Z / Shift + Z", "Undo / Redo"),
+            ("Ctrl / ⌘ + Z", "Undo"),
+            ("Ctrl / ⌘ + Shift + Z", "Redo"),
         ],
     ),
     (
@@ -193,6 +197,201 @@ def _key_row(keys: str) -> QWidget:
         elif part.strip():
             row.addWidget(_keycap(part.strip()))
     return wrap
+
+
+def _groups_columns(groups, *, columns: int = 2, wrap_descriptions: bool = False) -> QHBoxLayout:
+    """Shortcut groups as columns, filled top to bottom so related keys stay together."""
+    row = QHBoxLayout()
+    row.setSpacing(34)
+    per_column = max(1, (len(groups) + columns - 1) // columns)
+    for start in range(0, len(groups), per_column):
+        col = QVBoxLayout()
+        col.setSpacing(12)
+        for group_title, entries in groups[start : start + per_column]:
+            label = QLabel(group_title.upper())
+            label.setStyleSheet(
+                f"color: {theme.INK_MUTED}; font-size: 10px; font-weight: 700; "
+                "letter-spacing: 1.4px;"
+            )
+            col.addWidget(label)
+
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(5)
+            grid.setColumnStretch(1, 1)
+            for row_i, (keys, description) in enumerate(entries):
+                grid.addWidget(
+                    _key_row(keys), row_i, 0,
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+                )
+                desc = QLabel(description)
+                desc.setStyleSheet(f"color: {theme.INK}; font-size: 12px; padding-top: 3px;")
+                desc.setWordWrap(wrap_descriptions)
+                grid.addWidget(desc, row_i, 1)
+            col.addLayout(grid)
+        col.addStretch(1)
+        row.addLayout(col, 1)
+    return row
+
+
+# (title, groups) in the order Settings lists them.
+SHORTCUT_SECTIONS = (
+    ("Browsing and culling", _BROWSE),
+    ("Editing", _EDITOR),
+    ("Comparing", _COMPARE),
+)
+
+# Group titles that only make sense inside the context-aware ? overlay.
+_SETTINGS_GROUP_TITLES = {"The panel": "Adjust panel"}
+
+_MAC_MODS = {"Shift": "⇧", "Ctrl": "⌃", "Control": "⌃", "Alt": "⌥",
+             "Option": "⌥", "Cmd": "⌘", "⌘": "⌘"}
+_PC_MODS = {"Shift": "Shift+", "Ctrl": "Ctrl+", "Control": "Ctrl+", "Alt": "Alt+",
+            "Option": "Alt+", "Cmd": "Ctrl+", "⌘": "Ctrl+"}
+
+
+def _plain_keys_html(keys: str, *, mac: bool) -> str:
+    """A key expression as menu-style text: muted modifiers, bold key.
+
+    "Ctrl / ⌘ + Shift + I" -> "⇧⌘I" on macOS, "Ctrl+Shift+I" elsewhere --
+    the platform's own key, not both.
+    """
+    from html import escape
+
+    text = keys.replace("Ctrl / ⌘", "⌘" if mac else "Ctrl")
+    mods_map = _MAC_MODS if mac else _PC_MODS
+    out = []
+    for alt in text.split(" / "):
+        parts = [p.strip() for p in alt.split(" + ")]
+        # "Shift+G" written without spaces.
+        if len(parts) == 1 and "+" in parts[0] and len(parts[0]) > 1:
+            parts = [p.strip() for p in parts[0].split("+")]
+        mods, key = parts[:-1], parts[-1]
+        if not all(m in mods_map for m in mods):
+            # Not a key chord ("Pinch", "Ctrl + Scroll" phrases stay words).
+            mods, key = [], " + ".join(parts)
+        if mac:
+            # Apple's order: ⌃ ⌥ ⇧ ⌘.
+            order = "⌃⌥⇧⌘"
+            syms = sorted((mods_map[m] for m in mods), key=order.index)
+        else:
+            syms = [mods_map[m] for m in mods]
+        mod_html = (
+            f'<span style="color:{theme.INK_MUTED};">{escape("".join(syms))}</span>'
+            if syms else ""
+        )
+        out.append(f"{mod_html}<b>{escape(key)}</b>")
+    sep = f'<span style="color:{theme.INK_FAINT};"> / </span>'
+    return sep.join(out)
+
+
+def build_shortcuts_reference(parent=None, *, columns: int = 3) -> QWidget:
+    """Every shortcut, all modes, for the Settings dialog's Shortcuts tab.
+
+    Laid out like a menu-shortcut cheat sheet: bold group titles, keys as
+    plain text right-aligned against their description, modifier symbols
+    muted, columns split by thin rules. The same tables the ? overlay
+    shows, so the two cannot drift apart.
+    """
+    import sys as _sys
+
+    mac = _sys.platform == "darwin"
+    groups = []
+    for _section, sect_groups in SHORTCUT_SECTIONS:
+        for title, entries in sect_groups:
+            groups.append((_SETTINGS_GROUP_TITLES.get(title, title), entries))
+    if mac:
+        groups.append(
+            ("Symbols", [("⌘", "command"), ("⌥", "option"), ("⌃", "control"), ("⇧", "shift")])
+        )
+
+    # Fill columns in order, balanced by row count (+1 per title).
+    weights = [len(e) + 2 for _t, e in groups]
+    target = sum(weights) / max(1, columns)
+    cols: list[list] = [[]]
+    acc = 0.0
+    for g, wgt in zip(groups, weights):
+        if cols[-1] and acc + wgt / 2 > target and len(cols) < columns:
+            cols.append([])
+            acc = 0.0
+        cols[-1].append(g)
+        acc += wgt
+
+    scroll = QScrollArea(parent)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    # The text colours assume the dark surface; a default (light) viewport
+    # behind them made every description unreadable.
+    scroll.setStyleSheet(
+        f"QScrollArea, QScrollArea > QWidget > QWidget#shortcuts_body "
+        f"{{ background-color: {theme.SURFACE}; border: none; }}"
+    )
+    body = QWidget()
+    body.setObjectName("shortcuts_body")
+    outer = QVBoxLayout(body)
+    outer.setContentsMargins(14, 14, 14, 14)
+    outer.setSpacing(0)
+    row = QHBoxLayout()
+    row.setSpacing(0)
+    for ci, col_groups in enumerate(cols):
+        if ci:
+            rule = QFrame()
+            rule.setFrameShape(QFrame.Shape.VLine)
+            rule.setFixedWidth(1)
+            rule.setStyleSheet(f"background-color: {theme.LINE}; border: none;")
+            row.addSpacing(12)
+            row.addWidget(rule)
+            row.addSpacing(12)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(1, 1)
+        r = 0
+        for gi, (title, entries) in enumerate(col_groups):
+            if gi:
+                grid.setRowMinimumHeight(r, 10)
+                r += 1
+            head = QLabel(title)
+            head.setStyleSheet(f"color: {theme.INK}; font-size: 13px; font-weight: 700;")
+            grid.addWidget(head, r, 1)
+            r += 1
+            for keys, description in entries:
+                if re.search(r"[A-Za-z] [a-z]", keys):
+                    # A gesture, not a key ("Drag a gradient's handles"):
+                    # in the narrow key column it would squeeze every
+                    # description beside it, so it leads its own line.
+                    from html import escape as _esc
+
+                    d = QLabel(f"<b>{_esc(keys)}</b> — {_esc(description)}")
+                    d.setTextFormat(Qt.TextFormat.RichText)
+                    d.setWordWrap(True)
+                    d.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+                    grid.addWidget(d, r, 1, Qt.AlignmentFlag.AlignTop)
+                    r += 1
+                    continue
+                k = QLabel(_plain_keys_html(keys, mac=mac))
+                k.setTextFormat(Qt.TextFormat.RichText)
+                k.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+                k.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+                d = QLabel(description)
+                d.setWordWrap(True)
+                d.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+                grid.addWidget(k, r, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+                grid.addWidget(d, r, 1, Qt.AlignmentFlag.AlignTop)
+                r += 1
+        grid.setRowStretch(r, 1)
+        holder = QWidget()
+        holder.setLayout(grid)
+        row.addWidget(holder, 1)
+    outer.addLayout(row)
+    foot = QLabel("Press ? for the shortcuts of what you are doing right now.")
+    foot.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 11px; padding-top: 12px;")
+    outer.addWidget(foot)
+    outer.addStretch(1)
+    scroll.setWidget(body)
+    return scroll
 
 
 class ShortcutCheatSheet(QWidget):
@@ -273,34 +472,7 @@ class ShortcutCheatSheet(QWidget):
         rule.setStyleSheet(f"background-color: {theme.LINE}; border: none;")
         card_col.addWidget(rule)
 
-        # Columns, filled top to bottom so related things stay together.
-        columns = QHBoxLayout()
-        columns.setSpacing(34)
-        per_column = max(1, (len(groups) + 1) // 2)
-        for start in range(0, len(groups), per_column):
-            col = QVBoxLayout()
-            col.setSpacing(12)
-            for group_title, entries in groups[start : start + per_column]:
-                label = QLabel(group_title.upper())
-                label.setStyleSheet(
-                    f"color: {theme.INK_MUTED}; font-size: 10px; font-weight: 700; "
-                    "letter-spacing: 1.4px;"
-                )
-                col.addWidget(label)
-
-                grid = QGridLayout()
-                grid.setHorizontalSpacing(12)
-                grid.setVerticalSpacing(5)
-                grid.setColumnStretch(1, 1)
-                for row_i, (keys, description) in enumerate(entries):
-                    grid.addWidget(_key_row(keys), row_i, 0, Qt.AlignmentFlag.AlignRight)
-                    desc = QLabel(description)
-                    desc.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
-                    grid.addWidget(desc, row_i, 1)
-                col.addLayout(grid)
-            col.addStretch(1)
-            columns.addLayout(col)
-        card_col.addLayout(columns)
+        card_col.addLayout(_groups_columns(groups))
 
         footer = QLabel("Esc to close")
         footer.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 11px;")

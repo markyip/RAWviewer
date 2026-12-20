@@ -94,6 +94,12 @@ def apply_variable_blur(
     for s in sigmas[1:]:
         levels.append(_gaussian_blur_rgb(levels[0], s))
 
+    from rawviewer_core_bridge import rust_depth_gather
+
+    result = rust_depth_gather(levels, np.ascontiguousarray(sigma_map), peak)
+    if result is not None:
+        return result
+
     # Map each pixel onto the band continuum.
     t = np.clip(sigma_map / max(peak, 1e-6) * (n_bands - 1), 0.0, float(n_bands - 1))
     i0 = np.floor(t).astype(np.int32)

@@ -388,6 +388,63 @@ def _rotate_pixmap_cw(pixmap: QPixmap, degrees: int) -> QPixmap:
     return pixmap.transformed(transform, Qt.TransformationMode.SmoothTransformation)
 
 
+def justified_row_overflows(
+    aspects: List[float], net_width: int, target_height: int, spacing: int
+) -> bool:
+    """True when another tile would push this row past the gallery width."""
+    if len(aspects) <= 1:
+        return False
+    natural = sum(float(target_height) * float(a) for a in aspects)
+    natural += float(spacing) * (len(aspects) - 1)
+    return natural > float(net_width)
+
+
+def justified_row_geometry(
+    aspects: List[float],
+    net_width: int,
+    target_height: int,
+    spacing: int,
+    justify: bool,
+) -> tuple[int, List[int], List[int]]:
+    """Size one gallery row so its height follows the zoom target.
+
+    Full rows used to be rescaled to the viewport width. That kept the edges
+    aligned, but the displayed tile size then stayed constant until a zoom step
+    changed how many photos fit in the row. Height now follows ``target_height``,
+    and leftover width is spread across the gaps so a full row still spans the
+    gallery. Tiles keep their aspect ratio.
+    """
+    cleaned = [max(0.05, float(a)) for a in aspects]
+    count = len(cleaned)
+    if count == 0:
+        return 0, [], []
+    target_height = max(1, int(target_height))
+    net_width = max(1, int(net_width))
+    spacing = max(0, int(spacing))
+    gap_count = count - 1
+    natural = sum(target_height * a for a in cleaned) + spacing * gap_count
+    row_h = target_height
+    if natural > net_width:
+        # A single panorama, or rounding, can be wider than the row. Scale just
+        # enough to fit; normal zoom steps stay on the target height.
+        fit_w = max(1, net_width - spacing * gap_count)
+        row_h = max(1, int(fit_w / sum(cleaned)))
+    widths = [max(1, int(round(row_h * a))) for a in cleaned]
+    gaps = [spacing] * gap_count
+    overflow = sum(widths) + spacing * gap_count - net_width
+    while overflow > 0 and widths:
+        widest = max(range(count), key=lambda i: widths[i])
+        if widths[widest] <= 1:
+            break
+        widths[widest] -= 1
+        overflow -= 1
+    extra = net_width - (sum(widths) + spacing * gap_count)
+    if justify and gap_count and extra > 0:
+        for i in range(extra):
+            gaps[i % gap_count] += 1
+    return row_h, widths, gaps
+
+
 class JustifiedGallery(QWidget):
     """
     Adaptive justified gallery layout with high-performance virtualization.
@@ -800,6 +857,12 @@ class JustifiedGallery(QWidget):
         self._active_tasks.clear()
         self._requested_thumbnail_paths.clear()
         self._placeholder_thumb_paths.clear()
+        if hasattr(self, "_pending_tile_applies"):
+            self._pending_tile_applies.clear()
+        if hasattr(self, "_pending_thumb_ready"):
+            self._pending_thumb_ready.clear()
+        if hasattr(self, "_tile_apply_timer") and self._tile_apply_timer is not None:
+            self._tile_apply_timer.stop()
 
     def prepare_gallery_display(self) -> None:
         """Ensure layout and widget geometry are valid when gallery becomes visible."""
@@ -824,6 +887,12 @@ class JustifiedGallery(QWidget):
         self._active_tasks.clear()
         self._requested_thumbnail_paths.clear()
         self._placeholder_thumb_paths.clear()
+        if hasattr(self, "_pending_tile_applies"):
+            self._pending_tile_applies.clear()
+        if hasattr(self, "_pending_thumb_ready"):
+            self._pending_thumb_ready.clear()
+        if hasattr(self, "_tile_apply_timer") and self._tile_apply_timer is not None:
+            self._tile_apply_timer.stop()
         if hasattr(self, "_load_timer") and self._load_timer:
             self._load_timer.stop()
         self._idle_preload_timer.stop()
@@ -1413,6 +1482,44 @@ class JustifiedGallery(QWidget):
         self.hide_loading_message()
         return True
 
+    def _append_justified_row(
+        self,
+        row,
+        net_width: int,
+        left_margin: int,
+        current_y: float,
+        is_last: bool,
+        track_indices: bool,
+    ) -> float:
+        """Place one row and return the y just below it."""
+        if not row:
+            return current_y
+        aspects = [aspect for _item, aspect in row]
+        row_h, widths, gaps = justified_row_geometry(
+            aspects,
+            net_width,
+            self.TARGET_ROW_HEIGHT,
+            self.MIN_SPACING,
+            justify=not is_last,
+        )
+        curr_x = left_margin
+        for i, ((item, aspect), width) in enumerate(zip(row, widths)):
+            path = item if isinstance(item, str) else None
+            self._gallery_layout_items.append(
+                {
+                    "rect": QRect(curr_x, int(current_y), int(width), int(row_h)),
+                    "file_path": path,
+                    "aspect": aspect,
+                }
+            )
+            if track_indices:
+                self._path_to_indices.setdefault(path, []).append(
+                    len(self._gallery_layout_items) - 1
+                )
+            gap = gaps[i] if i < len(gaps) else 0
+            curr_x += int(width) + int(gap)
+        return current_y + row_h + self.MIN_SPACING
+
     def apply_gallery_zoom(self, row_height: int) -> None:
         """Justified relayout at the new row height; keep the zoom anchor fixed vertically."""
         row_height = max(220, min(500, int(row_height)))
@@ -1717,6 +1824,12 @@ class JustifiedGallery(QWidget):
                 self._pending_gallery_build = False
                 self._pending_build_metadata = None
                 self._pending_build_force = False
+                if hasattr(self, "_pending_tile_applies"):
+                    self._pending_tile_applies.clear()
+                if hasattr(self, "_pending_thumb_ready"):
+                    self._pending_thumb_ready.clear()
+                if hasattr(self, "_tile_apply_timer") and self._tile_apply_timer is not None:
+                    self._tile_apply_timer.stop()
                 self.clear_thumbnail_widgets()
                 self._gallery_layout_items.clear()
                 self._path_to_indices.clear()
@@ -1731,12 +1844,17 @@ class JustifiedGallery(QWidget):
 
             # Cancel/clear outstanding thumbnail work for previous generation
             try:
-                for fp in list(self._requested_thumbnail_paths):
-                    try:
-                        if self.load_manager is not None:
-                            self.load_manager.cancel_task(fp)
-                    except Exception:
-                        pass
+                if self.load_manager is not None and self._requested_thumbnail_paths:
+                    if hasattr(self.load_manager, "cancel_tasks"):
+                        self.load_manager.cancel_tasks(list(self._requested_thumbnail_paths))
+                    else:
+                        for fp in list(self._requested_thumbnail_paths):
+                            try:
+                                self.load_manager.cancel_task(fp)
+                            except Exception:
+                                pass
+            except Exception:
+                pass
             finally:
                 self._requested_thumbnail_paths.clear()
                 self._placeholder_thumb_paths.clear()
@@ -1825,14 +1943,41 @@ class JustifiedGallery(QWidget):
                 return img
         return None
 
+    def is_file_visible_in_viewport(self, file_path: Optional[str]) -> bool:
+        """True if ``file_path``'s tile intersects the visible viewport below the search pill."""
+        if not file_path or not self._gallery_layout_items:
+            return False
+        canonical = self._resolve_gallery_path(file_path) or file_path
+        indices = self._path_to_indices.get(canonical)
+        if not indices:
+            return False
+        idx = indices[0]
+        if idx < 0 or idx >= len(self._gallery_layout_items):
+            return False
+        rect = self._gallery_layout_items[idx].get("rect")
+        if rect is None:
+            return False
+        sa = self._scroll_area
+        if sa is None or sa.viewport() is None:
+            return False
+        top_pad = int(getattr(self, "TOP_HEADER_PADDING", 58))
+        scroll_y = int(sa.verticalScrollBar().value())
+        vh = int(sa.viewport().height())
+        # Intersect the viewport. Requiring the whole tile to fit treated a
+        # clipped or taller-than-window tile as hidden and scrolled it again.
+        view_top = scroll_y + top_pad
+        view_bottom = scroll_y + vh
+        return rect.bottom() > view_top and rect.top() < view_bottom
+
     def scroll_to_file(self, file_path: Optional[str]):
-        """Scroll so file_path is visible after the justified layout is built."""
+        """Scroll so file_path is visible below the floating search pill after layout is built."""
         if not file_path:
             return
+        top_offset = int(getattr(self, "TOP_HEADER_PADDING", 58)) + 12
         self._pending_scroll_to_path = file_path
         self._pending_scroll_anchor_state = {
             "file_path": file_path,
-            "offset_px": 0,
+            "offset_px": top_offset,
         }
         self._scroll_to_file_attempts = 0
         self._schedule_scroll_to_file_retry(0)
@@ -2258,9 +2403,11 @@ class JustifiedGallery(QWidget):
             )
         return apply_container_orientation_to_pixmap(pixmap, m)
 
-    def _store_oriented_base_pixmap(self, file_path: str, pixmap: QPixmap) -> QPixmap:
-        """Orient, cache base thumbnail, and drop stale scaled variants."""
-        oriented = self._orient_gallery_base_pixmap(file_path, pixmap)
+    def _store_oriented_base_pixmap(
+        self, file_path: str, pixmap: QPixmap, *, already_oriented: bool = False
+    ) -> QPixmap:
+        """Orient (unless already oriented), cache base thumbnail, and drop stale scaled variants."""
+        oriented = pixmap if already_oriented else self._orient_gallery_base_pixmap(file_path, pixmap)
         if oriented is None or oriented.isNull():
             return pixmap
         self._thumbnail_cache.put((file_path, self._thumb_base_key), oriented)
@@ -3216,8 +3363,17 @@ class JustifiedGallery(QWidget):
     # Generous enough that a normal scroll keeps its read-ahead.
     _REAIM_CANCEL_DISTANCE = 24
 
+    def _approx_items_per_row(self) -> int:
+        """Estimate average items per row so index deltas map accurately to row distance."""
+        try:
+            vw = max(1, int(self._get_viewport_width()))
+            rh = max(100, int(getattr(self, "target_row_height", 200) or 200))
+            return max(1, int(round(vw / (rh * 1.35))))
+        except Exception:
+            return 4
+
     def _viewport_row_distance(self, file_path: str) -> int:
-        """Rows between ``file_path`` and the visible band. 0 = on screen."""
+        """Approximate rows between ``file_path`` and the current viewport. 0 = on screen."""
         try:
             indices = self._path_to_indices.get(file_path)
             if not indices:
@@ -3225,15 +3381,30 @@ class JustifiedGallery(QWidget):
             first, last = self._visible_index_range()
             idx = min(indices)
             if idx < first:
-                return first - idx
-            if idx > last:
-                return idx - last
-            return 0
+                delta = first - idx
+            elif idx > last:
+                delta = idx - last
+            else:
+                return 0
+            per_row = self._approx_items_per_row()
+            return (delta + per_row - 1) // per_row
         except Exception:
             return 0
 
     def _visible_index_range(self) -> tuple:
-        """(first, last) image index currently on screen; widest known guess."""
+        """(first, last) image index currently on screen using the live scrollbar position."""
+        sa = getattr(self, "_scroll_area", None)
+        if sa is not None and self._gallery_layout_items:
+            try:
+                vp = sa.viewport()
+                if vp is not None and vp.height() > 0:
+                    y0 = int(sa.verticalScrollBar().value())
+                    vrect = QRect(0, y0, max(1, vp.width()), vp.height())
+                    s_idx, e_idx = self._get_visible_range(vrect)
+                    if e_idx > s_idx:
+                        return s_idx, e_idx - 1
+            except Exception:
+                pass
         visible = getattr(self, "_visible_widgets", None)
         if visible:
             keys = [k for k in visible.keys() if isinstance(k, int)]
@@ -3242,7 +3413,7 @@ class JustifiedGallery(QWidget):
         return 0, 0
 
     def _reaim_queue_at_viewport(self) -> None:
-        """Re-score queued work against the current viewport, and prune it."""
+        """Re-score queued work against the live viewport, and prune distant items in one pass."""
         now = time.time()
         if now - getattr(self, "_last_reaim_t", 0.0) < self._REAIM_MIN_INTERVAL_S:
             return
@@ -3251,17 +3422,20 @@ class JustifiedGallery(QWidget):
         if manager is None or not hasattr(manager, "reprioritise"):
             return
         try:
-            manager.reprioritise(self._viewport_row_distance)
-            if self._is_actively_scrolling() or self._is_scrolling_fast:
-                manager.cancel_distant_queued_tasks(
+            scrolling = self._is_actively_scrolling() or self._is_scrolling_fast
+            if scrolling and hasattr(manager, "reaim_and_prune"):
+                _, dropped = manager.reaim_and_prune(
                     self._viewport_row_distance, self._REAIM_CANCEL_DISTANCE
                 )
-                for path in list(self._active_tasks):
-                    try:
-                        if not manager.has_active_work_for_path(path):
-                            self._active_tasks.pop(path, None)
-                    except Exception:
-                        pass
+                for path in dropped:
+                    self._active_tasks.pop(path, None)
+                    self._requested_thumbnail_paths.discard(path)
+            else:
+                manager.reprioritise(self._viewport_row_distance)
+                if scrolling:
+                    manager.cancel_distant_queued_tasks(
+                        self._viewport_row_distance, self._REAIM_CANCEL_DISTANCE
+                    )
         except Exception:
             pass
 
@@ -3473,48 +3647,26 @@ class JustifiedGallery(QWidget):
             current_y = int(getattr(self, "TOP_HEADER_PADDING", 58))
             left_margin = 24
             row = []
-            aspect_sum = 0
-
-            def commit_row(r, a_sum, is_last):
-                nonlocal current_y
-                if not r:
-                    return
-                spacing = (len(r) - 1) * self.MIN_SPACING
-                row_h = self.TARGET_ROW_HEIGHT if is_last else (net_width - spacing) / a_sum
-                row_h = max(
-                    self.TARGET_ROW_HEIGHT * 0.4,
-                    min(self.TARGET_ROW_HEIGHT * 2.2, row_h),
-                )
-
-                curr_x = left_margin
-                for i, (item, aspect) in enumerate(r):
-                    w = int(row_h * aspect)
-                    # Only justify (stretch) the last tile on full rows; last row keeps natural aspects.
-                    if not is_last and i == len(r) - 1:
-                        w = net_width - (curr_x - left_margin)
-                    self._gallery_layout_items.append(
-                        {
-                            "rect": QRect(curr_x, int(current_y), int(w), int(row_h)),
-                            "file_path": item if isinstance(item, str) else None,
-                            "aspect": aspect,
-                        }
-                    )
-                    curr_x += w + self.MIN_SPACING
-                current_y += row_h + self.MIN_SPACING
 
             for item in self.images:
                 aspect = 1.5
                 if isinstance(item, str):
                     aspect = self._layout_aspect_for_path(item)
 
+                trial = [a for _item, a in row] + [aspect]
+                if row and justified_row_overflows(
+                    trial, net_width, self.TARGET_ROW_HEIGHT, self.MIN_SPACING
+                ):
+                    current_y = self._append_justified_row(
+                        row, net_width, left_margin, current_y, False, False
+                    )
+                    row = []
                 row.append((item, aspect))
-                aspect_sum += aspect
-                if (aspect_sum * self.TARGET_ROW_HEIGHT + (len(row) - 1) * self.MIN_SPACING) >= net_width:
-                    commit_row(row, aspect_sum, False)
-                    row, aspect_sum = [], 0
 
             if row:
-                commit_row(row, aspect_sum, True)
+                current_y = self._append_justified_row(
+                    row, net_width, left_margin, current_y, True, False
+                )
 
             self._path_to_indices = {}
             for i, item in enumerate(self._gallery_layout_items):
@@ -3858,27 +4010,40 @@ class JustifiedGallery(QWidget):
             # Skip cancel for visible RAW/DNG tiles still decoding at CURRENT priority.
             to_cancel = self._requested_thumbnail_paths - wanted_paths
             protected_paths: set[str] = set()
+            cancel_batch: list[str] = []
             for fp in list(to_cancel):
                 if self._should_protect_active_raw_thumbnail(fp, visible_paths):
                     protected_paths.add(fp)
                     continue
+                cancel_batch.append(fp)
+                self._active_tasks.pop(fp, None)
+            if cancel_batch and self.load_manager is not None:
                 try:
-                    self.load_manager.cancel_task(fp)
+                    if hasattr(self.load_manager, "cancel_tasks"):
+                        self.load_manager.cancel_tasks(cancel_batch)
+                    else:
+                        for fp in cancel_batch:
+                            self.load_manager.cancel_task(fp)
                 except Exception:
                     pass
-                self._active_tasks.pop(fp, None)
             self._requested_thumbnail_paths = wanted_paths | protected_paths
         else:
             # Still cancel offscreen CURRENT work while scrolling — otherwise
             # active_cap stays filled with tiles the user already passed until
             # the 4s sweep, starving the new viewport.
             to_cancel = self._requested_thumbnail_paths - visible_paths
-            for fp in list(to_cancel):
-                try:
-                    self.load_manager.cancel_task(fp)
-                except Exception:
-                    pass
-                self._active_tasks.pop(fp, None)
+            if to_cancel:
+                for fp in to_cancel:
+                    self._active_tasks.pop(fp, None)
+                if self.load_manager is not None:
+                    try:
+                        if hasattr(self.load_manager, "cancel_tasks"):
+                            self.load_manager.cancel_tasks(to_cancel)
+                        else:
+                            for fp in to_cancel:
+                                self.load_manager.cancel_task(fp)
+                    except Exception:
+                        pass
             self._requested_thumbnail_paths = set(visible_paths)
 
         load_tasks = []
@@ -3950,92 +4115,8 @@ class JustifiedGallery(QWidget):
                 display_rect = self._content_rect_to_viewport(rect)
                 w.setGeometry(display_rect)
                 w.setFixedSize(display_rect.size())
-                def _on_thumb_press(e, _w=w):
-                    try:
-                        if e.button() == Qt.MouseButton.RightButton:
-                            # file_path is read off the pooled widget at event
-                            # time, so tile recycling cannot stale it.
-                            target_path = getattr(_w, "file_path", None)
-                            pv = self.parent_viewer
-                            if target_path and pv is not None and hasattr(
-                                pv, "_on_gallery_context_menu_requested"
-                            ):
-                                e.accept()
-                                pv._on_gallery_context_menu_requested(
-                                    target_path, e.globalPosition().toPoint()
-                                )
-                                return
-                        if e.button() == Qt.MouseButton.LeftButton:
-                            e.accept()
-                            target_path = getattr(_w, "file_path", None)
-                            pv = self.parent_viewer
-                            if target_path and pv is not None:
-                                mods = (
-                                    pv._gallery_event_modifiers(e)
-                                    if hasattr(pv, "_gallery_event_modifiers")
-                                    else e.modifiers()
-                                )
-                                if hasattr(pv, "_gallery_has_shift_modifier") and pv._gallery_has_shift_modifier(
-                                    mods
-                                ) and not (
-                                    hasattr(pv, "_gallery_has_extend_modifier")
-                                    and pv._gallery_has_extend_modifier(mods)
-                                ):
-                                    pv._gallery_shift_click_selection(target_path)
-                                    return
-                                if hasattr(pv, "_gallery_has_extend_modifier") and pv._gallery_has_extend_modifier(
-                                    mods
-                                ):
-                                    if hasattr(pv, "_gallery_toggle_path_selection"):
-                                        pv._gallery_toggle_path_selection(target_path)
-                                    return
-                                pv._gallery_item_clicked(target_path)
-                            return
-                    except Exception:
-                        pass
-                    try:
-                        e.ignore()
-                    except Exception:
-                        pass
-
-                def _on_thumb_release(e, _w=w):
-                    if e.button() != Qt.MouseButton.LeftButton:
-                        ThumbnailLabel.mouseReleaseEvent(_w, e)
-                        return
-                    pv = self.parent_viewer
-                    mods = (
-                        pv._gallery_event_modifiers(e)
-                        if pv is not None and hasattr(pv, "_gallery_event_modifiers")
-                        else e.modifiers()
-                    )
-                    if pv is not None and (
-                        (
-                            hasattr(pv, "_gallery_has_extend_modifier")
-                            and pv._gallery_has_extend_modifier(mods)
-                        )
-                        or (
-                            hasattr(pv, "_gallery_has_shift_modifier")
-                            and pv._gallery_has_shift_modifier(mods)
-                        )
-                    ):
-                        _w._drag_start_pos = None
-                        _w._drag_started = False
-                        e.accept()
-                        return
-                    ThumbnailLabel.mouseReleaseEvent(_w, e)
-
-                def _on_thumb_enter(e, _w=w):
-                    self._on_gallery_thumb_hover(_w, entered=True)
-                    ThumbnailLabel.enterEvent(_w, e)
-
-                def _on_thumb_leave(e, _w=w):
-                    self._on_gallery_thumb_hover(_w, entered=False)
-                    ThumbnailLabel.leaveEvent(_w, e)
-
-                w.mousePressEvent = _on_thumb_press
-                w.mouseReleaseEvent = _on_thumb_release
-                w.enterEvent = _on_thumb_enter
-                w.leaveEvent = _on_thumb_leave
+                if not getattr(w, "_gallery_events_wired", False):
+                    self._wire_thumbnail_widget(w)
                 created_widgets += 1
                 self._visible_widgets[idx] = w
             else:
@@ -4270,9 +4351,11 @@ class JustifiedGallery(QWidget):
                     load_tasks.append((path, Priority.PRELOAD_NEXT, stages))
 
         _sp_t_prep = time.perf_counter() if _sp_debug else 0.0
-        # Closest to prefetch center first (bidirectional up/down), then non-RAW.
+        # Visible CURRENT tiles always beat PRELOAD_NEXT; within the same priority,
+        # closest to prefetch center first (bidirectional up/down), then non-RAW.
         load_tasks.sort(
             key=lambda item: (
+                item[1].value,
                 self._path_layout_distance(item[0], center_idx),
                 1 if is_raw_file(item[0]) else 0,
             )
@@ -4661,7 +4744,7 @@ class JustifiedGallery(QWidget):
                     ex_ar = existing.width() / existing.height()
                     if abs(ex_ar - meta_ar) < abs(px_ar - meta_ar):
                         pixmap = existing
-        pixmap = self._store_oriented_base_pixmap(file_path, pixmap)
+        pixmap = self._store_oriented_base_pixmap(file_path, pixmap, already_oriented=True)
         self._thumb_fail_counts.pop(file_path, None)
         self._base_fetch_miss_ts.pop(file_path, None)
         if not self._first_thumb_ready_after_set:
@@ -5204,53 +5287,28 @@ class JustifiedGallery(QWidget):
         self._gallery_layout_items = self._gallery_layout_items[:row_start_layout]
 
         row: list = []
-        aspect_sum = 0.0
-
-        def commit_row(r, a_sum, is_last):
-            nonlocal current_y
-            if not r:
-                return
-            spacing = (len(r) - 1) * self.MIN_SPACING
-            row_h = self.TARGET_ROW_HEIGHT if is_last else (net_width - spacing) / a_sum
-            row_h = max(
-                self.TARGET_ROW_HEIGHT * 0.4,
-                min(self.TARGET_ROW_HEIGHT * 2.2, row_h),
-            )
-
-            curr_x = left_margin
-            for i, (item, aspect) in enumerate(r):
-                w = int(row_h * aspect)
-                if not is_last and i == len(r) - 1:
-                    w = net_width - (curr_x - left_margin)
-                p = item if isinstance(item, str) else None
-                self._gallery_layout_items.append(
-                    {
-                        "rect": QRect(curr_x, int(current_y), int(w), int(row_h)),
-                        "file_path": p,
-                        "aspect": aspect,
-                    }
-                )
-                self._path_to_indices.setdefault(p, []).append(
-                    len(self._gallery_layout_items) - 1
-                )
-                curr_x += w + self.MIN_SPACING
-            current_y += row_h + self.MIN_SPACING
 
         for item in self.images[rebuild_from:]:
             aspect = 1.5
             if isinstance(item, str):
                 aspect = self._layout_aspect_for_path(item)
+            trial = [a for _item, a in row] + [aspect]
+            if row and justified_row_overflows(
+                trial, net_width, self.TARGET_ROW_HEIGHT, self.MIN_SPACING
+            ):
+                current_y = self._append_justified_row(
+                    row, net_width, left_margin, current_y, False, True
+                )
+                row = []
             row.append((item, aspect))
-            aspect_sum += aspect
-            if (aspect_sum * self.TARGET_ROW_HEIGHT + (len(row) - 1) * self.MIN_SPACING) >= net_width:
-                commit_row(row, aspect_sum, False)
-                row, aspect_sum = [], 0.0
 
         if row:
-            commit_row(row, aspect_sum, True)
+            current_y = self._append_justified_row(
+                row, net_width, left_margin, current_y, True, True
+            )
 
         # path_to_indices is maintained incrementally above (pruned for the
-        # discarded tail before truncation, appended to inside commit_row) --
+        # discarded tail before truncation, appended while placing each row) --
         # no full rebuild needed here.
 
         self._total_content_height = int(current_y + 20)
@@ -5455,6 +5513,12 @@ class JustifiedGallery(QWidget):
         self._active_tasks.clear()
         self._requested_thumbnail_paths.clear()
         self._placeholder_thumb_paths.clear()
+        if hasattr(self, "_pending_tile_applies"):
+            self._pending_tile_applies.clear()
+        if hasattr(self, "_pending_thumb_ready"):
+            self._pending_thumb_ready.clear()
+        if hasattr(self, "_tile_apply_timer") and self._tile_apply_timer is not None:
+            self._tile_apply_timer.stop()
 
         for label in list(getattr(self, "_visible_widgets", {}).values()):
             try:
@@ -5552,6 +5616,127 @@ class JustifiedGallery(QWidget):
         y = max(8, (avail_h - label_h) // 2)
         x = margin_x
         label.setGeometry(int(x), int(y), avail_w, label_h)
+
+    def _wire_thumbnail_widget(self, w: ThumbnailLabel) -> None:
+        """Bind gallery mouse/hover handlers once per pooled ThumbnailLabel.
+
+        Uses weak references to avoid reference cycles across widget recycling,
+        and preserves ``ThumbnailLabel.mousePressEvent`` so drag-and-drop works.
+        """
+        import weakref
+
+        w_ref = weakref.ref(w)
+        g_ref = weakref.ref(self)
+
+        def _on_thumb_press(e):
+            _w = w_ref()
+            _g = g_ref()
+            if _w is None or _g is None:
+                return
+            try:
+                if e.button() == Qt.MouseButton.RightButton:
+                    target_path = getattr(_w, "file_path", None)
+                    pv = _g.parent_viewer
+                    if target_path and pv is not None and hasattr(
+                        pv, "_on_gallery_context_menu_requested"
+                    ):
+                        e.accept()
+                        pv._on_gallery_context_menu_requested(
+                            target_path, e.globalPosition().toPoint()
+                        )
+                        return
+                if e.button() == Qt.MouseButton.LeftButton:
+                    target_path = getattr(_w, "file_path", None)
+                    pv = _g.parent_viewer
+                    if target_path and pv is not None:
+                        mods = (
+                            pv._gallery_event_modifiers(e)
+                            if hasattr(pv, "_gallery_event_modifiers")
+                            else e.modifiers()
+                        )
+                        shift = (
+                            hasattr(pv, "_gallery_has_shift_modifier")
+                            and pv._gallery_has_shift_modifier(mods)
+                        )
+                        extend = (
+                            hasattr(pv, "_gallery_has_extend_modifier")
+                            and pv._gallery_has_extend_modifier(mods)
+                        )
+                        if shift and not extend:
+                            e.accept()
+                            if hasattr(pv, "_gallery_shift_click_selection"):
+                                pv._gallery_shift_click_selection(target_path)
+                            return
+                        if extend:
+                            e.accept()
+                            if hasattr(pv, "_gallery_toggle_path_selection"):
+                                pv._gallery_toggle_path_selection(target_path)
+                            return
+                    # Plain left-click: let ThumbnailLabel record _drag_start_pos
+                    # so drag-and-drop works; open/select happens on release.
+                    ThumbnailLabel.mousePressEvent(_w, e)
+                    return
+            except Exception:
+                pass
+            try:
+                e.ignore()
+            except Exception:
+                pass
+
+        def _on_thumb_release(e):
+            _w = w_ref()
+            _g = g_ref()
+            if _w is None or _g is None:
+                return
+            if e.button() != Qt.MouseButton.LeftButton:
+                ThumbnailLabel.mouseReleaseEvent(_w, e)
+                return
+            pv = _g.parent_viewer
+            mods = (
+                pv._gallery_event_modifiers(e)
+                if pv is not None and hasattr(pv, "_gallery_event_modifiers")
+                else e.modifiers()
+            )
+            if pv is not None and (
+                (
+                    hasattr(pv, "_gallery_has_extend_modifier")
+                    and pv._gallery_has_extend_modifier(mods)
+                )
+                or (
+                    hasattr(pv, "_gallery_has_shift_modifier")
+                    and pv._gallery_has_shift_modifier(mods)
+                )
+            ):
+                _w._drag_start_pos = None
+                _w._drag_started = False
+                e.accept()
+                return
+            was_drag = bool(getattr(_w, "_drag_started", False))
+            ThumbnailLabel.mouseReleaseEvent(_w, e)
+            if not was_drag:
+                target_path = getattr(_w, "file_path", None)
+                if target_path:
+                    _g._on_thumbnail_clicked(target_path, e)
+
+        def _on_thumb_enter(e):
+            _w = w_ref()
+            _g = g_ref()
+            if _w is not None and _g is not None:
+                _g._on_gallery_thumb_hover(_w, entered=True)
+                ThumbnailLabel.enterEvent(_w, e)
+
+        def _on_thumb_leave(e):
+            _w = w_ref()
+            _g = g_ref()
+            if _w is not None and _g is not None:
+                _g._on_gallery_thumb_hover(_w, entered=False)
+                ThumbnailLabel.leaveEvent(_w, e)
+
+        w.mousePressEvent = _on_thumb_press
+        w.mouseReleaseEvent = _on_thumb_release
+        w.enterEvent = _on_thumb_enter
+        w.leaveEvent = _on_thumb_leave
+        w._gallery_events_wired = True
 
     def _on_thumbnail_clicked(self, target_path, e):
         try:

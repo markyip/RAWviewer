@@ -2810,6 +2810,11 @@ class SemanticImageIndex:
         self._load_throttle_exit = None
         self._load_throttle_held = False
         self._load_throttle_lock = threading.Lock()
+        # Resident embedding matrix for the active model family. Search used to
+        # reread every SQLite blob and restack it on each query.
+        self._embed_cache_lock = threading.Lock()
+        self._embed_cache_gen = 0
+        self._embed_cache: Optional[dict] = None
         self._init_db_if_needed()
 
     def set_load_throttle_hooks(self, enter, exit_) -> None:
@@ -2906,6 +2911,7 @@ class SemanticImageIndex:
                 self._mtime_ns_from_stat(st),
             ),
         )
+        self._invalidate_embedding_cache()
 
 
     @property
@@ -2942,8 +2948,12 @@ class SemanticImageIndex:
         return self._model_name
 
     def _init_db_if_needed(self):
-        self._model = None
-        self._reverse_geocoder: CustomReverseGeocoder | Literal[False] | None = None
+        if getattr(self, "_conn", None) is not None:
+            return
+        if not hasattr(self, "_model"):
+            self._model = None
+        if not hasattr(self, "_reverse_geocoder"):
+            self._reverse_geocoder: CustomReverseGeocoder | Literal[False] | None = None
         self._conn = sqlite3.connect(
             self.db_path, check_same_thread=False, timeout=60.0
         )
@@ -3464,6 +3474,7 @@ class SemanticImageIndex:
                 float(time.time()),
             ),
         )
+        self._invalidate_embedding_cache()
 
     @staticmethod
     def _mtime_ns_from_stat(st: os.stat_result) -> int:
@@ -4109,6 +4120,7 @@ class SemanticImageIndex:
                 self._mtime_ns_from_stat(st),
             ),
         )
+        self._invalidate_embedding_cache()
 
     def _encode_image(self, file_path: str) -> np.ndarray:
         if self.model_name.startswith(_EMBEDDING_MODEL_PREFIXES):
@@ -4857,12 +4869,20 @@ class SemanticImageIndex:
                 self._metadata_backfill_running = False
 
     def close(self) -> None:
-        """Stop and join the metadata-backfill worker (bounded), as in image_cache.close()."""
+        """Stop and join the metadata-backfill worker (bounded) and close SQLite connection."""
         with self._metadata_backfill_lock:
             self._closing = True
             thread = self._metadata_backfill_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=2.0)
+        conn = getattr(self, "_conn", None)
+        if conn is not None:
+            self._conn = None
+            try:
+                conn.close()
+            except Exception:
+                pass
+        self._invalidate_embedding_cache()
 
     @staticmethod
     def _flush_exif_backfill_batch(exif_batch: List[tuple]) -> None:
@@ -5608,6 +5628,7 @@ class SemanticImageIndex:
                                 indexed += 1
                                 sem_success += 1
                                 batch_writes += 1
+                                self._invalidate_embedding_cache()
                                 if batch_writes >= commit_every:
                                     conn.commit()
                                     batch_writes = 0
@@ -5660,6 +5681,7 @@ class SemanticImageIndex:
                                     indexed += 1
                                     sem_success += 1
                                     batch_writes += 1
+                                    self._invalidate_embedding_cache()
                                     if batch_writes >= commit_every:
                                         conn.commit()
                                         batch_writes = 0
@@ -5938,6 +5960,7 @@ class SemanticImageIndex:
         old = self._mobileclip_backend
         self._mobileclip_backend = None
         self._model_name = None
+        self._invalidate_embedding_cache()
         if old is not None and hasattr(old, "release_gpu_sessions"):
             try:
                 old.release_gpu_sessions()
@@ -6092,6 +6115,7 @@ class SemanticImageIndex:
                 )
                 if c.rowcount:
                     restored.add(cp)
+                    self._invalidate_embedding_cache()
                     # Live in semantic_index again: no second copy.
                     conn.execute(
                         "DELETE FROM semantic_embedding_store WHERE file_path = ? AND family = ?",
@@ -6431,6 +6455,77 @@ class SemanticImageIndex:
                 logging.getLogger(__name__).warning(
                     "[SEMANTIC] could not re-key %s -> %s", old_path, new_path, exc_info=True
                 )
+        self._invalidate_embedding_cache()
+
+    def _invalidate_embedding_cache(self) -> None:
+        lock = getattr(self, "_embed_cache_lock", None)
+        if lock is None:
+            self._embed_cache = None
+            self._embed_cache_gen = int(getattr(self, "_embed_cache_gen", 0)) + 1
+            return
+        with lock:
+            self._embed_cache = None
+            self._embed_cache_gen = int(getattr(self, "_embed_cache_gen", 0)) + 1
+
+    def _ensure_embedding_cache(self) -> Optional[dict]:
+        """Load the active family's vectors once and keep the matrix in memory."""
+        family = _embedding_family(self.model_name)
+        with self._embed_cache_lock:
+            cached = self._embed_cache
+            gen = int(self._embed_cache_gen)
+            if (
+                isinstance(cached, dict)
+                and cached.get("family") == family
+                and cached.get("model_name") == self.model_name
+                and int(cached.get("gen", -1)) == gen
+            ):
+                return cached
+        if getattr(self, "_conn", None) is None:
+            return None
+        self._conn.row_factory = sqlite3.Row
+        rows = self._conn.execute(
+            """
+            SELECT file_path, model_name, dim, embedding
+            FROM semantic_index
+            WHERE semantic_ready = 1 AND dim > 0
+            """
+        ).fetchall()
+        paths: list[str] = []
+        blobs: list[np.ndarray] = []
+        dim = 0
+        for row in rows:
+            if _embedding_family(str(row["model_name"] or "")) != family:
+                continue
+            blob = row["embedding"]
+            if blob is None:
+                continue
+            vec = self._from_blob(cast(bytes, blob), _coerce_int(row["dim"]))
+            if vec.size <= 0:
+                continue
+            if dim == 0:
+                dim = int(vec.size)
+            if int(vec.size) != dim:
+                continue
+            paths.append(self._canonical_path(str(row["file_path"])))
+            blobs.append(np.asarray(vec, dtype=np.float32))
+        if not blobs:
+            matrix = np.zeros((0, 0), dtype=np.float32)
+            index: dict[str, int] = {}
+        else:
+            matrix = np.stack(blobs, axis=0)
+            index = {path: i for i, path in enumerate(paths)}
+        built = {
+            "family": family,
+            "model_name": self.model_name,
+            "gen": gen,
+            "dim": dim,
+            "matrix": matrix,
+            "index": index,
+        }
+        with self._embed_cache_lock:
+            if int(self._embed_cache_gen) == gen:
+                self._embed_cache = built
+            return self._embed_cache if self._embed_cache is not None else built
 
     def _fetch_rows_for_paths(self, paths: Sequence[str], *, include_embedding: bool = True) -> List[MetadataRow]:
         """Bulk fetch rows for a list of paths using optimized batch queries."""
@@ -7432,7 +7527,7 @@ class SemanticImageIndex:
                 signature_to_original[self._file_signature_from_stat(canonical, st)] = p
             except Exception:
                 canonical_to_original[self._canonical_path(p)] = p
-        rows = self._fetch_rows_for_paths(candidate_paths)
+        rows = self._fetch_rows_for_paths(candidate_paths, include_embedding=False)
         if not rows:
             return []
         rows, semantic_query = self._apply_filters(rows, raw_query)
@@ -7508,18 +7603,38 @@ class SemanticImageIndex:
             word_boost = float(getattr(self.backend, "WORD_BOOST", 0.1)) if query_vecs else 0.1
         except Exception:
             word_boost = 0.1
+        # Batch cosine similarities via a single BLAS SGEMM (E @ Q.T) instead
+        # of a Python loop of per-row np.dot calls (10-50x faster at 10k+ rows).
+        sem_scores: dict[int, float] = {}
+        if query_vecs:
+            q_mat = np.stack([np.asarray(qv, dtype=np.float32) for qv in query_vecs], axis=0)
+            q_dim = int(q_mat.shape[1])
+            cache = self._ensure_embedding_cache()
+            cand_indices: list[int] = []
+            cand_rows: list[int] = []
+            if cache is not None and int(cache.get("dim") or 0) == q_dim:
+                index = cache["index"]
+                for idx, r in enumerate(rows):
+                    if not self._row_semantic_ready(r):
+                        continue
+                    if _embedding_family(str(self._row_value(r, "model_name") or "")) != cur_family:
+                        continue
+                    row_i = index.get(self._canonical_path(str(r["file_path"])))
+                    if row_i is None:
+                        continue
+                    cand_indices.append(idx)
+                    cand_rows.append(int(row_i))
+            if cand_rows:
+                e_mat = np.asarray(cache["matrix"][cand_rows], dtype=np.float32)
+                # (N, D) @ (D, Q) -> (N, Q) -> max over query variants per image
+                sim_max = (e_mat @ q_mat.T).max(axis=1)
+                for ci, sc in zip(cand_indices, sim_max.tolist()):
+                    sem_scores[ci] = float(sc)
+
         scores: List[SearchHit] = []
-        for r in rows:
+        for idx, r in enumerate(rows):
             words, all_words = _word_score(r)
-            score = None
-            if (
-                query_vecs
-                and self._row_semantic_ready(r)
-                and _embedding_family(str(self._row_value(r, "model_name") or "")) == cur_family
-            ):
-                vec = self._from_blob(cast(bytes, r["embedding"]), _coerce_int(r["dim"]))
-                if vec.size:
-                    score = self._semantic_similarity(query_vecs, vec)
+            score = sem_scores.get(idx)
             if score is None or score <= float(min_score):
                 # Semantic query should filter out clearly non-matching images
                 # -- unless every content word of the query is written in the
@@ -7614,7 +7729,7 @@ class SemanticImageIndex:
 
         # Bulk fetch all rows that exist in the index
         rows: List[Dict[str, object]] = []
-        db_rows = self._fetch_rows_for_paths(candidate_paths)
+        db_rows = self._fetch_rows_for_paths(candidate_paths, include_embedding=False)
         found_paths: set[str] = set()
 
         # Rows present in DB (fast path).

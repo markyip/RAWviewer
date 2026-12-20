@@ -330,7 +330,7 @@ def apply_pipeline_lut_encoded(
 
 
 # Chooser thumbs: tiny as-shot display, then LUT only (no Exposure/WB/tone/masks).
-LUT_PREVIEW_LONG_EDGE = 80
+LUT_PREVIEW_LONG_EDGE = 384  # Looks grid tiles are 190 px wide (380 on Retina)
 LUT_PREVIEW_AMOUNT = 100.0
 
 
@@ -398,7 +398,7 @@ def lut_preview_cache_key(
 def downscale_rgb_for_lut_preview(
     rgb: np.ndarray, long_edge: int = LUT_PREVIEW_LONG_EDGE
 ) -> np.ndarray:
-    """Resize RGB to ``long_edge`` (64–96px). Preserves dtype (uint8 display or linear)."""
+    """Resize RGB to ``long_edge`` (Looks grid tile source). Preserves dtype (uint8 display or linear)."""
     if rgb is None or getattr(rgb, "ndim", 0) < 2:
         return rgb
     h = int(rgb.shape[0])

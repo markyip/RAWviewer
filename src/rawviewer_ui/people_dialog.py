@@ -168,7 +168,7 @@ class PeopleDialog(QDialog):
         self.scan_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.scan_btn.setStyleSheet(
             f"QPushButton {{ background-color: {theme.EMBER}; color: #FFFFFF; "
-            "border: none; border-radius: 6px; padding: 6px 14px; font-weight: 600; }}"
+            f"border: none; border-radius: 6px; padding: 6px 14px; font-weight: 600; }}"
         )
         self.scan_btn.clicked.connect(self.start_scan)
         top.addWidget(self.scan_btn)

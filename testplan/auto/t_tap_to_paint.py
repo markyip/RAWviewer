@@ -660,7 +660,9 @@ def test_p_toggles_the_mask_brush():
     p, h = _mask_panel_and_host()
     assert h._handle_brush_key_down("mask_paint") is True
     assert p.mask_layer_mode() == "paint", "P did not arm the mask brush"
-    assert h.gpu_view.began >= 1, "P did not open the paint gate"
+    # Armed, not painting: a mask brush paints only while the mouse button
+    # is down, so P must leave the hover-paint gate shut.
+    assert h.gpu_view.began == 0, "P opened the hover-paint gate"
 
     assert h._handle_brush_key_up("mask_paint") is False, "P release claimed a hold"
     assert p.mask_layer_mode() == "paint", "releasing P put the brush away"

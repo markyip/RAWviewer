@@ -43,8 +43,23 @@ def vectorscope_density(rgb: np.ndarray, zoom: float = 1.0, bins: int = _VS_BINS
 
     ``zoom`` > 1 magnifies low-saturation images (2x: the grid spans +/-0.25).
     """
-    cb, cr = rgb_to_cbcr(rgb)
     span = 0.5 / max(1.0, float(zoom))
+    try:
+        from rust_mask_kernels import vectorscope
+
+        f32 = np.float32
+        fast = vectorscope(
+            rgb,
+            # The float32 constants each NumPy step below ends up using.
+            (f32(_KR), f32(_KG), f32(_KB), f32(2.0 * (1.0 - _KB)), f32(2.0 * (1.0 - _KR)),
+             f32(span), f32(2.0 * span)),
+            int(bins),
+        )
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
+    cb, cr = rgb_to_cbcr(rgb)
     ix = np.clip(((cb + span) / (2.0 * span) * bins).astype(np.int32), 0, bins - 1)
     iy = np.clip(((span - cr) / (2.0 * span) * bins).astype(np.int32), 0, bins - 1)
     return np.bincount(iy * bins + ix, minlength=bins * bins).reshape(bins, bins).astype(np.float32)
@@ -124,6 +139,14 @@ def _qimage_to_rgb_array(image: QImage) -> Optional[np.ndarray]:
 
 
 def _histograms_from_rgb(rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    try:
+        from rust_mask_kernels import rgb_histograms
+
+        fast = rgb_histograms(rgb)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
     r = rgb[:, :, 0].ravel()
     g = rgb[:, :, 1].ravel()
     b = rgb[:, :, 2].ravel()
@@ -180,6 +203,11 @@ class ImageHistogramWidget(QWidget):
         self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
         self._drag_press_global = None
         self._drag_pos_at_press = None
+
+    def resizeEvent(self, event):
+        # Cached polygons are in pixel coordinates of the old size.
+        self._polys = self._peaks = None
+        super().resizeEvent(event)
 
     def enterEvent(self, event):
         self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))

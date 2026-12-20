@@ -135,6 +135,21 @@ def _preview_is_best_possible(processor, file_path: str) -> bool:
     return False
 
 
+def _browse_preview_min_dim(file_path: str) -> int:
+    """Preview size that is already usable for fit-window browsing."""
+    from common_image_loader import dng_prefers_embedded_preview_first
+
+    if dng_prefers_embedded_preview_first(file_path):
+        return 1024
+    return _env_int("RAWVIEWER_GALLERY_INSTANT_MIN_DIM", 1400, minimum=400)
+
+
+def _preview_ready_for_browse(thumbnail, file_path: str) -> bool:
+    """True when a preview can be shown before a larger display-tier decode."""
+    dim = _buffer_max_dim(thumbnail)
+    return dim >= _browse_preview_min_dim(file_path)
+
+
 def _gallery_grid_min_dim() -> int:
     from image_cache import disk_preview_max_edge
 
@@ -355,22 +370,10 @@ class ImageLoadWorker(QRunnable):
 
 
                 preview_tier = allow_heavy_fallback
-                min_preview_dim = _min_acceptable_preview_dim(file_path)
                 if preview_tier and thumbnail is not None and not self.task.is_cancelled():
-                    if processor._is_raw_file(file_path):
-                        if (
-                            processor._preview_buffer_max_dim(thumbnail)
-                            < min_preview_dim
-                        ):
-                            thumbnail = processor.ensure_display_tier_preview(
-                                file_path, thumbnail
-                            )
-                        if (
-                            processor._preview_buffer_max_dim(thumbnail)
-                            < min_preview_dim
-                            and not _preview_is_best_possible(processor, file_path)
-                        ):
-                            thumbnail = None
+                    thumbnail = self._prepare_display_preview(
+                        processor, file_path, thumbnail
+                    )
                 if thumbnail is not None and not self.task.is_cancelled():
                     self._cache_gallery_thumbnail_for_indexing(
                         processor, file_path, thumbnail, exif_data
@@ -378,6 +381,9 @@ class ImageLoadWorker(QRunnable):
                 if preview_tier:
                     if thumbnail is not None and not self.task.is_cancelled():
                         self._handle_thumbnail_result(file_path, thumbnail)
+                        self._upgrade_display_preview_after_browse(
+                            processor, file_path, thumbnail, exif_data
+                        )
                     elif not self.task.is_cancelled():
                         self._emit_preview_failure(
                             file_path,
@@ -451,33 +457,20 @@ class ImageLoadWorker(QRunnable):
                         if self._safe_emit():
                             self.manager.exif_data_ready.emit(file_path, exif_data)
                     if allow_heavy_fallback and processor._is_raw_file(file_path):
-                        min_preview_dim = _min_acceptable_preview_dim(file_path)
-                        _d0 = processor._preview_buffer_max_dim(thumbnail) if thumbnail is not None else -1
-                        if (
-                            thumbnail is not None
-                            and processor._preview_buffer_max_dim(thumbnail)
-                            < min_preview_dim
-                        ):
-                            thumbnail = processor.ensure_display_tier_preview(
-                                file_path, thumbnail
-                            )
+                        thumbnail = self._prepare_display_preview(
+                            processor, file_path, thumbnail
+                        )
                         if os.environ.get("RAWVIEWER_DEBUG_THUMB"):
                             import logging
 
                             logging.getLogger(__name__).warning(
-                                "[DBGTHUMB] %s heavy=%s first=%s after_ensure=%s min=%s best_possible=%s",
-                                os.path.basename(file_path), allow_heavy_fallback, _d0,
+                                "[DBGTHUMB] %s heavy=%s preview=%s min=%s browse=%s best_possible=%s",
+                                os.path.basename(file_path), allow_heavy_fallback,
                                 processor._preview_buffer_max_dim(thumbnail) if thumbnail is not None else None,
-                                min_preview_dim,
+                                _min_acceptable_preview_dim(file_path),
+                                _browse_preview_min_dim(file_path),
                                 _preview_is_best_possible(processor, file_path),
                             )
-                        if (
-                            thumbnail is not None
-                            and processor._preview_buffer_max_dim(thumbnail)
-                            < min_preview_dim
-                            and not _preview_is_best_possible(processor, file_path)
-                        ):
-                            thumbnail = None
                     if thumbnail is not None and not self.task.is_cancelled():
                         cache_exif = exif_data or processor.cache.get_exif(
                             file_path, verify=True
@@ -486,6 +479,10 @@ class ImageLoadWorker(QRunnable):
                             processor, file_path, thumbnail, cache_exif
                         )
                         self._handle_thumbnail_result(file_path, thumbnail)
+                        if allow_heavy_fallback:
+                            self._upgrade_display_preview_after_browse(
+                                processor, file_path, thumbnail, cache_exif
+                            )
                     elif not self.task.is_cancelled():
                         self._emit_preview_failure(
                             file_path, "Thumbnail extraction returned None"
@@ -626,6 +623,52 @@ class ImageLoadWorker(QRunnable):
             self.manager._task_finished(self.task, emit=self._safe_emit())
             worker_thread_local.priority = None
             worker_thread_local.task = None
+
+    def _prepare_display_preview(self, processor, file_path, thumbnail):
+        """Keep a browse-sized preview; upgrade only when it is too small to show."""
+        if thumbnail is None or not processor._is_raw_file(file_path):
+            return thumbnail
+        dim = processor._preview_buffer_max_dim(thumbnail)
+        min_preview_dim = _min_acceptable_preview_dim(file_path)
+        if dim >= min_preview_dim or _preview_ready_for_browse(thumbnail, file_path):
+            return thumbnail
+        thumbnail = processor.ensure_display_tier_preview(file_path, thumbnail)
+        if thumbnail is None:
+            return None
+        dim = processor._preview_buffer_max_dim(thumbnail)
+        if (
+            dim < min_preview_dim
+            and not _preview_ready_for_browse(thumbnail, file_path)
+            and not _preview_is_best_possible(processor, file_path)
+        ):
+            return None
+        return thumbnail
+
+    def _upgrade_display_preview_after_browse(
+        self, processor, file_path, thumbnail, exif_data
+    ) -> None:
+        """After a browse-sized preview is on screen, fetch a larger display tier."""
+        if (
+            thumbnail is None
+            or self.task.is_cancelled()
+            or not processor._is_raw_file(file_path)
+        ):
+            return
+        dim = processor._preview_buffer_max_dim(thumbnail)
+        if dim >= _min_acceptable_preview_dim(file_path):
+            return
+        if not _preview_ready_for_browse(thumbnail, file_path):
+            return
+        upgraded = processor.ensure_display_tier_preview(file_path, thumbnail)
+        if upgraded is None or self.task.is_cancelled():
+            return
+        upgraded_dim = processor._preview_buffer_max_dim(upgraded)
+        if upgraded_dim <= dim:
+            return
+        self._cache_gallery_thumbnail_for_indexing(
+            processor, file_path, upgraded, exif_data
+        )
+        self._handle_thumbnail_result(file_path, upgraded)
 
     def _handle_thumbnail_result(self, file_path, thumbnail):
         """Internal helper to process and emit thumbnail results."""
@@ -1645,6 +1688,26 @@ class ImageLoadManager(QObject):
             self._task_keys_by_path.pop(file_path, None)
             self._compact_work_queue()
 
+    def cancel_tasks(self, file_paths) -> int:
+        """Batch-cancel tasks for many paths with a single lock + single queue compaction."""
+        paths = [p for p in file_paths if p]
+        if not paths:
+            return 0
+        cancelled = 0
+        with self._queue_lock:
+            for file_path in paths:
+                keys = list(self._task_keys_by_path.get(file_path, ()))
+                for key in keys:
+                    task = self._active_tasks.pop(key, None)
+                    if task is not None:
+                        task.cancel()
+                        self._release_raw_slot_locked(task)
+                        cancelled += 1
+                self._task_keys_by_path.pop(file_path, None)
+            if cancelled:
+                self._compact_work_queue()
+        return cancelled
+
     def cancel_current_priority_tasks(self, file_path: str) -> None:
         """Cancel only CURRENT-priority work; keep PRELOAD/BACKGROUND prefetch for that path."""
         if not file_path:
@@ -1878,6 +1941,57 @@ class ImageLoadManager(QObject):
                     continue
                 self._work_queue.put(task)
         return cancelled
+
+    def reaim_and_prune(self, distance_for, max_distance: int) -> tuple[int, set[str]]:
+        """Single-pass reprioritise + distant-task prune under one queue lock.
+
+        Returns ``(rescored_count, dropped_file_paths)`` so the caller can clear
+        stale entries from its tracking set without per-path lock acquisitions.
+        """
+        rescored = 0
+        dropped_paths: set[str] = set()
+        with self._queue_lock:
+            if self._work_queue.empty():
+                return 0, dropped_paths
+            drained = []
+            try:
+                while True:
+                    drained.append(self._work_queue.get_nowait())
+            except queue.Empty:
+                pass
+            for task in drained:
+                if task.is_cancelled():
+                    continue
+                try:
+                    dist = int(distance_for(task.file_path))
+                except Exception:
+                    # Unknown distance is not "here". Keep the task queued
+                    # rather than treating a failed lookup as the current row.
+                    self._work_queue.put(task)
+                    continue
+                drop_queued = dist > max_distance and (
+                    task.priority != Priority.CURRENT
+                    or getattr(task, "gallery_thumbnail", False)
+                )
+                if drop_queued:
+                    task.cancel()
+                    self._release_raw_slot_locked(task)
+                    key = getattr(task, "task_key", None)
+                    if key in self._active_tasks and self._active_tasks[key] is task:
+                        del self._active_tasks[key]
+                        keys = self._task_keys_by_path.get(task.file_path)
+                        if keys is not None:
+                            keys.discard(key)
+                            if not keys:
+                                self._task_keys_by_path.pop(task.file_path, None)
+                    dropped_paths.add(task.file_path)
+                    continue
+                task.viewport_distance = dist
+                rescored += 1
+                self._work_queue.put(task)
+        if rescored:
+            self._schedule_next_task()
+        return rescored, dropped_paths
 
     def _compact_work_queue(self) -> None:
         """Re-enqueue only non-cancelled tasks still waiting in the priority queue."""
@@ -2301,9 +2415,22 @@ class ImageLoadManager(QObject):
             if self._work_queue.empty():
                 return
             try:
+                # Track available slots per QThreadPool so we never pop/construct
+                # 60+ workers only to fail tryStart() and re-heap them on every completion.
+                pool_free: dict[int, int] = {}
+                for _p in (self._thread_pool, self._current_thread_pool):
+                    if _p is not None:
+                        pool_free[id(_p)] = max(
+                            0, int(_p.maxThreadCount()) - int(_p.activeThreadCount())
+                        )
+                if pool_free and all(v <= 0 for v in pool_free.values()):
+                    return
+
                 # Provisional heavy slots for this scan while we still hold the lock.
                 provisional_raw = int(self._active_raw_tasks or 0)
                 while not self._work_queue.empty():
+                    if pool_free and all(v <= 0 for v in pool_free.values()):
+                        break
                     task = self._work_queue.get_nowait()
 
                     if task.is_cancelled():
@@ -2316,6 +2443,10 @@ class ImageLoadManager(QObject):
                         continue
 
                     pool = self._pool_for_task(task)
+                    pid = id(pool)
+                    if pid in pool_free and pool_free[pid] <= 0:
+                        deferred_put.append(task)
+                        continue
 
                     if pressure and task.priority != Priority.CURRENT:
                         active_prefetch = sum(
@@ -2378,17 +2509,10 @@ class ImageLoadManager(QObject):
                         continue
 
                     if is_heavy:
-                        # Claim the slot on the SHARED counter, not just the
-                        # local one. _schedule_next_task has no re-entrancy
-                        # guard and runs from worker completions as well as
-                        # the watchdog, so a pass that had merely decided to
-                        # start a heavy task -- lock dropped, tryStart not yet
-                        # returned -- left _active_raw_tasks reading low, and
-                        # a concurrent pass admitted a second heavy demosaic
-                        # against a limit of one. Rolled back below if the
-                        # pool refuses the worker.
                         provisional_raw += 1
                         self._claim_raw_slot_locked(task)
+                    if pid in pool_free:
+                        pool_free[pid] -= 1
                     to_start.append((task, pool, is_heavy))
             except queue.Empty:
                 pass
@@ -2398,13 +2522,10 @@ class ImageLoadManager(QObject):
 
         # Start outside the queue lock.
         requeue: list = []
+        full_pools: set[int] = set()
         for task, pool, is_heavy in to_start:
             if self._stopped or task.is_cancelled():
                 with self._queue_lock:
-                    # The slot was claimed at admission. This task will never
-                    # run, so _task_finished will never release it -- without
-                    # this the holder set pins it forever and, at
-                    # heavy_limit=1, every later full RAW decode is blocked.
                     if is_heavy:
                         self._release_raw_slot_locked(task)
                     key = getattr(task, "task_key", None)
@@ -2414,9 +2535,16 @@ class ImageLoadManager(QObject):
                         if not self._task_keys_by_path[task.file_path]:
                             self._task_keys_by_path.pop(task.file_path, None)
                 continue
+            pid = id(pool)
+            if pid in full_pools:
+                if is_heavy:
+                    with self._queue_lock:
+                        self._release_raw_slot_locked(task)
+                requeue.append(task)
+                continue
             worker = ImageLoadWorker(task, self)
             if not pool.tryStart(worker):
-                # Give the slot back: it was claimed at admission time.
+                full_pools.add(pid)
                 if is_heavy:
                     with self._queue_lock:
                         self._release_raw_slot_locked(task)

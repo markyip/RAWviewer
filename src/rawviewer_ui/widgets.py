@@ -149,7 +149,10 @@ class ThumbnailLabel(QLabel):
         )
 
     def set_gallery_edited(self, edited: bool) -> None:
-        self._gallery_edited = bool(edited)
+        val = bool(edited)
+        if getattr(self, "_gallery_edited", None) is val:
+            return
+        self._gallery_edited = val
         self._update_edited_badge()
 
     def _thumb_pixels_ready(self) -> bool:
@@ -167,11 +170,17 @@ class ThumbnailLabel(QLabel):
         self._update_edited_badge()
 
     def set_gallery_rating(self, rating: int) -> None:
-        self._gallery_rating = max(0, min(5, int(rating or 0)))
+        val = max(0, min(5, int(rating or 0)))
+        if getattr(self, "_gallery_rating", None) == val:
+            return
+        self._gallery_rating = val
         self._update_rating_badge()
 
     def set_gallery_color_label(self, label: str) -> None:
-        self._gallery_color_label = str(label or "")
+        val = str(label or "")
+        if getattr(self, "_gallery_color_label", None) == val:
+            return
+        self._gallery_color_label = val
         self._update_color_label_badge()
 
     def _update_color_label_badge(self) -> None:
@@ -183,18 +192,21 @@ class ThumbnailLabel(QLabel):
         if rgb and self._thumb_pixels_ready():
             if badge is None:
                 badge = QLabel(self)
+                badge.setFixedSize(10, 10)
                 self._color_label_badge = badge
-            r, g, b = rgb
-            badge.setStyleSheet(
-                f"background: rgb({r},{g},{b});"
-                f" border: 1px solid {theme.rgba(theme.VOID_RGB, 180)};"
-                " border-radius: 5px;"
-            )
-            badge.setFixedSize(10, 10)
-            badge.setToolTip(label)
-            badge.show()
+            if getattr(badge, "_applied_color_label", None) != label:
+                r, g, b = rgb
+                badge.setStyleSheet(
+                    f"background: rgb({r},{g},{b});"
+                    f" border: 1px solid {theme.rgba(theme.VOID_RGB, 180)};"
+                    " border-radius: 5px;"
+                )
+                badge.setToolTip(label)
+                badge._applied_color_label = label
+            if not badge.isVisible():
+                badge.show()
             self._position_color_label_badge()
-        elif badge is not None:
+        elif badge is not None and badge.isVisible():
             badge.hide()
 
     def _position_color_label_badge(self) -> None:
@@ -241,7 +253,10 @@ class ThumbnailLabel(QLabel):
         badge.raise_()
 
     def set_raw_jpeg_paired(self, paired: bool) -> None:
-        self._raw_jpeg_paired = bool(paired)
+        val = bool(paired)
+        if getattr(self, "_raw_jpeg_paired", None) is val:
+            return
+        self._raw_jpeg_paired = val
         self._update_raw_jpeg_badge()
 
     def _update_raw_jpeg_badge(self) -> None:
@@ -280,7 +295,10 @@ class ThumbnailLabel(QLabel):
         badge.raise_()
 
     def set_burst_stack_count(self, count: int) -> None:
-        self._burst_stack_count = max(0, int(count))
+        val = max(0, int(count))
+        if getattr(self, "_burst_stack_count", None) == val:
+            return
+        self._burst_stack_count = val
         self._update_burst_stack_badge()
         self._update_raw_jpeg_badge()
 
@@ -416,12 +434,9 @@ class GalleryZoomSlider(QSlider):
         if not steps or steps[-1] != max_val:
             steps.append(max_val)
             
-        # Find closest step
+        # Find closest step. QSlider.setValue already emits valueChanged.
         snapped = min(steps, key=lambda x: abs(x - val))
-        old = self.value()
         super().setValue(snapped)
-        if snapped != old:
-            self.valueChanged.emit(snapped)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

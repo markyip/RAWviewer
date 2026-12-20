@@ -39,19 +39,34 @@ def test_header_hints_name_the_tools():
         global_hint,
     )
     check(
-        "Masks hint is tap-to-toggle, not hold-to-paint",
-        "hold P" not in masks_hint.lower() and "P = Add" in masks_hint,
+        "Masks hint only says how to close (keys live in the tooltip)",
+        masks_hint == "E closes",
         masks_hint,
     )
+    # The line itself is hidden: the reference moved to Settings -> Shortcuts.
+    from PyQt6.QtWidgets import QApplication as _QA
+
+    _app = _QA.instance() or _QA([])
+    _p = ImageAdjustPanelWidget()
+    check("Adjust header shows no key-hint line", not _p._header_hint.isVisibleTo(_p), "")
+    from PyQt6.QtWidgets import QLabel
+    from rawviewer_ui.settings_dialog import SettingsDialog
+
+    _dlg = SettingsDialog()
+    _titles = [_dlg.tabs.tabText(i) for i in range(_dlg.tabs.count())]
+    check("Settings has a Shortcuts tab", "Shortcuts" in _titles, str(_titles))
+    _page = _dlg.tabs.widget(_titles.index("Shortcuts"))
+    _texts = " | ".join(l.text() for l in _page.findChildren(QLabel))
     check(
-        "Masks hint mentions putting the brush away",
-        "put away" in masks_hint.lower() or "again" in masks_hint.lower(),
-        masks_hint,
+        "Shortcuts tab covers browsing, editing and masks",
+        all(t in _texts for t in ("Move around", "Adjust panel", "Masks", "Compare", "Close the Adjust panel", "Invert the selected mask")),
+        _texts[:200],
     )
+    masks_tip = ImageAdjustPanelWidget._HEADER_HINT_TIPS[1]
     check(
-        "Masks hint stays short enough for one header line",
-        "scroll = size" not in masks_hint and len(masks_hint) <= 88,
-        masks_hint,
+        "Masks tooltip still names P / X and putting the brush away",
+        "P arms" in masks_tip and "X arms" in masks_tip and "again" in masks_tip,
+        masks_tip,
     )
 
 
@@ -226,6 +241,11 @@ def test_mask_key_toggle_via_host():
         host._handle_mask_brush_key_down(panel, "mask_paint") is True,
     )
     check("disarmed after second P", panel.mask_layer_mode() is None)
+    check(
+        "P never opens the hover-paint gate (paint only while mouse is down)",
+        host.gpu_view.latched == 0,
+        f"latched={host.gpu_view.latched}",
+    )
 
     panel.toggle_mask_layer_mode("paint")
     check("Esc helper reports armed", host._disarm_adjust_brushes_if_any() is True)
@@ -286,6 +306,31 @@ def test_p_shortcut_while_adjust_arms_mask_paint():
     )
 
 
+def test_invert_in_right_click_menu():
+    from raw_mask_layers import MaskLayer, MaskLayerStack
+    from rawviewer_ui.adjust_panel import ImageAdjustPanelWidget
+
+    panel = ImageAdjustPanelWidget()
+    panel.show()
+    panel.show_masks_tab()
+    stack = MaskLayerStack(
+        [MaskLayer.empty(32, 32, name="M1"), MaskLayer.empty(32, 32, name="M2")]
+    )
+    panel.set_mask_layer_stack(stack)
+    panel.select_mask_index(0)
+    lst = panel._mask_list
+    check("menu state getter wired", callable(lst.invert_state_getter))
+    check("row 1 starts not inverted", lst.invert_state_getter(1) is False)
+    lst.row_invert_requested.emit(1)
+    check("menu Invert flips the clicked row", bool(stack.layers[1].invert) is True)
+    check("menu Invert selects that row", panel.active_mask_index() == 1)
+    check("row 0 untouched", bool(stack.layers[0].invert) is False)
+    check("menu check mark follows state", lst.invert_state_getter(1) is True)
+    check("Invert button shows the state", panel._mask_invert_btn.isChecked() is True)
+    lst.row_invert_requested.emit(1)
+    check("second menu Invert flips it back", bool(stack.layers[1].invert) is False)
+
+
 def main() -> int:
     test_header_hints_name_the_tools()
     test_toggle_mask_layer_mode()
@@ -294,6 +339,7 @@ def main() -> int:
     test_mask_key_toggle_via_host()
     test_ensure_selects_existing_when_none_selected()
     test_p_shortcut_while_adjust_arms_mask_paint()
+    test_invert_in_right_click_menu()
     print(f"\n{len(FAILURES)} failure(s)")
     return 1 if FAILURES else 0
 

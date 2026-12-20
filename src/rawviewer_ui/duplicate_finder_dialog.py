@@ -67,6 +67,37 @@ class DuplicateFinderDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Find Duplicates")
         self.setMinimumSize(720, 520)
+        import theme
+
+        # Same chrome as the other option dialogs (Export, Settings): it used
+        # to fall back to the platform's light-grey buttons.
+        self.setStyleSheet(
+            theme.form_dialog_stylesheet()
+            + f"""
+            QListWidget, QTreeWidget {{
+                background-color: {theme.SURFACE};
+                color: {theme.INK};
+                border: 1px solid {theme.LINE};
+                border-radius: 6px;
+            }}
+            QHeaderView::section {{
+                background-color: {theme.RAISED};
+                color: {theme.INK_MUTED};
+                border: none;
+                border-right: 1px solid {theme.LINE};
+                padding: 4px 6px;
+            }}
+            QProgressBar {{
+                background-color: {theme.SURFACE};
+                border: 1px solid {theme.LINE};
+                border-radius: 3px;
+                max-height: 6px;
+                text-align: center;
+                color: transparent;
+            }}
+            QProgressBar::chunk {{ background-color: {theme.EMBER}; border-radius: 3px; }}
+            """
+        )
         self._index_getter = semantic_index_getter
         self._open_cb = open_callback
         self._cancel = threading.Event()
@@ -102,6 +133,7 @@ class DuplicateFinderDialog(QDialog):
             "Bursts and re-takes, from the image embeddings Smart Search already stored. "
             "Only covers folders that have been indexed."
         )
+        opts.setSpacing(18)
         for w in (self.recursive_cb, self.visual_cb, self.similar_cb):
             opts.addWidget(w)
         opts.addStretch(1)
@@ -132,11 +164,21 @@ class DuplicateFinderDialog(QDialog):
             b.setEnabled(False)
             btns.addWidget(b)
         btns.addStretch(1)
-        btns.addWidget(self.find_btn)
         btns.addWidget(self.close_btn)
+        btns.addWidget(self.find_btn)
         v.addLayout(btns)
+        # In-dialog actions 32 px, footer 36 px, primary in EMBER on the
+        # right -- as in Export options / Settings.
+        for b in (self.add_btn, self.remove_btn):
+            b.setMinimumHeight(32)
+            b.setStyleSheet(theme.form_secondary_button_stylesheet())
+        for b in (self.open_btn, self.reveal_btn, self.copy_btn, self.close_btn):
+            b.setMinimumHeight(36)
+            b.setStyleSheet(theme.form_secondary_button_stylesheet())
+        self.find_btn.setMinimumHeight(36)
+        self.find_btn.setStyleSheet(theme.form_primary_button_stylesheet())
         hint = QLabel("Nothing is deleted or moved: review a group, then act on files yourself.")
-        hint.setStyleSheet("color: gray;")
+        hint.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
         v.addWidget(hint)
 
         self._sig = _Signals(self)

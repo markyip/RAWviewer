@@ -74,11 +74,19 @@ def luminance_range_alpha(
     ``width`` is the half-width of the full-strength plateau; ``feather``
     is how far outside that plateau the alpha falls to zero.
     """
-    img = _to_float_rgb(rgb)
-    y = _luminance(img)
     c = float(np.clip(center, 0.0, 1.0))
     half = max(1e-4, float(width))
     soft = max(1e-4, float(feather))
+    try:
+        from rust_mask_kernels import range_band
+
+        fast = range_band(np.asarray(rgb), mode=0, s0=c, half=half, soft=soft)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
+    img = _to_float_rgb(rgb)
+    y = _luminance(img)
     dist = np.abs(y - c)
     # Plateau then linear falloff.
     alpha = 1.0 - (dist - half) / soft
@@ -101,13 +109,24 @@ def color_range_alpha(
     distance would miss brightness shifts the user usually wants included
     when sampling a sky or skin tone.
     """
-    img = _to_float_rgb(rgb)
     target = np.asarray(sample_rgb, dtype=np.float32).reshape(3)
     target = np.clip(target, 0.0, 1.0)
-    diff = img - target.reshape(1, 1, 3)
-    dist = np.sqrt(np.sum(diff * diff, axis=2))
     tol = max(1e-4, float(tolerance))
     soft = max(1e-4, float(feather))
+    try:
+        from rust_mask_kernels import range_band
+
+        fast = range_band(
+            np.asarray(rgb), mode=1, s0=float(target[0]), s1=float(target[1]),
+            s2=float(target[2]), half=tol, soft=soft,
+        )
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
+    img = _to_float_rgb(rgb)
+    diff = img - target.reshape(1, 1, 3)
+    dist = np.sqrt(np.sum(diff * diff, axis=2))
     alpha = 1.0 - (dist - tol) / soft
     np.clip(alpha, 0.0, 1.0, out=alpha)
     return alpha.astype(np.float32, copy=False)
@@ -168,6 +187,14 @@ def linear_gradient_alpha(
     len_sq = dx * dx + dy * dy
     if len_sq < 1e-4:
         return np.zeros((h, w), dtype=np.float32)
+    try:
+        from rust_mask_kernels import linear_gradient
+
+        fast = linear_gradient(h, w, px0, py0, dx, dy, len_sq)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
 
     xs = np.arange(w, dtype=np.float32) - np.float32(px0)
     ys = np.arange(h, dtype=np.float32) - np.float32(py0)
@@ -204,9 +231,25 @@ def radial_gradient_alpha(
     pcx = float(cx) * max(1, w - 1)
     pcy = float(cy) * max(1, h - 1)
 
+    rotate = abs(float(angle_deg)) > 1e-3
+    try:
+        from rust_mask_kernels import radial_gradient
+
+        rad0 = np.deg2rad(float(angle_deg)) if rotate else 0.0
+        f0 = float(np.clip(feather, 0.02, 1.0))
+        fast = radial_gradient(
+            h, w, pcx=pcx, pcy=pcy, arx=arx, ary=ary,
+            ca=float(np.cos(rad0)), sa=float(np.sin(rad0)), rotate=rotate,
+            inner=1.0 - f0, feather=f0, invert=bool(invert),
+        )
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
+
     xs = (np.arange(w, dtype=np.float32) - np.float32(pcx))[None, :]
     ys = (np.arange(h, dtype=np.float32) - np.float32(pcy))[:, None]
-    if abs(float(angle_deg)) > 1e-3:
+    if rotate:
         rad = np.deg2rad(float(angle_deg))
         ca, sa = np.float32(np.cos(rad)), np.float32(np.sin(rad))
         rx_c = xs * ca + ys * sa

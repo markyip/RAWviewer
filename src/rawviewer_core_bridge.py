@@ -203,6 +203,26 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
             ],
             ctypes.c_int32,
         ),
+        "rv_depth_gather_f32": (
+            [ctypes.POINTER(c_f32_p), ctypes.c_size_t, c_f32_p, c_f32_p,
+             ctypes.c_size_t, ctypes.c_float, ctypes.c_uint32], ctypes.c_int32,
+        ),
+        "rv_regional_gain_f32": (
+            [c_f32_p] * 5 + [ctypes.c_size_t] + [ctypes.c_float] * 6 + [ctypes.c_uint32],
+            ctypes.c_int32,
+        ),
+        "rv_mask_blend_f32": (
+            [c_f32_p] * 4 + [ctypes.c_size_t] * 5 + [ctypes.c_uint32] * 2, ctypes.c_int32,
+        ),
+        "rv_nr_split_f32": (
+            [c_f32_p] * 4 + [ctypes.c_size_t, ctypes.c_uint32], ctypes.c_int32,
+        ),
+        "rv_nr_merge_f32": (
+            [c_f32_p] * 7 + [ctypes.c_size_t, ctypes.c_float, ctypes.c_uint32], ctypes.c_int32,
+        ),
+        "rv_linear_dng_u16": (
+            [c_f32_p, c_u16_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32], ctypes.c_int32,
+        ),
         "rv_rgb_luma_f32": (
             [c_f32_p, c_f32_p, ctypes.c_size_t, ctypes.c_uint32],
             ctypes.c_int32,
@@ -227,6 +247,41 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
                 c_f32_p, c_f32_p, c_f32_p, c_f32_p, ctypes.c_size_t,
                 ctypes.c_float, ctypes.c_uint32,
             ],
+            ctypes.c_int32,
+        ),
+        "rv_scene_to_perceptual_f32": (
+            [c_f32_p, c_f32_p, ctypes.c_size_t, c_f32_p, ctypes.c_size_t, ctypes.c_uint32],
+            ctypes.c_int32,
+        ),
+        "rv_apply_f32_lut": (
+            [c_f32_p, c_f32_p, ctypes.c_size_t, c_f32_p, ctypes.c_size_t, ctypes.c_uint32],
+            ctypes.c_int32,
+        ),
+        "rv_wb_exposure_db_f32": (
+            [
+                c_f32_p, c_f32_p, ctypes.c_size_t,
+                ctypes.c_float, ctypes.c_float, ctypes.c_float,
+                c_f32_p, ctypes.c_float, ctypes.c_uint32,
+            ],
+            ctypes.c_int32,
+        ),
+        "rv_hdr_mertens_weight_f32": (
+            [
+                c_f32_p, c_f32_p, c_f32_p, c_f32_p, c_f32_p, c_f32_p, c_f32_p,
+                ctypes.c_size_t,
+                ctypes.c_float, ctypes.c_float, ctypes.c_float,
+                ctypes.c_int32, ctypes.c_int32,
+                ctypes.c_float, ctypes.c_float, ctypes.c_float,
+                ctypes.c_uint32,
+            ],
+            ctypes.c_int32,
+        ),
+        "rv_pyr_accum_f32": (
+            [c_f32_p, c_f32_p, c_f32_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_uint32],
+            ctypes.c_int32,
+        ),
+        "rv_encode_edr_rgbx64": (
+            [c_f32_p, c_u16_p, ctypes.c_size_t, ctypes.c_float, ctypes.c_float, ctypes.c_uint32],
             ctypes.c_int32,
         ),
     }
@@ -285,12 +340,25 @@ def rust_scale_bayer_u16(
     if lib is None or src.dtype != np.uint16 or src.ndim != 2:
         return None
     s = np.ascontiguousarray(src, dtype=np.uint16)
-    out = np.empty_like(s) if dst is None else dst
+    if dst is not None:
+        if (
+            dst.dtype != np.uint16
+            or dst.shape != s.shape
+            or not dst.flags.c_contiguous
+            or not dst.flags.writeable
+            or np.shares_memory(s, dst)
+        ):
+            return None
+        out = dst
+    else:
+        out = np.empty_like(s)
     pat = np.ascontiguousarray(pattern.reshape(4), dtype=np.int32)
     l0 = np.ascontiguousarray(luts[0], dtype=np.uint16)
     l1 = np.ascontiguousarray(luts[1], dtype=np.uint16)
     l2 = np.ascontiguousarray(luts[2], dtype=np.uint16)
     l3 = np.ascontiguousarray(luts[3], dtype=np.uint16)
+    if min(l0.size, l1.size, l2.size, l3.size) < 65536:
+        return None
     rc = lib.rv_scale_bayer_u16(
         s.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
         out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
@@ -316,8 +384,21 @@ def rust_gamma_u16_to_u8(
     if lib is None or src.dtype != np.uint16:
         return None
     s = np.ascontiguousarray(src, dtype=np.uint16)
-    out = np.empty(s.shape, dtype=np.uint8) if dst is None else dst
+    if dst is not None:
+        if (
+            dst.dtype != np.uint8
+            or dst.shape != s.shape
+            or not dst.flags.c_contiguous
+            or not dst.flags.writeable
+            or np.shares_memory(s, dst)
+        ):
+            return None
+        out = dst
+    else:
+        out = np.empty(s.shape, dtype=np.uint8)
     lt = np.ascontiguousarray(lut, dtype=np.uint8)
+    if lt.size < 65536:
+        return None
     rc = lib.rv_gamma_u16_to_u8(
         s.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
         out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
@@ -555,9 +636,15 @@ def rust_apply_cube_lut_f32(
         return None
     src = np.ascontiguousarray(rgb, dtype=np.float32)
     grid = np.ascontiguousarray(lut_data, dtype=np.float32)
+    if grid.ndim != 4 or grid.shape[3] != 3 or grid.shape[0] < 2:
+        return None
+    lut_size = int(grid.shape[0])
+    if grid.shape != (lut_size, lut_size, lut_size, 3):
+        return None
+    if len(domain_min) < 3 or len(domain_max) < 3:
+        return None
     dmin = np.ascontiguousarray(domain_min[:3], dtype=np.float32)
     dmax = np.ascontiguousarray(domain_max[:3], dtype=np.float32)
-    lut_size = int(grid.shape[0])
     n_pixels = int(src.shape[0] * src.shape[1])
     out = np.empty_like(src)
     rc = fn(
@@ -590,6 +677,8 @@ def rust_apply_rgb_lut_u8(
     lr = np.ascontiguousarray(lut_r, dtype=np.uint8)
     lg = np.ascontiguousarray(lut_g, dtype=np.uint8)
     lb = np.ascontiguousarray(lut_b, dtype=np.uint8)
+    if min(lr.size, lg.size, lb.size) < 256:
+        return None
     out = np.empty_like(src)
     rc = fn(
         src.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
@@ -619,6 +708,8 @@ def rust_apply_rgb_lut_u16(
     lr = np.ascontiguousarray(lut_r, dtype=np.uint16)
     lg = np.ascontiguousarray(lut_g, dtype=np.uint16)
     lb = np.ascontiguousarray(lut_b, dtype=np.uint16)
+    if min(lr.size, lg.size, lb.size) < 65536:
+        return None
     out = np.empty_like(src)
     rc = fn(
         src.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
@@ -723,6 +814,83 @@ def _float_ptr(a):
     return a.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
 
 
+def rust_depth_gather(levels, sigma, peak):
+    fn = getattr(get_rust_core(), "rv_depth_gather_f32", None)
+    if fn is None or not levels or not _packed_f32(levels[0], levels[1:], (sigma,)):
+        return None
+    pointers = (ctypes.POINTER(ctypes.c_float) * len(levels))(*map(_float_ptr, levels))
+    out = np.empty_like(levels[0])
+    rc = fn(pointers, len(levels), _float_ptr(sigma), _float_ptr(out),
+            sigma.size, peak, _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def rust_regional_gain(rgb, lum, mask, shadows, highlights, shadow_range, highlight_range):
+    fn = getattr(get_rust_core(), "rv_regional_gain_f32", None)
+    if fn is None or not _packed_f32(rgb, (), (lum, mask)):
+        return None
+    out, gain = np.empty_like(rgb), np.empty_like(lum)
+    rc = fn(*map(_float_ptr, (rgb, lum, mask, out, gain)), lum.size, shadows, highlights,
+            shadow_range[0], shadow_range[1] - shadow_range[0],
+            highlight_range[0], highlight_range[1] - highlight_range[0], _effective_threads(0))
+    return (out, gain) if rc == 0 else None
+
+
+def rust_mask_blend(base, adjusted, alpha, *, clip):
+    fn = getattr(get_rust_core(), "rv_mask_blend_f32", None)
+    if fn is None or base.ndim != 3 or base.shape[2] != 3 or not base.size:
+        return None
+    h, w = base.shape[:2]
+    if adjusted.shape != base.shape or alpha.shape != (h, w):
+        return None
+    # Normal rectangular crops keep the parent row stride. Pass it through
+    # rather than packing three extra copies of each mask's bounding box.
+    for a, inner in ((base, (12, 4)), (adjusted, (12, 4)), (alpha, (4,))):
+        if (a.dtype != np.float32 or not a.flags.aligned or a.strides[1:] != inner
+                or a.strides[0] < w * inner[0] or a.strides[0] % 4):
+            return None
+    out = np.empty(base.shape, np.float32)
+    rc = fn(*map(_float_ptr, (base, adjusted, alpha, out)), h, w,
+            base.strides[0] // 4, adjusted.strides[0] // 4, alpha.strides[0] // 4,
+            int(clip), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def rust_nr_split(rgb):
+    fn = getattr(get_rust_core(), "rv_nr_split_f32", None)
+    if fn is None or not _packed_f32(rgb, (), ()):
+        return None
+    planes = tuple(np.empty(rgb.shape[:2], np.float32) for _ in range(3))
+    rc = fn(_float_ptr(rgb), *map(_float_ptr, planes), planes[0].size, _effective_threads(0))
+    return planes if rc == 0 else None
+
+
+def rust_nr_merge(y, cb, cr, *, coarse=None, strength=0.0):
+    fn = getattr(get_rust_core(), "rv_nr_merge_f32", None)
+    if fn is None or y.ndim != 2 or not y.size:
+        return None
+    if coarse is not None and len(coarse) != 3:
+        return None
+    planes = (y, cb, cr) + (() if coarse is None else tuple(coarse))
+    if any(a.dtype != np.float32 or a.shape != y.shape or not a.flags.c_contiguous
+           or not a.flags.aligned for a in planes):
+        return None
+    args = tuple(map(_float_ptr, planes)) + ((None,) * 3 if coarse is None else ())
+    out = np.empty((*y.shape, 3), np.float32)
+    rc = fn(*args, _float_ptr(out), y.size, strength, _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def rust_linear_dng(rgb, max_stops):
+    fn = getattr(get_rust_core(), "rv_linear_dng_u16", None)
+    if fn is None or not _packed_f32(rgb, (), ()):
+        return None
+    out = np.empty(rgb.shape, np.uint16)
+    stops = fn(_float_ptr(rgb), out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
+               rgb.size // 3, max_stops, _effective_threads(0))
+    return (out, stops) if stops >= 0 else None
+
+
 def rust_chroma_blend(chroma, low, luma, edge, region, lift):
     fn = getattr(get_rust_core(), "rv_chroma_blend_f32", None)
     if fn is None or not _packed_f32(chroma, (low,), (luma, edge, region, lift)):
@@ -780,6 +948,8 @@ def rust_sat_vibrance_f32(
     src = np.ascontiguousarray(rgb, dtype=np.float32)
     el = np.ascontiguousarray(enc_lut, dtype=np.float32)
     dl = np.ascontiguousarray(dec_lut, dtype=np.float32)
+    if el.size < 2 or dl.size != el.size:
+        return None
     out = np.empty_like(src)
     rc = fn(
         src.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
@@ -902,6 +1072,211 @@ def rust_defringe_f32(
         _float_ptr(out),
         int(src.shape[0] * src.shape[1]),
         float(strength),
+        _effective_threads(n_threads),
+    )
+    return out if rc == 0 else None
+
+
+def rust_scene_to_perceptual_f32(
+    lum: np.ndarray,
+    base_lut: np.ndarray,
+    *,
+    n_threads: int = 0,
+) -> Optional[np.ndarray]:
+    lib = get_rust_core()
+    fn = getattr(lib, "rv_scene_to_perceptual_f32", None) if lib is not None else None
+    if fn is None or lum.size == 0:
+        return None
+    l_c = np.ascontiguousarray(lum, dtype=np.float32)
+    lt = np.ascontiguousarray(base_lut, dtype=np.float32)
+    if lt.size < 2:
+        return None
+    out = np.empty_like(l_c)
+    rc = fn(
+        _float_ptr(l_c),
+        _float_ptr(lt),
+        int(lt.size),
+        _float_ptr(out),
+        int(l_c.size),
+        _effective_threads(n_threads),
+    )
+    return out if rc == 0 else None
+
+
+def rust_apply_f32_lut(
+    src: np.ndarray,
+    lut: np.ndarray,
+    *,
+    n_threads: int = 0,
+) -> Optional[np.ndarray]:
+    lib = get_rust_core()
+    fn = getattr(lib, "rv_apply_f32_lut", None) if lib is not None else None
+    if fn is None or src.size == 0:
+        return None
+    s_c = np.ascontiguousarray(src, dtype=np.float32)
+    lt = np.ascontiguousarray(lut, dtype=np.float32)
+    if lt.size < 2:
+        return None
+    out = np.empty_like(s_c)
+    rc = fn(
+        _float_ptr(s_c),
+        _float_ptr(lt),
+        int(lt.size),
+        _float_ptr(out),
+        int(s_c.size),
+        _effective_threads(n_threads),
+    )
+    return out if rc == 0 else None
+
+
+def rust_wb_exposure_db_f32(
+    rgb: np.ndarray,
+    r_mul: float,
+    g_mul: float,
+    b_mul: float,
+    *,
+    db_mask: Optional[np.ndarray] = None,
+    db_stops: float = 0.0,
+    n_threads: int = 0,
+) -> Optional[np.ndarray]:
+    lib = get_rust_core()
+    fn = getattr(lib, "rv_wb_exposure_db_f32", None) if lib is not None else None
+    if fn is None or rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.size == 0:
+        return None
+    src = np.ascontiguousarray(rgb, dtype=np.float32)
+    m_c = None
+    m_ptr = None
+    if db_mask is not None:
+        m_c = np.ascontiguousarray(db_mask, dtype=np.float32)
+        if m_c.shape != src.shape[:2]:
+            return None
+        m_ptr = _float_ptr(m_c)
+    out = np.empty_like(src)
+    rc = fn(
+        _float_ptr(src),
+        _float_ptr(out),
+        int(src.shape[0] * src.shape[1]),
+        float(r_mul),
+        float(g_mul),
+        float(b_mul),
+        m_ptr,
+        float(db_stops),
+        _effective_threads(n_threads),
+    )
+    return out if rc == 0 else None
+
+
+def rust_hdr_mertens_weight_f32(
+    rgb: np.ndarray,
+    gray: np.ndarray,
+    ref_gray: np.ndarray,
+    scene_hl: np.ndarray,
+    scene_sh: np.ndarray,
+    lap: Optional[np.ndarray],
+    *,
+    midtone_weight: float,
+    hl_exp: float,
+    sh_exp: float,
+    per_image_hl: bool,
+    per_image_sh: bool,
+    contrast_weight: float,
+    saturation_weight: float,
+    user_weight: float,
+    n_threads: int = 0,
+) -> Optional[np.ndarray]:
+    lib = get_rust_core()
+    fn = getattr(lib, "rv_hdr_mertens_weight_f32", None) if lib is not None else None
+    if fn is None or rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.size == 0:
+        return None
+    src = np.ascontiguousarray(rgb, dtype=np.float32)
+    hw = src.shape[:2]
+    g_c = np.ascontiguousarray(gray, dtype=np.float32)
+    rg_c = np.ascontiguousarray(ref_gray, dtype=np.float32)
+    hl_c = np.ascontiguousarray(scene_hl, dtype=np.float32)
+    sh_c = np.ascontiguousarray(scene_sh, dtype=np.float32)
+    if g_c.shape != hw or rg_c.shape != hw or hl_c.shape != hw or sh_c.shape != hw:
+        return None
+    l_c = None
+    l_ptr = None
+    if lap is not None:
+        l_c = np.ascontiguousarray(lap, dtype=np.float32)
+        if l_c.shape != hw:
+            return None
+        l_ptr = _float_ptr(l_c)
+    out = np.empty(hw, dtype=np.float32)
+    rc = fn(
+        _float_ptr(src),
+        _float_ptr(g_c),
+        _float_ptr(rg_c),
+        _float_ptr(hl_c),
+        _float_ptr(sh_c),
+        l_ptr,
+        _float_ptr(out),
+        int(hw[0] * hw[1]),
+        float(midtone_weight),
+        float(hl_exp),
+        float(sh_exp),
+        1 if per_image_hl else 0,
+        1 if per_image_sh else 0,
+        float(contrast_weight),
+        float(saturation_weight),
+        float(user_weight),
+        _effective_threads(n_threads),
+    )
+    return out if rc == 0 else None
+
+
+def rust_pyr_accum_f32(
+    dst: np.ndarray,
+    band: np.ndarray,
+    weight: np.ndarray,
+    *,
+    n_threads: int = 0,
+) -> bool:
+    lib = get_rust_core()
+    fn = getattr(lib, "rv_pyr_accum_f32", None) if lib is not None else None
+    if fn is None or dst.dtype != np.float32 or not dst.flags.c_contiguous or not dst.flags.writeable:
+        return False
+    if dst.shape != band.shape or dst.shape[:2] != weight.shape:
+        return False
+    channels = 3 if (dst.ndim == 3 and dst.shape[2] == 3) else (1 if dst.ndim == 2 else 0)
+    if channels == 0 or dst.size == 0:
+        return False
+    b_c = np.ascontiguousarray(band, dtype=np.float32)
+    w_c = np.ascontiguousarray(weight, dtype=np.float32)
+    if np.shares_memory(dst, b_c) or np.shares_memory(dst, w_c):
+        return False
+    rc = fn(
+        _float_ptr(dst),
+        _float_ptr(b_c),
+        _float_ptr(w_c),
+        int(weight.size),
+        int(channels),
+        _effective_threads(n_threads),
+    )
+    return rc == 0
+
+
+def rust_encode_edr_rgbx64(
+    rgb_edr: np.ndarray,
+    peak_display: float,
+    scale: float,
+    *,
+    n_threads: int = 0,
+) -> Optional[np.ndarray]:
+    lib = get_rust_core()
+    fn = getattr(lib, "rv_encode_edr_rgbx64", None) if lib is not None else None
+    if fn is None or rgb_edr.ndim != 3 or rgb_edr.shape[2] != 3 or rgb_edr.size == 0:
+        return None
+    src = np.ascontiguousarray(rgb_edr, dtype=np.float32)
+    h, w = src.shape[:2]
+    out = np.empty((h, w, 4), dtype=np.uint16)
+    rc = fn(
+        _float_ptr(src),
+        out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
+        int(h * w),
+        float(peak_display),
+        float(scale),
         _effective_threads(n_threads),
     )
     return out if rc == 0 else None

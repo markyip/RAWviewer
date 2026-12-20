@@ -318,10 +318,19 @@ def encode_edr_rgbx64(
 ) -> np.ndarray:
     """Pack extended display-referred RGB float into uint16 RGBX for QImage.Format_RGBX64."""
     peak_display = max(float(peak_display), 1.01)
-    rgb = np.clip(rgb_edr.astype(np.float32), 0.0, peak_display)
-    srgb = _srgb_oetf(rgb)
     peak_srgb = float(_srgb_oetf(np.array(peak_display, dtype=np.float32)))
     scale = 65535.0 / max(peak_srgb, 1e-6)
+    if rgb_edr.ndim == 3 and rgb_edr.shape[2] == 3:
+        try:
+            from rawviewer_core_bridge import rust_encode_edr_rgbx64
+
+            rust_out = rust_encode_edr_rgbx64(rgb_edr, peak_display, scale)
+            if rust_out is not None:
+                return rust_out
+        except Exception:
+            pass
+    rgb = np.clip(rgb_edr.astype(np.float32), 0.0, peak_display)
+    srgb = _srgb_oetf(rgb)
     u16 = np.clip(srgb * scale + 0.5, 0, 65535).astype(np.uint16)
     h, w = u16.shape[:2]
     padded = np.empty((h, w, 4), dtype=np.uint16)

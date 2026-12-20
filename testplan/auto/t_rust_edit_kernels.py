@@ -265,6 +265,117 @@ def test_noise_stack_disk_spooling() -> None:
     assert float(np.max(np.abs(r_ram.image - r_disk.image))) < 1e-6
 
 
+def test_wave2_rust_kernels_and_ffi_safety() -> None:
+    rng = np.random.default_rng(2026)
+    img = rng.random((128, 192, 3), dtype=np.float32)
+
+    # 1. scene_to_perceptual parity
+    from raw_pv2012 import _scene_to_perceptual
+
+    lum = rng.random((128, 192), dtype=np.float32) * 3.0
+    os.environ["RAWVIEWER_RUST_CORE"] = "1"
+    r_sp = _scene_to_perceptual(lum)
+    os.environ["RAWVIEWER_RUST_CORE"] = "0"
+    p_sp = _scene_to_perceptual(lum)
+    os.environ["RAWVIEWER_RUST_CORE"] = "1"
+    assert float(np.max(np.abs(r_sp - p_sp))) < 1e-5
+
+    # 2. WB + Tint + Exposure + D&B kernel parity
+    from raw_edit_pipeline import _apply_wb_tint
+
+    wb_adj = {"Temperature": 7200.0, "Tint": 18.0}
+    os.environ["RAWVIEWER_RUST_CORE"] = "1"
+    r_wb = _apply_wb_tint(img.copy(), wb_adj)
+    os.environ["RAWVIEWER_RUST_CORE"] = "0"
+    p_wb = _apply_wb_tint(img.copy(), wb_adj)
+    os.environ["RAWVIEWER_RUST_CORE"] = "1"
+    assert float(np.max(np.abs(r_wb - p_wb))) < 1e-5
+
+    # 3. EDR RGBX64 encode parity
+    from raw_tone_recovery import encode_edr_rgbx64
+
+    edr_img = img * 3.5
+    os.environ["RAWVIEWER_RUST_CORE"] = "1"
+    r_edr = encode_edr_rgbx64(edr_img, peak_display=4.0)
+    os.environ["RAWVIEWER_RUST_CORE"] = "0"
+    p_edr = encode_edr_rgbx64(edr_img, peak_display=4.0)
+    os.environ["RAWVIEWER_RUST_CORE"] = "1"
+    assert int(np.max(np.abs(r_edr.astype(np.int32) - p_edr.astype(np.int32)))) <= 1
+
+    # 4. HDR Mertens weight parity
+    gray = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
+    ref_gray = np.clip(gray * 0.9, 0.0, 1.0)
+    scene_hl = np.clip((ref_gray - 0.5) * 2.0, 0.0, 1.0)
+    scene_sh = np.clip((0.5 - ref_gray) * 2.0, 0.0, 1.0)
+    lap = rng.random((128, 192), dtype=np.float32)
+    r_mw = rcb.rust_hdr_mertens_weight_f32(
+        img, gray, ref_gray, scene_hl, scene_sh, lap,
+        midtone_weight=1.2, hl_exp=1.5, sh_exp=1.3,
+        per_image_hl=False, per_image_sh=False,
+        contrast_weight=0.8, saturation_weight=1.0, user_weight=1.0,
+    )
+    assert r_mw is not None and r_mw.shape == (128, 192) and np.all(np.isfinite(r_mw))
+
+    # 5. Pyramid accumulate parity
+    dst = np.zeros_like(img)
+    w = rng.random((128, 192), dtype=np.float32)
+    assert rcb.rust_pyr_accum_f32(dst, img, w)
+    assert float(np.max(np.abs(dst - img * w[..., None]))) < 1e-5
+
+    # 6. FFI safety guards: aliasing dst=src rejected, short LUT rejected, ceiling<=4 finite
+    u16_2d = np.zeros((16, 16), dtype=np.uint16)
+    luts = [np.arange(65536, dtype=np.uint16)] * 4
+    assert rcb.rust_scale_bayer_u16(u16_2d, np.array([0, 1, 2, 3], np.int32), luts, dst=u16_2d) is None
+    assert rcb.rust_sat_vibrance_f32(img, 10.0, 10.0, np.zeros(16, np.float32), np.zeros(8, np.float32)) is None
+    y0 = np.full((32, 32), 0.1, dtype=np.float32)
+    y1 = np.full((32, 32), 0.8, dtype=np.float32)
+    res_tr = rcb.rust_tone_ratio(
+        np.ascontiguousarray(img[:32, :32]), y0, y1, 0.01, 0.25, 4.0, keep_ratio=True
+    )
+    assert res_tr is not None and np.all(np.isfinite(res_tr[0])) and np.all(np.isfinite(res_tr[1]))
+
+
+def test_mask_temperature_amount_and_preview_cache() -> None:
+    """Mask Master Amount scales Temperature around 5500K neutral, and cache honors preview flag."""
+    img = np.full((64, 64, 3), 0.4, dtype=np.float32)
+    alpha = np.ones((64, 64), dtype=np.float32)
+    # Neutral 5500K at amount=0.5 must stay neutral (R == B), NOT turn into 2750K blue!
+    layer = MaskLayer(
+        name="NeutralWB",
+        kind="brush",
+        alpha=alpha,
+        amount=0.5,
+        adjustments={"Temperature": 5500.0},
+    )
+    out = apply_mask_layers(img, MaskLayerStack(layers=[layer]))
+    assert float(np.max(np.abs(out - img))) < 1e-4, f"Neutral 5500K mask shifted at amount=0.5: {out[0,0]}"
+
+    # Preview vs export cache separation
+    stack = MaskLayerStack(
+        layers=[MaskLayer(name="Exp", kind="brush", alpha=alpha, adjustments={"Exposure2012": 0.5})]
+    )
+    out_prev = apply_mask_layers(img, stack, preview=True)
+    out_full = apply_mask_layers(img, stack, preview=False)
+    assert out_prev is not out_full
+
+
+def test_semantic_index_init_idempotent() -> None:
+    """_init_db_if_needed must not clobber _model or leak _conn when already open."""
+    import tempfile
+    from semantic_search import SemanticImageIndex
+
+    with tempfile.TemporaryDirectory() as tmp:
+        idx = SemanticImageIndex(db_path=os.path.join(tmp, "sem.db"))
+        sentinel_model = object()
+        idx._model = sentinel_model
+        orig_conn = idx._conn
+        idx._init_db_if_needed()
+        assert idx._model is sentinel_model, "_init_db_if_needed clobbered _model!"
+        assert idx._conn is orig_conn, "_init_db_if_needed leaked/replaced _conn!"
+        idx.close()
+        assert idx._conn is None
+
+
 if __name__ == "__main__":
     test_rust_kernels_parity()
     test_vignette_midpoint_zero_honoured()
@@ -272,4 +383,7 @@ if __name__ == "__main__":
     test_preview_stage_cache_split()
     test_batched_disk_cache_commits()
     test_noise_stack_disk_spooling()
+    test_wave2_rust_kernels_and_ffi_safety()
+    test_mask_temperature_amount_and_preview_cache()
+    test_semantic_index_init_idempotent()
     print("PASS: t_rust_edit_kernels.py")

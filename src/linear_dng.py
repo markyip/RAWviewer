@@ -58,6 +58,20 @@ def headroom_stops(rgb_linear: np.ndarray) -> int:
     return int(min(_MAX_HEADROOM_STOPS, math.ceil(math.log2(peak))))
 
 
+def _quantize_linear_dng(rgb: np.ndarray) -> tuple[np.ndarray, int]:
+    """Keep the pixel scaling and BaselineExposure tag in sync."""
+    from rawviewer_core_bridge import rust_linear_dng
+
+    a = rgb.astype(np.float32, copy=False)
+    native = rust_linear_dng(a, _MAX_HEADROOM_STOPS)
+    if native is not None:
+        return native
+    a = np.nan_to_num(a, nan=0.0, posinf=0.0, neginf=0.0)
+    stops = headroom_stops(a)
+    scale = 65535.0 / float(2**stops)
+    return np.clip(a * scale + 0.5, 0.0, 65535.0).astype(np.uint16), stops
+
+
 def write_linear_dng(
     path: str,
     rgb_linear: np.ndarray,
@@ -88,11 +102,7 @@ def write_linear_dng(
         a = a.astype(np.float32) / 65535.0
     elif a.dtype == np.uint8:
         raise ValueError("8-bit input is display-referred; a linear DNG needs scene-linear data")
-    a = np.nan_to_num(a.astype(np.float32, copy=False), nan=0.0, posinf=0.0, neginf=0.0)
-
-    stops = headroom_stops(a)
-    scale = 65535.0 / float(2**stops)
-    data = np.clip(a * scale + 0.5, 0.0, 65535.0).astype(np.uint16)
+    data, stops = _quantize_linear_dng(a)
 
     make, model = "RAWviewer", "Linear DNG"
     if source_path:

@@ -15,8 +15,13 @@ from typing import Optional
 
 import numpy as np
 
+try:  # threaded Rust np.clip for packed float32; np.clip otherwise
+    from rust_mask_kernels import clip as _fast_clip
+except Exception:  # pragma: no cover - import guard
+    _fast_clip = np.clip
+
 from raw_tone_curve import apply_tone_curve_perceptual
-from rawviewer_core_bridge import rust_chroma_blend, rust_tone_ratio
+from rawviewer_core_bridge import rust_chroma_blend, rust_regional_gain, rust_tone_ratio
 
 PROCESS_VERSION = "11.0"
 TONE_CURVE_NAME_2012 = "Linear"
@@ -106,7 +111,7 @@ _HIGHLIGHT_MASK_HI = 0.98  # full weight at/above
 
 
 def _smoothstep01(t: np.ndarray) -> np.ndarray:
-    t = np.clip(t, 0.0, 1.0)
+    t = _fast_clip(t, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -252,8 +257,8 @@ def apply_regional_linear_exposure(
         return img, None
 
     rgb = img.astype(np.float32, copy=False)
-    lum = _luminance(rgb).astype(np.float32)
-    log2_gain = np.zeros_like(lum, dtype=np.float32)
+    lum = _luminance(rgb).astype(np.float32, copy=False)
+    mask_lum = lum
     if abs(sh) > 1e-6:
         # Deep underexposure is a luminance problem — keep Rec.709 lum, but
         # measured on the local base layer (see _local_log_lum_base).
@@ -261,8 +266,16 @@ def apply_regional_linear_exposure(
             mask_lum = shadow_mask_lum  # precomputed on the whole image (banded export)
         elif _local_shadows_enabled() and lum.ndim == 2 and min(lum.shape) >= 16:
             mask_lum = _local_mask_lum_from_lum(lum, ref_long_edge, fast=fast)
-        else:
-            mask_lum = lum
+    native = rust_regional_gain(
+        rgb, lum, mask_lum,
+        sh * _SHADOW_LINEAR_MAX_STOPS if abs(sh) > 1e-6 else 0.0,
+        hi * _HIGHLIGHT_LINEAR_MAX_STOPS if abs(hi) > 1e-6 else 0.0,
+        (_SHADOW_MASK_LO, _SHADOW_MASK_HI), (_HIGHLIGHT_MASK_LO, _HIGHLIGHT_MASK_HI),
+    )
+    if native is not None:
+        return native
+    log2_gain = np.zeros_like(lum, dtype=np.float32)
+    if abs(sh) > 1e-6:
         log2_gain = log2_gain + (sh * _SHADOW_LINEAR_MAX_STOPS) * _shadow_mask_scene_linear(
             mask_lum
         )
@@ -332,6 +345,14 @@ _LUM_WEIGHTS = (0.2126, 0.7152, 0.0722)
 
 
 def _luminance(rgb: np.ndarray) -> np.ndarray:
+    try:
+        from rust_mask_kernels import luma3
+
+        fast = luma3(rgb, 0.2126, 0.7152, 0.0722)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
     return (
         0.2126 * rgb[:, :, 0]
         + 0.7152 * rgb[:, :, 1]
@@ -346,7 +367,7 @@ def _region_weight_highlights(y: np.ndarray) -> np.ndarray:
 
 
 def _region_weight_shadows(y: np.ndarray) -> np.ndarray:
-    t = np.clip((_SPLIT_SHADOWS - y) / max(_SPLIT_SHADOWS, 1e-6), 0.0, 1.0)
+    t = _fast_clip((_SPLIT_SHADOWS - y) / max(_SPLIT_SHADOWS, 1e-6), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -360,6 +381,14 @@ def _apply_base_curve(y: np.ndarray) -> np.ndarray:
 
 def _scene_to_perceptual(lum: np.ndarray) -> np.ndarray:
     """Scene-linear luminance → PV2012 perceptual working space."""
+    try:
+        from rawviewer_core_bridge import rust_scene_to_perceptual_f32
+
+        rust_out = rust_scene_to_perceptual_f32(lum, _BASE_LUT)
+        if rust_out is not None:
+            return rust_out
+    except Exception:
+        pass
     t = np.clip(lum.astype(np.float32), 0.0, None)
     t = t / (t + 0.25)
     return _apply_base_curve(t)
@@ -391,7 +420,7 @@ def _apply_whites_blacks(y: np.ndarray, whites: float, blacks: float) -> np.ndar
     white_pt = 1.0 - w * 0.25
     black_pt = -b * 0.25
     span = max(white_pt - black_pt, 1e-6)
-    return np.clip((y - black_pt) / span, 0.0, 1.0)
+    return _fast_clip((y - black_pt) / span, 0.0, 1.0)
 
 
 def _apply_highlights_shadows(y: np.ndarray, highlights: float, shadows: float) -> np.ndarray:
@@ -440,7 +469,7 @@ def _apply_highlights_shadows(y: np.ndarray, highlights: float, shadows: float) 
             # headroom term measured to normalized white rather than 1.0.
             hw = _region_weight_highlights(np.minimum(out / _PERCEPTUAL_WHITE, 1.0))
             out = out + hw * hi * np.maximum(_PERCEPTUAL_WHITE - out, 0.0) * 0.35
-    return np.clip(out, 0.0, 1.0)
+    return _fast_clip(out, 0.0, 1.0)
 
 
 def _apply_pv2012_perceptual(
@@ -459,7 +488,7 @@ def _apply_pv2012_perceptual(
         out = _apply_highlights_shadows(out, highlights, shadows)
     if abs(whites) > 1e-4 or abs(blacks) > 1e-4:
         out = _apply_whites_blacks(out, whites, blacks)
-    return np.clip(out, 0.0, 1.0)
+    return _fast_clip(out, 0.0, 1.0)
 
 
 def apply_pv2012_tone_rgb(
@@ -514,7 +543,7 @@ def apply_pv2012_tone_rgb(
         # Normalize lift amount against the max shadow stops so damp ramps
         # similarly to the old ratio-based path.
         max_gain = float(2.0 ** _SHADOW_LINEAR_MAX_STOPS)
-        lift_frac = np.clip((linear_gain - 1.0) / max(max_gain - 1.0, 1e-6), 0.0, 1.0)
+        lift_frac = _fast_clip((linear_gain - 1.0) / max(max_gain - 1.0, 1e-6), 0.0, 1.0)
         # Region weight from pre-gain would need the original lum; approximate
         # with the inverse of how much we still consider "shadow" after lift
         # by reusing the scene-linear shadow mask on the *unlifted* estimate
@@ -647,7 +676,7 @@ def _finish_tone(out, ratio, lum, y_curve):
         # lift_frac saturates by ratio=4 (2 stops), not just at the ratio
         # cap: noise amplification is already a problem well before max
         # lift, so damp strength should ramp up early, not only at the tail.
-        lift_frac = np.clip((ratio - 1.0) / 3.0, 0.0, 1.0)
+        lift_frac = _fast_clip((ratio - 1.0) / 3.0, 0.0, 1.0)
         luma_2d = lum * ratio
         out = _damp_chroma_after_lift(
             out, luma_2d=luma_2d, region_weight=sw, lift_frac=lift_frac

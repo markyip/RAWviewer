@@ -114,22 +114,26 @@ def decode_embedded_jpeg_bytes(
         # downsizing dominates both gallery (~512) and single-view display-tier
         # (~1920–2304) cost. draft() never upsizes and keeps pixel orientation
         # identical to a full decode. Kill-switch: RAWVIEWER_JPEG_DRAFT_DECODE=0.
-        draft_cap = 1024
-        try:
-            from image_cache import memory_preview_max_edge
-
-            draft_cap = max(1024, int(memory_preview_max_edge()))
-        except Exception:
-            draft_cap = 2304
+        # Draft whenever the source is more than twice the requested edge.
+        # A square box, and a cap at the ~1920px memory preview, previously
+        # skipped this for 2048px requests and decoded the full embedded JPEG.
         if (
-            0 < max_size <= draft_cap
+            max_size > 0
             and im.format == "JPEG"
             and max(im.size) > max_size * 2
             and os.environ.get("RAWVIEWER_JPEG_DRAFT_DECODE", "1").strip().lower()
             not in {"0", "false", "no", "off"}
         ):
             try:
-                im.draft("RGB", (max_size, max_size))
+                src_w, src_h = im.size
+                scale = max_size / float(max(src_w, src_h))
+                im.draft(
+                    "RGB",
+                    (
+                        max(1, int(round(src_w * scale))),
+                        max(1, int(round(src_h * scale))),
+                    ),
+                )
             except Exception:
                 pass
         if im.mode != "RGB":

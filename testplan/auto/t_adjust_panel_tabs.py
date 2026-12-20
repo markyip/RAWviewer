@@ -34,13 +34,26 @@ def _page_of(panel, widget):
             return "masks"
         if node is panel._tab_page_global:
             return "global"
+        if node is getattr(panel, "_tab_page_looks", None):
+            return "looks"
+        if node is getattr(panel, "_tab_page_local", None):
+            return "local"
         node = node.parentWidget()
     return "neither"
 
 
 def test_two_tabs_global_first():
     p = _panel()
-    assert [b.text() for b in p._panel_tabs._buttons] == ["GLOBAL", "MASKS"]
+    # Indices stay fixed (callers test current() == 1 for Masks) ...
+    assert [b.text() for b in p._panel_tabs._buttons] == ["GLOBAL", "MASKS", "LOOKS", "LOCAL"]
+    # ... while the bar shows Local second.
+    lay = p._panel_tabs.layout()
+    shown = [
+        lay.itemAt(i).widget().text()
+        for i in range(lay.count())
+        if lay.itemAt(i).widget() is not None
+    ]
+    assert shown == ["GLOBAL", "LOCAL", "MASKS", "LOOKS"], shown
     assert p._panel_tabs.current() == GLOBAL
     assert p._tab_page_global.isVisible()
     assert not p._tab_page_masks.isVisible()
@@ -52,10 +65,53 @@ def test_masks_section_is_on_the_masks_page():
     assert _page_of(p, p.sect_masks) == "masks", "Masks section is not on the Masks page"
     # Everything else must have stayed put -- a move that dragged siblings
     # along would still pass a naive "masks tab exists" check.
-    for name in ("sect_light", "sect_color", "sect_detail", "sect_local", "sect_lut"):
+    for name in ("sect_light", "sect_color", "sect_detail"):
         sect = getattr(p, name)
         assert _page_of(p, sect) == "global", f"{name} unexpectedly moved off Global"
     print("  OK   only the Masks section moved")
+
+
+def test_local_has_its_own_tab():
+    p = _panel()
+    assert _page_of(p, p.sect_local) == "local", "Local is not on the Local page"
+    assert "local" not in p._global_sections
+    p._panel_tabs.set_current(3)
+    assert p._tab_page_local.isVisible() and p.sect_local._expanded
+    assert not p._tab_page_global.isVisible()
+    if p.histogram_widget is not None:
+        assert not p.sect_histogram.isVisible(), "histogram shown beside the brushes"
+        p._panel_tabs.set_current(2)
+        assert p.sect_histogram.isVisible(), "histogram missing on Looks"
+        p._panel_tabs.set_current(GLOBAL)
+        assert p.sect_histogram.isVisible(), "histogram missing on Global"
+    # D from Global brings the brush's controls forward ...
+    p._panel_tabs.set_current(GLOBAL)
+    p.set_dodge_burn_mode("dodge")
+    assert p._panel_tabs.current() == 3, "arming Dodge did not show the Local tab"
+    # ... and going back to Global puts the brush down.
+    p._panel_tabs.set_current(GLOBAL)
+    assert p.dodge_burn_mode() is None, "brush stayed armed on Global"
+    # Masks keeps its own rules: arming there does not jump tabs.
+    p._panel_tabs.set_current(MASKS)
+    p.set_dodge_burn_mode("burn")
+    assert p._panel_tabs.current() == MASKS
+    p.set_dodge_burn_mode(None)
+    print("  OK   Local on its own tab; D/B/X/H bring it forward")
+
+
+def test_looks_have_their_own_tab():
+    p = _panel()
+    assert _page_of(p, p.sect_lut) == "looks", "Looks (LUT) is not on the Looks page"
+    assert "lut" not in p._global_sections, "Looks still listed among Global sections"
+    p._panel_tabs.set_current(2)
+    assert p._tab_page_looks.isVisible()
+    assert not p._tab_page_global.isVisible() and not p._tab_page_masks.isVisible()
+    assert p.sect_lut._expanded, "Looks page opened collapsed"
+    # The library is a grid of previews, not a list of names.
+    assert p._looks_list.viewMode() == p._looks_list.ViewMode.IconMode
+    p._panel_tabs.set_current(GLOBAL)
+    assert not p._tab_page_looks.isVisible()
+    print("  OK   Looks on its own tab, shown as a preview grid")
 
 
 def test_switching_toggles_exactly_one_page():
@@ -158,6 +214,8 @@ def test_entering_masks_disarms_dodge_burn():
 def main() -> int:
     test_two_tabs_global_first()
     test_masks_section_is_on_the_masks_page()
+    test_looks_have_their_own_tab()
+    test_local_has_its_own_tab()
     test_switching_toggles_exactly_one_page()
     test_reclicking_active_tab_does_not_deselect()
     test_masks_page_opens_its_section()

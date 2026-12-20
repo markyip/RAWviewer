@@ -258,14 +258,23 @@ def test_adjust_panel_lightroom_controls_and_global_erase_visibility():
 
     # Overlay bar + compose bar visible when mask exists
     assert p._mask_compose_wrap.isVisible()
-    assert p._mask_overlay_bar.isVisible()
+    # One overlay style: the mode / colour combos are hidden state holders;
+    # Overlay sits on the mask-state row and right-click picks the colour.
+    assert not p._mask_overlay_bar.isVisible()
+    assert p._mask_show_overlay_btn.isVisible()
+    assert (
+        p._mask_show_overlay_btn.contextMenuPolicy()
+        == Qt.ContextMenuPolicy.CustomContextMenu
+    )
+    colours = []
+    p.mask_overlay_color_changed.connect(colours.append)
+    p._set_mask_overlay_color("green")
+    assert colours == ["green"], colours
 
-    # Master Amount slider synced to 150% and updates layer.amount live
+    # Amount is no longer shown, but a saved one is still honoured and the
+    # mask's Reset still returns it to 100%.
+    assert not p._mask_amount_wrap.isVisible()
     assert p._mask_amount_slider.value() == 150
-    assert p._mask_amount_value.text() == "150%"
-    p._mask_amount_slider.setValue(75)
-    assert abs(grp.amount - 0.75) < 1e-4
-    assert p._mask_amount_value.text() == "75%"
     p._reset_mask_amount()
     assert abs(grp.amount - 1.0) < 1e-4 and p._mask_amount_slider.value() == 100
 
@@ -278,11 +287,9 @@ def test_adjust_panel_lightroom_controls_and_global_erase_visibility():
     # Overlay mode combo signal & UI sync
     modes_seen = []
     p.mask_overlay_mode_changed.connect(modes_seen.append)
-    p._mask_overlay_mode_combo.setCurrentIndex(2)  # white_on_black
-    assert modes_seen == ["white_on_black"]
-    assert not p._mask_overlay_color_combo.isEnabled(), "Color combo disabled for White on Black"
     p.set_mask_overlay_mode_ui("color")
     assert p._mask_overlay_color_combo.isEnabled()
+    assert modes_seen == [], "UI sync must not re-emit"
 
     # Gradient create buttons arm linear/radial
     p._on_mask_create("linear")
@@ -387,6 +394,13 @@ def test_host_wiring_duplicate_invert_reset_copy_paste_compose_and_decollision()
     host._dodge_burn_mask = object()
     host._on_dodge_burn_mask_toggled(True)
     assert host._db_overlay_synced is True, "Global tab with Dodge/Burn must sync Dodge/Burn overlay, not Mask Layers"
+    # ... and with NOTHING painted yet: Global's Mask (M) still shows its own
+    # (empty) mask, never a Masks-tab layer.
+    host._db_overlay_synced = False
+    host._dodge_burn_mask = None
+    host._spot_heal_mask = None
+    host._on_dodge_burn_mask_toggled(True)
+    assert host._db_overlay_synced is True, "Global Mask (M) showed a mask layer"
     print("  OK   host Duplicate&Invert, Reset, Copy/Paste, Intersect Gradient, Hover-to-Peek & Global de-collision")
 
 

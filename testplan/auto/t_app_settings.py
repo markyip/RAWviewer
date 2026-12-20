@@ -121,8 +121,16 @@ def test_settings_dialog_ui_and_i18n() -> None:
             "mcp_live_reload": False,
         }
     )
-    assert dlg.tabs.count() == 5
+    assert dlg.tabs.count() == 6  # + Shortcuts
     assert dlg.tabs.tabText(4) == "Camera"
+    assert dlg.tabs.tabText(5) == "Shortcuts"
+    dlg.resize(dlg.minimumWidth(), dlg.minimumHeight())
+    dlg.show()
+    _APP.processEvents()
+    bar = dlg.tabs.tabBar()
+    assert bar.sizeHint().width() <= bar.width(), (
+        f"Settings tabs overflow at minimum width: hint {bar.sizeHint().width()} > {bar.width()}"
+    )
     assert dlg.calibrate_camera_btn.text() == "Calibrate Camera from Color Checker…"
     vals = dlg.values()
     assert vals["memory_mode"] == "performance"
@@ -147,10 +155,13 @@ def test_settings_dialog_ui_and_i18n() -> None:
     try:
         dlg_zh = SettingsDialog()
         assert dlg_zh.windowTitle() == "設定", f"Expected translated title, got {dlg_zh.windowTitle()!r}"
+        zh_tabs = [dlg_zh.tabs.tabText(i) for i in range(dlg_zh.tabs.count())]
+        assert zh_tabs[4] == "相機", zh_tabs
+        assert zh_tabs[5] == "快捷鍵", zh_tabs
     finally:
         i18n.set_language("en")
 
-    print("  PASS  SettingsDialog 5 tabs, Apply/Reset signals, and live i18n")
+    print("  PASS  SettingsDialog 6 tabs, Apply/Reset signals, and live i18n")
 
 
 def test_main_wiring_present() -> None:

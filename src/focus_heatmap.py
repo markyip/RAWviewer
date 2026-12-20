@@ -91,6 +91,14 @@ def _drdf_kernels() -> list[np.ndarray]:
 def _conv2d_reflect_same(image: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     image = np.asarray(image, dtype=np.float32)
     k = np.asarray(kernel, dtype=np.float32)
+    try:
+        from rust_mask_kernels import conv2d_reflect
+
+        fast = conv2d_reflect(np.ascontiguousarray(image), k)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
     kh, kw = k.shape
     ph, pw = kh // 2, kw // 2
     padded = np.pad(image, ((ph, ph), (pw, pw)), mode="reflect")
@@ -254,6 +262,18 @@ def _jet_rgba_from_heat(heat01: np.ndarray, alpha_max: float = 0.55) -> np.ndarr
     global _LUT_JET_RGB  # pylint: disable=global-statement
     if _LUT_JET_RGB is None:
         _LUT_JET_RGB = _matplotlib_jet_lookup(768)
+    try:
+        from rust_mask_kernels import jet_rgba
+
+        fast = jet_rgba(
+            np.ascontiguousarray(heat01, dtype=np.float32),
+            np.ascontiguousarray(_LUT_JET_RGB, dtype=np.float32),
+            alpha_max,
+        )
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
 
     t = np.clip(heat01, 0.0, 1.0).astype(np.float64)
     idx_f = np.clip(t * 767.0, 0.0, 767.0).astype(np.float64)
@@ -310,10 +330,18 @@ def compute_focus_heatmap(
     if rgb_uint8.ndim != 3 or rgb_uint8.shape[2] < 3:
         raise ValueError("rgb_uint8 must be HxWx3")
     h0, w0 = rgb_uint8.shape[0], rgb_uint8.shape[1]
-    r = rgb_uint8[:, :, 0].astype(np.float32)
-    gch = rgb_uint8[:, :, 1].astype(np.float32)
-    bch = rgb_uint8[:, :, 2].astype(np.float32)
-    gray = 0.299 * r + 0.587 * gch + 0.114 * bch
+    gray = None
+    try:
+        from rust_mask_kernels import gray601_u8
+
+        gray = gray601_u8(rgb_uint8)
+    except Exception:
+        gray = None
+    if gray is None:
+        r = rgb_uint8[:, :, 0].astype(np.float32)
+        gch = rgb_uint8[:, :, 1].astype(np.float32)
+        bch = rgb_uint8[:, :, 2].astype(np.float32)
+        gray = 0.299 * r + 0.587 * gch + 0.114 * bch
 
     scale = min(1.0, float(max_side) / max(h0, w0))
     nh, nw = int(round(h0 * scale)), int(round(w0 * scale))

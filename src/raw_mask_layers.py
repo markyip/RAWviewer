@@ -258,6 +258,10 @@ class MaskLayer:
     # Optional parametric gradient geometry (normalized 0..1 coordinates) for
     # linear/radial gradient layers & components.
     gradient_params: Optional[dict] = None
+    # Optional multi-cue Smart Object refinement recipe (Edge Snap + opt-in
+    # Depth / Color / Luminance fusion; see raw_smart_object.py).
+    smart_refine: Optional[dict] = None
+    _smart_base_alpha: Optional[np.ndarray] = field(default=None, compare=False, repr=False)
     # What produced this layer: "" (hand-painted), "subject", "sky", "depth",
     # "sam", "bokeh".
     # Distinct from ``kind``, which is how the alpha is *stored*. Used to stop
@@ -519,6 +523,16 @@ def _scaled_bbox(bbox: tuple, src_h: int, src_w: int, dst_h: int, dst_w: int) ->
     return (ty0, ty1, tx0, tx1)
 
 
+def _blend_mask_region(base, adjusted, alpha, *, clip=False):
+    from rawviewer_core_bridge import rust_mask_blend
+
+    result = rust_mask_blend(base, adjusted, alpha, clip=clip)
+    if result is not None:
+        return result
+    weight = (np.clip(alpha, 0.0, 1.0) if clip else alpha)[..., None]
+    return base * (1.0 - weight) + adjusted * weight
+
+
 def _composite_one_layer(
     img: np.ndarray,
     layer: "MaskLayer",
@@ -573,10 +587,17 @@ def _composite_one_layer(
     if amt < 1e-4:
         return img
     if abs(amt - 1.0) > 1e-4:
-        eff_adj = {
-            k: (float(v) if k == "BlurFocus" else float(v) * amt)
-            for k, v in (layer.adjustments or {}).items()
-        }
+        eff_adj = {}
+        for k, v in (layer.adjustments or {}).items():
+            fv = float(v)
+            if k == "BlurFocus":
+                eff_adj[k] = fv
+            elif k == "Temperature":
+                # Temperature on a mask is absolute Kelvin (5500 K neutral),
+                # not a 0-based delta; scale the excursion from neutral.
+                eff_adj[k] = 5500.0 + (fv - 5500.0) * amt if fv > 1000.0 else fv * amt
+            else:
+                eff_adj[k] = fv * amt
     else:
         eff_adj = layer.adjustments
 
@@ -619,8 +640,7 @@ def _composite_one_layer(
             # rendered as a correct gradient until you touched Blur, at which
             # point it became a flat +1 EV. Turning on Blur silently changed
             # what every other slider on the mask did.
-            wgt = np.clip(alpha_region, 0.0, 1.0)[..., np.newaxis]
-            base = tight_region * (1.0 - wgt) + adjusted_region * wgt
+            base = _blend_mask_region(tight_region, adjusted_region, alpha_region, clip=True)
             blended = apply_mask_blur(
                 base,
                 weight,
@@ -639,13 +659,9 @@ def _composite_one_layer(
             )
             # Variable blur already scaled by weight; still lerp so zero-
             # coverage pixels stay exact (avoids band quantization noise).
-            wgt = np.clip(alpha_region, 0.0, 1.0)[..., np.newaxis]
-            blended = tight_region * (1.0 - wgt) + blurred * wgt
+            blended = _blend_mask_region(tight_region, blurred, alpha_region, clip=True)
     else:
-        blended = (
-            tight_region * (1.0 - alpha_region[..., np.newaxis])
-            + adjusted_region * alpha_region[..., np.newaxis]
-        )
+        blended = _blend_mask_region(tight_region, adjusted_region, alpha_region)
 
     if (ly0, ly1, x0, x1) == (0, h, 0, w):
         return blended
@@ -833,7 +849,7 @@ def apply_mask_layers(
         img_sig = (id(img), img.shape, str(img.dtype))
 
     if active_index is None:
-        cache_key = (stack.fingerprint(), h, w, img_sig, ro, fh)
+        cache_key = (stack.fingerprint(), h, w, img_sig, ro, fh, bool(preview))
         cached = stack._composite_cache
         if cached is not None and cached[0] == cache_key:
             return cached[1]
@@ -849,7 +865,7 @@ def apply_mask_layers(
     active_index = max(0, min(active_index, n - 1))
     prefix_layers = stack.layers[:active_index]
     prefix_fp = "|".join(l.fingerprint() for l in prefix_layers) if prefix_layers else "empty"
-    prefix_key = (prefix_fp, h, w, img_sig, ro, fh)
+    prefix_key = (prefix_fp, h, w, img_sig, ro, fh, bool(preview))
     cached_prefix = stack._prefix_cache
     prefix_out = None
     if cached_prefix is not None and cached_prefix[0] == prefix_key:

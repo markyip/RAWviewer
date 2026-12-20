@@ -65,7 +65,7 @@ def rgba(rgb: tuple[int, int, int], alpha: int) -> str:
 
 
 # Translucent darkroom smoked-glass tokens for floating overlays (top gallery
-# search pill, smart facets drawer, Google Photos-style timeline scrubber).
+# search pill and smart facets drawer).
 # Always warm-neutral (SURFACE_RGB / INK_RGB) so photo white balance is never skewed.
 GLASS_BG = rgba(SURFACE_RGB, 214)
 GLASS_BG_STRONG = rgba(SURFACE_RGB, 238)

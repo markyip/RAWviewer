@@ -444,6 +444,17 @@ def circular_brush_falloff(
     """
     r = max(1.0, float(radius))
     fe = max(0.0, min(1.0, float(feather)))
+    try:
+        from rust_mask_kernels import brush_falloff
+
+        inner0 = r * (1.0 - fe)
+        fast = brush_falloff(
+            y0, y1, x0, x1, cx, cy, r, inner0, max(1e-6, r - inner0), fe <= 1e-4
+        )
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
     dist = np.sqrt((xx - float(cx)) ** 2 + (yy - float(cy)) ** 2)
 
@@ -773,6 +784,15 @@ def apply_dodge_burn(
     # here at 24MP: 220ms broadcast vs 109ms per-channel-out, bit-identical.
     # raw_detail_enhance._multiply_by_2d_factor documents the same finding --
     # dodge/burn simply was not using it.
+    if img.ndim == 3 and img.shape[2] == 3 and img.dtype == np.float32:
+        try:
+            from rawviewer_core_bridge import rust_pyr_accum_f32
+
+            out = np.zeros_like(img)
+            if rust_pyr_accum_f32(out, img, gain):
+                return out
+        except Exception:
+            pass
     from raw_detail_enhance import _multiply_by_2d_factor
 
     return _multiply_by_2d_factor(img, gain)

@@ -2130,7 +2130,7 @@ class _GalleryFacetSignals(QObject):
 
 
 class _GalleryFacetWorker(QRunnable):
-    """Compute gallery Smart Facets + timeline dates off the UI thread.
+    """Compute gallery Smart Facets off the UI thread.
 
     This used to run inline on every gallery entry: a per-file capture-date
     lookup whose misses each forced a rebuild of the whole folder date map
@@ -2157,8 +2157,6 @@ class _GalleryFacetWorker(QRunnable):
     def run(self):
         payload: dict = {}
         try:
-            if self._display is not None:
-                payload["dates"] = self._dates()
             payload.update(self._facets())
         except Exception as exc:  # never let a worker exception vanish silently
             logging.getLogger(__name__).debug("[FACETS] worker failed: %s", exc)
@@ -2166,30 +2164,6 @@ class _GalleryFacetWorker(QRunnable):
             self._signals.finished.emit(self._facet_gen, self._timeline_gen, payload)
         except RuntimeError:
             pass  # viewer torn down
-
-    def _dates(self) -> list:
-        folder_times = {}
-        try:
-            if self._folder and self._cache is not None:
-                raw = self._cache.get_capture_times_for_folder_sort(self._folder) or {}
-                folder_times = {_norm_path(k): v for k, v in raw.items() if v}
-        except Exception:
-            folder_times = {}
-        dates = []
-        for fp in self._display:
-            dt_val = None
-            meta = self._bulk.get(fp)
-            if isinstance(meta, dict):
-                dt_val = meta.get("capture_time") or meta.get("date_taken")
-            if not dt_val:
-                dt_val = folder_times.get(_norm_path(fp))
-            if not dt_val:
-                try:
-                    dt_val = os.path.getmtime(fp)
-                except OSError:
-                    dt_val = None
-            dates.append(dt_val)
-        return dates
 
     def _facets(self) -> dict:
         out: dict = {}
@@ -2350,6 +2324,41 @@ class _AIMaskSignals(QObject):
     finished = pyqtSignal(int, str, str, object)
 
 
+class _SmartRefineSignals(QObject):
+    finished = pyqtSignal(int, int, object, str)
+
+
+class _SmartRefineWorker(QRunnable):
+    """Recompute one Smart Refine matte off the UI thread."""
+
+    def __init__(self, token, layer_index, base, rgb, params, depth, signals, file_path=""):
+        super().__init__()
+        self.token = int(token)
+        self.layer_index = int(layer_index)
+        self.base = base
+        self.rgb = rgb
+        self.params = params
+        self.depth = depth
+        self.signals = signals
+        self.file_path = str(file_path or "")
+
+    def run(self):
+        try:
+            from raw_smart_object import compose_smart_object_alpha
+
+            refined = compose_smart_object_alpha(
+                self.base, self.rgb, self.params, depth_map=self.depth
+            )
+        except Exception:
+            refined = None
+        try:
+            self.signals.finished.emit(
+                self.token, self.layer_index, refined, self.file_path
+            )
+        except RuntimeError:
+            pass
+
+
 class _AIMaskWorker(QRunnable):
     """Run a raw_ai_masks segmentation model off the UI thread.
 
@@ -2431,7 +2440,7 @@ class _AIMaskWorker(QRunnable):
                     focus_xy=self.focus_xy,
                     image_key=self.file_path,
                 )
-            elif self.kind == "depth":
+            elif self.kind in ("depth", "smart_depth"):
                 alpha = raw_ai_masks.estimate_depth(self.rgb, self.target_hw)
             elif self.kind == "sam_encode":
                 predictor = raw_ai_masks.SamPredictor()
@@ -2638,7 +2647,10 @@ class _AdjustPreviewWorker(QRunnable):
                 os.path.basename(self.file_path or "") or "?",
             )
             out = None
-        self.signals.finished.emit(self.generation, self.file_path, out)
+        try:
+            self.signals.finished.emit(self.generation, self.file_path, out)
+        except RuntimeError:
+            pass
 
 
 class _AdjustCompareOriginalSignals(QObject):
@@ -2696,10 +2708,33 @@ class _AdjustCompareOriginalWorker(QRunnable):
 # trades some latency rather than going back to the stretched 640 preview
 # df7dd29 fixed. Low-RAM overlays cap the ceiling smaller. Env overrides:
 # RAWVIEWER_ADJUST_FAST_PREVIEW_MAX_EDGE / _MIN_EDGE / _BUDGET_MS.
-_ADJUST_FAST_PREVIEW_MAX_EDGE = 1280
+_ADJUST_FAST_PREVIEW_MAX_EDGE = 1600
 _ADJUST_FAST_PREVIEW_MIN_EDGE = 1024
 # Target live-drag tick (submit -> preview ready), ms.
 _ADJUST_FAST_PREVIEW_BUDGET_MS = 90.0
+
+
+def _gallery_layout_paths_to_seed(files, bulk, already_queried=None):
+    """Paths whose gallery layout still has no pixel size.
+
+    A path already queried, or one whose bulk metadata already has a positive
+    ``original_width``, is left alone so the layout pass does not re-read it.
+    """
+    queried = set(already_queried or ())
+    meta_by_path = bulk or {}
+    missing = []
+    for fp in files or ():
+        if not fp or fp in queried:
+            continue
+        meta = meta_by_path.get(fp) or {}
+        try:
+            width = int(meta.get("original_width") or 0)
+        except (TypeError, ValueError):
+            width = 0
+        if width > 0:
+            continue
+        missing.append(fp)
+    return missing
 
 
 def _adjust_fast_preview_max_edge() -> int:
@@ -2735,7 +2770,7 @@ _AI_MASK_MIN_COVERAGE = 0.002
 # Layer names match the buttons that make them -- a row called "AI Subject"
 # under a button called "Smart Object" is a puzzle the user has to solve.
 _AI_MASK_LAYER_NAMES = {
-    "subject": "Smart Object",
+    "subject": "Subject",
     "sky": "Sky",
     "depth": "Depth",
     "bokeh": "Blur background",
@@ -7289,14 +7324,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         burst = bool(getattr(self, "_burst_group_view_active", False))
         vm = getattr(self, "view_mode", "single")
         if hasattr(self, "search_bottom_button"):
-            if burst:
-                self.search_bottom_button.hide()
-            else:
-                self.search_bottom_button.setVisible(
-                    bool(getattr(self, "image_files", None))
-                    and self._is_exif_sort_ready()
-                    and vm == "gallery"
-                )
+            # Gallery search lives in the top bar only.
+            self.search_bottom_button.hide()
         if hasattr(self, "sort_toggle_button"):
             if burst:
                 self.sort_toggle_button.hide()
@@ -10737,6 +10766,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.dodgeBurnMaskToggled.connect(
                 self._on_dodge_burn_mask_toggled
             )
+            _tabs = getattr(self.single_image_adjust_panel, "_panel_tabs", None)
+            if _tabs is not None:
+                # Each tab's overlay is its own mask: redraw on switching.
+                _tabs.changed.connect(lambda _i: self._sync_mask_layer_overlay())
+                _tabs.changed.connect(lambda _i: self._sync_gradient_handles())
             self.single_image_adjust_panel.dodge_burn_brush_changed.connect(
                 self._sync_dodge_burn_brush_cursor
             )
@@ -10785,6 +10819,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.mask_reset_requested.connect(
                 self._on_mask_layer_reset
             )
+            if hasattr(self.single_image_adjust_panel, "mask_settings_paste_requested"):
+                self.single_image_adjust_panel.mask_settings_paste_requested.connect(
+                    self._on_mask_settings_paste_requested
+                )
             self.single_image_adjust_panel.mask_copy_requested.connect(
                 self._on_mask_copy_requested
             )
@@ -10806,6 +10844,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.mask_coverage_changed.connect(
                 self._on_mask_coverage_changed
             )
+            if hasattr(self.single_image_adjust_panel, "mask_smart_refine_changed"):
+                self.single_image_adjust_panel.mask_smart_refine_changed.connect(
+                    self._on_mask_smart_refine_changed
+                )
             self.single_image_adjust_panel.mask_ai_requested.connect(
                 self._on_mask_ai_requested
             )
@@ -10815,6 +10857,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
             self.single_image_adjust_panel.mask_layer_mode_changed.connect(
                 self._on_mask_layer_mode_changed
+            )
+            # Gradient handles hide while any tool is armed, so re-check them
+            # after either brush system changes (connected after the main
+            # handlers so they see the settled state).
+            self.single_image_adjust_panel.mask_layer_mode_changed.connect(
+                lambda *_: self._sync_gradient_handles()
+            )
+            self.single_image_adjust_panel.dodge_burn_mode_changed.connect(
+                lambda *_: self._sync_gradient_handles()
             )
             self.single_image_adjust_panel.xmp_preset_applied.connect(
                 self._on_xmp_preset_applied
@@ -10913,6 +10964,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     if hasattr(self.gpu_view, "gradientMaskDragged"):
                         self.gpu_view.gradientMaskDragged.connect(
                             self._on_mask_gradient_dragged
+                        )
+                    if hasattr(self.gpu_view, "gradientHandleDragged"):
+                        self.gpu_view.gradientHandleDragged.connect(
+                            self._on_gradient_handle_dragged
                         )
                     if hasattr(self.gpu_view, "aiNegativeClick"):
                         self.gpu_view.aiNegativeClick.connect(
@@ -11147,7 +11202,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         _rating_stars_layout.addSpacing(6)
         self._color_label_buttons = []
-        for name in COLOR_LABELS:
+        for _dot_i, name in enumerate(COLOR_LABELS):
+            if _dot_i:
+                # The 14 px dots touched each other; a gap makes each one a
+                # distinct target and matches the stars' rhythm.
+                _rating_stars_layout.addSpacing(4)
             _dot = QPushButton()
             _dot.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             _dot.setFlat(True)
@@ -11889,10 +11948,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._shortcut_redo.setContext(Qt.ShortcutContext.ApplicationShortcut)
         self._shortcut_redo.setAutoRepeat(False)
         self._shortcut_redo.activated.connect(self._shortcut_activate_redo)
-        self._shortcut_redo_alt = QShortcut(QKeySequence("Ctrl+Shift+Z"), self)
-        self._shortcut_redo_alt.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        self._shortcut_redo_alt.setAutoRepeat(False)
-        self._shortcut_redo_alt.activated.connect(self._shortcut_activate_redo)
+        # StandardKey.Redo already includes Ctrl+Shift+Z (Cmd+Shift+Z on
+        # macOS). A second QShortcut on the same keys made the press
+        # ambiguous, and Qt then fires neither: redo never ran. Add the
+        # extra binding only where the platform's Redo lacks it.
+        _redo_keys = {
+            k.toString() for k in QKeySequence.keyBindings(QKeySequence.StandardKey.Redo)
+        }
+        if "Ctrl+Shift+Z" not in _redo_keys:
+            self._shortcut_redo_alt = QShortcut(QKeySequence("Ctrl+Shift+Z"), self)
+            self._shortcut_redo_alt.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            self._shortcut_redo_alt.setAutoRepeat(False)
+            self._shortcut_redo_alt.activated.connect(self._shortcut_activate_redo)
 
         self._shortcut_gallery_up = QShortcut(QKeySequence(Qt.Key.Key_Up), self)
         self._shortcut_gallery_up.setContext(Qt.ShortcutContext.ApplicationShortcut)
@@ -12938,6 +13005,25 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 gj.prepare_for_folder_change()
         except Exception:
             pass
+        # Reset folder-scoped top search/facet filters so chips never leak across folders.
+        self._top_facet_person = None
+        self._top_facet_place = None
+        self._top_facet_color_label = None
+        self._top_facet_custom_label = None
+        self._top_facet_quick = set()
+        self._last_semantic_query = ""
+        self._semantic_search_backup_files = None
+        ov = getattr(self, "gallery_search_overlay", None)
+        if ov is not None:
+            try:
+                if hasattr(ov, "clear_facet_selections"):
+                    ov.clear_facet_selections()
+                if hasattr(ov, "search_input") and ov.search_input is not None:
+                    old = ov.search_input.blockSignals(True)
+                    ov.search_input.clear()
+                    ov.search_input.blockSignals(old)
+            except Exception:
+                pass
 
     def _arm_gallery_warmup(self) -> None:
         """Start gallery tile warmup once the justified gallery widget exists."""
@@ -16816,7 +16902,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if hasattr(self, 'view_mode_button'):
             self.view_mode_button.setVisible(self._is_exif_sort_ready())
         if hasattr(self, "search_bottom_button"):
-            self.search_bottom_button.setVisible(bool(self.image_files) and self._is_exif_sort_ready())
+            self.search_bottom_button.hide()
         # Update icon if using qtawesome
         if qta is not None:
             try:
@@ -17116,6 +17202,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             if not already_laid_out:
                 self._scroll_gallery_to_current_file(backup=False)
+            elif getattr(self, "current_file_path", None) and hasattr(
+                gj, "is_file_visible_in_viewport"
+            ) and not gj.is_file_visible_in_viewport(self.current_file_path):
+                # User navigated to a different photo in single view; scroll gallery to it.
+                gj.scroll_to_file(self.current_file_path)
         self._stop_slideshow()
         if hasattr(self, "loading_overlay"):
             self.loading_overlay.hide_loading()
@@ -17456,7 +17547,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         # ---- Floating Top Translucent Search Bar & Smart Facets Drawer ----
         from rawviewer_ui.gallery_search_overlay import GallerySearchOverlay
-        from rawviewer_ui.gallery_timeline_scrubber import GalleryTimelineScrubber
 
         self.gallery_search_overlay = GallerySearchOverlay(gallery_container)
         self.gallery_search_overlay.search_submitted.connect(
@@ -17486,13 +17576,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.gallery_search_overlay.clear_all_requested.connect(
             self._on_top_search_clear_all
         )
-
-        # ---- Google Photos-Style Interactive Gallery Timeline Scrubber ----
-        self.gallery_timeline_scrubber = GalleryTimelineScrubber(gallery_container)
-        self.gallery_timeline_scrubber.scrub_requested.connect(
-            self._on_gallery_timeline_scrub
-        )
-        v_scrollbar.valueChanged.connect(self._on_gallery_timeline_scroll)
 
         self._position_gallery_frame_grip()
         self._setup_file_drop_targets()
@@ -17860,6 +17943,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     # load_visible behind entry-scroll retries (blank gallery).
                     if not preserve_viewport:
                         self._scroll_gallery_to_current_file()
+                    elif getattr(self, "current_file_path", None) and hasattr(
+                        gj, "is_file_visible_in_viewport"
+                    ) and not gj.is_file_visible_in_viewport(self.current_file_path):
+                        gj.scroll_to_file(self.current_file_path)
                 # Avoid forced rebuild loops; set_images() already schedules build/layout.
                 # Only nudge visible-load passes after initial layout is expected ready.
                 self._warm_gallery_from_filmstrip_cache()
@@ -19120,6 +19207,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             break
         return path
 
+    def _cancel_gallery_scroll_backup_timers(self) -> None:
+        for t in list(getattr(self, "_gallery_scroll_backup_timers", ()) or ()):
+            try:
+                t.stop()
+            except Exception:
+                pass
+        self._gallery_scroll_backup_timers = []
+
     def _scroll_gallery_to_current_file(self, *, backup: bool = True) -> None:
         """Scroll the gallery so the current single-view file is in the viewport."""
         from PyQt6.QtCore import QTimer
@@ -19130,10 +19225,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         anchor = self._gallery_viewport_scroll_path()
         if not anchor:
             return
+        self._cancel_gallery_scroll_backup_timers()
         gj.scroll_to_file(anchor)
         if backup:
-            QTimer.singleShot(300, lambda p=anchor: gj.scroll_to_file(p))
-            QTimer.singleShot(650, lambda p=anchor: gj.scroll_to_file(p))
+            timers = []
+            for delay in (300, 650):
+                t = QTimer(self)
+                t.setSingleShot(True)
+                t.timeout.connect(
+                    lambda p=anchor, _gj=gj: (
+                        _gj.scroll_to_file(p)
+                        if not _gj.is_file_visible_in_viewport(p)
+                        else None
+                    )
+                )
+                t.start(delay)
+                timers.append(t)
+            self._gallery_scroll_backup_timers = timers
 
     def _maybe_clear_empty_bookmark_filter(self) -> bool:
         """Leave bookmark-only view when the folder has no bookmarks left."""
@@ -20221,13 +20329,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
             self.update_status_bar()
 
-            if in_gallery:
-                self._sync_gallery_to_folder_files(
-                    bulk_metadata=bulk_metadata,
-                    scroll_to_current=False,
-                    scroll_anchor_path=anchor_file or current_file,
-                    force=True,
-                )
+        if in_gallery:
+            self._sync_gallery_to_folder_files(
+                bulk_metadata=bulk_metadata,
+                scroll_to_current=False,
+                scroll_anchor_path=anchor_file or current_file,
+                force=True,
+            )
+            if hasattr(self, "_refresh_gallery_search_facets_and_timeline"):
+                QTimer.singleShot(40, self._refresh_gallery_search_facets_and_timeline)
 
     def get_image_capture_time(self, file_path):
         """Extract image capture time from EXIF data (DateTimeOriginal)"""
@@ -21179,7 +21289,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
 
     def _set_shortcuts_hint_hovered(self, hovered: bool):
-        """Toggle hint prominence without affecting layout width."""
+        """Toggle hint prominence without affecting layout width.
+
+        28 px like the Share / Settings buttons beside it (was 22 px, which
+        overrode the size set at creation and broke the row's alignment).
+        """
         if not hasattr(self, "shortcuts_hint_button"):
             return
         btn = self.shortcuts_hint_button
@@ -21189,16 +21303,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             btn.setStyleSheet(f"""
                 QPushButton {{
                     color: {theme.INK_MUTED};
-                    font-size: 12px;
+                    font-size: 13px;
                     font-weight: 600;
                     padding: 0px;
                     border: none;
                     background: transparent;
-                    border-radius: 11px;
-                    min-width: 22px;
-                    max-width: 22px;
-                    min-height: 22px;
-                    max-height: 22px;
+                    border-radius: 14px;
+                    min-width: 28px;
+                    max-width: 28px;
+                    min-height: 28px;
+                    max-height: 28px;
                 }}
                 QPushButton:hover {{
                     color: {theme.INK};
@@ -21215,16 +21329,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             btn.setStyleSheet("""
                 QPushButton {
                     color: rgba(136, 136, 136, 0);
-                    font-size: 12px;
+                    font-size: 13px;
                     font-weight: 600;
                     padding: 0px;
                     border: none;
                     background: transparent;
-                    border-radius: 11px;
-                    min-width: 22px;
-                    max-width: 22px;
-                    min-height: 22px;
-                    max-height: 22px;
+                    border-radius: 14px;
+                    min-width: 28px;
+                    max-width: 28px;
+                    min-height: 28px;
+                    max-height: 28px;
                 }
             """)
 
@@ -24360,6 +24474,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         return False
 
     def _set_adjust_panel_visible(self, visible: bool) -> None:
+        # Gradient handles belong to the open Masks tab; re-check once the
+        # panel has settled.
+        QTimer.singleShot(0, self._sync_gradient_handles)
         self._adjust_overlay_visible = bool(visible)
         self._adjust_user_hidden = not self._adjust_overlay_visible
         panel = getattr(self, "single_image_adjust_panel", None)
@@ -24889,6 +25006,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         norm = _norm_path(path)
         if not force and norm == getattr(self, "_adjust_panel_loaded_norm", None):
             return
+        # A refine still running for the previous photo must not land on this
+        # photo's mask at the same layer index.
+        self._invalidate_smart_refine()
         if hasattr(panel, "clear_lut_preview_source"):
             panel.clear_lut_preview_source()
         db_serial = ""
@@ -24927,6 +25047,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._mask_layer_stack = (
                 _deserialize_mask_stack(ml_serial) if ml_serial else None
             )
+            if (
+                hasattr(panel, "reset_mask_pick")
+                and getattr(self, "_mask_pick_path", None) != path
+            ):
+                # A new photo: its masks are listed, sliders wait for a pick.
+                self._mask_pick_path = path
+                panel.reset_mask_pick(
+                    len(getattr(self._mask_layer_stack, "layers", None) or [])
+                )
             if hasattr(panel, "set_mask_layer_stack"):
                 panel.set_mask_layer_stack(self._mask_layer_stack)
             self._notify_mask_stack_truncated(self._mask_layer_stack)
@@ -26186,6 +26315,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._on_adjust_panel_editing_finished(panel.get_adjustments())
         self._show_status(f"Reset adjustments on '{layer.name or f'Mask {index + 1}'}'.", 2500)
 
+    def _on_mask_settings_paste_requested(self, index: int, settings: dict) -> None:
+        """Paste copied mask settings (sliders) onto mask ``index``; coverage untouched."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        stack = getattr(self, "_mask_layer_stack", None)
+        if panel is None or stack is None or not (0 <= index < len(stack.layers)):
+            return
+        layer = stack.layers[index]
+        layer.adjustments = dict(settings.get("adjustments") or {})
+        layer.amount = float(settings.get("amount", 1.0) or 1.0)
+        layer.touch()
+        if hasattr(panel, "_sync_mask_sliders_from_active"):
+            panel._sync_mask_sliders_from_active()
+        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+        self._show_status(
+            f"Pasted settings onto '{layer.name or f'Mask {index + 1}'}'.", 2500
+        )
+
     def _on_mask_copy_requested(self) -> None:
         """Copy all masks on the current photo to an in-memory clipboard."""
         stack = getattr(self, "_mask_layer_stack", None)
@@ -26236,6 +26382,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     _fit_layer(c)
             elif getattr(lyr, "alpha", None) is not None and tuple(lyr.alpha.shape[:2]) != (mh, mw):
                 lyr.alpha = resize_alpha_to(lyr.alpha, mh, mw).copy()
+            base = getattr(lyr, "_smart_base_alpha", None)
+            if base is not None and tuple(getattr(base, "shape", ())[:2]) != (mh, mw):
+                lyr._smart_base_alpha = resize_alpha_to(base, mh, mw).copy()
             lyr.touch()
 
         added_layers = pasted.layers[:room]
@@ -26735,6 +26884,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 ry=float(params.get("ry", 0.25)),
                 feather=float(params.get("feather", 0.5)),
                 invert=bool(params.get("invert", False)),
+                angle_deg=float(params.get("angle", 0.0) or 0.0),
             )
             label = "Radial Gradient"
 
@@ -26786,6 +26936,160 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._sync_mask_layer_overlay()
         self._on_adjust_panel_editing_finished(panel.get_adjustments())
         self._show_status(f"{label} mask placed. Use Add / Erase to refine.", 3000)
+
+    # ---------------------------------------------- placed-gradient handles
+    @staticmethod
+    def _gradient_alpha_from_params(kind: str, params: dict, h: int, w: int):
+        from raw_range_masks import linear_gradient_alpha, radial_gradient_alpha
+
+        if kind == "linear":
+            return linear_gradient_alpha(
+                h,
+                w,
+                x0=float(params.get("x0", 0.5)),
+                y0=float(params.get("y0", 0.0)),
+                x1=float(params.get("x1", 0.5)),
+                y1=float(params.get("y1", 1.0)),
+            )
+        return radial_gradient_alpha(
+            h,
+            w,
+            cx=float(params.get("cx", 0.5)),
+            cy=float(params.get("cy", 0.5)),
+            rx=float(params.get("rx", 0.25)),
+            ry=float(params.get("ry", 0.25)),
+            feather=float(params.get("feather", 0.5)),
+            invert=bool(params.get("invert", False)),
+            angle_deg=float(params.get("angle", 0.0) or 0.0),
+        )
+
+    def _selected_gradient_target(self):
+        """(layer, parent group or None) for the picked gradient mask / part."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        stack = getattr(self, "_mask_layer_stack", None)
+        if panel is None or stack is None or not getattr(stack, "layers", None):
+            return None, None
+        idx = panel.active_mask_index()
+        if idx is None or not (0 <= idx < len(stack.layers)):
+            return None, None
+        layer = stack.layers[idx]
+        parent = None
+        ci = panel.active_component_index() if hasattr(panel, "active_component_index") else None
+        if ci is not None and getattr(layer, "is_group", False):
+            comps = list(getattr(layer, "components", []) or [])
+            if not (0 <= ci < len(comps)):
+                return None, None
+            parent, layer = layer, comps[ci]
+        elif getattr(layer, "is_group", False):
+            return None, None  # a whole group: no single gradient to grab
+        kind = getattr(layer, "kind", "")
+        params = getattr(layer, "gradient_params", None)
+        if kind not in ("linear", "radial") or not isinstance(params, dict) or not params:
+            return None, None
+        return layer, parent
+
+    def _sync_gradient_handles(self) -> None:
+        """Show handles for the picked gradient mask, or take them down.
+
+        Shown only on the Masks tab of the open editor, with the mask picked
+        (its sliders showing) and no tool armed -- a tool owns the photo.
+        """
+        gv = getattr(self, "gpu_view", None)
+        if gv is None or not hasattr(gv, "set_gradient_handles"):
+            return
+        if getattr(self, "_gradient_edit", None) is not None:
+            return  # mid-drag: the drag owns the handles
+        panel = getattr(self, "single_image_adjust_panel", None)
+        layer = None
+        if (
+            panel is not None
+            and getattr(self, "_adjust_overlay_visible", False)
+            and getattr(self, "view_mode", "single") == "single"
+            and self._masks_tab_is_forward()
+            and panel.mask_layer_mode() is None
+            and panel.dodge_burn_mode() is None
+            and getattr(panel, "mask_is_picked", lambda: True)()
+        ):
+            layer, _parent = self._selected_gradient_target()
+        if layer is None:
+            gv.clear_gradient_handles()
+            return
+        gv.set_gradient_handles(layer.kind, dict(layer.gradient_params))
+
+    def _on_gradient_handle_dragged(self, kind: str, params: dict, is_end: bool) -> None:
+        """A placed gradient's handle moved: rebuild its mask from the new shape.
+
+        Painting the user did on the gradient (Add / Erase with the brush) is
+        kept: on the first tick the difference between the layer and the
+        gradient it was made from is set aside, and added back to every
+        rebuilt gradient -- otherwise moving the gradient would wipe it.
+        """
+        import numpy as np
+
+        panel = getattr(self, "single_image_adjust_panel", None)
+        mask_shape = self._dodge_burn_mask_shape()
+        session = getattr(self, "_gradient_edit", None)
+        if session is None:
+            layer, parent = self._selected_gradient_target()
+            if layer is None or panel is None or mask_shape is None or layer.kind != kind:
+                return
+            fh, fw = int(mask_shape[0]), int(mask_shape[1])
+            residual = None
+            alpha = getattr(layer, "alpha", None)
+            if alpha is not None:
+                try:
+                    from raw_mask_layers import resize_alpha_to
+
+                    cur = np.asarray(alpha, dtype=np.float32)
+                    if cur.shape[:2] != (fh, fw):
+                        cur = resize_alpha_to(cur, fh, fw)
+                    base = self._gradient_alpha_from_params(
+                        kind, dict(layer.gradient_params), fh, fw
+                    )
+                    diff = cur - base
+                    if float(np.abs(diff).max()) > (2.0 / 255.0):
+                        residual = np.ascontiguousarray(diff, dtype=np.float32)
+                except Exception:
+                    residual = None
+            session = {"layer": layer, "parent": parent, "residual": residual}
+            self._gradient_edit = session
+            if hasattr(panel, "force_mask_overlay_visible"):
+                panel.force_mask_overlay_visible()
+        layer, parent = session["layer"], session["parent"]
+        if mask_shape is None:
+            return
+        mh, mw = int(mask_shape[0]), int(mask_shape[1])
+        if not is_end:
+            # Same budget as drawing a gradient: build at overlay size
+            # mid-drag, full size on release.
+            drag_max = int(self._MASK_OVERLAY_STROKE_MAX_DIM or 0)
+            longest = max(mh, mw)
+            if drag_max > 0 and longest > drag_max:
+                sc = drag_max / float(longest)
+                mh, mw = max(2, int(round(mh * sc))), max(2, int(round(mw * sc)))
+        alpha = self._gradient_alpha_from_params(kind, params, mh, mw)
+        residual = session.get("residual")
+        if residual is not None:
+            if residual.shape[:2] != (mh, mw):
+                from raw_mask_layers import resize_alpha_to
+
+                residual = resize_alpha_to(residual, mh, mw)
+            alpha = np.clip(alpha + residual, 0.0, 1.0)
+        layer.alpha = np.ascontiguousarray(alpha, dtype=np.float32)
+        layer.gradient_params = dict(params)
+        layer.touch()
+        if parent is not None:
+            parent.touch()
+        if not is_end:
+            self._sync_mask_layer_overlay(max_dim=self._MASK_OVERLAY_STROKE_MAX_DIM)
+            return
+        self._gradient_edit = None
+        if panel is not None and hasattr(panel, "refresh_mask_row_icon"):
+            panel.refresh_mask_row_icon()
+        self._sync_mask_layer_overlay()
+        if panel is not None:
+            self._on_adjust_panel_editing_finished(panel.get_adjustments())
+        self._sync_gradient_handles()
 
     def _on_mask_component_move(
         self, src_group_index: int, comp_index: int, dst_top_index: int
@@ -26862,6 +27166,66 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if buf is not None and hasattr(buf, "shape") and getattr(buf, "ndim", 0) == 3:
             return buf
         return None
+
+    def _smart_refine_source_rgb(self):
+        """Display-referred RGB for Smart Refine color, luminance, and edges.
+
+        The segmentation buffer is scene-linear and can exceed 1.0. Lab and
+        luminance matching have to see the picture the user clicked, so RAW
+        (and 8-bit sources that were linearized for the edit base) are encoded
+        with the current adjustments. 16-bit raster bases are already
+        display-referred and are only clipped into [0, 1].
+        """
+        import numpy as np
+
+        sample = self._ai_mask_source_rgb()
+        if sample is None:
+            return None
+        path = str(getattr(self, "current_file_path", "") or "")
+        base = getattr(self, "_adjust_preview_base_rgb", None)
+        panel = getattr(self, "single_image_adjust_panel", None)
+        adj = {}
+        try:
+            if panel is not None:
+                adj = panel.get_adjustments() or {}
+        except Exception:
+            adj = {}
+        try:
+            from common_image_loader import is_raw_file
+
+            raw = bool(path) and is_raw_file(path)
+        except Exception:
+            raw = False
+        base_u8 = base is not None and getattr(base, "dtype", None) == np.uint8
+        # _ai_mask_source_rgb() allocates a new geometry buffer every call, so
+        # id(sample) never hits. Key off the edit base and the adjustments that
+        # produced the display encode.
+        cache_key = (
+            id(base) if base is not None else id(sample),
+            getattr(base, "shape", None) if base is not None else getattr(sample, "shape", None),
+            bool(getattr(self, "_crop_preview_uncropped", False)),
+            raw,
+            base_u8,
+            repr(sorted(
+                (str(k), adj.get(k)) for k in adj if not isinstance(adj.get(k), (dict, list))
+            )),
+        )
+        cached = getattr(self, "_smart_refine_rgb_cache", None)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
+        arr = np.asarray(sample)
+        try:
+            if raw or base_u8:
+                from raw_edit_pipeline import linear_to_display_uint8
+
+                display = linear_to_display_uint8(arr, adj).astype(np.float32) * np.float32(1.0 / 255.0)
+            else:
+                display = np.clip(arr.astype(np.float32), 0.0, 1.0)
+        except Exception:
+            display = np.clip(arr.astype(np.float32), 0.0, 1.0)
+        display = np.ascontiguousarray(display, dtype=np.float32)
+        self._smart_refine_rgb_cache = (cache_key, display)
+        return display
 
     def _on_mask_ai_requested(self, kind: str) -> None:
         """One-shot AI mask (Subject / Sky / Depth / Blur background)."""
@@ -27092,10 +27456,27 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         if kind == "sam_encode":
             if result is None:
-                self._show_status("Click-to-select unavailable.", 4000)
+                self._show_status("Smart Object click-to-select unavailable.", 4000)
                 return
             self._sam_predictor = result
-            self._show_status("Click the photo to select something.", 3000)
+            self._show_status("Click the photo to select an object.", 3000)
+            return
+
+        if kind == "smart_depth":
+            if result is None:
+                self._show_status("Depth estimation unavailable for Smart Refine.", 3500)
+                return
+            import numpy as _np
+
+            depth_arr = _np.ascontiguousarray(result, dtype=_np.float32)
+            self._smart_depth_cache = (file_path, depth_arr)
+            stack = getattr(self, "_mask_layer_stack", None)
+            if stack is not None:
+                for _i, _lyr in enumerate(stack.layers):
+                    _sr = getattr(_lyr, "smart_refine", None)
+                    if isinstance(_sr, dict) and _sr.get("depth_enabled"):
+                        self._recompute_smart_refine_layer(_lyr)
+            self._show_status("Depth map ready — Smart Refine updated.", 2500)
             return
 
         if result is None:
@@ -27152,7 +27533,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # alternative to Depth, which grades by distance rather than
             # selecting a thing, so Depth does not get the suggestion.
             hint = (
-                " Use AI Selection to pick a specific object."
+                " Use Smart Object to pick a specific object."
                 if kind in ("subject", "sky")
                 else ""
             )
@@ -27167,13 +27548,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._commit_bokeh_layer(result, already_grown=True)
             return
 
-        self._add_mask_layer_from_alpha(
+        if kind == "depth":
+            import numpy as _np
+
+            self._smart_depth_cache = (
+                file_path,
+                _np.ascontiguousarray(result, dtype=_np.float32),
+            )
+
+        layer = self._add_mask_layer_from_alpha(
             result, name=chosen_label, source=kind
         )
+        if kind == "subject" and layer is not None:
+            self._attach_smart_refine_to_layer(layer, result, click_xy=None)
         self._show_status(
             f"{chosen_label} mask added "
             f"({coverage * 100:.0f}% of the frame). "
-            "Use Paint / Erase to refine it.",
+            "Use Smart Refine or Brush / Erase to fine-tune.",
             3500,
         )
 
@@ -27719,27 +28110,229 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ):
             import numpy as np
 
-            target.alpha = np.ascontiguousarray(alpha, dtype=np.float32)
-            target.touch()
+            raw_alpha = np.ascontiguousarray(alpha, dtype=np.float32)
+            target._smart_base_alpha = raw_alpha
+            if not isinstance(getattr(target, "smart_refine", None), dict):
+                self._attach_smart_refine_to_layer(target, raw_alpha, click_xy=(mx, my))
+            else:
+                self._recompute_smart_refine_layer(target)
             panel.set_mask_layer_stack(stack)
             self._sync_mask_layer_overlay()
             self._on_adjust_panel_editing_finished(panel.get_adjustments())
             n_pos = sum(1 for l in labels if l == 1)
             n_neg = sum(1 for l in labels if l == 0)
             self._show_status(
-                f"AI Selection refined ({n_pos} include, {n_neg} exclude) — "
+                f"Smart Object refined ({n_pos} include, {n_neg} exclude) — "
                 "Left-click to add, Right-click or Alt+click to exclude.",
                 3500,
             )
         else:
             self._sam_layer = self._add_mask_layer_from_alpha(
-                alpha, name="AI Selection", source="sam"
+                alpha, name="Smart Object", source="sam"
             )
+            if self._sam_layer is not None:
+                self._attach_smart_refine_to_layer(
+                    self._sam_layer, alpha, click_xy=(mx, my)
+                )
             self._show_status(
-                "AI Selection added — Left-click to add more, Right-click or Alt+click to exclude.",
+                "Smart Object added — Left-click to add more, Right-click or Alt+click to exclude, "
+                "or adjust Smart Refine cues.",
                 3500,
             )
         return True
+
+    def _get_cached_smart_depth(self):
+        """Return cached float32 depth map for the current photo, or None."""
+        cache = getattr(self, "_smart_depth_cache", None)
+        cur = str(getattr(self, "current_file_path", "") or "")
+        if isinstance(cache, tuple) and len(cache) == 2 and cache[0] == cur:
+            return cache[1]
+        return None
+
+    def _attach_smart_refine_to_layer(self, layer, raw_alpha, *, click_xy=None) -> None:
+        """Seed Smart Refine (AI + Edge Snap on; Depth/Color/Luma opt-in) on a layer."""
+        import numpy as np
+        from raw_smart_object import (
+            compose_smart_object_alpha,
+            default_smart_refine_params,
+            sample_smart_seed,
+        )
+
+        raw = np.ascontiguousarray(raw_alpha, dtype=np.float32)
+        layer._smart_base_alpha = raw
+        rgb = self._smart_refine_source_rgb()
+        depth_map = self._get_cached_smart_depth()
+        params = default_smart_refine_params()
+        params.update(
+            sample_smart_seed(rgb, raw, click_xy=click_xy, depth_map=depth_map)
+        )
+        layer.smart_refine = params
+        refined = compose_smart_object_alpha(raw, rgb, params, depth_map=depth_map)
+        layer.alpha = np.ascontiguousarray(refined, dtype=np.float32)
+        layer.touch()
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if panel is not None and hasattr(panel, "_sync_mask_smart_refine_from_layer"):
+            panel._sync_mask_smart_refine_from_layer(layer)
+        self._sync_mask_layer_overlay()
+
+    def _prepare_smart_refine_inputs(self, layer):
+        import numpy as np
+        from raw_smart_object import sample_seed_depth_only, sample_smart_seed
+
+        params = getattr(layer, "smart_refine", None)
+        if not isinstance(params, dict):
+            return None
+        base = getattr(layer, "_smart_base_alpha", None)
+        if base is None:
+            base = np.ascontiguousarray(layer.alpha, dtype=np.float32)
+            layer._smart_base_alpha = base
+        rgb = self._smart_refine_source_rgb()
+        if rgb is not None and tuple(base.shape[:2]) != tuple(rgb.shape[:2]):
+            from raw_mask_layers import resize_alpha_to
+
+            base = resize_alpha_to(base, int(rgb.shape[0]), int(rgb.shape[1])).copy()
+            layer._smart_base_alpha = base
+        depth_map = self._get_cached_smart_depth()
+        if params.get("seed_lab") is None or params.get("seed_luma") is None:
+            seed = sample_smart_seed(rgb, base, depth_map=depth_map)
+            for k, v in seed.items():
+                if params.get(k) is None:
+                    params[k] = v
+        if depth_map is not None and params.get("seed_depth") is None:
+            params["seed_depth"] = sample_seed_depth_only(
+                depth_map, base, params.get("seed_xy")
+            )
+        return base, rgb, dict(params), depth_map
+
+    def _apply_smart_refine_alpha(self, layer, refined) -> None:
+        import numpy as np
+
+        if refined is None:
+            return
+        layer.alpha = np.ascontiguousarray(refined, dtype=np.float32)
+        layer.touch()
+        self._sync_mask_layer_overlay()
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if panel is not None:
+            self._on_adjust_panel_preview_changed(panel.get_adjustments())
+
+    def _recompute_smart_refine_layer(self, layer) -> None:
+        """Re-run multi-cue fusion on ``layer`` and refresh overlay + preview."""
+        from raw_smart_object import compose_smart_object_alpha
+
+        prepared = self._prepare_smart_refine_inputs(layer)
+        if prepared is None:
+            return
+        base, rgb, params, depth_map = prepared
+        refined = compose_smart_object_alpha(base, rgb, params, depth_map=depth_map)
+        self._apply_smart_refine_alpha(layer, refined)
+
+    def _invalidate_smart_refine(self) -> None:
+        """Drop any in-flight Smart Refine result and cancel a pending restart."""
+        timer = getattr(self, "_smart_refine_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._smart_refine_pending_index = -1
+        self._smart_refine_token = int(getattr(self, "_smart_refine_token", 0)) + 1
+        self._smart_refine_path = ""
+
+    def _schedule_smart_refine_recompute(self, layer_index: int) -> None:
+        self._smart_refine_pending_index = int(layer_index)
+        # Ignore a result that finishes during the debounce; the restart below
+        # will compute the slider value the user actually left.
+        self._smart_refine_token = int(getattr(self, "_smart_refine_token", 0)) + 1
+        timer = getattr(self, "_smart_refine_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._start_smart_refine_worker)
+            self._smart_refine_timer = timer
+        timer.start(40)
+
+    def _start_smart_refine_worker(self) -> None:
+        import numpy as np
+
+        stack = getattr(self, "_mask_layer_stack", None)
+        idx = int(getattr(self, "_smart_refine_pending_index", -1))
+        if stack is None or not (0 <= idx < len(stack.layers)):
+            return
+        layer = stack.layers[idx]
+        prepared = self._prepare_smart_refine_inputs(layer)
+        if prepared is None:
+            return
+        base, rgb, params, depth_map = prepared
+        token = int(getattr(self, "_smart_refine_token", 0)) + 1
+        self._smart_refine_token = token
+        file_path = str(getattr(self, "current_file_path", "") or "")
+        self._smart_refine_path = file_path
+        signals = _SmartRefineSignals()
+        signals.finished.connect(self._on_smart_refine_finished)
+        self._smart_refine_signals = signals
+        worker = _SmartRefineWorker(
+            token,
+            idx,
+            np.ascontiguousarray(base, dtype=np.float32),
+            None if rgb is None else np.ascontiguousarray(rgb, dtype=np.float32),
+            params,
+            None if depth_map is None else np.ascontiguousarray(depth_map, dtype=np.float32),
+            signals,
+            file_path,
+        )
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_smart_refine_finished(self, token: int, layer_index: int, refined, file_path: str = "") -> None:
+        if int(token) != int(getattr(self, "_smart_refine_token", 0)):
+            return
+        current = str(getattr(self, "current_file_path", "") or "")
+        if str(file_path or "") != current:
+            return
+        stack = getattr(self, "_mask_layer_stack", None)
+        if stack is None or not (0 <= int(layer_index) < len(stack.layers)):
+            return
+        self._apply_smart_refine_alpha(stack.layers[int(layer_index)], refined)
+
+    def _on_mask_smart_refine_changed(self, layer_index: int, params: dict) -> None:
+        """Handle live Smart Refine toggle/slider updates from the Masks panel."""
+        stack = getattr(self, "_mask_layer_stack", None)
+        if stack is None or not (0 <= int(layer_index) < len(stack.layers)):
+            return
+        layer = stack.layers[int(layer_index)]
+        layer.smart_refine = dict(params)
+        if params.get("depth_enabled") and self._get_cached_smart_depth() is None:
+            self._request_smart_depth_async()
+        self._schedule_smart_refine_recompute(int(layer_index))
+
+    def _request_smart_depth_async(self) -> None:
+        """Compute DA3-Small depth map once in the background for Smart Refine Depth."""
+        if getattr(self, "_ai_mask_busy", False):
+            return
+        mask_shape = self._dodge_burn_mask_shape()
+        rgb = self._ai_mask_source_rgb()
+        if mask_shape is None or rgb is None:
+            return
+        try:
+            import raw_ai_masks
+        except Exception:
+            return
+        if not raw_ai_masks.ai_masks_enabled():
+            return
+        ready = bool(raw_ai_masks.op_is_ready("depth"))
+        self._ai_mask_busy = True
+        self._set_ai_mask_buttons_enabled(False)
+        self._show_status("Estimating depth for Smart Refine…", 0)
+        self._begin_ai_mask_busy("depth", downloading=not ready, download_op="depth")
+        signals = _AIMaskSignals()
+        signals.finished.connect(self._on_ai_mask_finished)
+        self._ai_mask_signals = signals
+        worker = _AIMaskWorker(
+            self._ai_mask_token,
+            str(getattr(self, "current_file_path", "") or ""),
+            "smart_depth",
+            rgb,
+            mask_shape,
+            signals,
+        )
+        _get_bg_thread_pool().start(worker)
 
     def _reset_ai_mask_state(self) -> None:
         """Drop per-image AI mask state (call on file change)."""
@@ -27748,6 +28341,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._sam_points = []
         self._sam_labels = []
         self._sam_layer = None
+        self._smart_depth_cache = None
+        self._invalidate_smart_refine()
         try:
             from raw_ai_masks import release_bokeh_sam_predictor, release_sessions
 
@@ -27777,6 +28372,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 except Exception:
                     pass
         self._mask_layer_stack = None
+        self._invalidate_smart_refine()
         panel = getattr(self, "single_image_adjust_panel", None)
         if panel is not None and hasattr(panel, "set_mask_layer_stack"):
             try:
@@ -27819,6 +28415,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _on_mask_selection_changed(self) -> None:
         """Selecting a different mask row updates the visible overlay."""
         self._sync_mask_layer_overlay()
+        self._sync_gradient_handles()
         # Deleting a row goes through here too, which is what re-enables a
         # tool once its mask is gone.
         self._sync_ai_tool_availability()
@@ -27844,10 +28441,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 gv.set_click_tool_mode(mode == "ai_click")
             if mode in ("paint", "erase"):
                 self._sync_dodge_burn_brush_cursor()
-                # Add / Erase button arming must latch like P: otherwise
-                # the blank cursor appears but only mouse-down paints.
-                if hasattr(gv, "begin_latched_paint"):
-                    gv.begin_latched_paint()
+                # Arming readies the mask brush; it paints only while the
+                # mouse button is down. It used to latch the hover-paint
+                # gate, so merely moving the pointer across the photo after
+                # pressing P (or clicking Brush) laid down coverage.
+                if hasattr(gv, "is_paint_latched") and gv.is_paint_latched():
+                    gv.end_key_paint()
             elif mode is not None and mode not in ("linear", "radial"):
                 self._sync_dodge_burn_brush_cursor()
             elif not self._any_brush_tool_armed() and hasattr(gv, "end_key_paint"):
@@ -27877,8 +28476,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         stack = getattr(self, "_mask_layer_stack", None)
         layers = list(getattr(stack, "layers", []) or [])
-        if not layers:
-            # No mask stack: whatever the dodge/burn overlay wants to show.
+        if not layers or not self._masks_tab_is_forward():
+            # No mask stack, or not on the Masks tab: the overlay is the Local
+            # (dodge / burn / heal) mask. Global's Mask (M) shows its own
+            # strokes, not a mask layer from another tab.
             self._sync_dodge_burn_mask_overlay()
             return
         if not panel.dodge_burn_show_mask():
@@ -27923,9 +28524,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                             touched = True
                     return touched
                 alpha = getattr(layer, "alpha", None)
-                if alpha is None or tuple(getattr(alpha, "shape", ())[:2]) == (mh, mw):
+                base = getattr(layer, "_smart_base_alpha", None)
+                alpha_ok = alpha is not None and tuple(getattr(alpha, "shape", ())[:2]) == (mh, mw)
+                base_ok = base is None or tuple(getattr(base, "shape", ())[:2]) == (mh, mw)
+                if alpha_ok and base_ok:
                     return False
-                layer.alpha = resize_alpha_to(alpha, mh, mw).copy()
+                if alpha is not None and not alpha_ok:
+                    layer.alpha = resize_alpha_to(alpha, mh, mw).copy()
+                if base is not None and not base_ok:
+                    layer._smart_base_alpha = resize_alpha_to(base, mh, mw).copy()
                 layer.touch()
                 return True
 
@@ -28042,6 +28649,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     from raw_mask_layers import resize_alpha_to
 
                     target_l.alpha = resize_alpha_to(target_l.alpha, mh, mw).copy()
+                    base = getattr(target_l, "_smart_base_alpha", None)
+                    if base is not None and tuple(base.shape[:2]) != (mh, mw):
+                        target_l._smart_base_alpha = resize_alpha_to(base, mh, mw).copy()
                     target_l.touch()
 
             mx, my = self._map_adjust_display_point_to_buffer(pt, mw, mh)
@@ -28305,13 +28915,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if gv is not None and hasattr(gv, "end_key_paint"):
                 gv.end_key_paint()
 
-        armed = panel.toggle_mask_layer_mode(want)
-        if armed:
-            if gv is not None and hasattr(gv, "begin_latched_paint"):
-                gv.begin_latched_paint()
-            elif gv is not None and hasattr(gv, "begin_key_paint"):
-                gv.begin_key_paint()
-        elif gv is not None and hasattr(gv, "end_key_paint"):
+        # Armed or put away, the hover-paint gate stays shut: a mask brush
+        # paints only while the mouse button is down (click or drag), so
+        # pressing P and then moving to the photo does not paint on the way.
+        panel.toggle_mask_layer_mode(want)
+        if gv is not None and hasattr(gv, "end_key_paint"):
             gv.end_key_paint()
         return True
 
@@ -28450,6 +29058,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._dodge_burn_luma_guide = None
         self._spot_heal_mask = None
         self._mask_layer_stack = None
+        self._invalidate_smart_refine()
         panel = getattr(self, "single_image_adjust_panel", None)
         if panel is not None:
             panel.set_dodge_burn_mask_present(False)
@@ -28676,19 +29285,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             panel.set_crop_insets(0.0, 0.0, 0.0, 0.0, emit=not panel.is_crop_mode())
 
     def _on_dodge_burn_mask_toggled(self, show: bool) -> None:
-        # Route to whichever overlay the user is currently working on:
-        # - Global Dodge/Burn/Heal tool armed, OR Global tab forward with a
-        #   Dodge/Burn/Heal mask present → show/hide the Dodge/Burn/Heal overlay
-        #   even if the photo also has Mask Layers on the Masks tab!
-        # - Otherwise, if Mask Layers exist → show/hide the Mask Layers overlay.
+        # Each tab shows its own mask:
+        # - Local / Global / Looks forward, or a dodge/burn/heal brush armed
+        #   → the Local (dodge / burn / heal) overlay.
+        # - Masks forward with mask layers → the selected layer's overlay.
         panel = getattr(self, "single_image_adjust_panel", None)
         gv = getattr(self, "gpu_view", None)
         db_armed = panel is not None and panel.dodge_burn_mode() is not None
-        has_db_data = (
-            getattr(self, "_dodge_burn_mask", None) is not None
-            or getattr(self, "_spot_heal_mask", None) is not None
-        )
-        if db_armed or (not self._masks_tab_is_forward() and has_db_data):
+        # Off the Masks tab, Mask (M) is the Local section's own mask --
+        # dodge / burn / heal coverage, or nothing if none is painted -- never
+        # a Masks-tab layer the user is not looking at.
+        if db_armed or not self._masks_tab_is_forward():
             if not show and gv is not None and hasattr(gv, "hide_mask_overlay"):
                 gv.hide_mask_overlay()
                 return
@@ -28936,6 +29543,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         try:
             from raw_dodge_burn import (
                 DodgeBurnMask,
+                circular_brush_falloff,
                 edge_snap_region,
                 erase_brush,
                 stamp_brush,
@@ -29896,8 +30504,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """
         def _clean(d):
             out = {}
+            no_lut = not (d or {}).get("CreativeLUTName")
             for k, v in (d or {}).items():
                 if k.endswith("_obj"):
+                    continue
+                # Absent, None and "" are the same edit. The panel reports
+                # CreativeLUTName="" / CreativeLUTWorkingSpace="Rec709" with
+                # no LUT, the sidecar stores neither, so every no-op commit
+                # (panel open/close, a repeated release) counted as a change:
+                # it rewrote the XMP and stacked an undo step equal to the
+                # current state, leaving Cmd+Z one step behind.
+                if v is None or v == "":
+                    continue
+                if no_lut and k.startswith("CreativeLUT"):
                     continue
                 if isinstance(v, float):
                     out[k] = round(v, 6)
@@ -29935,20 +30554,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # it used to be bound only inside the undo branch -- so with undo
             # tracking disabled the comparison would have raised NameError.
             old_adj = load_adjustments_for_file(path)
-            if not getattr(self, "_disable_undo_tracking", False):
-                if not hasattr(self, "_undo_stack"):
-                    self._undo_stack = {}
-                history = self._undo_stack.setdefault(path, [])
-                # Copy so later loads/writes cannot mutate a stacked snapshot.
-                snap = dict(old_adj)
-                if not history or history[-1] != snap:
-                    history.append(snap)
-                    if len(history) > 50:
-                        history.pop(0)
-                    # A new edit invalidates the redo branch for this image.
-                    redo_map = getattr(self, "_redo_stack", None)
-                    if isinstance(redo_map, dict):
-                        redo_map.pop(path, None)
 
             # Persist PNG for XMP only here — preview ticks use an in-memory
             # fingerprint via _dodge_burn_overlay_adj (no encode per slider).
@@ -30015,6 +30620,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self._skip_editing_finished_side_effects = True
             else:
                 self._skip_editing_finished_side_effects = False
+                # One undo step per change that is actually written. This used
+                # to be recorded before the no-change check, so the extra
+                # editing_finished calls (panel open/close, a second emit for
+                # the same release) stacked the CURRENT state on top: the first
+                # Cmd+Z then did nothing and every later one undid the edit
+                # before the one the user meant.
+                if not getattr(self, "_disable_undo_tracking", False):
+                    self._record_undo_step(path, old_adj)
                 write_xmp_adjustments_for_file(path, adj)
                 self._mark_self_xmp_write(path)
         except Exception as exc:
@@ -30031,7 +30644,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         cleared = is_default_adjustments_for_sidecar(adj)
         self._invalidate_gallery_edited_memo(path)
-        if not getattr(self, "_skip_editing_finished_side_effects", False):
+        # Was read below without ever being assigned (NameError on every
+        # slider release, so browse thumbs were never re-baked).
+        skip_side_effects = bool(getattr(self, "_skip_editing_finished_side_effects", False))
+        if not skip_side_effects:
             panel = getattr(self, "single_image_adjust_panel", None)
             if masks_save_blocked:
                 self._show_status(
@@ -31151,14 +31767,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         adj = panel.get_adjustments()
         new_angle = float(np.clip(angle, -45.0, 45.0))
+        old_angle = float(adj.get("CropAngle", 0.0) or 0.0)
         adj["CropAngle"] = new_angle
         panel.set_adjustments(adj)
         panel._emit_preview_and_save()
         if hasattr(self, "status_bar"):
-            self.status_bar.showMessage(
-                f"Auto straighten {new_angle:+.1f}°",
-                3500,
-            )
+            if new_angle == 0.0:
+                msg = (
+                    "Auto straighten: already level — Straighten reset to 0.0°"
+                    if abs(old_angle) > 1e-6
+                    else "Auto straighten: already level (0.0°)"
+                )
+            else:
+                msg = f"Auto straighten {new_angle:+.1f}°"
+            self.status_bar.showMessage(msg, 3500)
 
     @staticmethod
     def _export_watermark_kwargs(opts: dict | None) -> dict:
@@ -31654,6 +32276,63 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ):
             return
         self._export_queue_seq = seq + 1
+        # 2-stage batch pipeline: while photo N is editing/encoding/writing,
+        # prefetch photo N+1's XMP sidecar and unpack its RAW mosaic into the
+        # bounded UnpackedRaw stash so photo N+1 starts with near-zero I/O wait.
+        # Skipped when AI denoise/upscale is active to keep peak RAM conservative.
+        if (
+            len(queue) >= 2
+            and not bool(prefs.get("queue_ai_denoise"))
+            and not bool(prefs.get("queue_ai_upscale"))
+        ):
+            next_path = queue[1].get("path")
+            if next_path and os.path.isfile(next_path):
+                self._prefetch_next_export_item(next_path)
+
+    def _prefetch_next_export_item(self, next_path: str) -> None:
+        """Overlap photo N+1's XMP parse + RAW mosaic unpack with photo N's encode/write."""
+        norm = _norm_path(next_path)
+        if getattr(self, "_export_prefetch_path", None) == norm:
+            return
+        self._export_prefetch_path = norm
+        cancel_ev = getattr(self, "_export_prefetch_cancel", None)
+        if cancel_ev is not None:
+            cancel_ev.set()
+        ev = threading.Event()
+        self._export_prefetch_cancel = ev
+
+        def _do_prefetch() -> None:
+            if ev.is_set() or not getattr(self, "_export_queue_running", False):
+                return
+            try:
+                from raw_adjustments import load_adjustments_for_file
+
+                load_adjustments_for_file(next_path)
+            except Exception:
+                pass
+            if ev.is_set() or not getattr(self, "_export_queue_running", False):
+                return
+            try:
+                from common_image_loader import is_raw_file
+
+                if not is_raw_file(next_path):
+                    return
+                from enhanced_raw_processor import _rawpy_global_lock
+                from fast_raw_decode import unpack_raw
+                from rawpy_gil import warm_file_head
+
+                warm_file_head(next_path)
+                if ev.is_set() or not getattr(self, "_export_queue_running", False):
+                    return
+                unpack_raw(next_path, rawpy_lock=_rawpy_global_lock)
+            except Exception:
+                pass
+
+        class _ExportPrefetchTask(QRunnable):
+            def run(self_task) -> None:
+                _do_prefetch()
+
+        _get_bg_thread_pool().start(_ExportPrefetchTask())
 
     def _finish_export_queue_item(
         self, source_path: str, *, success: bool, cancelled: bool = False
@@ -31668,6 +32347,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         if cancelled:
             self._export_queue_running = False
+            ev = getattr(self, "_export_prefetch_cancel", None)
+            if ev is not None:
+                ev.set()
+            self._export_prefetch_path = None
             return
         queue = list(getattr(self, "_export_queue", []) or [])
         if queue and _norm_path(queue[0].get("path")) == _norm_path(source_path):
@@ -38923,6 +39606,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if self._is_exif_sort_ready():
                 self.toggle_view_mode()
 
+    def _record_undo_step(self, path: str, before: dict) -> None:
+        """Push the pre-edit state for ``path``; a new edit drops its redo branch."""
+        if not hasattr(self, "_undo_stack"):
+            self._undo_stack = {}
+        history = self._undo_stack.setdefault(path, [])
+        # Copy so later loads/writes cannot mutate a stacked snapshot.
+        snap = dict(before or {})
+        if not history or not self._adjustments_match(history[-1], snap):
+            history.append(snap)
+            if len(history) > 50:
+                history.pop(0)
+        redo_map = getattr(self, "_redo_stack", None)
+        if isinstance(redo_map, dict):
+            redo_map.pop(path, None)
+
     def _shortcut_activate_undo(self) -> None:
         if self._shortcut_blocked_by_text_input():
             return
@@ -39150,34 +39848,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     panel.toggle_dodge_burn_show_mask()
                     return True
             if key == Qt.Key.Key_O and not ctrl_or_cmd:
+                # O (with or without Shift) shows / hides the mask overlay.
+                # There is one overlay style now -- a colour tint, colour
+                # chosen by right-clicking Overlay -- so Shift+O no longer
+                # cycles verification modes.
                 if panel is not None:
-                    shift_held = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
-                    if shift_held:
-                        gv = getattr(self, "gpu_view", None)
-                        if gv is not None and hasattr(gv, "cycle_mask_overlay_mode"):
-                            new_mode = gv.cycle_mask_overlay_mode()
-                            if hasattr(panel, "set_mask_overlay_mode_ui"):
-                                panel.set_mask_overlay_mode_ui(new_mode)
-                            if not panel.dodge_burn_show_mask() and hasattr(
-                                panel, "force_mask_overlay_visible"
-                            ):
-                                panel.force_mask_overlay_visible()
-                            self._sync_mask_layer_overlay()
-                            mode_names = {
-                                "color": "Color Overlay",
-                                "color_bw": "Color on B&W",
-                                "white_on_black": "White on Black",
-                                "image_on_black": "Image on Black",
-                                "image_on_white": "Image on White",
-                            }
-                            self._show_status(
-                                f"Mask overlay: {mode_names.get(new_mode, new_mode)}",
-                                2200,
-                            )
-                            return True
-                    else:
-                        panel.toggle_dodge_burn_show_mask()
-                        return True
+                    panel.toggle_dodge_burn_show_mask()
+                    return True
             brush_mode = {
                 Qt.Key.Key_D: "dodge",
                 Qt.Key.Key_B: "burn",
@@ -39234,6 +39911,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             else:
                 label = LABEL_KEY_MAP.get(key - Qt.Key.Key_0, "")
             if label:
+                if vm == "gallery" and not self._gallery_has_selection():
+                    self._show_status("Select photos in gallery first to apply a color label", 2500)
+                    return True
                 self.label_current_image(label)
                 return True
 
@@ -39242,6 +39922,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return True
         
         if key == Qt.Key.Key_Space:
+            if vm == "gallery":
+                if self._gallery_keyboard_open_selected():
+                    return True
             if vm == "compare":
                 self._compare_toggle_zoom_mode_a()
                 return True
@@ -39270,6 +39953,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self.toggle_zoom()
                 return True
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if vm == "gallery":
+                if self._gallery_keyboard_open_selected():
+                    return True
             if vm == "single" and self._filmstrip_handles_input():
                 bar = self._filmstrip_bar()
                 if bar:
@@ -39304,6 +39990,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 else:
                     self._request_clear_gallery_selection()
                 return True
+            if vm == "gallery":
+                ov = getattr(self, "gallery_search_overlay", None)
+                if ov is not None and ov.is_expanded():
+                    ov.set_expanded(False, animate=True)
+                    ov.search_input.clearFocus()
+                    return True
+                if self._gallery_has_active_top_filters():
+                    self._on_top_search_clear_all()
+                    return True
             self._shortcut_activate_escape()
             return True
         elif key == Qt.Key.Key_F:
@@ -39326,22 +40021,63 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self._shortcut_activate_adjust_panel()
                 return True
         elif key == Qt.Key.Key_Left:
+            if vm == "gallery":
+                self._gallery_keyboard_move(
+                    "left",
+                    extend_selection=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+                )
+                return True
             self._shortcut_activate_nav_prev()
             return True
         elif key == Qt.Key.Key_Right:
+            if vm == "gallery":
+                self._gallery_keyboard_move(
+                    "right",
+                    extend_selection=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+                )
+                return True
             self._shortcut_activate_nav_next()
+            return True
+        elif key in (
+            Qt.Key.Key_PageUp,
+            Qt.Key.Key_PageDown,
+            Qt.Key.Key_Home,
+            Qt.Key.Key_End,
+        ) and vm == "gallery":
+            self._gallery_keyboard_page_scroll(key)
             return True
         elif key == Qt.Key.Key_C:
             if not (modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)):
                 self._shortcut_activate_compare()
                 return True
         elif key == Qt.Key.Key_Z and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self._shortcut_activate_undo()
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self._shortcut_activate_redo()
+            else:
+                self._shortcut_activate_undo()
             return True
         elif key == Qt.Key.Key_Up:
+            if vm == "gallery" and (
+                self._gallery_has_selection()
+                or bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+            ):
+                self._gallery_keyboard_move(
+                    "up",
+                    extend_selection=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+                )
+                return True
             self._shortcut_activate_gallery_up()
             return True
         elif key == Qt.Key.Key_Down:
+            if vm == "gallery" and (
+                self._gallery_has_selection()
+                or bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+            ):
+                self._gallery_keyboard_move(
+                    "down",
+                    extend_selection=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+                )
+                return True
             self._shortcut_activate_gallery_down()
             return True
         # Handle H (Histogram) separately to ensure it works even when no image is loaded
@@ -39362,6 +40098,133 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 return True
 
         return False
+
+    def _gallery_has_active_top_filters(self) -> bool:
+        return bool(
+            getattr(self, "_top_facet_person", None)
+            or getattr(self, "_top_facet_place", None)
+            or getattr(self, "_top_facet_color_label", None)
+            or getattr(self, "_top_facet_custom_label", None)
+            or getattr(self, "_top_facet_quick", None)
+            or getattr(self, "_last_semantic_query", "")
+            or getattr(self, "_gallery_rating_filter_min", 0)
+        )
+
+    def _gallery_keyboard_move(self, direction: str, *, extend_selection: bool = False) -> bool:
+        """Row-aware keyboard cursor movement in Gallery mode (Left/Right/Up/Down + Shift)."""
+        files = self._gallery_files_for_display()
+        if not files:
+            return False
+        gj = getattr(self, "gallery_justified", None)
+        n = len(files)
+
+        # Anchor cursor at current keyboard focus, active selection, current file, or first visible.
+        anchor = (
+            getattr(self, "_gallery_kbd_cursor", None)
+            or getattr(self, "_gallery_selection_anchor", None)
+            or getattr(self, "current_file_path", None)
+        )
+        cur_idx = -1
+        if anchor:
+            norm_a = _norm_path(anchor)
+            for i, p in enumerate(files):
+                if _norm_path(p) == norm_a:
+                    cur_idx = i
+                    break
+        if cur_idx < 0:
+            if gj is not None and hasattr(gj, "_visible_index_range"):
+                cur_idx = max(0, min(n - 1, int(gj._visible_index_range()[0])))
+            else:
+                cur_idx = 0
+
+        if direction == "left":
+            new_idx = max(0, cur_idx - 1)
+        elif direction == "right":
+            new_idx = min(n - 1, cur_idx + 1)
+        else:
+            # Up/Down: use actual justified-layout tile geometry to find the closest
+            # tile on the previous/next row by horizontal center.
+            items = getattr(gj, "_gallery_layout_items", None) if gj is not None else None
+            new_idx = None
+            if items and 0 <= cur_idx < len(items):
+                cur_rect = items[cur_idx].rect
+                cur_cx = cur_rect.center().x()
+                cur_y = cur_rect.top()
+                target_row_y = None
+                best_dx = 10**9
+                scan = range(cur_idx - 1, -1, -1) if direction == "up" else range(cur_idx + 1, len(items))
+                for j in scan:
+                    rj = items[j].rect
+                    if direction == "up":
+                        if rj.top() >= cur_y - 4:
+                            continue
+                    else:
+                        if rj.top() <= cur_y + 4:
+                            continue
+                    if target_row_y is None:
+                        target_row_y = rj.top()
+                    elif abs(rj.top() - target_row_y) > 8:
+                        break
+                    dx = abs(rj.center().x() - cur_cx)
+                    if dx < best_dx:
+                        best_dx = dx
+                        new_idx = j
+            if new_idx is None:
+                step = gj._approx_items_per_row() if gj is not None and hasattr(gj, "_approx_items_per_row") else 4
+                new_idx = max(0, cur_idx - step) if direction == "up" else min(n - 1, cur_idx + step)
+
+        target_path = files[new_idx]
+        self._gallery_kbd_cursor = target_path
+        if extend_selection and hasattr(self, "_gallery_shift_click_selection"):
+            if not getattr(self, "_gallery_selection_anchor", None):
+                self._gallery_selection_anchor = files[cur_idx]
+            self._gallery_shift_click_selection(target_path)
+        else:
+            self._gallery_selected_paths = {_norm_path(target_path)}
+            self._gallery_selection_anchor = target_path
+            if hasattr(self, "_sync_gallery_selection_ui"):
+                self._sync_gallery_selection_ui()
+        if gj is not None and hasattr(gj, "is_file_visible_in_viewport"):
+            if not gj.is_file_visible_in_viewport(target_path):
+                self._cancel_gallery_scroll_backup_timers()
+                gj.scroll_to_file(target_path)
+        return True
+
+    def _gallery_keyboard_open_selected(self) -> bool:
+        """Open the currently focused or selected gallery tile into single view."""
+        target = getattr(self, "_gallery_kbd_cursor", None) or getattr(
+            self, "_gallery_selection_anchor", None
+        )
+        if not target and getattr(self, "_gallery_selected_paths", None):
+            files = self._gallery_files_for_display()
+            sel = self._gallery_selected_paths
+            for p in files:
+                if _norm_path(p) in sel:
+                    target = p
+                    break
+        if target and hasattr(self, "_gallery_item_clicked"):
+            self._gallery_item_clicked(target)
+            return True
+        return False
+
+    def _gallery_keyboard_page_scroll(self, key) -> None:
+        """Handle PageUp / PageDown / Home / End scrolling in Gallery mode."""
+        gs = getattr(self, "gallery_scroll", None)
+        if gs is None:
+            return
+        sb = gs.verticalScrollBar()
+        if sb is None:
+            return
+        self._cancel_gallery_scroll_backup_timers()
+        page = max(120, int(gs.viewport().height() * 0.85))
+        if key == Qt.Key.Key_PageUp:
+            sb.setValue(max(sb.minimum(), sb.value() - page))
+        elif key == Qt.Key.Key_PageDown:
+            sb.setValue(min(sb.maximum(), sb.value() + page))
+        elif key == Qt.Key.Key_Home:
+            sb.setValue(sb.minimum())
+        elif key == Qt.Key.Key_End:
+            sb.setValue(sb.maximum())
 
     def keyPressEvent(self, event):
         if getattr(self, '_is_delete_dialog_open', False):
@@ -39422,9 +40285,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _schedule_coalesced_navigation(self, delta: int) -> None:
         from PyQt6.QtCore import QTimer
 
-        self._nav_coalesce_delta = int(getattr(self, "_nav_coalesce_delta", 0)) + int(
-            delta
-        )
+        pending = int(getattr(self, "_nav_coalesce_delta", 0))
+        self._nav_coalesce_delta = pending + int(delta)
         ms = _env_int("RAWVIEWER_NAV_COALESCE_MS", 100, minimum=0)
         if ms <= 0:
             self._flush_coalesced_navigation()
@@ -39435,6 +40297,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             timer.setSingleShot(True)
             timer.timeout.connect(self._flush_coalesced_navigation)
             self._nav_coalesce_timer = timer
+        # An isolated step moves immediately. Only a repeat that arrives while
+        # the coalesce window is open waits, so holding the arrow key does not
+        # decode every photo it passes. A step that arrives while a load is
+        # still running stays pending; the flush keeps it until navigation is free.
+        if pending == 0 and not timer.isActive() and self.can_navigate():
+            self._flush_coalesced_navigation()
+            timer.start(ms)
+            return
         timer.start(ms)
 
     def _capture_nav_zoom_state_before_load(self) -> None:
@@ -39518,11 +40388,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         logger = logging.getLogger(__name__)
         delta = int(getattr(self, "_nav_coalesce_delta", 0))
-        self._nav_coalesce_delta = 0
         if delta == 0 or not self.image_files or len(self.image_files) <= 1:
+            self._nav_coalesce_delta = 0
             return
         if not self.can_navigate():
+            # Keep the step. Clearing it here dropped arrow presses that landed
+            # while the previous photo was still loading.
+            timer = getattr(self, "_nav_coalesce_timer", None)
+            if timer is not None:
+                timer.start(max(16, _env_int("RAWVIEWER_NAV_COALESCE_MS", 100, minimum=0) or 40))
             return
+        self._nav_coalesce_delta = 0
         n = len(self.image_files)
         old_index = int(self.current_file_index)
         new_index = (old_index + delta) % n
@@ -39581,6 +40457,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._last_navigation_finish_ts = current_time
         self._touch_single_view_interactivity()
         logger.debug(f"[NAV_FINISH] Navigation flag cleared - _navigation_in_progress={self._navigation_in_progress}")
+        if int(getattr(self, "_nav_coalesce_delta", 0) or 0) != 0:
+            try:
+                from PyQt6.QtCore import QTimer
+
+                QTimer.singleShot(0, self._flush_coalesced_navigation)
+            except Exception:
+                pass
         try:
             from PyQt6.QtCore import QTimer
 
@@ -40495,48 +41378,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         overlay.show()
         overlay.raise_()
 
-        # Keep top translucent Search & Smart Facets pill + right Timeline Scrubber anchored cleanly.
+        # Keep the top translucent Search & Smart Facets pill anchored.
         search_ov = getattr(self, "gallery_search_overlay", None)
         if search_ov is not None:
             search_ov.show()
             search_ov.reposition_in_parent()
-        timeline = getattr(self, "gallery_timeline_scrubber", None)
-        if timeline is not None:
-            timeline.reposition_in_parent()
 
     # ------------------------------------------------------------------
-    # Top Floating Search Overlay, Smart Facets & Google Photos Timeline
+    # Top Floating Search Overlay & Smart Facets
     # ------------------------------------------------------------------
-
-    def _on_gallery_timeline_scroll(self, value: int) -> None:
-        scrubber = getattr(self, "gallery_timeline_scrubber", None)
-        gs = getattr(self, "gallery_scroll", None)
-        if scrubber is None or gs is None:
-            return
-        sb = gs.verticalScrollBar()
-        mx = int(sb.maximum()) if sb is not None else 0
-        if mx <= 0:
-            return
-        if getattr(self, "_timeline_scrubbing_internal", False):
-            return
-        # Dragging the native scrollbar thumb already shows the gallery's own
-        # scroll-date bubble; revealing the scrubber's callout too put two
-        # date labels on screen at once. Track position silently then.
-        dragging_thumb = bool(sb is not None and sb.isSliderDown())
-        scrubber.set_scroll_fraction(float(value) / float(mx), reveal=not dragging_thumb)
-
-    def _on_gallery_timeline_scrub(self, fraction: float) -> None:
-        gs = getattr(self, "gallery_scroll", None)
-        if gs is None:
-            return
-        sb = gs.verticalScrollBar()
-        if sb is None or sb.maximum() <= 0:
-            return
-        self._timeline_scrubbing_internal = True
-        try:
-            sb.setValue(int(round(max(0.0, min(1.0, float(fraction))) * sb.maximum())))
-        finally:
-            self._timeline_scrubbing_internal = False
 
     def _on_top_search_overlay_submitted(self, text: str) -> None:
         inp = getattr(self, "gallery_search_input", None)
@@ -40594,6 +41444,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._top_facet_custom_label = None
         self._top_facet_quick = set()
         self._last_semantic_query = ""
+        self._gallery_rating_filter_min = 0
+        inp = getattr(self, "gallery_search_input", None)
+        if inp is not None:
+            old = inp.blockSignals(True)
+            inp.clear()
+            inp.blockSignals(old)
         backup = getattr(self, "_semantic_search_backup_files", None)
         if backup is not None:
             self.image_files = list(backup)
@@ -40783,7 +41639,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         _get_bg_thread_pool().start(_FaceOverlayTask(corpus, sigs))
 
     def _refresh_gallery_search_facets_and_timeline(self, *, facets_only: bool = False) -> None:
-        """Populate Smart Facets (People, Places, Labels, Blinks) & Timeline dates.
+        """Populate Smart Facets (People, Places, Labels, Blinks).
 
         The work runs on the bg pool (_GalleryFacetWorker); results are applied
         by _apply_gallery_facets_payload on the UI thread. Each call bumps a
@@ -40796,17 +41652,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             or getattr(self, "image_files", None)
             or []
         )
-        display_files = list(getattr(self, "image_files", None) or [])
-
         ov = getattr(self, "gallery_search_overlay", None)
         if ov is not None and corpus:
             ov.show()
             ov.reposition_in_parent()
 
         self._gallery_facet_gen = int(getattr(self, "_gallery_facet_gen", 0)) + 1
-        want_dates = not facets_only and getattr(self, "gallery_timeline_scrubber", None) is not None
-        if want_dates:
-            self._gallery_timeline_gen = int(getattr(self, "_gallery_timeline_gen", 0)) + 1
 
         sigs = getattr(self, "_gallery_facet_signals", None)
         if sigs is None:
@@ -40829,9 +41680,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         worker = _GalleryFacetWorker(
             sigs,
             facet_gen=self._gallery_facet_gen,
-            timeline_gen=int(getattr(self, "_gallery_timeline_gen", 0)) if want_dates else -1,
+            timeline_gen=-1,
             corpus=corpus,
-            display_files=display_files if want_dates else None,
+            display_files=None,
             bulk=bulk,
             folder=getattr(self, "current_folder", None),
             image_cache=getattr(self, "image_cache", None),
@@ -40844,15 +41695,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """UI-thread half of _refresh_gallery_search_facets_and_timeline."""
         if getattr(self, "view_mode", "") != "gallery" or not isinstance(payload, dict):
             return
-        timeline = getattr(self, "gallery_timeline_scrubber", None)
-        if (
-            timeline is not None
-            and "dates" in payload
-            and timeline_gen == int(getattr(self, "_gallery_timeline_gen", 0))
-        ):
-            timeline.set_items_dates(payload["dates"])
-            timeline.reposition_in_parent()
-
         if facet_gen != int(getattr(self, "_gallery_facet_gen", 0)):
             return
         ov = getattr(self, "gallery_search_overlay", None)
@@ -41064,8 +41906,37 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return False
         return True
 
+    def _canvas_tool_blocks_resize_at(self, pos: QPoint) -> bool:
+        """An armed photo tool owns the photo right up to the window edge.
+
+        The photo can fill the window, so its outer 10px are also the frame's
+        resize band. With a gradient, brush, crop or colour picker armed, a
+        drag started there -- dragging a linear gradient in from the edge is
+        the natural move -- resized the window instead, which looked like the
+        photo zooming out. While such a tool is armed the band over the photo
+        is the tool's; disarm it to resize from that edge.
+        """
+        gv = getattr(self, "gpu_view", None)
+        if gv is None or not gv.isVisible():
+            return False
+        try:
+            armed = bool(
+                getattr(gv, "_gradient_tool_mode", None)
+                or gv.is_dodge_burn_mode()
+                or gv.is_crop_mode()
+                or gv.is_color_pick_mode()
+            )
+        except Exception:
+            return False
+        if not armed:
+            return False
+        vp = gv.viewport()
+        return vp.rect().contains(vp.mapFrom(self, pos))
+
     def _resize_blocked_at(self, pos: QPoint) -> bool:
         if self.isMaximized():
+            return True
+        if self._canvas_tool_blocks_resize_at(pos):
             return True
         if self._title_bar_blocks_resize_at(pos):
             return True
@@ -41213,6 +42084,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
 
         grip = getattr(self, "_resize_grip", None)
+
+        if self._canvas_tool_blocks_resize_at(pos):
+            # No resize arrows over the photo while a tool owns it; the
+            # tool's own pointer (ring, crosshair) stays in charge.
+            self.unsetCursor()
+            if grip is not None and hasattr(grip, "set_hint_visible"):
+                grip.set_hint_visible(False)
+            return
 
         if self.isMaximized():
             self.unsetCursor()
@@ -41906,14 +42785,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     if show_edr:
                         self._update_edr_toggle_button_state()
         self._sync_bookmark_indicator()
-        if hasattr(self, "search_bottom_button") and not getattr(
-            self, "_burst_group_view_active", False
-        ):
-            self.search_bottom_button.setVisible(
-                bool(self.image_files)
-                and self._is_exif_sort_ready()
-                and not self._adjust_panel_active()
-            )
+        if hasattr(self, "search_bottom_button"):
+            self.search_bottom_button.hide()
         if getattr(self, "_search_panel_expanded", False):
             self._schedule_search_expand_overlay_sync()
 
@@ -42545,9 +43418,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             ov = getattr(self, "gallery_search_overlay", None)
             if ov is not None and ov.is_expanded():
                 gs = getattr(self, "gallery_scroll", None)
-                if obj is getattr(self, "gallery_justified", None) or (
-                    gs is not None and obj is gs.viewport()
-                ):
+                gj = getattr(self, "gallery_justified", None)
+                clicked_gallery = (
+                    obj is gj
+                    or (gs is not None and obj is gs.viewport())
+                    or (
+                        gj is not None
+                        and isinstance(obj, QWidget)
+                        and gj.isAncestorOf(obj)
+                    )
+                )
+                if clicked_gallery:
                     ov.set_expanded(False, animate=True)
                     ov.search_input.clearFocus()
 

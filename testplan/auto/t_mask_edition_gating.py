@@ -33,18 +33,23 @@ import sys, json
 sys.path.insert(0, %r)
 from PyQt6.QtWidgets import QApplication
 app = QApplication([])
-import rawviewer_profile as rp, raw_ai_masks as m
+import numpy as np, rawviewer_profile as rp, raw_ai_masks as m
+from raw_mask_layers import MaskLayer, MaskLayerStack
 from rawviewer_ui.adjust_panel import ImageAdjustPanelWidget as P
 p = P(); p.show(); p._panel_tabs.set_current(1)
-def shown(attr):
-    b = getattr(p, attr, None)
-    return bool(b is not None and b.parent() is not None and b.isVisible())
 # The creation tools are the buttons in the Create new mask section,
 # so that is where the edition gate has to hold. The buttons behind it stay as
 # the arming state machine and are deliberately unparented.
 _items = [b.text() for b in p._mask_create_buttons.values()]
 def offered(label):
     return label in _items
+# The "This Mask" controls (Brush, Erase, Invert) appear once a mask exists
+# (Lightroom-style empty-state collapse). Load a layer so we verify they are
+# actually shown in Standard edition.
+p.set_mask_layer_stack(MaskLayerStack([MaskLayer(name="Mask 1", alpha=np.zeros((8, 8), np.uint8))]))
+def shown(attr):
+    b = getattr(p, attr, None)
+    return bool(b is not None and b.parent() is not None and b.isVisible())
 # The export menu's AI variants are Plus features too, and used to be gated
 # on model presence alone -- which is not an edition check.
 _export = [a.text() for a in p._export_btn.menu().actions() if a.text()]
@@ -57,11 +62,11 @@ print("@@" + json.dumps({
     "brush": shown("_mask_paint_btn"),
     "erase": shown("_mask_erase_btn"),
     "invert": shown("_mask_invert_btn"),
-    "subject": offered("Smart Object"),
+    "subject": offered("Subject"),
     "sky": offered("Sky"),
     "depth": offered("Depth"),
-    "bokeh": offered("Blur background"),
-    "click": offered("AI Selection"),
+    "bokeh": bool(p._mask_ai_bokeh_btn.parent() is not None and p._mask_ai_bokeh_btn.isEnabled()),
+    "click": offered("Smart Object"),
     "brush_item": offered("Brush"),
     "ai_btns_enabled": bool(p._mask_ai_subject_btn.isEnabled()),
     "export_ai": [x for x in _export if x.startswith("AI ")],
@@ -99,19 +104,19 @@ def main() -> int:
 
     # --- Plus keeps everything ---
     check("Plus enables AI masks", plus["enabled"] is True)
-    check("Plus offers Smart Object", plus["subject"])
+    check("Plus offers Subject", plus["subject"])
     check("Plus offers Sky", plus["sky"])
     check("Plus offers Depth", plus["depth"])
     check("Plus offers Blur background", plus["bokeh"])
-    check("Plus offers AI Selection", plus["click"])
+    check("Plus offers Smart Object", plus["click"])
 
     # --- Standard: no AI mask reaches the user, and none can download ---
     check("Standard disables AI masks", std["enabled"] is False)
-    check("Standard hides Smart Object", not std["subject"])
+    check("Standard hides Subject", not std["subject"])
     check("Standard hides Sky", not std["sky"])
     check("Standard hides Depth", not std["depth"])
     check("Standard hides Blur background", not std["bokeh"])
-    check("Standard hides AI Selection", not std["click"])
+    check("Standard hides Smart Object", not std["click"])
     check(
         "Standard reports every AI op unavailable",
         # Compared as "no op is available" rather than against a literal dict,

@@ -343,7 +343,7 @@ def retranslate_widget_tree(root) -> int:
                     obj.setProperty("_i18n_en_tabs", en_tabs)
                 for i, orig in enumerate(en_tabs):
                     lookup = orig.replace("&&", "&")
-                    new_txt = translate_en_text(lookup)
+                    new_txt = translate_text(lookup)
                     if "&&" in orig and "&" in new_txt and "&&" not in new_txt:
                         new_txt = new_txt.replace("&", "&&")
                     if new_txt != obj.tabText(i):

@@ -146,6 +146,15 @@ def deserialize_tone_curve_points(serialized: str) -> list[tuple[float, float]]:
 
 
 def _lookup_lut(y: np.ndarray, lut: np.ndarray) -> np.ndarray:
+    if y.size >= 4096:
+        try:
+            from rawviewer_core_bridge import rust_apply_f32_lut
+
+            rust_out = rust_apply_f32_lut(y, lut)
+            if rust_out is not None:
+                return rust_out
+        except Exception:
+            pass
     yi = np.clip(y.astype(np.float32), 0.0, 1.0) * (_LUT_SIZE - 1)
     lo = np.floor(yi).astype(np.int32)
     hi = np.minimum(lo + 1, _LUT_SIZE - 1)
@@ -449,6 +458,16 @@ def apply_parametric_tone_curve(y: np.ndarray, adj: dict[str, float]) -> np.ndar
     ph = float(adj.get("ParametricHighlights", 0.0))
     if all(abs(v) < 1e-4 for v in (ps, pd, pl, ph)):
         return y
+    try:
+        from rust_mask_kernels import parametric_tone
+
+        y32 = np.ascontiguousarray(y, dtype=np.float32)
+        active = sum(1 << k for k, v in enumerate((ps, pd, pl, ph)) if abs(v) >= 1e-4)
+        fast = parametric_tone(y32, [v / 100.0 for v in (ps, pd, pl, ph)], active)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
     out = y.astype(np.float32).copy()
     masks = _region_masks(out)
     for key, val in (

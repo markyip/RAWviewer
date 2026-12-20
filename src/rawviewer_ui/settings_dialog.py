@@ -62,6 +62,31 @@ from app_settings import (
 import theme
 
 
+def _table_cell_buttons(table, *labels):
+    """Buttons for a QTableWidget cell: compact, vertically centred.
+
+    The dialog-size secondary style (14 px text, 16 px side padding) needs
+    86 px for "Remove" and sat at the top of a 30-32 px row; cells get a
+    12 px / 10 px variant at 24 px, centred in a wrapper.
+    """
+    wrap = QWidget(table)
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(4, 0, 4, 0)
+    lay.setSpacing(4)
+    style = theme.form_secondary_button_stylesheet().replace(
+        "font-size: 14px;", "font-size: 12px;"
+    ).replace("padding: 0px 16px;", "padding: 0px 10px;")
+    buttons = []
+    for text in labels:
+        b = QPushButton(text, wrap)
+        b.setFixedHeight(24)
+        b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        b.setStyleSheet(style)
+        lay.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+        buttons.append(b)
+    return wrap, buttons
+
+
 class CustomModelEditorDialog(QDialog):
     """Add or configure a custom ONNX classification model (SkySpotter-compatible)."""
 
@@ -362,8 +387,8 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle("Settings")
         self.setModal(True)
-        self.setMinimumSize(680, 580)
-        self.resize(740, 650)
+        self.setMinimumSize(760, 620)
+        self.resize(780, 700)
         self.setStyleSheet(
             theme.form_dialog_stylesheet()
             + f"""
@@ -376,8 +401,8 @@ class SettingsDialog(QDialog):
             QTabBar::tab {{
                 background-color: transparent;
                 color: {theme.INK_MUTED};
-                padding: 8px 16px;
-                margin-right: 4px;
+                padding: 8px 10px;
+                margin-right: 2px;
                 border-top-left-radius: 6px;
                 border-top-right-radius: 6px;
                 font-weight: 500;
@@ -424,6 +449,9 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self._build_memory_tab(), "Memory && Storage")
         self.tabs.addTab(self._build_ai_tab(), "AI && Models")
         self.tabs.addTab(self._build_camera_tab(), "Camera")
+        from rawviewer_ui.shortcut_cheatsheet import build_shortcuts_reference
+
+        self.tabs.addTab(build_shortcuts_reference(self), "Shortcuts")
         root.addWidget(self.tabs, 1)
 
         # Bottom action buttons
@@ -563,7 +591,9 @@ class SettingsDialog(QDialog):
 
         self.camera_profiles_empty_lbl = QLabel("No saved camera profiles yet.", page)
         self.camera_profiles_empty_lbl.setStyleSheet(f"color: {theme.INK_MUTED};")
-        lay.addWidget(self.camera_profiles_empty_lbl)
+        # Takes the spare height while the table is hidden; otherwise the
+        # page spread its four items over the whole tab.
+        lay.addWidget(self.camera_profiles_empty_lbl, 1, Qt.AlignmentFlag.AlignTop)
 
         self.camera_profiles_table = QTableWidget(0, 3, page)
         self.camera_profiles_table.setObjectName("settings_camera_profiles_table")
@@ -597,14 +627,12 @@ class SettingsDialog(QDialog):
             table.setItem(idx, 0, QTableWidgetItem(str(row.get("label") or "Camera")))
             iso = row.get("iso")
             table.setItem(idx, 1, QTableWidgetItem(str(iso) if iso else "Any"))
-            rem_btn = QPushButton("Remove", table)
-            rem_btn.setFixedHeight(24)
-            rem_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+            rem_wrap, (rem_btn,) = _table_cell_buttons(table, "Remove")
             rem_btn.clicked.connect(
                 lambda _c=False, make=row.get("make") or "", model=row.get("model") or "", iso=row.get("iso"):
                 self._on_remove_camera_profile(make, model, iso)
             )
-            table.setCellWidget(idx, 2, rem_btn)
+            table.setCellWidget(idx, 2, rem_wrap)
             table.setRowHeight(idx, 32)
         has_rows = table.rowCount() > 0
         table.setVisible(has_rows)
@@ -895,9 +923,9 @@ class SettingsDialog(QDialog):
         grid = QGridLayout()
         grid.setSpacing(6)
         self.ai_semantic_cb = QCheckBox("Semantic Search", feat_card)
-        self.ai_face_cb = QCheckBox("Face Detection & People", feat_card)
+        self.ai_face_cb = QCheckBox("Face Detection && People", feat_card)
         self.ai_masks_cb = QCheckBox("AI Masks (Object / Sky / Depth / SAM)", feat_card)
-        self.ai_export_cb = QCheckBox("AI Export Enhance (Denoise & Upscale)", feat_card)
+        self.ai_export_cb = QCheckBox("AI Export Enhance (Denoise && Upscale)", feat_card)
         self.edge_snap_cb = QCheckBox("Guided Filter edge-snap on AI masks (0 MB)", feat_card)
         self.apple_vision_cb = QCheckBox(
             "Prefer Apple Vision for Smart Object (0 MB)", feat_card
@@ -970,8 +998,8 @@ class SettingsDialog(QDialog):
         c_hdr = QHBoxLayout()
         self.custom_models_hdr_lbl = QLabel("Custom Classification Models (SkySpotter / ONNX)", page)
         self.custom_models_hdr_lbl.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
-        c_hdr.addWidget(self.custom_models_hdr_lbl)
-        c_hdr.addStretch(1)
+        self.custom_models_hdr_lbl.setWordWrap(True)
+        c_hdr.addWidget(self.custom_models_hdr_lbl, 1)
 
         self.run_custom_btn = QPushButton("Run on Folder", page)
         self.run_custom_btn.setFixedHeight(26)
@@ -1133,14 +1161,11 @@ class SettingsDialog(QDialog):
             size_txt = "0 MB" if m.status == "native" else (format_bytes(m.size_bytes) if m.status == "installed" else "—")
             self.models_table.setItem(row, 2, QTableWidgetItem(size_txt))
             if m.can_delete:
-                btn = QPushButton("Remove", self.models_table)
-                btn.setFixedHeight(24)
-                btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-                btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+                wrap, (btn,) = _table_cell_buttons(self.models_table, "Remove")
                 btn.clicked.connect(
                     lambda _c=False, p=m.path, lbl=m.label: self._on_delete_model(p, lbl)
                 )
-                self.models_table.setCellWidget(row, 3, btn)
+                self.models_table.setCellWidget(row, 3, wrap)
             else:
                 self.models_table.setItem(row, 3, QTableWidgetItem("—"))
             self.models_table.setRowHeight(row, 30)
@@ -1185,22 +1210,13 @@ class SettingsDialog(QDialog):
                 row, 3, QTableWidgetItem(format_bytes(model_disk_size_bytes(spec.id)))
             )
 
-            act_wrap = QWidget(self.custom_models_table)
-            act_lay = QHBoxLayout(act_wrap)
-            act_lay.setContentsMargins(2, 2, 2, 2)
-            act_lay.setSpacing(4)
-            edit_btn = QPushButton("Edit", act_wrap)
-            edit_btn.setFixedHeight(24)
-            edit_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+            act_wrap, (edit_btn, rem_btn) = _table_cell_buttons(
+                self.custom_models_table, "Edit", "Remove"
+            )
             edit_btn.clicked.connect(lambda _c=False, s=spec: self._on_edit_custom_model(s))
-            rem_btn = QPushButton("Remove", act_wrap)
-            rem_btn.setFixedHeight(24)
-            rem_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
             rem_btn.clicked.connect(
                 lambda _c=False, mid=spec.id, nm=spec.name: self._on_remove_custom_model(mid, nm)
             )
-            act_lay.addWidget(edit_btn)
-            act_lay.addWidget(rem_btn)
             self.custom_models_table.setCellWidget(row, 4, act_wrap)
             self.custom_models_table.setRowHeight(row, 32)
 

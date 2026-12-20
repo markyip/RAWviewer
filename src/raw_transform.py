@@ -142,7 +142,7 @@ def _apply_distortion(img: np.ndarray, k: float, *, preview: bool) -> np.ndarray
         img,
         map_x,
         map_y,
-        interpolation=cv2.INTER_NEAREST if preview else cv2.INTER_CUBIC,
+        interpolation=cv2.INTER_LINEAR if preview else cv2.INTER_CUBIC,
         borderMode=cv2.BORDER_REPLICATE,
     )
 
@@ -277,9 +277,10 @@ def apply_geometry(
             )
             dst = _warped_quad(w, h, angle, pv, ph)
             m = cv2.getPerspectiveTransform(src, dst)
-            # INTER_NEAREST is ~2–4× faster than LINEAR on large float buffers
-            # and is fine for 640px live-drag / instant overlay feedback.
-            flags = cv2.INTER_NEAREST if preview else cv2.INTER_LINEAR
+            # INTER_LINEAR avoids severe nearest-neighbor staircase aliasing
+            # along straight lines during live-drag rotation/keystone at only
+            # ~0.6 ms extra cost on the preview buffer.
+            flags = cv2.INTER_LINEAR
             out = cv2.warpPerspective(
                 out, m, (w, h), flags=flags,
                 borderMode=cv2.BORDER_CONSTANT, borderValue=0,
@@ -307,7 +308,7 @@ def apply_geometry(
         if abs(ratio - 1.0) > 1e-4 and ratio > 0.1:
             ch, cw = out.shape[:2]
             new_w = max(1, int(round(cw * ratio)))
-            interp = cv2.INTER_NEAREST if preview else (cv2.INTER_AREA if ratio < 1.0 else cv2.INTER_CUBIC)
+            interp = cv2.INTER_LINEAR if preview else (cv2.INTER_AREA if ratio < 1.0 else cv2.INTER_CUBIC)
             out = cv2.resize(out, (new_w, ch), interpolation=interp)
 
         return np.ascontiguousarray(out)

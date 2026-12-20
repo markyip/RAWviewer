@@ -45,9 +45,11 @@ def main() -> int:
     # Already-level horizon → None or ~0 refused
     level = _tilted_horizon(0.0)
     a0 = estimate_straighten_angle(level)
+    # 0.0, not None: the answer is absolute, and "level" has to be able to
+    # replace a Straighten angle the user set by hand.
     check(
-        "level horizon refuses or near-zero",
-        a0 is None or abs(a0) < 0.2,
+        "level horizon returns 0.0 (not None)",
+        a0 is not None and abs(a0) < 0.2,
         f"got {a0}",
     )
 

@@ -13,6 +13,11 @@ from typing import Optional
 
 import numpy as np
 
+try:  # threaded Rust np.clip for packed float32; np.clip otherwise
+    from rust_mask_kernels import clip as _fast_clip
+except Exception:  # pragma: no cover - import guard
+    _fast_clip = np.clip
+
 logger = logging.getLogger(__name__)
 _scunet_availability_logged = False
 _restormer_availability_logged = False
@@ -93,7 +98,7 @@ def _linear_float_from_buffer(rgb_image: np.ndarray) -> np.ndarray:
     if rgb_image.dtype == np.uint16:
         return rgb_image.astype(np.float32) * np.float32(1.0 / 65535.0)
     if rgb_image.dtype == np.float32:
-        return np.clip(rgb_image.astype(np.float32), 0.0, None)
+        return _fast_clip(rgb_image, 0.0, None)
     if rgb_image.dtype == np.uint8:
         return _bt709_u8_to_linear_lut()[rgb_image]
     return rgb_image.astype(np.float32) * np.float32(1.0 / 255.0)
@@ -111,18 +116,38 @@ def _apply_wb_tint(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
     ref_temp = wb_reference_temperature(merged)
     temp_val = float(merged.get("Temperature", ref_temp))
     tint_val = float(merged.get("Tint", 0.0))
+    r_mul = 1.0
+    g_mul = 1.0
+    b_mul = 1.0
     if temp_val > 1000.0 and abs(temp_val - ref_temp) > 1.0:
         r_tgt, g_tgt, b_tgt = _kelvin_to_rgb(temp_val)
         r_ref, g_ref, b_ref = _kelvin_to_rgb(ref_temp)
         if g_ref > 1e-5 and g_tgt > 1e-5:
-            img[:, :, 0] *= (r_tgt / r_ref) / (g_tgt / g_ref)
-            img[:, :, 2] *= (b_tgt / b_ref) / (g_tgt / g_ref)
+            r_mul = (r_tgt / r_ref) / (g_tgt / g_ref)
+            b_mul = (b_tgt / b_ref) / (g_tgt / g_ref)
     elif abs(temp_val) > 1e-4 and temp_val <= 1000.0:
         scale = temp_val / 100.0
-        img[:, :, 0] *= 1.0 + scale * 0.1
-        img[:, :, 2] *= 1.0 - scale * 0.1
+        r_mul = 1.0 + scale * 0.1
+        b_mul = 1.0 - scale * 0.1
     if abs(tint_val) > 1e-4:
-        img[:, :, 1] *= 1.0 - (tint_val / 150.0) * 0.1
+        g_mul = 1.0 - (tint_val / 150.0) * 0.1
+    if abs(r_mul - 1.0) < 1e-7 and abs(g_mul - 1.0) < 1e-7 and abs(b_mul - 1.0) < 1e-7:
+        return img
+    if img.ndim == 3 and img.shape[2] == 3 and img.dtype == np.float32:
+        try:
+            from rawviewer_core_bridge import rust_wb_exposure_db_f32
+
+            rust_out = rust_wb_exposure_db_f32(img, r_mul, g_mul, b_mul)
+            if rust_out is not None:
+                return rust_out
+        except Exception:
+            pass
+    if abs(r_mul - 1.0) >= 1e-7:
+        img[:, :, 0] *= r_mul
+    if abs(g_mul - 1.0) >= 1e-7:
+        img[:, :, 1] *= g_mul
+    if abs(b_mul - 1.0) >= 1e-7:
+        img[:, :, 2] *= b_mul
     return img
 
 
@@ -204,7 +229,7 @@ def _tone_map_clip_display(img: np.ndarray) -> np.ndarray:
     applies the dcraw BT.709 curve; clipping here reproduces that identically
     for the editor's default rendering.
     """
-    return np.clip(img.astype(np.float32, copy=False), 0.0, 1.0)
+    return _fast_clip(img.astype(np.float32, copy=False), 0.0, 1.0)
 
 
 def _tone_map_recovery_display(img: np.ndarray) -> np.ndarray:
@@ -479,7 +504,7 @@ def _process_linear_edit_tail(
             max(int(full_height), int(img.shape[1])) if full_height else None
         )
         img = apply_pv2012_tone_rgb(img, merged, ref_long_edge=ref_long)
-    return np.clip(img, 0.0, None)
+    return _fast_clip(img, 0.0, None)
 
 
 def _process_linear_edit_buffer_banded(
@@ -514,9 +539,32 @@ def _process_linear_edit_buffer_banded(
         float(merged.get("Shadows2012", 0.0) or 0.0) > 1e-4
         or float(merged.get("Blacks2012", 0.0) or 0.0) > 1e-4
         or float(merged.get("Contrast2012", 0.0) or 0.0) < -1e-4
-        or bool(merged.get("ToneCurvePV2012"))
+        or float(merged.get("ParametricShadows", 0.0) or 0.0) > 1e-4
+        or float(merged.get("ParametricDarks", 0.0) or 0.0) > 1e-4
+        or bool(merged.get(TONE_CURVE_SERIAL_KEY))
     )
     pad_px = 24 if shadow_damp_active else 16
+    mask_stack = _resolve_mask_layers(merged)
+    if mask_stack is not None and not mask_stack.is_empty():
+        from raw_mask_layers import _spatial_pad_px
+
+        for _layer in mask_stack.layers:
+            if not getattr(_layer, "enabled", True):
+                continue
+            _ladj = getattr(_layer, "adjustments", None) or {}
+            if abs(float(_ladj.get("Dehaze", 0.0) or 0.0)) > 1e-3:
+                # Mask Dehaze estimates atmospheric light per call; run unbanded
+                # so A is identical across the entire frame.
+                return _process_linear_edit_tail(
+                    img,
+                    merged,
+                    preview=preview,
+                    chroma_denoise=chroma_denoise,
+                    use_ai_denoise=use_ai_denoise,
+                    cancel_check=cancel_check,
+                    progress_cb=progress_cb,
+                )
+            pad_px = max(pad_px, int(_spatial_pad_px(_ladj, preview=preview)))
     bands = band_ranges(full_h, n_workers, pad_px=pad_px)
 
     from raw_pv2012 import _local_shadows_enabled, local_shadow_mask_lum
@@ -1544,6 +1592,25 @@ def export_adjusted_tiff16(
         except TypeError:
             progress_cb(0.85)
     out = linear_to_export_uint16_srgb(processed, adj)
+    if watermark_text or watermark_signature:
+        try:
+            # Apply watermark onto a uint8 preview of the image and transfer
+            # only the modified watermark pixels into uint16 so 16-bit
+            # precision is preserved everywhere outside the watermark stamp.
+            u8_base = (out >> 8).astype(np.uint8)
+            u8_wm = _watermark_uint8(
+                u8_base,
+                watermark_text=watermark_text,
+                watermark_signature=watermark_signature,
+                watermark_font=watermark_font,
+                watermark_corner=watermark_corner,
+            )
+            changed = np.any(u8_wm != u8_base, axis=-1)
+            if np.any(changed):
+                out = out.copy()
+                out[changed] = u8_wm[changed].astype(np.uint16) * np.uint16(257)
+        except Exception:
+            pass
     if progress_cb is not None:
         try:
             progress_cb(0.5, "encode")
@@ -1552,6 +1619,47 @@ def export_adjusted_tiff16(
     _write_16bit_rgb_tiff(
         output_path, out, embed_xmp_path=embed_xmp_path, strip_gps=strip_gps
     )
+    if copy_metadata and source_path and os.path.isfile(source_path):
+        try:
+            import pyexiv2
+
+            with pyexiv2.Image(source_path) as src_meta:
+                exif_dict = src_meta.read_exif()
+            if exif_dict:
+                if strip_gps:
+                    exif_dict = {
+                        k: v for k, v in exif_dict.items() if not str(k).startswith("Exif.GPSInfo.")
+                    }
+                # Strip image-geometry / thumbnail tags that belong to the RAW, not the baked TIFF.
+                for _drop in (
+                    "Exif.Image.Orientation",
+                    "Exif.Image.ImageWidth",
+                    "Exif.Image.ImageLength",
+                    "Exif.Image.BitsPerSample",
+                    "Exif.Image.Compression",
+                    "Exif.Image.PhotometricInterpretation",
+                    "Exif.Image.SamplesPerPixel",
+                    "Exif.Image.StripOffsets",
+                    "Exif.Image.StripByteCounts",
+                    "Exif.Image.RowsPerStrip",
+                    "Exif.Image.TileOffsets",
+                    "Exif.Image.TileByteCounts",
+                    "Exif.Photo.PixelXDimension",
+                    "Exif.Photo.PixelYDimension",
+                    "Exif.Image.MakerNote",
+                    "Exif.Photo.MakerNote",
+                    "Exif.Image.JPEGInterchangeFormat",
+                    "Exif.Image.JPEGInterchangeFormatLength",
+                ):
+                    exif_dict.pop(_drop, None)
+                for _key in list(exif_dict):
+                    if "Thumbnail" in str(_key) or str(_key).endswith(".MakerNote"):
+                        exif_dict.pop(_key, None)
+                if exif_dict:
+                    with pyexiv2.Image(output_path) as dst_meta:
+                        dst_meta.modify_exif(exif_dict)
+        except Exception:
+            pass
 
 
 def export_adjusted_jpeg(

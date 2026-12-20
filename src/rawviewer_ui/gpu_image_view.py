@@ -659,6 +659,8 @@ class GpuImageView(QGraphicsView):
     aiNegativeClick = pyqtSignal(QPointF)
     # Interactive Linear / Radial gradient mask drag: (kind, normalized_params, is_end)
     gradientMaskDragged = pyqtSignal(str, dict, bool)
+    # A placed gradient's handle was dragged: (kind, new params, is_end).
+    gradientHandleDragged = pyqtSignal(str, dict, bool)
     # Mouse left the photo (or the view) while a brush tool was armed — host
     # should disarm Dodge/Burn/Eraser/Heal so the tool does not stay sticky.
     brushToolLeftImage = pyqtSignal()
@@ -753,6 +755,14 @@ class GpuImageView(QGraphicsView):
         self._gradient_tool_mode = None
         self._gradient_drag_start = None
         self._gradient_guide_item = None
+        # Handles for the selected, already-placed gradient (see
+        # gradient_handles.py). Shown only while no tool is armed.
+        self._gh_kind = None
+        self._gh_params = None
+        self._gh_items = []
+        self._gh_drag = None
+        self._gh_cursor_set = False
+        self._gh_rotate_cursor = None
         self._scene.addItem(self._mask_item)
 
         # Dodge/burn brush preview: soft radial falloff (matches stamp kernel).
@@ -1041,6 +1051,240 @@ class GpuImageView(QGraphicsView):
             except Exception:
                 pass
             self._gradient_guide_item = None
+
+    # ------------------------------------------------ placed-gradient handles
+    def set_gradient_handles(self, kind: str | None, params: dict | None) -> None:
+        """Show move / rotate / feather handles for a placed gradient mask."""
+        if kind not in ("linear", "radial") or not isinstance(params, dict):
+            self.clear_gradient_handles()
+            return
+        if self._gh_drag is not None and kind == self._gh_kind:
+            return  # mid-drag: the drag owns the params
+        self._gh_kind = kind
+        self._gh_params = dict(params)
+        self.setMouseTracking(True)
+        self._gh_redraw()
+
+    def clear_gradient_handles(self) -> None:
+        for item in self._gh_items:
+            try:
+                self._scene.removeItem(item)
+            except Exception:
+                pass
+        self._gh_items = []
+        self._gh_kind = None
+        self._gh_params = None
+        self._gh_drag = None
+        self._gh_set_cursor(None)
+        if not self._dodge_burn_mode:
+            self.setMouseTracking(False)
+
+    def has_gradient_handles(self) -> bool:
+        return self._gh_kind is not None
+
+    def gradient_handle_params(self) -> dict | None:
+        return dict(self._gh_params) if self._gh_params else None
+
+    def _gh_scale(self) -> float:
+        """Screen pixels per image pixel at the current zoom."""
+        t = self.transform()
+        return max(1e-6, math.hypot(t.m11(), t.m12()))
+
+    def _gh_active(self) -> bool:
+        """Handles take presses only when no tool owns the photo."""
+        return bool(
+            self._gh_kind
+            and self._gh_params
+            and self._has_pixmap
+            and not self._dodge_burn_mode
+            and getattr(self, "_gradient_tool_mode", None) is None
+            and not self.is_crop_mode()
+            and not self.is_color_pick_mode()
+        )
+
+    def _gh_redraw(self) -> None:
+        if not hasattr(self, "_gh_items"):
+            return
+        for item in self._gh_items:
+            try:
+                self._scene.removeItem(item)
+            except Exception:
+                pass
+        self._gh_items = []
+        if not self._gh_kind or not self._gh_params or not self._has_pixmap:
+            return
+        from rawviewer_ui import gradient_handles as gh
+
+        w, h = float(self._img_w), float(self._img_h)
+        if w <= 0 or h <= 0:
+            return
+        shadow = QPen(QColor(0, 0, 0, 150), 3.0)
+        shadow.setCosmetic(True)
+
+        def pen(width: float, dashed: bool = False) -> QPen:
+            p = QPen(QColor(255, 255, 255, 235), width)
+            p.setCosmetic(True)
+            if dashed:
+                p.setStyle(Qt.PenStyle.DashLine)
+            return p
+
+        def add(item, z=31):
+            item.setZValue(z)
+            self._scene.addItem(item)
+            self._gh_items.append(item)
+            return item
+
+        def add_line(a, b, fg: QPen):
+            for pn, z in ((shadow, 31), (fg, 32)):
+                it = QGraphicsLineItem(a[0], a[1], b[0], b[1])
+                it.setPen(pn)
+                add(it, z)
+
+        def add_marker(pt, *, pin: bool):
+            import theme as _theme
+
+            r = 6.0 if pin else 4.0
+            it = QGraphicsEllipseItem(-r, -r, 2 * r, 2 * r) if pin else QGraphicsRectItem(-r, -r, 2 * r, 2 * r)
+            it.setFlag(it.GraphicsItemFlag.ItemIgnoresTransformations, True)
+            it.setPos(pt[0], pt[1])
+            border = QPen(QColor(255, 255, 255, 240), 1.5)
+            border.setCosmetic(True)
+            it.setPen(border)
+            it.setBrush(QBrush(QColor(_theme.EMBER) if pin else QColor(30, 30, 30, 220)))
+            add(it, 34)
+
+        if self._gh_kind == "linear":
+            p0, p1 = gh.linear_points(self._gh_params, w, h)
+            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+            length = math.hypot(dx, dy) or 1.0
+            nrm = (-dy / length, dx / length)
+            c = ((p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0)
+            # Start (full effect) solid, end (no effect) dashed, centre solid.
+            for pt, fg in ((p0, pen(1.3)), (c, pen(1.6)), (p1, pen(1.3, dashed=True))):
+                seg = gh.clip_line_to_rect(pt, nrm, w, h)
+                if seg is not None:
+                    add_line(seg[0], seg[1], fg)
+            add_marker(c, pin=True)
+        else:
+            c, rx, ry, a = gh.radial_geometry(self._gh_params, w, h)
+            feather = max(0.02, min(1.0, float(self._gh_params.get("feather", 0.5))))
+            for k, fg, z in (
+                (1.0, shadow, 31),
+                (1.0, pen(1.5), 32),
+                (1.0 - feather, pen(1.0, dashed=True), 32),
+            ):
+                if k <= 0.01:
+                    continue
+                it = QGraphicsEllipseItem(-rx * k, -ry * k, 2 * rx * k, 2 * ry * k)
+                it.setPen(fg)
+                it.setPos(c[0], c[1])
+                it.setRotation(math.degrees(a))
+                add(it, z)
+            for pt in gh.radial_side_points(self._gh_params, w, h).values():
+                add_marker(pt, pin=False)
+            add_marker(c, pin=True)
+
+    def _gh_part_at(self, view_pos) -> str | None:
+        if not self._gh_active():
+            return None
+        from rawviewer_ui import gradient_handles as gh
+
+        q = self.mapToScene(view_pos)
+        return gh.hit(
+            self._gh_kind,
+            self._gh_params,
+            float(self._img_w),
+            float(self._img_h),
+            (q.x(), q.y()),
+            self._gh_scale(),
+        )
+
+    def _gh_cursor_for(self, part: str | None, view_pos):
+        if part is None:
+            return None
+        from rawviewer_ui import gradient_handles as gh
+
+        if part == gh.MOVE:
+            return Qt.CursorShape.SizeAllCursor
+        if part == gh.ROTATE:
+            return self._gh_rotate_cursor_shape()
+        w, h = float(self._img_w), float(self._img_h)
+        if self._gh_kind == "linear":
+            p0, p1 = gh.linear_points(self._gh_params, w, h)
+            ang = math.atan2(p1[1] - p0[1], p1[0] - p0[0])
+        else:
+            c, _rx, _ry, a = gh.radial_geometry(self._gh_params, w, h)
+            if part in (gh.RADIAL_RX_POS, gh.RADIAL_RX_NEG):
+                ang = a
+            elif part in (gh.RADIAL_RY_POS, gh.RADIAL_RY_NEG):
+                ang = a + math.pi / 2.0
+            else:
+                q = self.mapToScene(view_pos)
+                ang = math.atan2(q.y() - c[1], q.x() - c[0])
+        deg = math.degrees(ang) % 180.0
+        if deg < 22.5 or deg >= 157.5:
+            return Qt.CursorShape.SizeHorCursor
+        if deg < 67.5:
+            return Qt.CursorShape.SizeFDiagCursor
+        if deg < 112.5:
+            return Qt.CursorShape.SizeVerCursor
+        return Qt.CursorShape.SizeBDiagCursor
+
+    def _gh_rotate_cursor_shape(self):
+        """A curved double arrow: Qt has no rotate cursor of its own."""
+        if self._gh_rotate_cursor is None:
+            from PyQt6.QtGui import QCursor, QPainterPath
+
+            size = 26
+            pm = QPixmap(size, size)
+            pm.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pm)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            path = QPainterPath()
+            rect = QRectF(5, 5, 16, 16)
+            path.arcMoveTo(rect, 200)
+            path.arcTo(rect, 200, 140)
+            end = path.currentPosition()
+            start = path.pointAtPercent(0.0)
+            for pt, dx, dy in ((start, 1, -1), (end, -1, -1)):
+                path.moveTo(pt)
+                path.lineTo(pt.x() + 4 * dx, pt.y())
+                path.moveTo(pt)
+                path.lineTo(pt.x(), pt.y() + 4 * dy * -1)
+            for color, width in ((QColor(0, 0, 0, 200), 4.0), (QColor(255, 255, 255), 1.8)):
+                painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawPath(path)
+            painter.end()
+            self._gh_rotate_cursor = QCursor(pm, size // 2, size // 2)
+        return self._gh_rotate_cursor
+
+    def _gh_set_cursor(self, shape) -> None:
+        vp = self.viewport()
+        if shape is None:
+            if self._gh_cursor_set:
+                self._gh_cursor_set = False
+                self._apply_pointer_cursor()
+            return
+        vp.setCursor(shape)
+        self._gh_cursor_set = True
+
+    def _gradient_creation_end(self, kind: str, p0: QPointF, view_pos, modifiers) -> QPointF:
+        """End point of a gradient being drawn; Shift snaps it.
+
+        Linear: the drag direction snaps to 15 degree steps (so horizontal
+        and vertical are easy). Radial: a circle rather than an ellipse.
+        """
+        p1 = self._clamped_scene_point(view_pos)
+        if not (modifiers & Qt.KeyboardModifier.ShiftModifier):
+            return p1
+        if kind == "linear":
+            from rawviewer_ui import gradient_handles as gh
+
+            x, y = gh.snap_direction((p0.x(), p0.y()), (p1.x(), p1.y()))
+            return QPointF(x, y)
+        dx, dy = p1.x() - p0.x(), p1.y() - p0.y()
+        r = max(abs(dx), abs(dy))
+        return QPointF(p0.x() + math.copysign(r, dx or 1.0), p0.y() + math.copysign(r, dy or 1.0))
 
     def _draw_gradient_guide(self, kind: str, p0: QPointF, p1: QPointF) -> None:
         from PyQt6.QtGui import QPainterPath
@@ -1543,6 +1787,7 @@ class GpuImageView(QGraphicsView):
         self._item.setPixmap(pixmap)
         self._item.setOffset(0, 0)
         self._scene.setSceneRect(QRectF(0, 0, new_w, new_h))
+        self._gh_redraw()
         self._img_w, self._img_h = new_w, new_h
         self._has_pixmap = True
         self._grid_item.set_grid(new_w, new_h, self._grid_mode)
@@ -1650,6 +1895,8 @@ class GpuImageView(QGraphicsView):
             self._use_rgb_gl = True
 
             self._scene.setSceneRect(QRectF(0, 0, new_w, new_h))
+
+            self._gh_redraw()
             self._img_w, self._img_h = new_w, new_h
             self._has_pixmap = True
             self._grid_item.set_grid(new_w, new_h, self._grid_mode)
@@ -1737,6 +1984,8 @@ class GpuImageView(QGraphicsView):
             self._use_rgb_gl = True
 
             self._scene.setSceneRect(QRectF(0, 0, new_w, new_h))
+
+            self._gh_redraw()
             self._img_w, self._img_h = new_w, new_h
             self._has_pixmap = True
             self._grid_item.set_grid(new_w, new_h, self._grid_mode)
@@ -2065,6 +2314,7 @@ class GpuImageView(QGraphicsView):
         self._item.setPixmap(pixmap)
         self._item.setOffset(0, 0)
         self._scene.setSceneRect(QRectF(0, 0, new_w, new_h))
+        self._gh_redraw()
         self._img_w, self._img_h = new_w, new_h
         self._has_pixmap = True
         self._fit_mode = False
@@ -2206,10 +2456,40 @@ class GpuImageView(QGraphicsView):
             self._brush_cursor_item.hide()
             self.viewport().setCursor(Qt.CursorShape.CrossCursor)
             return
-        # Hide OS cursor — the circular brush preview is the hit target.
-        self.viewport().setCursor(Qt.CursorShape.BlankCursor)
-        self._brush_cursor_item.show()
-        self._sync_brush_cursor_at_view_center()
+        # The circular preview replaces the OS cursor -- but only over the
+        # photo. Armed from the panel, the pointer is not on the photo yet,
+        # and a ring parked in the middle of it would be aiming nothing.
+        view_pos = self._pointer_view_pos()
+        if view_pos is not None and self._view_pos_on_image(view_pos):
+            self._set_brush_ring_on_image(True)
+            self._place_brush_cursor(self._clamped_scene_point(view_pos))
+        else:
+            self._set_brush_ring_on_image(False)
+
+    def _pointer_view_pos(self):
+        """The pointer in viewport coordinates, or None when outside it."""
+        from PyQt6.QtGui import QCursor
+
+        try:
+            pos = self.viewport().mapFromGlobal(QCursor.pos())
+        except Exception:
+            return None
+        return pos if self.viewport().rect().contains(pos) else None
+
+    def _set_brush_ring_on_image(self, on: bool) -> None:
+        """Brush ring over the photo; the normal arrow anywhere else.
+
+        Off the photo -- the dark surround, or out into the Adjust panel --
+        the ring was left clamped to the photo's edge with the OS cursor
+        still hidden, so the pointer seemed to be stuck on the image.
+        """
+        if on:
+            self._ensure_brush_cursor_pixmap()
+            self.viewport().setCursor(Qt.CursorShape.BlankCursor)
+            self._brush_cursor_item.show()
+        else:
+            self._brush_cursor_item.hide()
+            self.viewport().unsetCursor()
 
     def begin_key_paint(self) -> None:
         """Hold-to-paint: a brush hotkey went down.
@@ -2665,6 +2945,22 @@ class GpuImageView(QGraphicsView):
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
+        # A placed gradient's handle: only while no tool is armed, and only
+        # when the press lands on a handle -- anywhere else keeps its usual
+        # meaning (pan, compare divider, drag-out).
+        if event.button() == Qt.MouseButton.LeftButton and self._gh_active():
+            view_pos = event.position().toPoint()
+            part = self._gh_part_at(view_pos)
+            if part is not None:
+                q = self.mapToScene(view_pos)
+                self._gh_drag = {
+                    "part": part,
+                    "q0": (q.x(), q.y()),
+                    "start": dict(self._gh_params),
+                    "moved": False,
+                }
+                event.accept()
+                return
         # Gradient drag is checked first: it owns the whole press-drag-release
         # while armed, and must not also be interpreted as a brush stamp or a
         # pan.
@@ -2739,6 +3035,33 @@ class GpuImageView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        drag = getattr(self, "_gh_drag", None)
+        if drag is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            from rawviewer_ui import gradient_handles as gh
+
+            q = self.mapToScene(event.position().toPoint())
+            self._gh_params = gh.drag(
+                self._gh_kind,
+                drag["part"],
+                drag["start"],
+                float(self._img_w),
+                float(self._img_h),
+                drag["q0"],
+                (q.x(), q.y()),
+                shift=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier),
+            )
+            drag["moved"] = True
+            self._gh_redraw()
+            self.gradientHandleDragged.emit(self._gh_kind, dict(self._gh_params), False)
+            event.accept()
+            return
+        if (
+            self._gh_kind is not None
+            and not (event.buttons() & Qt.MouseButton.LeftButton)
+            and self._gh_active()
+        ):
+            pos = event.position().toPoint()
+            self._gh_set_cursor(self._gh_cursor_for(self._gh_part_at(pos), pos))
         gmode = getattr(self, "_gradient_tool_mode", None)
         if (
             gmode in ("linear", "radial")
@@ -2747,7 +3070,9 @@ class GpuImageView(QGraphicsView):
             and self._has_pixmap
         ):
             p0 = self._gradient_drag_start
-            p1 = self._clamped_scene_point(event.position().toPoint())
+            p1 = self._gradient_creation_end(
+                gmode, p0, event.position().toPoint(), event.modifiers()
+            )
             self._draw_gradient_guide(gmode, p0, p1)
             self._emit_gradient_drag(gmode, p0, p1, is_end=False)
             event.accept()
@@ -2775,6 +3100,12 @@ class GpuImageView(QGraphicsView):
             on_image = self._view_pos_on_image(view_pos)
             if on_image:
                 self._dodge_burn_confirmed_on_image = True
+            if not getattr(self, "_click_tool_mode", False):
+                # Mid-stroke the ring follows along the edge; otherwise it is
+                # only drawn over the photo.
+                want_ring = bool(on_image or button_painting)
+                if want_ring != self._brush_cursor_item.isVisible():
+                    self._set_brush_ring_on_image(want_ring)
             # A held brush key keeps the tool live even off-image (the stroke
             # just doesn't stamp until the pointer is back over the photo), so
             # a mid-hold excursion must not trip the leave-image auto-disarm.
@@ -2871,6 +3202,13 @@ class GpuImageView(QGraphicsView):
         self.gradientMaskDragged.emit(kind, params, bool(is_end))
 
     def mouseReleaseEvent(self, event) -> None:
+        drag = getattr(self, "_gh_drag", None)
+        if drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._gh_drag = None
+            if drag.get("moved") and self._gh_kind:
+                self.gradientHandleDragged.emit(self._gh_kind, dict(self._gh_params), True)
+            event.accept()
+            return
         gmode = getattr(self, "_gradient_tool_mode", None)
         if (
             gmode in ("linear", "radial")
@@ -2878,7 +3216,9 @@ class GpuImageView(QGraphicsView):
             and event.button() == Qt.MouseButton.LeftButton
         ):
             p0 = self._gradient_drag_start
-            p1 = self._clamped_scene_point(event.position().toPoint())
+            p1 = self._gradient_creation_end(
+                gmode, p0, event.position().toPoint(), event.modifiers()
+            )
             self._gradient_drag_start = None
             self._clear_gradient_guide()
             self._emit_gradient_drag(gmode, p0, p1, is_end=True)
@@ -2933,6 +3273,11 @@ class GpuImageView(QGraphicsView):
     def leaveEvent(self, event) -> None:
         # Leaving the view (e.g. into the Adjust panel) disarms brush tools.
         self._maybe_emit_brush_tool_left_image(None)
+        if (
+            getattr(self, "_dodge_burn_mode", False)
+            and not getattr(self, "_dodge_burn_painting", False)
+        ):
+            self._brush_cursor_item.hide()
         super().leaveEvent(event)
 
     def _start_drag(self) -> None:
@@ -3047,10 +3392,14 @@ class GpuImageView(QGraphicsView):
         painting = getattr(self, "_dodge_burn_painting", False)
         if self._view_pos_on_image(view_pos):
             self._dodge_burn_confirmed_on_image = True
+            if not self._brush_cursor_item.isVisible():
+                self._set_brush_ring_on_image(True)
         elif (
             etype == _QEvent.Type.TabletMove
             and not painting
         ):
+            if self._brush_cursor_item.isVisible():
+                self._set_brush_ring_on_image(False)
             self._maybe_emit_brush_tool_left_image(view_pos)
             event.accept()
             return

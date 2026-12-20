@@ -152,7 +152,7 @@ A good mobile RAWviewer should **not** be a shrunken desktop window, nor a cloud
 
 1. **Plug-in & cull on location (SD card / SSD / folder):**
    - Open a folder directly with zero import step (SAF tree on Android, security-scoped folder bookmark on iPad).
-   - Instant embedded-JPEG justified grid with the Google Photos-style **Timeline Scrubber**, RAW+JPEG pairing, and **Burst grouping** with sharpness + blink ranking.
+   - Instant embedded-JPEG justified grid with a scroll-date bubble, RAW+JPEG pairing, and **Burst grouping** with sharpness + blink ranking.
    - One-thumb or keyboard culling: `1–5` stars, 5 colour labels, swipe-down to Discard, **Focus Point (`F`)**, **Focus Peaking (`V`)**, and **2-up Compare** with synchronised pinch-zoom.
 2. **Touch & Pencil darkroom (60 fps GPU develop):**
    - **iPad & landscape tablets:** docked slim Adjust rail on the right, filmstrip along the bottom, floating translucent top Search pill, and full Magic Keyboard shortcuts (`1–5`, `6–9`, `E`, `C`, `F`, `V`, `Space`).
@@ -168,7 +168,7 @@ A good mobile RAWviewer should **not** be a shrunken desktop window, nor a cloud
 
 | Desktop v3.2 feature | Mobile approach |
 |---|---|
-| **Folder browse, justified grid, filmstrip, Timeline Scrubber** | Embedded JPEG extraction + virtualised grid; zero-import SAF / Files folder access. |
+| **Folder browse, justified grid, filmstrip, scroll date bubble** | Embedded JPEG extraction + virtualised grid; zero-import SAF / Files folder access. |
 | **Ratings (`0–5`), Colour labels, Keywords, Discard, RAW+JPEG pairs** | Full XMP catalog (`xmp:Rating`, `xmp:Label`, `dc:subject`); identical keyboard shortcuts on iPad. |
 | **2-up Compare with synchronised zoom** | Touch pinch-zoom + pan locked across both frames; swipe to promote/reject. |
 | **Culling overlays (Histogram, Vectorscope, Clipping, Focus Point `F`, Focus Peaking `V`, Grids, ±1 EV)** | Cheap GPU/preview passes; `rust/rawviewer_core` kernels reusable via C ABI. |

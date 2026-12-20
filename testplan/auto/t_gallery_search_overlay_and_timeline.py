@@ -2,15 +2,13 @@
 1. Smooth button hover micro-animations & darkroom glass controls (animated_controls.py)
 2. Translucent floating top GallerySearchOverlay + dynamic Smart Facets Drawer
    (1-click Scan Faces, Face Avatars, Geotag Places, Custom Model Labels, Quick Filters)
-3. Google Photos-style GalleryTimelineScrubber (adaptive year/month/day ticks,
-   live callout bubble, click/drag scrubbing)
 """
 
 from __future__ import annotations
 
-import datetime
 import os
 import sys
+import time
 from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -74,6 +72,29 @@ def test_gallery_search_overlay_facets_and_expansion():
     assert ov.isVisible()
     assert not ov.is_expanded()
     assert ov.height() == ov._PILL_H
+    assert not ov._toggle_btn.isVisible()
+    ov.search_input.setFocus()
+    assert not ov.is_expanded()
+
+    def _click_search_bar():
+        ev = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            QPointF(ov.search_input.width() * 0.5, ov.search_input.height() * 0.5),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        app.sendEvent(ov.search_input, ev)
+        deadline = time.time() + 0.5
+        while time.time() < deadline and ov._drawer_anim.state():
+            app.processEvents()
+            time.sleep(0.01)
+        app.processEvents()
+
+    _click_search_bar()
+    assert ov.is_expanded() and ov.height() > ov._PILL_H
+    _click_search_bar()
+    assert not ov.is_expanded() and ov.height() == ov._PILL_H
 
     # Dynamic sections start hidden when folder has no geotags / custom labels / blinks
     assert not ov._places_section.isVisible()
@@ -137,67 +158,6 @@ def test_gallery_search_overlay_facets_and_expansion():
     print("  OK   GallerySearchOverlay slim pill, expansion, People/Places/Labels/Blinks facets & clear")
 
 
-def test_google_photos_timeline_scrubber():
-    from rawviewer_ui.gallery_timeline_scrubber import (
-        GalleryTimelineScrubber,
-        build_timeline_ticks,
-    )
-
-    # 1. Multi-year -> year granularity
-    multi_year = [(2026, 8, 10)] * 10 + [(2025, 5, 4)] * 10 + [(2024, 1, 2)] * 10
-    ticks_y, gran_y = build_timeline_ticks(multi_year)
-    assert gran_y == "year"
-    assert [t.label for t in ticks_y if t.major] == ["2026", "2025", "2024"]
-
-    # 2. Same year, multiple months -> month granularity
-    multi_mo = [(2026, 8, 10)] * 8 + [(2026, 7, 15)] * 8 + [(2026, 6, 1)] * 8
-    ticks_m, gran_m = build_timeline_ticks(multi_mo)
-    assert gran_m == "month"
-    assert "Aug" in [t.label for t in ticks_m] and "Jun" in [t.label for t in ticks_m]
-
-    # 3. Same month, multiple days -> day granularity
-    multi_day = [(2026, 8, 14)] * 6 + [(2026, 8, 12)] * 6 + [(2026, 8, 9)] * 6
-    ticks_d, gran_d = build_timeline_ticks(multi_day)
-    assert gran_d == "day"
-    assert any("14 Aug" in t.label for t in ticks_d)
-
-    # 4. Interactive widget scrubbing & callout bubble
-    parent = QWidget()
-    parent.resize(1100, 720)
-    parent.show()
-    scrubber = GalleryTimelineScrubber(parent)
-    dates = [
-        datetime.datetime(2026, 8, 15) if i < 10 else datetime.datetime(2025, 11, 3)
-        for i in range(20)
-    ]
-    scrubber.set_items_dates(dates)
-    scrubber.reposition_in_parent()
-    assert scrubber.isVisible()
-
-    scrubber.set_scroll_fraction(0.0, reveal=True)
-    title0, sub0 = scrubber.current_date_label()
-    assert "15 Aug 2026" in title0 and "1 / 20" in sub0
-
-    scrubber.set_scroll_fraction(1.0, reveal=True)
-    title1, sub1 = scrubber.current_date_label()
-    assert "3 Nov 2025" in title1 and "20 / 20" in sub1
-
-    scrubbed = []
-    scrubber.scrub_requested.connect(scrubbed.append)
-    ev = QMouseEvent(
-        QMouseEvent.Type.MouseButtonPress,
-        QPointF(scrubber.width() - 10, scrubber.height() * 0.5),
-        Qt.MouseButton.LeftButton,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    scrubber.mousePressEvent(ev)
-    assert len(scrubbed) == 1 and 0.35 < scrubbed[0] < 0.65
-    scrubber._vis_alpha = 1.0
-    scrubber.repaint()
-    print("  OK   GalleryTimelineScrubber adaptive year/month/day ticks, callout & scrubbing")
-
-
 def test_facet_counts_for_paths_private_connection():
     """facet_counts_for_paths: place, label & blink totals on a private connection."""
     import sqlite3
@@ -234,9 +194,8 @@ def test_facet_counts_for_paths_private_connection():
 
 
 if __name__ == "__main__":
-    print("Running Gallery Search Overlay & Timeline Scrubber test suite...")
+    print("Running Gallery Search Overlay test suite...")
     test_animated_controls_and_theme_tokens()
     test_gallery_search_overlay_facets_and_expansion()
-    test_google_photos_timeline_scrubber()
     test_facet_counts_for_paths_private_connection()
-    print("ALL GALLERY SEARCH OVERLAY & TIMELINE TESTS PASSED")
+    print("ALL GALLERY SEARCH OVERLAY TESTS PASSED")

@@ -844,20 +844,47 @@ def merge_hdr_exposure_fusion(
     # of falling back to a single bracket. Occlusions are flagged in flow_confs.
     flow_confs: List[Optional[np.ndarray]] = [None] * n
     if deghost and motion_compensate:
-        for idx in range(n):
-            if idx == ref_idx or max(0.0, float(image_weights[idx])) < 1e-4:
-                continue
+        mc_indices = [
+            idx
+            for idx in range(n)
+            if idx != ref_idx and max(0.0, float(image_weights[idx])) >= 1e-4
+        ]
+
+        def _mc_one(idx: int):
             comp_rgb, conf_map = _motion_compensate_hdr_bracket(
                 ref_frame_rgb, ref_frame_gray, norm_imgs[idx], grays[idx]
             )
             if conf_map is not None:
-                norm_imgs[idx] = comp_rgb
-                grays[idx] = (
+                g_new = (
                     0.299 * comp_rgb[:, :, 0]
                     + 0.587 * comp_rgb[:, :, 1]
                     + 0.114 * comp_rgb[:, :, 2]
                 ).astype(np.float32)
-                flow_confs[idx] = conf_map
+                return idx, comp_rgb, g_new, conf_map
+            return idx, None, None, None
+
+        mc_workers = min(3, max(1, (os.cpu_count() or 2) // 2), len(mc_indices))
+        if mc_workers > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            prev_cv = cv2.getNumThreads()
+            cv2.setNumThreads(max(1, prev_cv // mc_workers))
+            try:
+                with ThreadPoolExecutor(max_workers=mc_workers, thread_name_prefix="hdr-mc") as ex:
+                    for idx, comp_rgb, g_new, conf_map in ex.map(_mc_one, mc_indices):
+                        if conf_map is not None:
+                            norm_imgs[idx] = comp_rgb
+                            grays[idx] = g_new
+                            flow_confs[idx] = conf_map
+            finally:
+                cv2.setNumThreads(prev_cv)
+        else:
+            for idx in mc_indices:
+                _, comp_rgb, g_new, conf_map = _mc_one(idx)
+                if conf_map is not None:
+                    norm_imgs[idx] = comp_rgb
+                    grays[idx] = g_new
+                    flow_confs[idx] = conf_map
 
     # Scene-level reference luminance (per-pixel median across aligned brackets):
     # identifies which regions are truly scene highlights (ref_gray ~ 0.85)
@@ -877,49 +904,73 @@ def merge_hdr_exposure_fusion(
         sh_exp = float(shadow_weights[idx]) if per_image_sh else float(shadow_weight)
         gray = grays[idx]
 
-        # Well-exposedness, per channel and multiplied, exactly as Mertens
-        # defines it: a pixel blown in one channel only is still penalised.
-        well_exp = np.ones(gray.shape, dtype=np.float32)
-        for c in range(3):
-            well_exp *= np.exp(-0.5 * ((img[:, :, c] - 0.5) ** 2) / (0.2 ** 2))
-        if midtone_weight != 1.0:
-            well_exp = well_exp ** midtone_weight
+        lap = (
+            np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
+            if contrast_weight > 0.0
+            else None
+        )
+        w_combined = None
+        if img.ndim == 3 and img.shape[2] == 3:
+            try:
+                from rawviewer_core_bridge import rust_hdr_mertens_weight_f32
 
-        # Highlight/shadow recovery conditioned on SCENE luminance (ref_gray):
-        # - Per-image mode: hl_exp directly boosts/cuts this frame in scene
-        #   highlights (ref_gray ~ 0.85); sh_exp in scene shadows (~ 0.15).
-        # - Global scalar mode: hl_exp > 1 favors darker brackets (gray < ref)
-        #   in scene highlights; sh_exp > 1 favors brighter brackets (gray > ref)
-        #   in scene shadows, without boosting dark-frame shadow noise or
-        #   bright-frame clipped highlights.
-        exp_w = well_exp
-        if hl_exp != 1.0:
-            if per_image_hl:
-                hl_mod = scene_hl
+                w_combined = rust_hdr_mertens_weight_f32(
+                    img,
+                    gray,
+                    ref_gray,
+                    scene_hl,
+                    scene_sh,
+                    lap,
+                    midtone_weight=float(midtone_weight),
+                    hl_exp=hl_exp,
+                    sh_exp=sh_exp,
+                    per_image_hl=per_image_hl,
+                    per_image_sh=per_image_sh,
+                    contrast_weight=float(contrast_weight),
+                    saturation_weight=float(saturation_weight),
+                    user_weight=float(user_w),
+                )
+            except Exception:
+                w_combined = None
+
+        if w_combined is None:
+            # Well-exposedness, per channel and multiplied, exactly as Mertens
+            # defines it: a pixel blown in one channel only is still penalised.
+            well_exp = np.ones(gray.shape, dtype=np.float32)
+            for c in range(3):
+                well_exp *= np.exp(-0.5 * ((img[:, :, c] - 0.5) ** 2) / (0.2 ** 2))
+            if midtone_weight != 1.0:
+                well_exp = well_exp ** midtone_weight
+
+            exp_w = well_exp
+            if hl_exp != 1.0:
+                if per_image_hl:
+                    hl_mod = scene_hl
+                else:
+                    dark_affinity = np.clip((ref_gray - gray) / 0.25, 0.0, 1.0)
+                    hl_mod = scene_hl * dark_affinity
+                exp_w = exp_w * np.maximum(1.0 + (hl_exp - 1.0) * hl_mod, 0.0)
+            if sh_exp != 1.0:
+                if per_image_sh:
+                    sh_mod = scene_sh
+                else:
+                    bright_affinity = np.clip((gray - ref_gray) / 0.25, 0.0, 1.0)
+                    sh_mod = scene_sh * bright_affinity
+                exp_w = exp_w * np.maximum(1.0 + (sh_exp - 1.0) * sh_mod, 0.0)
+
+            contrast_w = (lap + 1e-4) ** contrast_weight if lap is not None else 1.0
+
+            if saturation_weight > 0.0:
+                # Closed-form 3-channel std avoids slow np.std(..., axis=-1)
+                _m = (img[:, :, 0] + img[:, :, 1] + img[:, :, 2]) * np.float32(1.0 / 3.0)
+                _vr = (img[:, :, 0] - _m) ** 2
+                _vr += (img[:, :, 1] - _m) ** 2
+                _vr += (img[:, :, 2] - _m) ** 2
+                sat_w = (np.sqrt(_vr * np.float32(1.0 / 3.0)) + 1e-4) ** saturation_weight
             else:
-                dark_affinity = np.clip((ref_gray - gray) / 0.25, 0.0, 1.0)
-                hl_mod = scene_hl * dark_affinity
-            exp_w = exp_w * np.maximum(1.0 + (hl_exp - 1.0) * hl_mod, 0.0)
-        if sh_exp != 1.0:
-            if per_image_sh:
-                sh_mod = scene_sh
-            else:
-                bright_affinity = np.clip((gray - ref_gray) / 0.25, 0.0, 1.0)
-                sh_mod = scene_sh * bright_affinity
-            exp_w = exp_w * np.maximum(1.0 + (sh_exp - 1.0) * sh_mod, 0.0)
+                sat_w = 1.0
 
-        if contrast_weight > 0.0:
-            lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
-            contrast_w = (lap + 1e-4) ** contrast_weight
-        else:
-            contrast_w = 1.0
-
-        if saturation_weight > 0.0:
-            sat_w = (np.std(img, axis=-1) + 1e-4) ** saturation_weight
-        else:
-            sat_w = 1.0
-
-        w_combined = (exp_w * contrast_w * sat_w * user_w) + 1e-12
+            w_combined = (exp_w * contrast_w * sat_w * user_w) + 1e-12
 
         # Exposure-normalized motion deghosting (post-warp residual + occlusion
         # fallback): align this frame's global exposure to the reference bracket
@@ -929,7 +980,13 @@ def merge_hdr_exposure_fusion(
         if deghost and idx != ref_idx:
             gain = _estimate_bracket_gain(ref_frame_gray, gray)
             mapped_rgb = np.clip(img * np.float32(gain), 0.0, 1.0)
-            diff = np.max(np.abs(mapped_rgb - ref_frame_rgb), axis=-1).astype(np.float32)
+            diff = np.maximum(
+                np.maximum(
+                    np.abs(mapped_rgb[:, :, 0] - ref_frame_rgb[:, :, 0]),
+                    np.abs(mapped_rgb[:, :, 1] - ref_frame_rgb[:, :, 1]),
+                ),
+                np.abs(mapped_rgb[:, :, 2] - ref_frame_rgb[:, :, 2]),
+            ).astype(np.float32, copy=False)
             # Only skip penalty where the REFERENCE frame is clipped (preserve
             # highlight/shadow recovery where ref has clipped to 0 or 1).
             unclipped = (ref_frame_gray > 0.06) & (ref_frame_gray < 0.94)

@@ -55,6 +55,9 @@ def main() -> int:
         # embedding and click history belong to the previous buffer).
         # Bound from the real class rather than stubbed, so this mock keeps
         # failing if that method's own contract changes.
+        m._invalidate_smart_refine = (
+            mainmod.RAWImageViewer._invalidate_smart_refine.__get__(m)
+        )
         m._reset_ai_mask_state = mainmod.RAWImageViewer._reset_ai_mask_state.__get__(m)
         return m
 

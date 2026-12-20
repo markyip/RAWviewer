@@ -106,11 +106,39 @@ def test_parameters_hidden_until_a_mask_exists():
     assert p._mask_empty_hint.isVisible(), "no guidance shown in the empty state"
 
     stack = MaskLayerStack([_painted_layer(name="Mask 1")])
+    p.reset_mask_pick(1)  # what the host does when a photo opens
     p.set_mask_layer_stack(stack)
-    assert p._mask_params_wrap.isVisible(), "parameters stayed hidden with a mask present"
     assert p._mask_list.isVisible()
     assert not p._mask_empty_hint.isVisible()
-    print("  OK   parameters appear only once a mask exists")
+    # Opening a photo with masks lists them, but the sliders wait for a pick:
+    # no row highlighted, a one-line prompt instead.
+    assert not p._mask_params_wrap.isVisible(), "sliders shown before a mask was picked"
+    assert p._mask_pick_hint.isVisible(), "no prompt to pick a mask"
+    assert not p._mask_list.selectedItems(), "a row looked picked that the user never chose"
+    # Clicking the mask's name picks it.
+    p._on_mask_row_pressed(p._mask_list.topLevelItem(0), 0)
+    assert p._mask_params_wrap.isVisible(), "sliders stayed hidden after picking a mask"
+    assert not p._mask_pick_hint.isVisible()
+    assert p._mask_list.selectedItems(), "picked row not highlighted"
+    # Undo / redo hand over a new stack object: the pick must survive it.
+    p.set_mask_layer_stack(MaskLayerStack([_painted_layer(name="Mask 1")]))
+    assert p._mask_params_wrap.isVisible(), "undo/redo hid the sliders"
+    # The eye column only shows / hides the overlay; it is not a pick.
+    p.reset_mask_pick(1)
+    p.set_mask_layer_stack(MaskLayerStack([_painted_layer(name="Mask 1")]))
+    p._on_mask_row_pressed(p._mask_list.topLevelItem(0), 1)
+    assert not p._mask_params_wrap.isVisible(), "the eye click revealed the sliders"
+    # A newly made mask is the user's pick.
+    p.set_mask_layer_stack(
+        MaskLayerStack([_painted_layer(name="Mask 1"), _painted_layer(name="Mask 2")])
+    )
+    assert p._mask_params_wrap.isVisible(), "a new mask did not show its sliders"
+    # So is the first mask on a photo that had none.
+    p.reset_mask_pick(0)
+    p.set_mask_layer_stack(None)
+    p.set_mask_layer_stack(MaskLayerStack([_painted_layer(name="Mask 1")]))
+    assert p._mask_params_wrap.isVisible(), "the first mask did not show its sliders"
+    print("  OK   sliders appear only once the user picks (or makes) a mask")
 
 
 def test_export_button_is_not_on_the_masks_tab():
@@ -161,9 +189,9 @@ def test_select_button_is_named_for_what_it_does():
     p = _panel()
     label = p._mask_ai_click_btn.text()
     # "Click" named the input rather than the action, so it meant nothing.
-    assert label == "AI Selection", f"point-prompt button is labelled {label!r}"
+    assert label == "Smart Object", f"point-prompt button is labelled {label!r}"
     subject = p._mask_ai_subject_btn.text()
-    assert subject == "Smart Object", f"one-press button is labelled {subject!r}"
+    assert subject == "Subject", f"one-press button is labelled {subject!r}"
 
     # Every mask tool needs a tooltip: the names alone cannot carry the
     # difference between "the app chooses" and "you choose".
@@ -185,8 +213,8 @@ def test_select_button_is_named_for_what_it_does():
     assert "ONE mask" in p._mask_ai_subject_btn.toolTip(), (
         "Smart Object tooltip does not say it returns a single mask"
     )
-    assert "AI Selection" in p._mask_ai_subject_btn.toolTip(), (
-        "Smart Object tooltip does not point at the tool that isolates one thing"
+    assert "Smart Object" in p._mask_ai_subject_btn.toolTip(), (
+        "Subject tooltip does not point at the tool that isolates one thing"
     )
     print("  OK   tools are named and explained, Smart Object states its limit")
 
@@ -238,7 +266,7 @@ def test_create_section_shows_every_way_to_start_a_mask():
     # leads the AI group: it is ~10x cheaper than Smart Object.
     assert [b.text() for b in btns.values()] == [
         "Brush", "Linear Gradient", "Radial Gradient", "Face / Portrait", "Luminance", "Color",
-        "AI Selection", "Smart Object", "Sky", "Depth", "Blur background",
+        "Smart Object", "Subject", "Sky", "Depth",
     ], [b.text() for b in btns.values()]
     assert getattr(p, "_mask_add_btn", None) is None, "New empty mask came back"
 
@@ -292,7 +320,15 @@ def test_ai_selection_is_not_a_brush():
     """
     from rawviewer_ui.gpu_image_view import GpuImageView
 
+    from PyQt6.QtGui import QImage, QPixmap
+
     v = GpuImageView()
+    v.resize(400, 300)
+    img = QImage(200, 100, QImage.Format.Format_RGB888)
+    img.fill(0x808080)
+    v.set_pixmap(QPixmap.fromImage(img))
+    # The ring is only drawn with the pointer over the photo; put it there.
+    v._pointer_view_pos = lambda: v.mapFromScene(100.0, 50.0)
     v.set_dodge_burn_mode(True)
     assert v._brush_cursor_item.isVisible(), "no brush circle for a brush"
 
@@ -520,7 +556,7 @@ def test_repeating_smart_object_does_not_stack_a_duplicate():
         "the duplicate guard is not consulted before adding an AI mask"
     )
     assert "already masked" in body, "no message explaining why nothing was added"
-    assert "AI Selection" in body, (
+    assert "Smart Object" in body, (
         "the message does not point at the tool that CAN pick another object"
     )
     print("  OK   a repeated AI mask selects the existing layer instead of stacking")
@@ -561,7 +597,7 @@ def test_one_shot_ai_tools_disable_once_used():
     assert create["sky"].isEnabled(), "Create Sky was disabled by a subject mask"
     tip = p._mask_ai_subject_btn.toolTip()
     assert "already masked" in tip, f"disabled button does not say why: {tip!r}"
-    assert "AI Selection" in tip, "disabled button offers no alternative"
+    assert "Smart Object" in tip, "disabled button offers no alternative"
     assert "already masked" in create["subject"].toolTip()
 
     p.set_ai_tool_used("depth", True)
@@ -569,8 +605,9 @@ def test_one_shot_ai_tools_disable_once_used():
     assert create["subject"].isEnabled() is False  # still used
     assert "already masked" in create["depth"].toolTip()
 
+    # Blur background now lives in Global -> Effects rather than Create New Mask.
     p.set_ai_tool_used("bokeh", True)
-    assert not create["bokeh"].isEnabled(), "Create Blur background stayed live"
+    assert not p._mask_ai_bokeh_btn.isEnabled(), "Global Blur background stayed live"
     assert create["sky"].isEnabled(), "Sky was disabled by a bokeh mask"
 
     # Deleting the mask has to give the tool back, tooltip included.
@@ -584,7 +621,7 @@ def test_one_shot_ai_tools_disable_once_used():
     p.set_ai_tool_used("depth", False)
     assert create["depth"].isEnabled()
     p.set_ai_tool_used("bokeh", False)
-    assert create["bokeh"].isEnabled()
+    assert p._mask_ai_bokeh_btn.isEnabled()
     print("  OK   a used one-shot tool disables, explains, and comes back")
 
 
@@ -632,19 +669,20 @@ def test_busy_disables_visible_create_buttons_too():
     """A wait that only greys the hidden arming row leaves Create clickable."""
     p = _panel()
     p.set_ai_mask_tools_enabled(False)
-    for kind in ("subject", "sky", "depth", "bokeh", "ai_click"):
+    for kind in ("subject", "sky", "depth", "ai_click"):
         assert not p._mask_create_buttons[kind].isEnabled(), f"{kind} Create stayed live"
         arming = {
             "subject": p._mask_ai_subject_btn,
             "sky": p._mask_ai_sky_btn,
             "depth": p._mask_ai_depth_btn,
-            "bokeh": p._mask_ai_bokeh_btn,
             "ai_click": p._mask_ai_click_btn,
         }[kind]
         assert not arming.isEnabled(), f"{kind} arming stayed live"
+    assert not p._mask_ai_bokeh_btn.isEnabled(), "bokeh button stayed live"
     p.set_ai_mask_tools_enabled(True)
-    for kind in ("subject", "sky", "depth", "bokeh", "ai_click"):
+    for kind in ("subject", "sky", "depth", "ai_click"):
         assert p._mask_create_buttons[kind].isEnabled()
+    assert p._mask_ai_bokeh_btn.isEnabled()
     print("  OK   busy wait greys Create buttons and arming buttons together")
 
 
@@ -844,8 +882,8 @@ def test_masks_tab_is_grouped_by_what_a_control_acts_on():
         p._mask_ai_depth_btn, p._mask_ai_bokeh_btn, p._mask_ai_click_btn,
     )}
     assert labels == {
-        "Add to this mask (P)", "Smart Object", "Sky", "Depth",
-        "Blur background", "AI Selection"
+        "Brush (P)", "Subject", "Sky", "Depth",
+        "Blur background", "Smart Object"
     }, labels
     print("  OK   the tab is grouped by what each control acts on")
 
@@ -889,12 +927,12 @@ def test_tool_buttons_carry_quiet_leading_icons():
         assert not btn.icon().isNull(), f"{kind} create button has no icon"
         assert btn.text(), f"{kind} create button lost its label"
     for btn, label in (
-        (p._mask_paint_btn, "Add"),
+        (p._mask_paint_btn, "Brush"),
         (p._mask_erase_btn, "Erase"),
         (p._mask_invert_btn, "Invert"),
         (p._dodge_btn, "Dodge"),
         (p._burn_btn, "Burn"),
-        (p._erase_btn, "Eraser"),
+        (p._erase_btn, "Erase Strokes"),
         (p._heal_btn, "Heal"),
     ):
         assert not btn.icon().isNull(), f"{label} has no icon"

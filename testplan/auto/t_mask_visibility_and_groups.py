@@ -317,6 +317,9 @@ def main() -> int:
         def _sync_dodge_burn_mask_overlay(self):
             pass
 
+        def _masks_tab_is_forward(self):
+            return True  # this exercises the Masks tab's own overlay
+
         def _sync_mask_layer_overlay(self, **k):
             _mainmod.RAWImageViewer._sync_mask_layer_overlay(self, **k)
 
