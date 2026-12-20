@@ -48,10 +48,11 @@ def check(name, cond, detail=""):
 class _StubSession:
     """Minimal onnxruntime.InferenceSession stand-in."""
 
-    def __init__(self, input_names, outputs, input_shape=None):
+    def __init__(self, input_names, outputs, input_shape=None, output_names=None):
         self._input_names = list(input_names)
         self._outputs = outputs
         self._input_shape = input_shape or [1, 3, 64, 64]
+        self._output_names = list(output_names) if output_names else None
         self.last_feeds = None
 
     class _IO:
@@ -61,6 +62,11 @@ class _StubSession:
 
     def get_inputs(self):
         return [self._IO(n, self._input_shape) for n in self._input_names]
+
+    def get_outputs(self):
+        if self._output_names is None:
+            return [self._IO(f"out{i}", None) for i in range(len(self._outputs))]
+        return [self._IO(n, None) for n in self._output_names]
 
     def run(self, _output_names, feeds):
         self.last_feeds = feeds
@@ -313,6 +319,61 @@ def test_sam_thresholds_logits_not_sigmoids_them():
         aim._SESSIONS.update(saved)
 
 
+def test_sam_portrait_uses_low_res_mask_not_stretched_upsample():
+    """Portrait clicks must follow the decoder field, not the broken upsample.
+
+    The bundled MobileSAM decoder leaves the right-hand pad in when it
+    resizes ``masks`` for a tall frame, so the matte lands left of the
+    click and looks stretched. ``low_res_masks`` is still aligned with the
+    padded encoder square; cropping that field puts the mask back on the
+    object.
+    """
+    embedding = np.zeros((1, 256, 64, 64), dtype=np.float32)
+    enc = _StubSession(["images"], [embedding], input_shape=[1, 3, 1024, 1024])
+
+    # Tall frame 200x100. Longest-side scale is 1024/200, so a click at
+    # (50, 100) lands at encoder (256, 512) and at low-res (64, 128).
+    low = np.full((1, 1, 256, 256), -8.0, dtype=np.float32)
+    low[0, 0, 112:144, 48:80] = 6.0
+    # Deliberately wrong upsampled mask: a blob in the bottom-left, which is
+    # what the shipped decoder produced for a portrait click.
+    wrong = np.full((1, 1, 200, 100), -8.0, dtype=np.float32)
+    wrong[0, 0, 170:199, 5:30] = 6.0
+    iou = np.array([[0.99]], dtype=np.float32)
+    dec = _StubSession(
+        [
+            "image_embeddings", "point_coords", "point_labels",
+            "mask_input", "has_mask_input", "orig_im_size",
+        ],
+        [wrong, iou, low],
+        output_names=["masks", "iou_predictions", "low_res_masks"],
+    )
+
+    saved = dict(aim._SESSIONS)
+    try:
+        aim._SESSIONS["sam_encoder"] = enc
+        aim._SESSIONS["sam_decoder"] = dec
+        pred = aim.SamPredictor()
+        rgb = np.zeros((200, 100, 3), dtype=np.float32)
+        pred.set_image(rgb, image_key="portrait")
+        alpha = pred.predict([(50.0, 100.0)], [1], (200, 100), edge_snap=False)
+        check("portrait low-res decode returns alpha", alpha is not None)
+        if alpha is not None:
+            check(
+                "portrait click stays inside the mask",
+                alpha[100, 50] > 0.5,
+                f"click={alpha[100, 50]:.3f}",
+            )
+            check(
+                "stretched bottom-left blob is not used",
+                alpha[185, 15] < 0.5,
+                f"wrong={alpha[185, 15]:.3f}",
+            )
+    finally:
+        aim._SESSIONS.clear()
+        aim._SESSIONS.update(saved)
+
+
 def test_depth_feed_size():
     """Both fed dims must be multiples of 14, longest side at the target.
 
@@ -416,6 +477,7 @@ def main():
     test_sam_embedding_cache()
     test_sam_decoder_picks_best_iou()
     test_sam_thresholds_logits_not_sigmoids_them()
+    test_sam_portrait_uses_low_res_mask_not_stretched_upsample()
     test_depth_feed_size()
     test_depth_normalization()
     test_postprocess_helpers()

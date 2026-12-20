@@ -1319,6 +1319,7 @@ class SamPredictor:
             return None
 
         masks = np.asarray(outputs[0], dtype=np.float32)
+        best = 0
         if masks.ndim == 4 and masks.shape[1] > 1:
             iou = None
             for extra in outputs[1:]:
@@ -1329,14 +1330,66 @@ class SamPredictor:
             best = int(np.argmax(iou)) if iou is not None else 0
             masks = masks[:, best : best + 1]
 
-        masks = (masks > 0.0).astype(np.float32)
-
-        alpha = _to_alpha(masks, target_hw)
-        if "orig_im_size" not in feeds:
-            alpha = self._crop_padding(alpha, target_hw)
+        # The bundled MobileSAM decoder's ``masks`` output is upsampled with a
+        # portrait bug: padding on the short side is left in, so the matte is
+        # shifted and squashed. ``low_res_masks`` is the decoder field before
+        # that resize, and cropping it ourselves lands on the click.
+        low_res = self._low_res_mask_from_outputs(session, outputs, best)
+        if low_res is not None:
+            alpha = self._alpha_from_sam_low_res(low_res, target_hw)
+        else:
+            masks = (masks > 0.0).astype(np.float32)
+            alpha = _to_alpha(masks, target_hw)
+            if "orig_im_size" not in feeds:
+                alpha = self._crop_padding(alpha, target_hw)
         if edge_snap and self._guide_rgb is not None:
             alpha = edge_snap_alpha(alpha, self._guide_rgb, is_depth=False)
         return alpha
+
+    def _low_res_mask_from_outputs(self, session, outputs, best_index: int):
+        """Return the decoder's 256x256 logit mask, or None if it was not emitted."""
+        names = []
+        try:
+            names = [str(o.name) for o in session.get_outputs()]
+        except Exception:
+            names = []
+        chosen = None
+        for idx, arr in enumerate(outputs):
+            name = names[idx].lower() if idx < len(names) else ""
+            cand = np.asarray(arr, dtype=np.float32)
+            if cand.ndim < 2 or cand.shape[-2:] != (256, 256):
+                continue
+            if "low_res" in name or (idx > 0 and "iou" not in name):
+                chosen = cand
+                break
+        if chosen is None:
+            return None
+        while chosen.ndim > 3:
+            chosen = chosen[0]
+        if chosen.ndim == 3 and chosen.shape[0] > 1:
+            slot = int(best_index) if 0 <= int(best_index) < chosen.shape[0] else 0
+            chosen = chosen[slot]
+        elif chosen.ndim == 3:
+            chosen = chosen[0]
+        return chosen
+
+    def _alpha_from_sam_low_res(self, low_res: np.ndarray, target_hw: tuple) -> np.ndarray:
+        """Upsample SAM logits in the padded encoder square, then crop to the photo."""
+        import cv2
+
+        size = int(self._encoder_size) or 1024
+        up = cv2.resize(
+            np.asarray(low_res, dtype=np.float32),
+            (size, size),
+            interpolation=cv2.INTER_LINEAR,
+        )
+        new_h, new_w = self._unpadded_hw
+        if new_h and new_w:
+            up = up[: max(1, min(size, int(new_h))), : max(1, min(size, int(new_w)))]
+        th, tw = int(target_hw[0]), int(target_hw[1])
+        if up.shape != (th, tw):
+            up = cv2.resize(up, (tw, th), interpolation=cv2.INTER_LINEAR)
+        return (up > 0.0).astype(np.float32)
 
     def _crop_padding(self, alpha: np.ndarray, target_hw: tuple) -> np.ndarray:
         import cv2
