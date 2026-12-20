@@ -1,0 +1,103 @@
+"""Neutralize clipped RAW browse highlights that decode as purple or cyan.
+
+Browse RAW uses LibRaw highlight clip: white-balanced camera channels are
+saturated *before* the colour matrix. When red and blue reach the clip
+point and green does not, the matrix turns those highlights magenta.
+Water sparkles on Sony files are the usual case; the camera JPEG renders
+the same sparkles white.
+
+This pass runs on the 8-bit browse decode only. It finds locally bright
+sparkles and near-clipped low-chroma highlights, then lifts the lagging
+channels toward white. Saturated colour, skin, and sky stay put.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+import numpy as np
+
+try:
+    import cv2
+except Exception:  # pragma: no cover - browse already requires cv2
+    cv2 = None  # type: ignore[assignment]
+
+
+def _channel_max_min(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    mx = cv2.max(cv2.max(img[:, :, 0], img[:, :, 1]), img[:, :, 2])
+    mn = cv2.min(cv2.min(img[:, :, 0], img[:, :, 1]), img[:, :, 2])
+    return mx, mn
+
+
+def neutralize_browse_highlights(rgb: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    """Return an 8-bit RGB copy with clipped speculars pulled toward white.
+
+    Non-uint8 buffers, non-RGB arrays, and frames with no candidate
+    highlights are returned unchanged.
+    """
+    if rgb is None or cv2 is None:
+        return rgb
+    if not isinstance(rgb, np.ndarray) or rgb.dtype != np.uint8:
+        return rgb
+    if rgb.ndim != 3 or rgb.shape[2] < 3 or rgb.size == 0:
+        return rgb
+
+    img = rgb[:, :, :3]
+    h, w = img.shape[:2]
+    scale = 4 if max(h, w) >= 1600 else (2 if max(h, w) >= 400 else 1)
+    sw, sh = max(1, w // scale), max(1, h // scale)
+    small = img if scale == 1 else cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
+
+    mx_s, mn_s = _channel_max_min(small)
+    chroma_s = cv2.subtract(mx_s, mn_s)
+    luma = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
+    local = cv2.GaussianBlur(luma, (0, 0), 1.2 if scale > 1 else 2.0)
+    sparkle = (cv2.subtract(luma, local) >= 14) & (mx_s >= 145) & (chroma_s <= 170)
+    # Clip cores are detected on the full frame so a one-pixel magenta
+    # sparkle is not lost in the downsample.
+    mx, mn = _channel_max_min(img)
+    chroma = cv2.subtract(mx, mn)
+    clip_full = (mx >= 248) & (chroma <= 150)
+    clip_small = (
+        clip_full
+        if scale == 1
+        else cv2.resize(
+            clip_full.astype(np.uint8), (sw, sh), interpolation=cv2.INTER_NEAREST
+        ).astype(bool)
+    )
+    weight_s = np.where(
+        sparkle | clip_small,
+        np.clip((mx_s.astype(np.float32) - 145.0) / 50.0, 0.0, 1.0),
+        0.0,
+    ).astype(np.float32)
+    weight_s = cv2.dilate(
+        weight_s, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    )
+    weight_s = cv2.GaussianBlur(weight_s, (0, 0), 0.6)
+    weight_s *= np.clip((175.0 - chroma_s.astype(np.float32)) / 30.0, 0.0, 1.0)
+    if float(weight_s.max()) <= 0.0 and not bool(clip_full.any()):
+        return rgb
+
+    weight = (
+        weight_s
+        if scale == 1
+        else cv2.resize(weight_s, (w, h), interpolation=cv2.INTER_LINEAR)
+    )
+    weight = np.maximum(weight, clip_full.astype(np.float32))
+    selected = weight > 0.04
+    if not bool(selected.any()):
+        return rgb
+
+    out = np.array(img, copy=True, order="C")
+    pix = out[selected].astype(np.float32)
+    peak_ch = pix.max(axis=1)
+    ww = weight[selected][:, None]
+    pix = pix + ww * (peak_ch[:, None] - pix)
+    lift = np.clip((peak_ch - 190.0) / 50.0, 0.0, 1.0)[:, None]
+    pix = pix + ww * lift * (255.0 - pix)
+    out[selected] = np.clip(pix, 0, 255).astype(np.uint8)
+    if rgb.shape[2] == 3:
+        return out
+    merged = np.array(rgb, copy=True, order="C")
+    merged[:, :, :3] = out
+    return merged

@@ -1448,6 +1448,12 @@ class UnifiedImageProcessor:
                         )
             if rgb is None or rgb.size == 0:
                 return None
+            try:
+                from raw_highlight_neutralize import neutralize_browse_highlights
+
+                rgb = neutralize_browse_highlights(rgb)
+            except Exception:
+                pass
             from PIL import Image
 
             pil = Image.fromarray(rgb.astype("uint8"), "RGB")
@@ -1583,6 +1589,7 @@ class UnifiedImageProcessor:
                 target_size=target_size
             )
         
+        decoded_raw_thumbnail = False
         if thumbnail is None:
             if allow_heavy_fallback and is_raw:
                 # Fallback: If no embedded thumbnail found, or it was rejected as too small,
@@ -1618,6 +1625,7 @@ class UnifiedImageProcessor:
                             if unpacked is not None:
                                 thumbnail = decode_half_from_unpacked(unpacked)
                                 if thumbnail is not None:
+                                    decoded_raw_thumbnail = True
                                     self._stash_unpacked_raw(file_path, unpacked)
                     except Exception:
                         thumbnail = None
@@ -1633,6 +1641,8 @@ class UnifiedImageProcessor:
                         with raw_ctx as raw:
                             with _heavy_fallback_semaphore:
                                 thumbnail = raw.postprocess(**params)
+                        if thumbnail is not None:
+                            decoded_raw_thumbnail = True
                 except Exception as e:
                     import logging
                     logger = logging.getLogger(__name__)
@@ -1722,6 +1732,14 @@ class UnifiedImageProcessor:
                 
             if thumbnail.dtype != np.uint8:
                 thumbnail = thumbnail.astype(np.uint8)
+
+            if decoded_raw_thumbnail:
+                try:
+                    from raw_highlight_neutralize import neutralize_browse_highlights
+
+                    thumbnail = neutralize_browse_highlights(thumbnail)
+                except Exception:
+                    pass
             
             if len(thumbnail.shape) == 2:
                 pil_img = Image.fromarray(thumbnail, 'L').convert('RGB')
@@ -2413,6 +2431,18 @@ class UnifiedImageProcessor:
                     file_path,
                     tier="full" if use_full_resolution else "half",
                 )
+
+            if (
+                rgb_image is not None
+                and isinstance(rgb_image, np.ndarray)
+                and rgb_image.dtype == np.uint8
+            ):
+                try:
+                    from raw_highlight_neutralize import neutralize_browse_highlights
+
+                    rgb_image = neutralize_browse_highlights(rgb_image)
+                except Exception:
+                    pass
             
             # 應用方向校正 - 確保使用最新的 EXIFExtractor 邏輯
             if not exif_data or exif_data.get('orientation', 1) == 1:

@@ -227,11 +227,86 @@ def test_stale_refine_does_not_land_on_the_next_photo():
     print("  OK   stale Smart Refine results stay off the next photo")
 
 
+def test_first_smart_object_click_selects_after_encode():
+    """The click that starts SAM encode must also be the selection click."""
+    import main as mainmod
+
+    class _Panel:
+        def disarm_mask_layer_tools(self):
+            return None
+
+    class _Predictor:
+        def __init__(self):
+            self.calls = []
+
+        def predict(self, points, labels, shape):
+            self.calls.append((list(points), list(labels), tuple(shape)))
+            alpha = np.zeros(shape, dtype=np.float32)
+            alpha[2:6, 2:6] = 1.0
+            return alpha
+
+    class _Pool:
+        def start(self, _worker):
+            return None
+
+    viewer = mainmod.RAWImageViewer.__new__(mainmod.RAWImageViewer)
+    viewer.current_file_path = "/tmp/smart-object.cr3"
+    viewer.single_image_adjust_panel = _Panel()
+    viewer._sam_predictor = None
+    viewer._sam_predictor_path = None
+    viewer._sam_pending_click = None
+    viewer._sam_points = []
+    viewer._sam_labels = []
+    viewer._sam_layer = None
+    viewer._ai_mask_busy = False
+    viewer._ai_mask_token = 7
+    viewer._mask_layer_stack = None
+    statuses = []
+    viewer._dodge_burn_mask_shape = lambda: (8, 8)
+    viewer._ai_mask_source_rgb = lambda: np.zeros((8, 8, 3), dtype=np.uint8)
+    viewer._map_adjust_display_point_to_buffer = lambda pt, mw, mh: (pt.x(), pt.y())
+    viewer._set_ai_mask_buttons_enabled = lambda _enabled: None
+    viewer._begin_ai_mask_busy = lambda *_a, **_k: None
+    viewer._end_ai_mask_busy = lambda: None
+    viewer._show_status = lambda text, _ms=0: statuses.append(text)
+    viewer._add_mask_layer_from_alpha = (
+        lambda alpha, name=None, source=None: setattr(viewer, "_added", alpha) or object()
+    )
+    viewer._attach_smart_refine_to_layer = lambda *_a, **_k: None
+    viewer._on_mask_ai_click = mainmod.RAWImageViewer._on_mask_ai_click.__get__(viewer)
+    viewer._on_ai_mask_finished = (
+        mainmod.RAWImageViewer._on_ai_mask_finished.__get__(viewer)
+    )
+
+    import main as main_for_pool
+
+    original_pool = main_for_pool._get_bg_thread_pool
+    main_for_pool._get_bg_thread_pool = lambda: _Pool()
+    try:
+        from PyQt6.QtCore import QPointF
+
+        click = QPointF(4.0, 4.0)
+        assert viewer._on_mask_ai_click(click) is True
+        assert viewer._sam_pending_click is not None, "first click was not kept"
+        assert viewer._sam_predictor is None
+
+        predictor = _Predictor()
+        viewer._on_ai_mask_finished(7, "/tmp/smart-object.cr3", "sam_encode", predictor)
+        assert predictor.calls, "encode finish did not apply the pending click"
+        assert viewer._sam_pending_click is None
+        assert getattr(viewer, "_added", None) is not None, "pending click did not select"
+        assert not any("Click the photo to select" in text for text in statuses)
+    finally:
+        main_for_pool._get_bg_thread_pool = original_pool
+    print("  OK   first Smart Object click selects once encode finishes")
+
+
 def main() -> int:
     test_multi_cue_fusion_math()
     test_smart_refine_panel_ui()
     test_smart_refine_roundtrip()
     test_stale_refine_does_not_land_on_the_next_photo()
+    test_first_smart_object_click_selects_after_encode()
     print("ALL SMART OBJECT REFINE TESTS PASSED")
     return 0
 

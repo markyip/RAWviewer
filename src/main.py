@@ -27512,6 +27512,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _on_ai_mask_cancelled(self) -> None:
         self._ai_mask_token = int(getattr(self, "_ai_mask_token", 0)) + 1
         self._ai_mask_busy = False
+        self._sam_pending_click = None
         self._set_ai_mask_buttons_enabled(True)
         self._end_ai_mask_busy()
         self._show_status("AI mask cancelled.", 3000)
@@ -27525,6 +27526,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         self._ai_mask_token = token + 1
         self._ai_mask_busy = False
+        self._sam_pending_click = None
         self._set_ai_mask_buttons_enabled(True)
         self._end_ai_mask_busy()
         self._show_status(
@@ -27570,6 +27572,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         panel = getattr(self, "single_image_adjust_panel", None)
         if panel is None:
+            self._sam_pending_click = None
             return
         # Staleness is keyed on the FILE, not _adjust_preview_gen: that
         # counter bumps on every slider tick, so a gen guard would throw
@@ -27577,13 +27580,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # model was running. Navigating to another photo is the only thing
         # that actually invalidates this result.
         if file_path and file_path != str(getattr(self, "current_file_path", "") or ""):
+            self._sam_pending_click = None
             return
 
         if kind == "sam_encode":
+            pending = getattr(self, "_sam_pending_click", None)
+            self._sam_pending_click = None
             if result is None:
                 self._show_status("Smart Object click-to-select unavailable.", 4000)
                 return
             self._sam_predictor = result
+            # The click that started the encoder is the selection. Replaying
+            # it here means the user does not have to click the object twice.
+            if pending is not None:
+                pt, label = pending
+                self._on_mask_ai_click(pt, label=label)
+                return
             self._show_status("Click the photo to select an object.", 3000)
             return
 
@@ -28137,8 +28149,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         / MobileSAM refines away unwanted spillover.
 
         Returns True if the click was consumed. The first click on a photo
-        kicks off the encoder in the background (and consumes the click);
-        subsequent clicks run only the decoder, inline, in milliseconds.
+        kicks off the encoder in the background and is kept as the pending
+        selection; when encode finishes that same click runs the decoder.
+        Later clicks run only the decoder, inline, in milliseconds.
         """
         panel = getattr(self, "single_image_adjust_panel", None)
         mask_shape = self._dodge_burn_mask_shape()
@@ -28149,9 +28162,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         predictor = getattr(self, "_sam_predictor", None)
         current = str(getattr(self, "current_file_path", "") or "")
         if predictor is None or getattr(self, "_sam_predictor_path", None) != current:
-            rgb = self._ai_mask_source_rgb()
-            if rgb is None or getattr(self, "_ai_mask_busy", False):
+            if getattr(self, "_ai_mask_busy", False):
+                self._sam_pending_click = (pt, 0 if int(label) == 0 else 1)
                 return True
+            rgb = self._ai_mask_source_rgb()
+            if rgb is None:
+                return True
+            self._sam_pending_click = (pt, 0 if int(label) == 0 else 1)
             self._sam_predictor = None
             self._sam_predictor_path = current
             self._sam_points = []
@@ -28462,6 +28479,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """Drop per-image AI mask state (call on file change)."""
         self._sam_predictor = None
         self._sam_predictor_path = None
+        self._sam_pending_click = None
         self._sam_points = []
         self._sam_labels = []
         self._sam_layer = None
