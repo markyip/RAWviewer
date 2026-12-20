@@ -14,7 +14,7 @@ from types import SimpleNamespace
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent, QPixmap
 from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
@@ -35,6 +35,19 @@ def test_animated_controls_and_theme_tokens():
     flt1 = install_smooth_hover(btn, radius=8)
     flt2 = install_smooth_hover(btn, radius=8)
     assert flt1 is flt2, "install_smooth_hover must be idempotent"
+    btn.show()
+    press = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        QPointF(8, 8),
+        QPointF(8, 8),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    app.sendEvent(btn, press)
+    assert flt1._press_t == 1.0, "press highlight should engage on mouse-down"
+    flt1.clear_press()
+    assert flt1._press_t == 0.0, "press highlight should collapse after a swallowed mouse-up"
 
     chip = AnimatedFilterChip("Tokyo · 12", checkable=True)
     chip.show()

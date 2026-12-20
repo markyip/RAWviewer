@@ -32760,6 +32760,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         try:
             btn.setDown(False)
             btn.clearFocus()
+            hover = getattr(btn, "_smooth_hover_filter", None)
+            if hover is not None and hasattr(hover, "clear_press"):
+                hover.clear_press()
             btn.repaint()
         except Exception:
             pass

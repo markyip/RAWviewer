@@ -58,6 +58,12 @@ class SmoothHoverFilter(QObject):
             self._hover_t = 0.0
         self._btn.update()
 
+    def clear_press(self) -> None:
+        """Drop the pressed highlight when a popup swallows mouse-up."""
+        if self._press_t:
+            self._press_t = 0.0
+            self._btn.update()
+
     def eventFilter(self, obj, event) -> bool:
         if obj is not self._btn:
             return False
@@ -70,9 +76,12 @@ class SmoothHoverFilter(QObject):
         elif et == QEvent.Type.MouseButtonPress:
             self._press_t = 1.0
             self._btn.update()
-        elif et == QEvent.Type.MouseButtonRelease:
-            self._press_t = 0.0
-            self._btn.update()
+        elif et in (
+            QEvent.Type.MouseButtonRelease,
+            QEvent.Type.UngrabMouse,
+            QEvent.Type.Hide,
+        ):
+            self.clear_press()
         elif et == QEvent.Type.Paint:
             # Paint subtle warm hover/checked aura behind button icon/text
             if self._hover_t > 0.01 or self._press_t > 0.01 or self._btn.isChecked():
