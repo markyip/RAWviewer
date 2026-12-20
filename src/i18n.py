@@ -17,7 +17,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from typing import Dict, List, Optional, Tuple
+
+_KELVIN_ITEM_RE = re.compile(r"^(?P<name>.+) \((?P<kelvin>\d+)K\)$")
+_APPLIED_ITEM_RE = re.compile(r"^(?P<name>.+) \(Applied\)$")
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +266,17 @@ def translate_text(text: str, *, locale: Optional[str] = None) -> str:
         entry2 = _lookup_english(base)
         if entry2 and entry2.get(loc):
             return entry2[loc] + "："
+    kelvin = _KELVIN_ITEM_RE.fullmatch(text)
+    if kelvin:
+        name = translate_text(kelvin.group("name"), locale=loc)
+        if name != kelvin.group("name"):
+            return f"{name} ({kelvin.group('kelvin')}K)"
+    applied = _APPLIED_ITEM_RE.fullmatch(text)
+    if applied:
+        name = translate_text(applied.group("name"), locale=loc)
+        suffix = translate_text("Applied", locale=loc)
+        if name != applied.group("name") or suffix != "Applied":
+            return f"{name} ({suffix})"
     return text
 
 
@@ -316,6 +331,75 @@ def _retranslate_prop(obj, getter_name: str, setter_name: str, prop_name: str) -
         pass
 
 
+def _native_menubar_object_ids() -> Optional[set]:
+    """IDs of the realized macOS menu bar, its menus, and their actions.
+
+    Returns ``None`` when the bar cannot be inspected, so callers can skip
+    every menu rather than risk retitling a native NSMenuItem.
+    """
+    ids: set[int] = set()
+    try:
+        from PyQt6.QtWidgets import QApplication, QMenuBar
+
+        app = QApplication.instance()
+        if app is None:
+            return ids
+
+        def _walk_menu(menu) -> None:
+            if menu is None:
+                return
+            ids.add(id(menu))
+            menu_action = menu.menuAction()
+            if menu_action is not None:
+                ids.add(id(menu_action))
+            for act in menu.actions():
+                ids.add(id(act))
+                submenu = act.menu()
+                if submenu is not None:
+                    _walk_menu(submenu)
+
+        for widget in app.topLevelWidgets():
+            menubar = None
+            try:
+                getter = getattr(widget, "menuBar", None)
+                if callable(getter):
+                    menubar = getter()
+            except Exception:
+                menubar = None
+            if menubar is None or not isinstance(menubar, QMenuBar):
+                continue
+            ids.add(id(menubar))
+            for act in menubar.actions():
+                ids.add(id(act))
+                submenu = act.menu()
+                if submenu is not None:
+                    _walk_menu(submenu)
+        return ids
+    except Exception:
+        return None
+
+
+def _is_native_menubar_object(obj, native_ids: Optional[set]) -> bool:
+    """True when ``obj`` belongs to the macOS menu bar and must not be retitled."""
+    if native_ids is None:
+        return True
+    if id(obj) in native_ids:
+        return True
+    try:
+        from PyQt6.QtWidgets import QMenuBar
+
+        parent = obj.parent() if hasattr(obj, "parent") else None
+        hops = 0
+        while parent is not None and hops < 16:
+            if isinstance(parent, QMenuBar) or id(parent) in native_ids:
+                return True
+            parent = parent.parent() if hasattr(parent, "parent") else None
+            hops += 1
+    except Exception:
+        return True
+    return False
+
+
 def retranslate_widget_tree(root) -> int:
     """Walk ``root`` and its child widgets/actions, updating translatable labels live.
 
@@ -334,7 +418,10 @@ def retranslate_widget_tree(root) -> int:
 
     # Mutating QAction/QMenu text after the native macOS menu bar is realized
     # leaves dangling NSMenuItems (setSubmenu:/setState: crashes on focus).
+    # Popup menus on Adjust/Share buttons are ordinary Qt menus and still
+    # need live retranslation.
     skip_native_menus = sys.platform == "darwin"
+    native_menu_ids = _native_menubar_object_ids() if skip_native_menus else set()
 
     objects: List[object] = [root]
     try:
@@ -351,11 +438,11 @@ def retranslate_widget_tree(root) -> int:
         seen.add(oid)
         count += 1
         if isinstance(obj, QMenu):
-            if not skip_native_menus:
+            if not (skip_native_menus and _is_native_menubar_object(obj, native_menu_ids)):
                 _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
             continue
         if isinstance(obj, QAction):
-            if not skip_native_menus:
+            if not (skip_native_menus and _is_native_menubar_object(obj, native_menu_ids)):
                 _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
                 _retranslate_prop(obj, "statusTip", "setStatusTip", "_i18n_en_statustip")
                 _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")

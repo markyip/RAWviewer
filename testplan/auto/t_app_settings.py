@@ -176,6 +176,16 @@ def test_settings_dialog_ui_and_i18n() -> None:
         assert "預設單張檢視模式" in zh_labels, zh_labels
         assert dlg_zh.ok_btn.text() == "確定", dlg_zh.ok_btn.text()
         assert dlg_zh.workflow_combo.itemText(0) == "內嵌 JPEG（快速瀏覽）", dlg_zh.workflow_combo.itemText(0)
+        assert "記憶體與儲存空間" in zh_tabs, zh_tabs
+        zh_headers = [
+            dlg_zh.models_table.horizontalHeaderItem(i).text()
+            for i in range(dlg_zh.models_table.columnCount())
+        ]
+        assert zh_headers[0] == "模型", zh_headers
+        shortcut_labels = {lab.text() for lab in dlg_zh.findChildren(QLabel)}
+        assert "按 ? 可查看目前操作的快捷鍵。" in shortcut_labels, shortcut_labels
+        assert "雙指捲動" in shortcut_labels, shortcut_labels
+        assert "拖曳漸層控制點" in shortcut_labels, shortcut_labels
     finally:
         i18n.set_language("en")
 

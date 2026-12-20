@@ -63,6 +63,28 @@ from PyQt6.QtWidgets import (
 )
 
 import theme
+
+
+def _ui_tr(text: str) -> str:
+    """Translate an Adjust-panel English label into the active UI language."""
+    try:
+        from i18n import translate_text
+
+        return translate_text(text)
+    except Exception:
+        return text
+
+
+def _set_tr_text(widget, english: str) -> None:
+    """Keep the English source on ``widget`` and show the active translation."""
+    widget.setText(english)
+    try:
+        widget.setProperty("_i18n_en_text", english)
+        widget.setText(_ui_tr(english))
+    except Exception:
+        widget.setText(english)
+
+
 from raw_adjustments import (
     AS_SHOT_TEMP_KEY,
     CHROMA_NR_ON_VALUE,
@@ -1108,6 +1130,16 @@ class PanelTabBar(QWidget):
         if self._buttons:
             self._buttons[0].setChecked(True)
 
+    def _tab_label(self, index: int) -> str:
+        """Return the tab caption in the active UI language."""
+        label = self._labels[index]
+        try:
+            from i18n import translate_text
+
+            return translate_text(label)
+        except Exception:
+            return label
+
     def set_badge(self, index: int, text: str, *, alert: bool = False) -> None:
         """Set a tab's count chip, or clear it with "".
 
@@ -1123,12 +1155,12 @@ class PanelTabBar(QWidget):
         badge = self._badges[index]
         if not text:
             badge.hide()
-            self._buttons[index].setText(self._labels[index])
+            self._buttons[index].setText(self._tab_label(index))
             self._layout_badge(index)
             return
         badge.setText(text)
         badge.show()
-        self._buttons[index].setText(self._labels[index])
+        self._buttons[index].setText(self._tab_label(index))
         self._layout_badge(index)
 
     def set_tab_tooltip(self, index: int, tip: str) -> None:
@@ -1182,7 +1214,7 @@ class PanelTabBar(QWidget):
         # spaces: Qt trims trailing whitespace when it computes a button's
         # size hint, so the chip landed on top of the last letters ("MAS 3").
         metrics = btn.fontMetrics()
-        text_w = metrics.horizontalAdvance(self._labels[index])
+        text_w = metrics.horizontalAdvance(self._tab_label(index))
         btn.setMinimumWidth(text_w + self._BADGE_GAP + badge.width() + 4)
         # Optically centred against the cap height of a 10px uppercase label,
         # which sits above the button's vertical centre once the 2px rule and
@@ -4693,8 +4725,15 @@ class ImageAdjustPanelWidget(QWidget):
             combo = getattr(self, "_wb_preset_combo", None)
             if combo is not None:
                 for i in range(combo.count()):
-                    if combo.itemData(i) is None and not str(combo.itemText(i)).startswith("Custom"):
-                        combo.setItemText(i, f"As Shot ({int(round(self._as_shot_temperature))}K)")
+                    if combo.itemData(i) is None:
+                        english = f"As Shot ({int(round(self._as_shot_temperature))}K)"
+                        combo.setItemText(i, english)
+                        en_items = combo.property("_i18n_en_combo_items")
+                        if isinstance(en_items, list) and i < len(en_items):
+                            en_items = list(en_items)
+                            en_items[i] = english
+                            combo.setProperty("_i18n_en_combo_items", en_items)
+                        combo.setItemText(i, _ui_tr(english))
                         break
             self._crop_insets = (
                 float(merged.get("CropLeft", 0.0) or 0.0),
@@ -4741,7 +4780,7 @@ class ImageAdjustPanelWidget(QWidget):
             return
         btn.blockSignals(True)
         btn.setChecked(bool(on))
-        btn.setText("On" if on else "Off")
+        _set_tr_text(btn, "On" if on else "Off")
         btn.blockSignals(False)
 
     def _set_lens_correction_checked(self, on: bool) -> None:
@@ -4750,15 +4789,20 @@ class ImageAdjustPanelWidget(QWidget):
             return
         btn.blockSignals(True)
         btn.setChecked(bool(on))
-        btn.setText("On" if on else "Off")
+        _set_tr_text(btn, "On" if on else "Off")
         btn.blockSignals(False)
         
         lbl = getattr(self, "_lens_profile_lbl", None)
         if lbl is not None:
-            name = lbl.text().replace(" (Applied)", "").strip()
+            name = lbl.text()
+            for suffix in (" (Applied)", f" ({_ui_tr('Applied')})"):
+                if name.endswith(suffix):
+                    name = name[: -len(suffix)]
+                    break
+            name = name.strip()
             if name:
                 if on:
-                    lbl.setText(f"{name} (Applied)")
+                    _set_tr_text(lbl, f"{name} (Applied)")
                     lbl.setStyleSheet(f"color: {theme.EMBER}; font-size: 11px; font-weight: 500;")
                 else:
                     lbl.setText(name)
@@ -4841,7 +4885,7 @@ class ImageAdjustPanelWidget(QWidget):
             return
         btn.blockSignals(True)
         btn.setChecked(bool(on))
-        btn.setText("On" if on else "Off")
+        _set_tr_text(btn, "On" if on else "Off")
         btn.blockSignals(False)
 
     def _on_camera_match_toggled(self, checked: bool) -> None:
@@ -8170,13 +8214,13 @@ class ImageAdjustPanelWidget(QWidget):
         if btn is None:
             return
         if self._recovery_baseline:
-            btn.setText("Recovery look · on")
+            _set_tr_text(btn, "Recovery look · on")
             btn.setStyleSheet(
                 "color: #E8F4FF; background: rgba(48, 96, 144, 90);"
                 " border: 1px solid rgba(120, 180, 255, 120); border-radius: 4px;"
             )
         else:
-            btn.setText("Use recovery look")
+            _set_tr_text(btn, "Use recovery look")
             btn.setStyleSheet("")
 
     def _on_recovery_baseline_clicked(self) -> None:

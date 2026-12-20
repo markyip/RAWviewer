@@ -62,6 +62,26 @@ from app_settings import (
 import theme
 
 
+def _tr(text: str) -> str:
+    """Translate a Settings English string into the active UI language."""
+    try:
+        from i18n import translate_text
+
+        return translate_text(text)
+    except Exception:
+        return text
+
+
+def _retranslate(widget) -> None:
+    try:
+        from i18n import get_language, retranslate_widget_tree
+
+        if get_language() != "en":
+            retranslate_widget_tree(widget)
+    except Exception:
+        pass
+
+
 def _table_cell_buttons(table, *labels):
     """Buttons for a QTableWidget cell: compact, vertically centred.
 
@@ -1163,32 +1183,33 @@ class SettingsDialog(QDialog):
         rust_txt = "Active (native)" if st.get("rust_core_active") else "Python/OpenCV fallback"
 
         ram_str = (
-            f"{total_gb:.1f} GB total"
-            + (f" ({avail_gb:.1f} GB available)" if avail_gb is not None else "")
+            f"{total_gb:.1f} GB {_tr('total')}"
+            + (f" ({avail_gb:.1f} GB {_tr('available')})" if avail_gb is not None else "")
             if total_gb is not None
-            else "Unknown RAM"
+            else _tr("Unknown RAM")
         )
         cs = st.get("cache_stats") or {}
         mem_items = []
         for label, key in (("Full", "full_images"), ("Previews", "previews"), ("Thumbs", "thumbnails")):
             v = cs.get(key)
             if v is not None:
-                mem_items.append(f"{label}: {v}")
-        cache_line = f"  ·  RAM Cache ({', '.join(mem_items)})" if mem_items else ""
+                mem_items.append(f"{_tr(label)}: {v}")
+        cache_line = f"  ·  {_tr('RAM Cache')} ({', '.join(mem_items)})" if mem_items else ""
 
         self.mem_summary_lbl.setText(
-            f"System RAM: {ram_str}  ·  Tier: {tier}  ·  Pressure: {pressure}\n"
-            f"Rust Core: {rust_txt}{cache_line}"
+            f"{_tr('System RAM')}: {ram_str}  ·  {_tr('Tier')}: {_tr(tier)}  ·  {_tr('Pressure')}: {_tr(pressure)}\n"
+            f"{_tr('Rust Core')}: {_tr(rust_txt)}{cache_line}"
         )
         self.thumb_size_lbl.setText(
-            f"Thumbnail & Preview Disk Cache: {format_bytes(st.get('thumb_cache_bytes', 0))}"
+            f"{_tr('Thumbnail & Preview Disk Cache')}: {format_bytes(st.get('thumb_cache_bytes', 0))}"
         )
         self.map_size_lbl.setText(
-            f"Map Tile Cache: {format_bytes(st.get('map_cache_bytes', 0))}"
+            f"{_tr('Map Tile Cache')}: {format_bytes(st.get('map_cache_bytes', 0))}"
         )
         self.people_size_lbl.setText(
-            f"People & Face Database: {format_bytes(st.get('people_db_bytes', 0))}"
+            f"{_tr('People & Face Database')}: {format_bytes(st.get('people_db_bytes', 0))}"
         )
+        _retranslate(self)
 
     def refresh_ai_models(self) -> None:
         models = inspect_ai_models()
@@ -1200,10 +1221,14 @@ class SettingsDialog(QDialog):
             "missing": "Not downloaded",
         }
         total_bytes = sum(m.size_bytes for m in models if m.status == "installed")
-        self.models_hdr_lbl.setText(f"Local AI Models ({format_bytes(total_bytes)} on disk)")
+        self.models_hdr_lbl.setText(
+            f"{_tr('Local AI Models')} ({format_bytes(total_bytes)} {_tr('on disk')})"
+        )
         for row, m in enumerate(models):
             self.models_table.setItem(row, 0, QTableWidgetItem(m.label))
-            self.models_table.setItem(row, 1, QTableWidgetItem(status_map.get(m.status, m.status)))
+            self.models_table.setItem(
+                row, 1, QTableWidgetItem(_tr(status_map.get(m.status, m.status)))
+            )
             size_txt = "0 MB" if m.status == "native" else (format_bytes(m.size_bytes) if m.status == "installed" else "—")
             self.models_table.setItem(row, 2, QTableWidgetItem(size_txt))
             if m.can_delete:
@@ -1216,6 +1241,7 @@ class SettingsDialog(QDialog):
                 self.models_table.setItem(row, 3, QTableWidgetItem("—"))
             self.models_table.setRowHeight(row, 30)
         self.refresh_custom_models()
+        _retranslate(self)
 
     def refresh_custom_models(self) -> None:
         from custom_models import list_custom_models, model_disk_size_bytes
@@ -1225,11 +1251,11 @@ class SettingsDialog(QDialog):
         total_bytes = sum(model_disk_size_bytes(s.id) for s in specs)
         if specs:
             self.custom_models_hdr_lbl.setText(
-                f"Custom Classification Models ({len(specs)} · {format_bytes(total_bytes)})"
+                f"{_tr('Custom Classification Models')} ({len(specs)} · {format_bytes(total_bytes)})"
             )
         else:
             self.custom_models_hdr_lbl.setText(
-                "Custom Classification Models (SkySpotter / ONNX — none installed)"
+                _tr("Custom Classification Models (SkySpotter / ONNX — none installed)")
             )
         has_enabled = any(s.enabled for s in specs)
         self.run_custom_btn.setEnabled(has_enabled)
@@ -1248,8 +1274,8 @@ class SettingsDialog(QDialog):
             self.custom_models_table.setCellWidget(row, 0, cb_wrap)
 
             self.custom_models_table.setItem(row, 1, QTableWidgetItem(spec.name))
-            trig = "Auto" if spec.auto_run_on_index else "Manual"
-            crop = "Crop" if spec.crop_subject else "Full"
+            trig = _tr("Auto") if spec.auto_run_on_index else _tr("Manual")
+            crop = _tr("Crop") if spec.crop_subject else _tr("Full")
             meta = f"{len(spec.labels)} cls · {crop} · {trig} (≥{spec.confidence_threshold:.2f})"
             self.custom_models_table.setItem(row, 2, QTableWidgetItem(meta))
             self.custom_models_table.setItem(
@@ -1265,6 +1291,7 @@ class SettingsDialog(QDialog):
             )
             self.custom_models_table.setCellWidget(row, 4, act_wrap)
             self.custom_models_table.setRowHeight(row, 32)
+        _retranslate(self)
 
     def _on_toggle_custom_model(self, model_id: str, enabled: bool) -> None:
         from custom_models import update_custom_model
@@ -1288,8 +1315,8 @@ class SettingsDialog(QDialog):
     def _on_remove_custom_model(self, model_id: str, name: str) -> None:
         ans = QMessageBox.question(
             self,
-            "Remove Custom Model",
-            f"Remove custom model “{name}”, delete its local ONNX weights, and clear its saved predictions?",
+            _tr("Remove Custom Model"),
+            _tr("Remove custom model “{name}”, delete its local ONNX weights, and clear its saved predictions?").replace("{name}", name),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -1311,14 +1338,15 @@ class SettingsDialog(QDialog):
     def _on_free_ram(self) -> None:
         msg = free_ram_now(self._viewer)
         self.refresh_memory_stats()
-        self.ram_action_lbl.setText(msg)
+        self.ram_action_lbl.setText(_tr(msg))
 
     def _on_clear_thumb_cache(self) -> None:
         ans = QMessageBox.question(
             self,
-            "Clear Thumbnail Cache",
-            "Clear all cached thumbnails and previews?\n\n"
-            "Your photos and XMP edits are never touched; thumbnails will rebuild automatically.",
+            _tr("Clear Thumbnail Cache"),
+            _tr("Clear all cached thumbnails and previews?")
+            + "\n\n"
+            + _tr("Your photos and XMP edits are never touched; thumbnails will rebuild automatically."),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -1326,8 +1354,10 @@ class SettingsDialog(QDialog):
         self.refresh_memory_stats()
         QMessageBox.information(
             self,
-            "Cache Cleared",
-            f"Thumbnail & preview cache cleared ({format_bytes(freed)} freed).",
+            _tr("Cache Cleared"),
+            _tr("Thumbnail & preview cache cleared ({size} freed).").replace(
+                "{size}", format_bytes(freed)
+            ),
         )
 
     def _on_clear_map_cache(self) -> None:
@@ -1335,10 +1365,13 @@ class SettingsDialog(QDialog):
         # downloaded tiles are what make the Map view work offline.
         ans = QMessageBox.question(
             self,
-            "Clear Map Tiles",
-            "Delete all downloaded map tiles?\n\n"
-            "Maps will need an internet connection to load again until the "
-            "tiles are re-downloaded.",
+            _tr("Clear Map Tiles"),
+            _tr("Delete all downloaded map tiles?")
+            + "\n\n"
+            + _tr(
+                "Maps will need an internet connection to load again until the "
+                "tiles are re-downloaded."
+            ),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -1346,16 +1379,17 @@ class SettingsDialog(QDialog):
         self.refresh_memory_stats()
         QMessageBox.information(
             self,
-            "Map Tiles Cleared",
-            f"Map tile cache cleared ({format_bytes(freed)} freed).",
+            _tr("Map Tiles Cleared"),
+            _tr("Map tile cache cleared ({size} freed).").replace("{size}", format_bytes(freed)),
         )
 
     def _on_reset_people_db(self) -> None:
         ans = QMessageBox.question(
             self,
-            "Reset People Database",
-            "Delete all saved face clusters and person names?\n\n"
-            "You can re-scan folders anytime via Tools → People…",
+            _tr("Reset People Database"),
+            _tr("Delete all saved face clusters and person names?")
+            + "\n\n"
+            + _tr("You can re-scan folders anytime via Tools → People…"),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -1365,9 +1399,10 @@ class SettingsDialog(QDialog):
     def _on_delete_model(self, path: str, label: str) -> None:
         ans = QMessageBox.question(
             self,
-            "Delete AI Model",
-            f"Remove local model weights for “{label}”?\n\n"
-            "It can be downloaded again on demand when next used.",
+            _tr("Delete AI Model"),
+            _tr("Remove local model weights for “{name}”?").replace("{name}", label)
+            + "\n\n"
+            + _tr("It can be downloaded again on demand when next used."),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return

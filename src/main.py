@@ -12859,6 +12859,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         save_language_pref(self.get_settings(), pref)
         resolved = set_language(pref, root_widget=self)
+        try:
+            from PyQt6.QtWidgets import QApplication
+            from i18n import retranslate_widget_tree
+
+            app = QApplication.instance()
+            if app is not None:
+                for widget in app.topLevelWidgets():
+                    if widget is not self:
+                        retranslate_widget_tree(widget)
+        except Exception:
+            pass
         if sys.platform == "darwin":
             # Rebuild after this slot returns: the Language action must not be
             # deleted while its triggered handler is still on the stack.

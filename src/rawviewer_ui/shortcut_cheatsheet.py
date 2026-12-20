@@ -362,12 +362,15 @@ def build_shortcuts_reference(parent=None, *, columns: int = 3) -> QWidget:
                     # A gesture, not a key ("Drag a gradient's handles"):
                     # in the narrow key column it would squeeze every
                     # description beside it, so it leads its own line.
-                    from html import escape as _esc
-
-                    d = QLabel(f"<b>{_esc(keys)}</b> — {_esc(description)}")
-                    d.setTextFormat(Qt.TextFormat.RichText)
+                    key_lbl = QLabel(keys)
+                    key_lbl.setStyleSheet(
+                        f"color: {theme.INK}; font-size: 12px; font-weight: 700;"
+                    )
+                    d = QLabel(description)
                     d.setWordWrap(True)
                     d.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+                    grid.addWidget(key_lbl, r, 1, Qt.AlignmentFlag.AlignTop)
+                    r += 1
                     grid.addWidget(d, r, 1, Qt.AlignmentFlag.AlignTop)
                     r += 1
                     continue

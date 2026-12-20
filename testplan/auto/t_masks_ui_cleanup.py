@@ -534,6 +534,19 @@ def test_masks_tab_shows_how_many_masks():
     )
     print("  OK   the Masks tab shows how many masks, without eating its label")
 
+    import i18n
+    from rawviewer_ui.adjust_panel import ImageAdjustPanelWidget as _Panel
+
+    i18n.set_language("zh_TW")
+    try:
+        zh = _Panel()
+        i18n.retranslate_widget_tree(zh)
+        zh._panel_tabs.set_badge(1, "2")
+        assert zh._panel_tabs._buttons[1].text() == "遮罩", zh._panel_tabs._buttons[1].text()
+        print("  OK   the Masks tab badge keeps the translated label")
+    finally:
+        i18n.set_language("en")
+
 
 def test_repeating_smart_object_does_not_stack_a_duplicate():
     """It repeats itself, so a second press must not add a second layer.

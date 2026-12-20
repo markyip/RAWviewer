@@ -346,6 +346,13 @@ def test_in_app_language_switcher() -> None:
     assert i18n.translate_text("LIGHT", locale="zh_TW") == "光線"
     assert i18n.translate_text("COLOR / WB", locale="zh_TW") == "色彩／白平衡"
     assert i18n.translate_text("UI Language", locale="zh_TW") == "介面語言"
+    assert i18n.translate_text("MASKS", locale="zh_TW") == "遮罩"
+    assert i18n.translate_text("Camera match", locale="zh_TW") == "相機匹配"
+    assert i18n.translate_text("As Shot (5500K)", locale="zh_TW") == "拍攝時 (5500K)"
+    assert i18n.translate_text("Press ? for the shortcuts of what you are doing right now.", locale="zh_TW") == "按 ? 可查看目前操作的快捷鍵。"
+    assert i18n.translate_text("Two-finger scroll", locale="zh_TW") == "雙指捲動"
+    assert i18n.translate_text("JPEG (baked)", locale="zh_TW") == "JPEG（已烘焙）"
+    assert i18n.translate_text("Refine mask", locale="zh_TW") == "精修遮罩"
 
     w = QWidget()
     lay = QVBoxLayout(w)
@@ -369,6 +376,28 @@ def test_in_app_language_switcher() -> None:
     finally:
         i18n.set_language("en")
         w.close()
+
+    from PyQt6.QtGui import QAction
+    from PyQt6.QtWidgets import QMainWindow, QMenu
+
+    win = QMainWindow()
+    file_menu = win.menuBar().addMenu("File")
+    open_act = QAction("Open", win)
+    file_menu.addAction(open_act)
+    popup = QMenu(win)
+    export_act = popup.addAction("JPEG (baked)")
+    try:
+        i18n.set_language("zh_TW", root_widget=win)
+        assert export_act.text() == "JPEG（已烘焙）", export_act.text()
+        if sys.platform == "darwin":
+            assert open_act.text() == "Open", open_act.text()
+        else:
+            assert open_act.text() == "開啟", open_act.text()
+        i18n.set_language("en", root_widget=win)
+        assert export_act.text() == "JPEG (baked)", export_act.text()
+    finally:
+        i18n.set_language("en")
+        win.close()
 
     with tempfile.TemporaryDirectory() as td:
         settings = QSettings(os.path.join(td, "lang.ini"), QSettings.Format.IniFormat)
