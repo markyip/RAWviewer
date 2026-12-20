@@ -11656,38 +11656,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """)
         self.settings_bottom_button.clicked.connect(self._open_settings_dialog)
 
-        self.shortcuts_hint_button = QPushButton("i")
-        self.shortcuts_hint_button.setFlat(True)
-        # Clicking it opens the full cheat sheet. Shortcuts also live in
-        # Settings → Shortcuts, so the bottom bar does not show a hover list.
-        self.shortcuts_hint_button.clicked.connect(self.show_keyboard_shortcuts)
-        self.shortcuts_hint_button.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
-        self.shortcuts_hint_button.setFixedSize(28, 28)
-        self.shortcuts_hint_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.shortcuts_hint_button.setStyleSheet(f"""
-            QPushButton {{
-                color: {theme.INK_FAINT};
-                font-size: 13px;
-                font-weight: 600;
-                padding: 0px;
-                border: none;
-                background: transparent;
-                border-radius: 14px;
-                min-width: 28px;
-                max-width: 28px;
-                min-height: 28px;
-                max-height: 28px;
-            }}
-            QPushButton:hover {{
-                color: {theme.INK};
-                background-color: rgba(255, 255, 255, 0.08);
-            }}
-            QPushButton:pressed {{
-                background-color: rgba(255, 255, 255, 0.12);
-            }}
-        """)
-
-        # Trailing status: [share][i] in right_status_actions, then counter (v2.1 two-level layout).
+        # Trailing status: [share][settings] in right_status_actions, then counter (v2.1 two-level layout).
         _counter_right_pad = 6 if platform.system() == "Windows" else 4
         _counter_label_style = f"""
             QLabel {{
@@ -11731,8 +11700,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.share_bottom_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
         right_status_actions_layout.addWidget(
             self.settings_bottom_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
-        right_status_actions_layout.addWidget(
-            self.shortcuts_hint_button, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         self.right_status_trailing = QWidget()
         self.right_status_trailing.setFixedHeight(28)
@@ -11749,7 +11716,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         status_layout.addWidget(left_buttons_widget)
         status_layout.addStretch(1)
         status_layout.addWidget(self.right_status_trailing, 0, alignment=Qt.AlignmentFlag.AlignVCenter)
-        self._set_shortcuts_hint_hovered(True)
 
         self.status_bar_widget = status_widget
         self.left_buttons_widget = left_buttons_widget
@@ -21295,62 +21261,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             "Space / Double-click — Toggle fit-to-window / 100% zoom\n"
             "Click and drag to pan when zoomed\n"
             "Scroll wheel (fit-to-window): Scroll down = next image, Scroll up = previous image\n\n"
-            "For all other shortcuts, click the 'i' button in the bottom right."
+            "For all other shortcuts, open Settings → Shortcuts."
         )
-
-    def _set_shortcuts_hint_hovered(self, hovered: bool):
-        """Toggle hint prominence without affecting layout width.
-
-        28 px like the Share / Settings buttons beside it (was 22 px, which
-        overrode the size set at creation and broke the row's alignment).
-        """
-        if not hasattr(self, "shortcuts_hint_button"):
-            return
-        btn = self.shortcuts_hint_button
-        if hovered:
-            btn.setEnabled(True)
-            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    color: {theme.INK_MUTED};
-                    font-size: 13px;
-                    font-weight: 600;
-                    padding: 0px;
-                    border: none;
-                    background: transparent;
-                    border-radius: 14px;
-                    min-width: 28px;
-                    max-width: 28px;
-                    min-height: 28px;
-                    max-height: 28px;
-                }}
-                QPushButton:hover {{
-                    color: {theme.INK};
-                    background-color: rgba(255, 255, 255, 0.08);
-                }}
-                QPushButton:pressed {{
-                    background-color: rgba(255, 255, 255, 0.12);
-                }}
-            """)
-        else:
-            btn.setEnabled(False)
-            btn.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
-            # Keep the button in layout so metadata text does not shift.
-            btn.setStyleSheet("""
-                QPushButton {
-                    color: rgba(136, 136, 136, 0);
-                    font-size: 13px;
-                    font-weight: 600;
-                    padding: 0px;
-                    border: none;
-                    background: transparent;
-                    border-radius: 14px;
-                    min-width: 28px;
-                    max-width: 28px;
-                    min-height: 28px;
-                    max-height: 28px;
-                }
-            """)
 
     def show_keyboard_shortcuts(self):
         """Open the shortcut cheat sheet for whatever the user is doing now."""

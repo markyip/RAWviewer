@@ -182,8 +182,9 @@ def test_main_wiring_present() -> None:
     assert 'QAction("Camera Color Calibration…", self)' in src, "Camera calibration menu action missing"
     assert "calibrate_requested.connect" not in src, "Adjust panel should no longer launch calibration"
     assert "self.settings_bottom_button = QPushButton()" in src, "Bottom bar Settings gear button missing"
-    assert "shortcuts_hint_button.setToolTip" not in src, "Bottom-bar shortcut tooltip should be removed"
+    assert "shortcuts_hint_button" not in src, "Bottom-bar shortcut hint button should be removed"
     assert "def _keyboard_shortcuts_tooltip" not in src, "Shortcut hover tooltip helper should be removed"
+    assert "def _set_shortcuts_hint_hovered" not in src, "Shortcut hint hover helper should be removed"
     assert "def _open_settings_dialog(self" in src, "_open_settings_dialog missing"
     assert "def _apply_user_settings(self, prefs: dict)" in src, "_apply_user_settings missing"
     print("  PASS  main.py File/Tools menu cleanup, Settings action, and gear button wired")
