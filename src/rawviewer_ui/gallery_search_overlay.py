@@ -1,6 +1,6 @@
 """Always-visible translucent top Gallery Search pill + expanding Smart Facets Drawer.
 
-Floats over the top-center of the gallery in warm-neutral darkroom smoked glass:
+Floats over the top-center of the gallery in warm-neutral frosted glass:
 - Collapsed (default): slim translucent pill that dims gently when idle and
   brightens smoothly on hover/focus, showing active filter chips.
 - Expanded (click / focus / Cmd+F / chevron): smoothly animates open (200ms OutCubic)
@@ -13,21 +13,36 @@ Floats over the top-center of the gallery in warm-neutral darkroom smoked glass:
 
 from __future__ import annotations
 
+import sys
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
+    QPoint,
+    QRect,
     QRectF,
     QSize,
     Qt,
+    QTimer,
     QVariantAnimation,
     pyqtSignal,
 )
-from PyQt6.QtGui import QBrush, QColor, QCursor, QPainter, QPen, QPixmap
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PyQt6.QtWidgets import (
+    QAbstractScrollArea,
     QFrame,
-    QGraphicsDropShadowEffect,
+    QGraphicsBlurEffect,
+    QGraphicsPixmapItem,
+    QGraphicsScene,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -51,6 +66,26 @@ except Exception:
     qta = None
 
 
+def _blur_pixmap(src: QPixmap, radius: float) -> QPixmap:
+    """Return a blurred copy of ``src`` for the frosted-glass backdrop."""
+    if src.isNull():
+        return QPixmap()
+    scene = QGraphicsScene()
+    item = QGraphicsPixmapItem(src)
+    blur = QGraphicsBlurEffect()
+    blur.setBlurRadius(float(radius))
+    blur.setBlurHints(QGraphicsBlurEffect.BlurHint.QualityHint)
+    item.setGraphicsEffect(blur)
+    scene.addItem(item)
+    out = QPixmap(src.size())
+    out.setDevicePixelRatio(src.devicePixelRatio())
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    scene.render(painter, QRectF(out.rect()), QRectF(src.rect()))
+    painter.end()
+    return out
+
+
 class GallerySearchOverlay(QWidget):
     """Floating translucent top search pill + expandable Smart Facets Drawer."""
 
@@ -72,6 +107,10 @@ class GallerySearchOverlay(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAutoFillBackground(False)
+        # gallery_container styles every child QWidget with an opaque VOID fill.
+        # That stylesheet paints over the frosted pill unless this overlay opts out.
+        self.setStyleSheet("background: transparent; border: none;")
         self.setMouseTracking(True)
 
         self._expanded = False
@@ -87,15 +126,13 @@ class GallerySearchOverlay(QWidget):
         self._color_chips: Dict[str, AnimatedFilterChip] = {}
         self._label_chips: Dict[str, AnimatedFilterChip] = {}
         self._quick_chips: Dict[str, AnimatedFilterChip] = {}
+        self._backdrop = QPixmap()
+        self._backdrop_pending = False
+        self._backdrop_refreshing = False
+        self._backdrop_warmup_armed = False
+        self._watched_scroll: Optional[QAbstractScrollArea] = None
 
-        # Subtle floating elevation shadow (warm void)
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(18)
-        shadow.setOffset(0, 4)
-        shadow.setColor(QColor(0, 0, 0, 70))
-        self.setGraphicsEffect(shadow)
-
-        # Hover glow animation for the outer smoked-glass surface
+        # Hover glow animation for the outer frosted-glass surface
         self._hover_anim = QVariantAnimation(self)
         self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._hover_anim.valueChanged.connect(self._on_hover_val)
@@ -124,7 +161,7 @@ class GallerySearchOverlay(QWidget):
         if qta is not None:
             try:
                 self._icon_lbl.setPixmap(
-                    qta.icon("fa5s.search", color=theme.INK_MUTED).pixmap(14, 14)
+                    qta.icon("fa5s.search", color=theme.GLASS_INK_MUTED).pixmap(14, 14)
                 )
             except Exception:
                 self._icon_lbl.setText("🔍")
@@ -140,13 +177,13 @@ class GallerySearchOverlay(QWidget):
             QLineEdit {{
                 background: transparent;
                 border: none;
-                color: {theme.INK};
+                color: {theme.GLASS_INK};
                 font-size: 13px;
                 padding: 2px 4px;
                 selection-background-color: {theme.EMBER_DIM};
             }}
             QLineEdit::placeholder {{
-                color: {theme.INK_MUTED};
+                color: {theme.GLASS_INK_MUTED};
             }}
             """
         )
@@ -180,7 +217,7 @@ class GallerySearchOverlay(QWidget):
         self._clear_btn.setStyleSheet("QPushButton { background: transparent; border: none; }")
         if qta is not None:
             try:
-                self._clear_btn.setIcon(qta.icon("fa5s.times", color=theme.INK_MUTED))
+                self._clear_btn.setIcon(qta.icon("fa5s.times", color=theme.GLASS_INK_MUTED))
                 self._clear_btn.setIconSize(QSize(11, 11))
             except Exception:
                 self._clear_btn.setText("×")
@@ -212,6 +249,9 @@ class GallerySearchOverlay(QWidget):
         self._toggle_btn.hide()
 
         outer.addWidget(pill_bar)
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.installEventFilter(self)
 
         # ---- Expandable Smart Facets Drawer ----
         self._drawer_wrap = QWidget(self)
@@ -237,7 +277,7 @@ class GallerySearchOverlay(QWidget):
         p_hdr.setSpacing(8)
         self._people_title = QLabel("PEOPLE", self._people_section)
         self._people_title.setStyleSheet(
-            f"color: {theme.INK_FAINT}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+            f"color: {theme.GLASS_INK_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
         )
         p_hdr.addWidget(self._people_title)
 
@@ -261,7 +301,7 @@ class GallerySearchOverlay(QWidget):
 
         self._people_status_lbl = QLabel("", self._people_section)
         self._people_status_lbl.setStyleSheet(
-            f"color: {theme.INK_MUTED}; font-size: 11px; background: transparent;"
+            f"color: {theme.GLASS_INK_MUTED}; font-size: 11px; background: transparent;"
         )
         p_hdr.addWidget(self._people_status_lbl)
         p_col.addLayout(p_hdr)
@@ -291,7 +331,7 @@ class GallerySearchOverlay(QWidget):
         pl_col.setSpacing(5)
         pl_lbl = QLabel("PLACES", self._places_section)
         pl_lbl.setStyleSheet(
-            f"color: {theme.INK_FAINT}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+            f"color: {theme.GLASS_INK_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
         )
         pl_col.addWidget(pl_lbl)
         self._places_flow_host = QWidget(self._places_section)
@@ -308,7 +348,7 @@ class GallerySearchOverlay(QWidget):
         cl_col.setSpacing(5)
         cl_lbl = QLabel("COLOR LABELS", self._colors_section)
         cl_lbl.setStyleSheet(
-            f"color: {theme.INK_FAINT}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+            f"color: {theme.GLASS_INK_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
         )
         cl_col.addWidget(cl_lbl)
         self._colors_flow_host = QWidget(self._colors_section)
@@ -325,7 +365,7 @@ class GallerySearchOverlay(QWidget):
         lb_col.setSpacing(5)
         lb_lbl = QLabel("CUSTOM MODEL LABELS", self._labels_section)
         lb_lbl.setStyleSheet(
-            f"color: {theme.INK_FAINT}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+            f"color: {theme.GLASS_INK_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
         )
         lb_col.addWidget(lb_lbl)
         self._labels_flow_host = QWidget(self._labels_section)
@@ -342,7 +382,7 @@ class GallerySearchOverlay(QWidget):
         q_col.setSpacing(5)
         q_lbl = QLabel("QUICK FILTERS", self._quick_section)
         q_lbl.setStyleSheet(
-            f"color: {theme.INK_FAINT}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+            f"color: {theme.GLASS_INK_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
         )
         q_col.addWidget(q_lbl)
         q_row = QHBoxLayout()
@@ -416,7 +456,85 @@ class GallerySearchOverlay(QWidget):
                     self.set_expanded(False, animate=True)
                     self.search_input.clearFocus()
                     return True
+        if (
+            not self._backdrop_refreshing
+            and obj is not self
+            and event.type()
+            in (
+                QEvent.Type.Resize,
+                QEvent.Type.Show,
+                QEvent.Type.Wheel,
+            )
+        ):
+            self._schedule_backdrop_refresh()
         return super().eventFilter(obj, event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # Backdrop capture hides this widget briefly. That hide/show must not
+        # schedule another capture, or the pill flickers itself out of view.
+        if self._backdrop_refreshing:
+            return
+        self._install_backdrop_watchers()
+        self._schedule_backdrop_refresh()
+        if not self._backdrop_warmup_armed:
+            self._backdrop_warmup_armed = True
+            for delay in (80, 250, 700):
+                QTimer.singleShot(delay, self._schedule_backdrop_refresh)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not self._backdrop_refreshing:
+            self._schedule_backdrop_refresh()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if not self._backdrop_refreshing:
+            self._schedule_backdrop_refresh()
+
+    def _install_backdrop_watchers(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        parent.installEventFilter(self)
+        scroll = parent.findChild(QAbstractScrollArea)
+        if scroll is None or scroll is self._watched_scroll:
+            return
+        self._watched_scroll = scroll
+        scroll.installEventFilter(self)
+        viewport = scroll.viewport()
+        if viewport is not None:
+            viewport.installEventFilter(self)
+        bar = scroll.verticalScrollBar()
+        if bar is not None:
+            bar.valueChanged.connect(self._schedule_backdrop_refresh)
+
+    def _schedule_backdrop_refresh(self, *_args) -> None:
+        if self._backdrop_refreshing or self._backdrop_pending:
+            return
+        self._backdrop_pending = True
+        QTimer.singleShot(16, self._refresh_backdrop)
+
+    def _refresh_backdrop(self) -> None:
+        self._backdrop_pending = False
+        if self._backdrop_refreshing or not self.isVisible():
+            return
+        parent = self.parentWidget()
+        if parent is None or self.width() < 2 or self.height() < 2:
+            return
+        self._backdrop_refreshing = True
+        try:
+            self.hide()
+            grabbed = parent.grab(QRect(self.pos(), self.size()))
+            self.show()
+            self.raise_()
+            self._backdrop = _blur_pixmap(grabbed, theme.GLASS_BLUR_RADIUS)
+        finally:
+            if not self.isVisible():
+                self.show()
+                self.raise_()
+            self._backdrop_refreshing = False
+        self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -424,24 +542,35 @@ class GallerySearchOverlay(QWidget):
         rect = QRectF(self.rect()).adjusted(0.8, 0.8, -0.8, -0.8)
         active = self._expanded or self.search_input.hasFocus() or self._has_any_filter()
         t = 1.0 if active else self._hover_t
-
-        # Light glass so the photos underneath stay visible.
-        bg_alpha = int(56 + 40 * t)
-        bg = QColor(*theme.SURFACE_RGB, bg_alpha)
-        if self.search_input.hasFocus():
-            border = QColor(*theme.EMBER_RGB, 140)
-        else:
-            border = QColor(*theme.INK_RGB, int(28 + 28 * t))
-
         radius = 16.0 if self._drawer_h > 4 else (self._PILL_H * 0.5)
-        p.setBrush(QBrush(bg))
+
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        p.setClipPath(path)
+
+        if not self._backdrop.isNull():
+            p.drawPixmap(self.rect(), self._backdrop)
+        frost_a = int(
+            theme.GLASS_FROST_ALPHA
+            + (theme.GLASS_FROST_ALPHA_ACTIVE - theme.GLASS_FROST_ALPHA) * t
+        )
+        p.fillPath(path, QColor(*theme.GLASS_FROST_RGB, frost_a))
+        p.setClipping(False)
+
+        if self.search_input.hasFocus():
+            border = QColor(*theme.EMBER_RGB, 150)
+        else:
+            border = QColor(255, 255, 255, int(70 + 40 * t))
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(border, 1.0))
         p.drawRoundedRect(rect, radius, radius)
 
-        # Subtle warm specular top rim
-        rim = QRectF(rect.left() + radius, rect.top() + 0.8, max(0.0, rect.width() - 2 * radius), 0.8)
-        p.fillRect(rim, QColor(*theme.INK_RGB, int(14 + 18 * t)))
+        # Soft specular rim along the top edge, like system glass.
+        rim = QRectF(rect.left() + radius, rect.top() + 0.8, max(0.0, rect.width() - 2 * radius), 1.0)
+        p.fillRect(rim, QColor(255, 255, 255, int(50 + 30 * t)))
         p.end()
+        if self._backdrop.isNull():
+            self._schedule_backdrop_refresh()
 
     # ---------------------------------------------------- expand / collapse
 
@@ -501,13 +630,64 @@ class GallerySearchOverlay(QWidget):
         if qta is not None:
             try:
                 name = "fa5s.chevron-up" if self._expanded else "fa5s.sliders-h"
-                col = theme.EMBER if (self._expanded or self._has_any_filter()) else theme.INK_MUTED
+                col = theme.EMBER if (self._expanded or self._has_any_filter()) else theme.GLASS_INK_MUTED
                 self._toggle_btn.setIcon(qta.icon(name, color=col))
                 self._toggle_btn.setIconSize(QSize(12, 12))
                 return
             except Exception:
                 pass
         self._toggle_btn.setText("▴" if self._expanded else "▾")
+
+    def _top_inset(self) -> int:
+        """Keep the pill below macOS menu/title chrome when the gallery draws under it."""
+        parent = self.parentWidget()
+        win = self.window()
+        if parent is None or win is None:
+            return 0
+        chrome = 0
+        handle = win.windowHandle()
+        if handle is not None:
+            chrome = max(chrome, int(handle.safeAreaMargins().top()))
+        chrome = max(chrome, int(win.geometry().top() - win.frameGeometry().top()))
+        if sys.platform == "darwin":
+            chrome = max(chrome, self._macos_chrome_overlap(win))
+        parent_y = parent.mapTo(win, QPoint(0, 0)).y()
+        return max(0, chrome - parent_y)
+
+    def _macos_chrome_overlap(self, win) -> int:
+        """Return how far the native title bar and menu bar cover the Qt client area."""
+        try:
+            from ctypes import c_void_p
+
+            import objc
+            from AppKit import NSStatusBar, NSWindowCloseButton
+        except Exception:
+            return 0
+        try:
+            view = objc.objc_object(c_void_p=c_void_p(int(win.winId())))
+            nswin = view.window()
+            if nswin is None:
+                return 0
+            overlap = 0
+            btn = nswin.standardWindowButton_(NSWindowCloseButton)
+            if btn is not None and btn.superview() is not None:
+                # The title-bar view height is the covered strip, independent of
+                # whether AppKit reports bottom-left or flipped coordinates.
+                title_h = float(btn.superview().frame().size.height)
+                if title_h < 8:
+                    title_h = float(btn.frame().origin.y + btn.frame().size.height + 6)
+                overlap = max(overlap, int(round(title_h)))
+            frame = nswin.frame()
+            screen = nswin.screen()
+            if screen is not None:
+                screen_frame = screen.frame()
+                win_top = float(frame.origin.y + frame.size.height)
+                screen_top = float(screen_frame.origin.y + screen_frame.size.height)
+                if win_top >= screen_top - 1.0:
+                    overlap += int(round(float(NSStatusBar.systemStatusBar().thickness())))
+            return max(0, overlap)
+        except Exception:
+            return 0
 
     def reposition_in_parent(self) -> None:
         parent = self.parentWidget()
@@ -518,8 +698,9 @@ class GallerySearchOverlay(QWidget):
         target_w = min(target_w, max(260, pw - 48))
         x = max(12, (pw - target_w) // 2)
         self.setFixedWidth(target_w)
-        self.move(x, self._TOP_MARGIN)
+        self.move(x, self._TOP_MARGIN + self._top_inset())
         self.raise_()
+        self._schedule_backdrop_refresh()
 
     # ---------------------------------------------------- facet population
 

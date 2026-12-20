@@ -31,6 +31,7 @@ def test_animated_controls_and_theme_tokens():
     )
 
     assert hasattr(theme, "GLASS_BG") and hasattr(theme, "GLASS_RIM")
+    assert hasattr(theme, "GLASS_FROST_RGB") and hasattr(theme, "GLASS_BLUR_RADIUS")
     btn = QPushButton("Test")
     flt1 = install_smooth_hover(btn, radius=8)
     flt2 = install_smooth_hover(btn, radius=8)
@@ -80,6 +81,25 @@ def test_gallery_search_overlay_facets_and_expansion():
     ov = GallerySearchOverlay(parent)
     ov.show()
     ov.reposition_in_parent()
+    app.processEvents()
+    ov._refresh_backdrop()
+    app.processEvents()
+    assert not ov._backdrop.isNull(), "frosted search bar should capture a blurred gallery backdrop"
+
+    hides = {"n": 0}
+    orig_hide = ov.hideEvent
+
+    def _count_hide(event):
+        hides["n"] += 1
+        orig_hide(event)
+
+    ov.hideEvent = _count_hide
+    deadline = time.time() + 0.45
+    while time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert ov.isVisible(), "frosted search bar must stay visible after backdrop capture"
+    assert hides["n"] <= 4, f"backdrop capture must not hide/show in a loop, hid {hides['n']} times"
 
     # Always-visible slim pill by default
     assert ov.isVisible()
