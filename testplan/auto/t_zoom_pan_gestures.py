@@ -99,5 +99,33 @@ assert abs(landed_center.x() - center.x()) <= 1 and abs(landed_center.y() - cent
     f"off-view anchor should zoom about the centre, centre moved to {landed_center}"
 )
 view.close()
+
+# A wide photo fitted in the view is letterboxed. The first small zoom
+# leaves only a few pixels of overflow, which used to clamp the pan and
+# slide an off-centre anchor sideways.
+wide = GpuImageView()
+wide.resize(800, 600)
+wide.show()
+wide_pm = QPixmap(1600, 900)
+wide_pm.fill(QColor("blue"))
+wide.set_pixmap(wide_pm)
+wide.fit_to_window()
+app.processEvents()
+fit_center_before = wide.mapToScene(wide.viewport().rect().center())
+wide_anchor = QPoint(620, 280)
+wide_scene = wide.mapToScene(wide_anchor)
+wide.zoom_by(1.13, wide_anchor)
+app.processEvents()
+wide_landed = wide.mapFromScene(wide_scene)
+assert abs(wide_landed.x() - wide_anchor.x()) <= 1 and abs(wide_landed.y() - wide_anchor.y()) <= 1, (
+    f"first zoom from fit moved anchor {wide_anchor} to {wide_landed}"
+)
+wide.fit_to_window()
+app.processEvents()
+fit_center = wide.mapToScene(wide.viewport().rect().center())
+assert abs(fit_center.x() - fit_center_before.x()) <= 1 and abs(fit_center.y() - fit_center_before.y()) <= 1, (
+    f"fit after a zoom should recenter the photo, centre moved from {fit_center_before} to {fit_center}"
+)
+wide.close()
 print("  OK   zoom keeps the pointer anchor without a prior click")
 print("ALL ZOOM / PAN GESTURE TESTS PASSED")

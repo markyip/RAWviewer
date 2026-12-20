@@ -2225,6 +2225,9 @@ class GpuImageView(QGraphicsView):
         self._zoom_intent_100 = False
         if not self._has_pixmap:
             return
+        # Drop the zoom-time pan margin so Fit recenters on the image itself.
+        if self._img_w > 0 and self._img_h > 0:
+            self._scene.setSceneRect(QRectF(0, 0, self._img_w, self._img_h))
         self.resetTransform()
         target = self._rgb_item if getattr(self, "_use_rgb_gl", False) else self._item
         self.fitInView(target, Qt.AspectRatioMode.KeepAspectRatio)
@@ -2411,10 +2414,29 @@ class GpuImageView(QGraphicsView):
             return pt
         return rect.center()
 
+    def _ensure_anchor_pan_room(self) -> None:
+        """Pad the scene so a zoom anchor can stay put before the image fills the view.
+
+        Just after leaving Fit, the scaled image may be only a few pixels
+        larger than the viewport. Scrollbars then cannot pan far enough to
+        keep an off-centre pointer fixed, and the photo slides away from the
+        fingers. A margin of one viewport lets that first step hold the point.
+        """
+        if not self._has_pixmap or self._img_w <= 0 or self._img_h <= 0:
+            return
+        scale = max(float(self.current_scale()), 1e-6)
+        vp = self.viewport().rect()
+        mx = float(vp.width()) / scale
+        my = float(vp.height()) / scale
+        self._scene.setSceneRect(
+            QRectF(-mx, -my, float(self._img_w) + 2.0 * mx, float(self._img_h) + 2.0 * my)
+        )
+
     def _keep_scene_point_under_view_pos(self, scene_pt: QPointF, view_pos: QPoint) -> None:
         """Pan so ``scene_pt`` lands back under ``view_pos`` after a scale."""
         # scale() posts a geometry update. centerOn / scrollbar writes clamp
         # against the pre-zoom range unless that update has been flushed.
+        self._ensure_anchor_pan_room()
         QApplication.sendPostedEvents(self, 0)
         now = self.mapFromScene(scene_pt)
         dx = int(now.x() - view_pos.x())
