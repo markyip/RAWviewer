@@ -43670,7 +43670,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                         self._stop_slideshow()
                         from rawviewer_ui.gpu_image_view import pinch_zoom_factor
 
-                        gpu_view.zoom_by(pinch_zoom_factor(event.value()))
+                        anchor = None
+                        try:
+                            anchor = gpu_view.viewport_pos_for_global(
+                                event.globalPosition()
+                            )
+                        except Exception:
+                            anchor = None
+                        gpu_view.zoom_by(pinch_zoom_factor(event.value()), anchor)
                         self.fit_to_window = gpu_view.is_fit_mode()
                         self.current_zoom_level = float(gpu_view.current_scale())
                         if not gpu_view.is_fit_mode():

@@ -5,6 +5,8 @@
   trackpad's many small deltas add up to the same, not 25% per event.
 - Fit-mode scroll navigates ONE photo per trackpad gesture and ignores
   momentum; classic wheel notches still navigate per notch.
+- Pinch / wheel zoom keeps the supplied viewport point fixed, with no
+  prior click required to choose that anchor.
 """
 
 import math
@@ -14,11 +16,17 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
-from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtCore import Qt, QPoint  # noqa: E402
+from PyQt6.QtGui import QColor, QPixmap  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
-from rawviewer_ui.gpu_image_view import WheelNavGate, pinch_zoom_factor, wheel_zoom_factor  # noqa: E402
+from rawviewer_ui.gpu_image_view import (  # noqa: E402
+    GpuImageView,
+    WheelNavGate,
+    pinch_zoom_factor,
+    wheel_zoom_factor,
+)
 
 # Pinch: 1:1 and symmetric.
 assert abs(pinch_zoom_factor(0.1) * pinch_zoom_factor(-0.1) - 1.0) < 1e-9
@@ -54,4 +62,42 @@ assert [f for f in (g.feed(P.ScrollUpdate, 40) for _ in range(3)) if f] == [-1]
 # Mouse wheel notches: one each.
 assert g.feed(P.NoScrollPhase, 120) == -1 and g.feed(P.NoScrollPhase, -120) == 1
 print("  OK   one photo per trackpad gesture, momentum ignored, wheel per notch")
+
+# Zoom anchor: the viewport point stays put even though the view never
+# received a click or mouse-move. That is the "pinch grows out of a corner
+# until I click the photo" failure.
+view = GpuImageView()
+view.resize(800, 600)
+view.show()
+pm = QPixmap(400, 300)
+pm.fill(QColor("red"))
+view.set_pixmap(pm)
+view.fit_to_window()
+app.processEvents()
+
+def _assert_anchor_holds(anchor: QPoint, factor: float) -> None:
+    scene = view.mapToScene(anchor)
+    view.zoom_by(factor, anchor)
+    app.processEvents()
+    landed = view.mapFromScene(scene)
+    assert abs(landed.x() - anchor.x()) <= 1 and abs(landed.y() - anchor.y()) <= 1, (
+        f"anchor {anchor} moved to {landed} after zoom {factor}"
+    )
+
+_assert_anchor_holds(QPoint(120, 80), 2.0)
+view.fit_to_window()
+app.processEvents()
+_assert_anchor_holds(QPoint(20, 560), 2.2)
+_assert_anchor_holds(QPoint(20, 560), 0.7)
+# An anchor outside the viewport falls back to the centre, still with no click.
+center = view.viewport().rect().center()
+center_scene = view.mapToScene(center)
+view.zoom_by(1.3, QPoint(-40, -40))
+app.processEvents()
+landed_center = view.mapFromScene(center_scene)
+assert abs(landed_center.x() - center.x()) <= 1 and abs(landed_center.y() - center.y()) <= 1, (
+    f"off-view anchor should zoom about the centre, centre moved to {landed_center}"
+)
+view.close()
+print("  OK   zoom keeps the pointer anchor without a prior click")
 print("ALL ZOOM / PAN GESTURE TESTS PASSED")

@@ -27,7 +27,18 @@ import sys
 from typing import Any
 
 from PyQt6.QtCore import Qt, QRect, QRectF, QPoint, QPointF, pyqtSignal, QEvent, QMimeData, QUrl
-from PyQt6.QtGui import QKeyEvent, QPixmap, QPainter, QColor, QPen, QDrag, QBrush, QImage, QTransform
+from PyQt6.QtGui import (
+    QKeyEvent,
+    QPixmap,
+    QPainter,
+    QColor,
+    QPen,
+    QDrag,
+    QBrush,
+    QImage,
+    QTransform,
+    QCursor,
+)
 from PyQt6.QtWidgets import (
     QGraphicsView,
     QGraphicsScene,
@@ -843,7 +854,11 @@ class GpuImageView(QGraphicsView):
         )
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        # Interactive zoom anchors itself in zoom_by(). AnchorUnderMouse keeps
+        # the last mouse-move scene point, which stays at the scene origin
+        # until the pointer has moved over this view — pinch then grows out of
+        # a corner instead of the point under the fingers.
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
@@ -2379,7 +2394,39 @@ class GpuImageView(QGraphicsView):
         self.fitModeChanged.emit(False)
         self.zoomChanged.emit(self.current_scale())
 
-    def zoom_by(self, factor: float) -> None:
+    def viewport_pos_for_global(self, global_pos) -> QPoint:
+        """Map a global pointer position into this view's viewport pixels."""
+        if hasattr(global_pos, "toPoint"):
+            global_pos = global_pos.toPoint()
+        return self.viewport().mapFromGlobal(QPoint(global_pos))
+
+    def _zoom_anchor_view_pos(self, anchor=None) -> QPoint:
+        """Viewport pixel that should stay fixed while the scale changes."""
+        rect = self.viewport().rect()
+        if anchor is not None:
+            pt = QPoint(int(round(float(anchor.x()))), int(round(float(anchor.y()))))
+        else:
+            pt = self.viewport().mapFromGlobal(QCursor.pos())
+        if rect.contains(pt):
+            return pt
+        return rect.center()
+
+    def _keep_scene_point_under_view_pos(self, scene_pt: QPointF, view_pos: QPoint) -> None:
+        """Pan so ``scene_pt`` lands back under ``view_pos`` after a scale."""
+        # scale() posts a geometry update. centerOn / scrollbar writes clamp
+        # against the pre-zoom range unless that update has been flushed.
+        QApplication.sendPostedEvents(self, 0)
+        now = self.mapFromScene(scene_pt)
+        dx = int(now.x() - view_pos.x())
+        dy = int(now.y() - view_pos.y())
+        if dx:
+            bar = self.horizontalScrollBar()
+            bar.setValue(bar.value() + dx)
+        if dy:
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.value() + dy)
+
+    def zoom_by(self, factor: float, anchor=None) -> None:
         if not self._has_pixmap or factor <= 0:
             return
         fit = self.fit_scale()
@@ -2393,7 +2440,14 @@ class GpuImageView(QGraphicsView):
         new = max(fit, min(self.MAX_SCALE, new))
         if abs(new - cur) < 1e-9:
             return
+        anchor_pos = self._zoom_anchor_view_pos(anchor)
+        scene_pt = self.mapToScene(anchor_pos)
+        # Scale about the scene origin, then pan the chosen point back under
+        # the anchor. Qt's AnchorUnderMouse uses the last mouse-move scene
+        # point, which is still (0, 0) until the pointer has moved over the
+        # view, so a pinch grows out of the image corner.
         self.scale(new / cur, new / cur)
+        self._keep_scene_point_under_view_pos(scene_pt, anchor_pos)
         self._fit_mode = False
         self.fitModeChanged.emit(False)
         self.zoomChanged.emit(self.current_scale())
@@ -3312,7 +3366,12 @@ class GpuImageView(QGraphicsView):
             if self._zoom_in_blocked():
                 event.accept()
                 return True
-            self.zoom_by(pinch_zoom_factor(event.value()))
+            anchor = None
+            try:
+                anchor = self.viewport_pos_for_global(event.globalPosition())
+            except Exception:
+                anchor = None
+            self.zoom_by(pinch_zoom_factor(event.value()), anchor)
             event.accept()
             return True
         if gtype == Qt.NativeGestureType.SmartZoomNativeGesture:
@@ -3502,7 +3561,15 @@ class GpuImageView(QGraphicsView):
             # Control + Scroll: zoom in proportion to the delta, so one
             # mouse notch (120) is still 1.25x but a trackpad / hi-res wheel
             # sending many small deltas zooms smoothly instead of 25% a tick.
-            self.zoom_by(wheel_zoom_factor(event.angleDelta().y(), event.pixelDelta().y()))
+            anchor = None
+            try:
+                anchor = self.viewport_pos_for_global(event.globalPosition())
+            except Exception:
+                anchor = None
+            self.zoom_by(
+                wheel_zoom_factor(event.angleDelta().y(), event.pixelDelta().y()),
+                anchor,
+            )
             event.accept()
             return
 
