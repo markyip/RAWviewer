@@ -3165,6 +3165,66 @@
       "zh_TW": "連續影格之間可歸入同一連拍堆疊的最長間隔。",
       "ja": "連写スタックにまとめる連続フレーム間の最大間隔。",
       "ref": ""
+    },
+    "share.share": {
+      "en": "Share",
+      "zh_TW": "分享",
+      "ja": "共有",
+      "ref": ""
+    },
+    "share.share_ellipsis": {
+      "en": "Share...",
+      "zh_TW": "分享…",
+      "ja": "共有…",
+      "ref": ""
+    },
+    "share.ai_agent": {
+      "en": "Share to AI agent",
+      "zh_TW": "分享給 AI 代理",
+      "ja": "AIエージェントに共有",
+      "ref": ""
+    },
+    "share.ai_agent_tip": {
+      "en": "Preview JPEG + paths for an AI editor (MCP / XMP, not the RAW)",
+      "zh_TW": "提供預覽 JPEG 與路徑給 AI 編輯器（MCP／XMP，不是 RAW）",
+      "ja": "AIエディター向けのプレビューJPEGとパス（MCP / XMP。RAWではありません）",
+      "ref": ""
+    },
+    "share.copy_paths": {
+      "en": "Copy file paths",
+      "zh_TW": "拷貝檔案路徑",
+      "ja": "ファイルパスをコピー",
+      "ref": ""
+    },
+    "share.copy_for_sharing": {
+      "en": "Copy for sharing (Mail, Teams, …)",
+      "zh_TW": "拷貝以便分享（郵件、Teams…）",
+      "ja": "共有用にコピー（メール、Teams…）",
+      "ref": ""
+    },
+    "share.open_with": {
+      "en": "Open with",
+      "zh_TW": "開啟方式",
+      "ja": "このアプリで開く",
+      "ref": ""
+    },
+    "share.open_in_another": {
+      "en": "Open in another app",
+      "zh_TW": "用其他 App 開啟",
+      "ja": "他のアプリで開く",
+      "ref": ""
+    },
+    "share.choose_editing_app": {
+      "en": "Choose Editing App",
+      "zh_TW": "選擇編輯 App",
+      "ja": "編集アプリを選択",
+      "ref": ""
+    },
+    "share.choose": {
+      "en": "Choose",
+      "zh_TW": "選擇",
+      "ja": "選択",
+      "ref": ""
     }
   }
 }

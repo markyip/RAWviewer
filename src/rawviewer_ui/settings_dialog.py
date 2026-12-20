@@ -74,10 +74,9 @@ def _tr(text: str) -> str:
 
 def _retranslate(widget) -> None:
     try:
-        from i18n import get_language, retranslate_widget_tree
+        from i18n import retranslate_widget_tree
 
-        if get_language() != "en":
-            retranslate_widget_tree(widget)
+        retranslate_widget_tree(widget)
     except Exception:
         pass
 
@@ -521,13 +520,7 @@ class SettingsDialog(QDialog):
         self.refresh_ai_models()
         self.refresh_camera_profiles()
 
-        try:
-            from i18n import get_language, retranslate_widget_tree
-
-            if get_language() != "en":
-                retranslate_widget_tree(self)
-        except Exception:
-            pass
+        self.refresh_after_language_change()
 
     # ----------------------------------------------------------------- tabs
 
@@ -1209,6 +1202,16 @@ class SettingsDialog(QDialog):
         self.people_size_lbl.setText(
             f"{_tr('People & Face Database')}: {format_bytes(st.get('people_db_bytes', 0))}"
         )
+        _retranslate(self)
+
+    def refresh_after_language_change(self) -> None:
+        """Rebuild dynamic Settings labels in the active UI language."""
+        try:
+            self.refresh_memory_stats()
+            self.refresh_ai_models()
+            self.refresh_camera_profiles()
+        except Exception:
+            pass
         _retranslate(self)
 
     def refresh_ai_models(self) -> None:

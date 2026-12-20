@@ -11164,7 +11164,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.share_bottom_button.setText("Open")
         _style_bottom_icon_button(self.share_bottom_button)
         self.share_bottom_button.setToolTip(
-            "Open in another app" if sys.platform == "win32" else "Share"
+            self._ui_tr("Open in another app") if sys.platform == "win32" else self._ui_tr("Share")
         )
         # pressed (mouse-down), not clicked (mouse-up): NSSharingServicePicker must not
         # open on mouseUp or the macOS share sheet spins empty (AppKit console warning).
@@ -12866,8 +12866,25 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             app = QApplication.instance()
             if app is not None:
                 for widget in app.topLevelWidgets():
-                    if widget is not self:
+                    if widget is self:
+                        continue
+                    refresh = getattr(widget, "refresh_after_language_change", None)
+                    if callable(refresh):
+                        refresh()
+                    else:
                         retranslate_widget_tree(widget)
+            panel = getattr(self, "single_image_adjust_panel", None)
+            if panel is not None:
+                retranslate_widget_tree(panel)
+                tabs = getattr(panel, "_panel_tabs", None)
+                if tabs is not None:
+                    for i, btn in enumerate(getattr(tabs, "_buttons", [])):
+                        try:
+                            from rawviewer_ui.adjust_panel import _set_tr_text
+
+                            _set_tr_text(btn, tabs._labels[i])
+                        except Exception:
+                            btn.setText(tabs._tab_label(i))
         except Exception:
             pass
         if sys.platform == "darwin":
@@ -21187,8 +21204,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from AppKit import NSURL
 
         panel = self._create_macos_open_panel()
-        panel.setTitle_("Choose Editing App")
-        panel.setPrompt_("Choose")
+        panel.setTitle_(self._ui_tr("Choose Editing App"))
+        panel.setPrompt_(self._ui_tr("Choose"))
         panel.setCanChooseFiles_(True)
         panel.setCanChooseDirectories_(False)
         panel.setAllowsMultipleSelection_(False)
@@ -21231,7 +21248,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._prepare_for_modal_dialog()
             app_path, _ = QFileDialog.getOpenFileName(
                 self,
-                "Choose Editing App",
+                self._ui_tr("Choose Editing App"),
                 start_dir,
                 "Applications (*.app);;All Files (*)",
                 options=QFileDialog.Option.DontUseNativeDialog,
@@ -21243,6 +21260,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             return self._choose_macos_editing_app_applescript(start_dir)
         try:
+            self._prepare_for_modal_dialog()
             return self._choose_macos_editing_app_nsopenpanel(start_dir)
         except Exception as exc:
             logger.warning(
@@ -32976,7 +32994,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             if last_exe and os.path.isfile(last_exe):
                 last_action = QAction(
-                    f"Open with {self._format_app_name(last_exe)}", self
+                    f"{self._ui_tr('Open with')} {self._format_app_name(last_exe)}", self
                 )
                 last_action.triggered.connect(
                     lambda _checked=False, ps=list(paths), exe=last_exe: self._open_with_windows_exe_path(
@@ -32984,7 +33002,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     )
                 )
                 menu.addAction(last_action)
-            open_other = QAction("Open with other app...", self)
+            open_other = QAction(self._ui_tr("Open with other app..."), self)
             open_other.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_windows_choose_editing_app(ps)
             )
@@ -32995,7 +33013,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             if last_app and os.path.isdir(last_app):
                 last_action = QAction(
-                    f"Open with {self._format_app_name(last_app)}", self
+                    f"{self._ui_tr('Open with')} {self._format_app_name(last_app)}", self
                 )
                 last_action.triggered.connect(
                     lambda _checked=False, ps=list(paths), app=last_app: self._open_with_macos_app_path(
@@ -33003,13 +33021,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     )
                 )
                 menu.addAction(last_action)
-            open_other = QAction("Open with other app...", self)
+            open_other = QAction(self._ui_tr("Open with other app..."), self)
             open_other.triggered.connect(
-                lambda _checked=False, ps=list(paths): self._open_macos_choose_editing_app(ps)
+                lambda _checked=False, ps=list(paths): QTimer.singleShot(
+                    0, lambda p=list(ps): self._open_macos_choose_editing_app(p)
+                )
             )
             menu.addAction(open_other)
         else:
-            open_other = QAction("Open with other app...", self)
+            open_other = QAction(self._ui_tr("Open with other app..."), self)
             open_other.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_paths_in_editing_app(ps)
             )
@@ -33017,19 +33037,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         menu.addSeparator()
         if sys.platform == "darwin":
-            share_action = QAction("Share...", self)
+            share_action = QAction(self._ui_tr("Share..."), self)
             share_action.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._share_paths_os(ps)
             )
             menu.addAction(share_action)
         else:
-            share_action = QAction("Copy for sharing (Mail, Teams, …)", self)
+            share_action = QAction(self._ui_tr("Copy for sharing (Mail, Teams, …)"), self)
             share_action.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._share_paths_os(ps)
             )
             menu.addAction(share_action)
             if n > 1:
-                copy_action = QAction("Copy file paths", self)
+                copy_action = QAction(self._ui_tr("Copy file paths"), self)
                 copy_action.triggered.connect(
                     lambda _checked=False, ps=list(paths): (
                         self._copy_paths_to_clipboard(ps),
@@ -33037,9 +33057,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     )
                 )
                 menu.addAction(copy_action)
-        share_ai = QAction("Share to AI agent", self)
+        share_ai = QAction(self._ui_tr("Share to AI agent"), self)
         share_ai.setToolTip(
-            "Preview JPEG + paths for an AI editor (MCP / XMP, not the RAW)"
+            self._ui_tr("Preview JPEG + paths for an AI editor (MCP / XMP, not the RAW)")
         )
         share_ai.triggered.connect(
             lambda _checked=False, ps=list(paths): self._share_paths_to_ai_agent(ps)
@@ -34297,7 +34317,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return False
 
     def _open_macos_choose_editing_app(self, paths: List[str]) -> bool:
+        _share_log(logging.INFO, "macos choose editing app paths=%d", len(paths))
         app_path = self._choose_macos_editing_app_dialog("/Applications")
+        _share_log(logging.INFO, "macos choose editing app result=%r", app_path)
         if not app_path:
             return False
         return self._open_with_macos_app_path(paths, app_path)
@@ -34306,7 +34328,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         start_dir = os.environ.get("ProgramFiles", "C:\\Program Files")
         exe_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Choose Editing App",
+            self._ui_tr("Choose Editing App"),
             start_dir,
             "Applications (*.exe);;All Files (*)",
         )

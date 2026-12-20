@@ -353,6 +353,10 @@ def test_in_app_language_switcher() -> None:
     assert i18n.translate_text("Two-finger scroll", locale="zh_TW") == "雙指捲動"
     assert i18n.translate_text("JPEG (baked)", locale="zh_TW") == "JPEG（已烘焙）"
     assert i18n.translate_text("Refine mask", locale="zh_TW") == "精修遮罩"
+    assert i18n.translate_text("Share...", locale="zh_TW") == "分享…"
+    assert i18n.translate_text("Share to AI agent", locale="zh_TW") == "分享給 AI 代理"
+    assert i18n.translate_text("Open with other app...", locale="zh_TW") == "用其他 App 開啟…"
+    assert i18n.translate_text("Choose Editing App", locale="zh_TW") == "選擇編輯 App"
 
     w = QWidget()
     lay = QVBoxLayout(w)
@@ -398,6 +402,20 @@ def test_in_app_language_switcher() -> None:
     finally:
         i18n.set_language("en")
         win.close()
+
+    from rawviewer_ui.adjust_panel import ImageAdjustPanelWidget
+
+    i18n.set_language("zh_TW")
+    panel = ImageAdjustPanelWidget()
+    try:
+        assert [b.text() for b in panel._panel_tabs._buttons] == ["全域", "遮罩", "外觀", "局部"]
+        assert panel.sect_light.title_lbl.text() == "光線", panel.sect_light.title_lbl.text()
+        i18n.set_language("en", root_widget=panel)
+        assert [b.text() for b in panel._panel_tabs._buttons] == ["GLOBAL", "MASKS", "LOOKS", "LOCAL"]
+        assert panel.sect_light.title_lbl.text() == "LIGHT", panel.sect_light.title_lbl.text()
+    finally:
+        i18n.set_language("en")
+        panel.close()
 
     with tempfile.TemporaryDirectory() as td:
         settings = QSettings(os.path.join(td, "lang.ini"), QSettings.Format.IniFormat)

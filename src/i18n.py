@@ -412,7 +412,7 @@ def retranslate_widget_tree(root) -> int:
     try:
         import sys
         from PyQt6.QtGui import QAction
-        from PyQt6.QtWidgets import QComboBox, QMenu, QTableWidget, QWidget
+        from PyQt6.QtWidgets import QComboBox, QMenu, QTabWidget, QTableWidget, QWidget
     except Exception:
         return 0
 
@@ -485,8 +485,10 @@ def retranslate_widget_tree(root) -> int:
                         item.setText(new_txt)
             except Exception:
                 pass
-        # QTabWidget tab titles
-        if hasattr(obj, "count") and hasattr(obj, "tabText") and hasattr(obj, "setTabText"):
+        # QTabWidget tab titles. QTabBar also has tabText/setTabText; walking
+        # it after the parent QTabWidget would snapshot already-translated
+        # captions as the English source and freeze Settings tabs.
+        if isinstance(obj, QTabWidget):
             try:
                 en_tabs = obj.property("_i18n_en_tabs")
                 n = int(obj.count())

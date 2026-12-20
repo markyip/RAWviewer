@@ -186,6 +186,14 @@ def test_settings_dialog_ui_and_i18n() -> None:
         assert "按 ? 可查看目前操作的快捷鍵。" in shortcut_labels, shortcut_labels
         assert "雙指捲動" in shortcut_labels, shortcut_labels
         assert "拖曳漸層控制點" in shortcut_labels, shortcut_labels
+        i18n.set_language("en", root_widget=dlg_zh)
+        en_tabs = [dlg_zh.tabs.tabText(i) for i in range(dlg_zh.tabs.count())]
+        assert en_tabs[0] == "General", en_tabs
+        assert en_tabs[5] == "Shortcuts", en_tabs
+        assert dlg_zh.windowTitle() == "Settings", dlg_zh.windowTitle()
+        i18n.set_language("zh_TW", root_widget=dlg_zh)
+        zh_tabs_again = [dlg_zh.tabs.tabText(i) for i in range(dlg_zh.tabs.count())]
+        assert zh_tabs_again[0] == "一般", zh_tabs_again
     finally:
         i18n.set_language("en")
 

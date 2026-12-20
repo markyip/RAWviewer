@@ -190,7 +190,7 @@ def main() -> int:
     main_py = os.path.join(os.path.dirname(__file__), "..", "..", "src", "main.py")
     with open(main_py, encoding="utf-8") as fh:
         src = fh.read()
-    check("share menu has AI agent", 'QAction("Share to AI agent"' in src)
+    check("share menu has AI agent", 'Share to AI agent' in src)
     check("share calls mode", "dlg.mode()" in src or "share_mode = dlg.mode()" in src)
 
     print(f"\n{len(FAILURES)} failure(s)")

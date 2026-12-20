@@ -1106,6 +1106,7 @@ class PanelTabBar(QWidget):
                 }}
                 """
             )
+            _set_tr_text(btn, label.upper())
             btn.clicked.connect(lambda _checked=False, i=index: self.set_current(i))
 
             # The count rides inside the button so the whole thing stays one
@@ -3118,6 +3119,17 @@ class ImageAdjustPanelWidget(QWidget):
 
         layout.addStretch(1)
         self.set_adjustments(dict(DEFAULT_ADJUSTMENTS))
+        try:
+            from i18n import get_language, retranslate_widget_tree
+
+            if get_language() != "en":
+                retranslate_widget_tree(self)
+                tabs = getattr(self, "_panel_tabs", None)
+                if tabs is not None:
+                    for i, btn in enumerate(getattr(tabs, "_buttons", [])):
+                        _set_tr_text(btn, tabs._labels[i])
+        except Exception:
+            pass
 
     def _build_compare_button(self, row: QHBoxLayout) -> None:
         """Small icon-only toggle in the header: split-view compare with the original."""
