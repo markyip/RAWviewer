@@ -117,7 +117,7 @@
 - **Windows：開啟 Adjust 時提高顯示器亮度**（與 macOS 相同）。對最靠近視窗的螢幕走 DDC/CI，再試 `\\.\LCD`，再試 WMI `WmiMonitorBrightness`。絕不用 `SetDeviceGammaRamp`。可用 `RAWVIEWER_ADJUST_MAX_BRIGHTNESS=0` 關閉。
 - **Heal（H）大洞改走 NS+Telea。** 灰塵仍用快速 Telea；較大筆畫先跑 Navier–Stokes 再輕做一次 Telea 收尾。Inpaint 快取以來源緩衝的 weakref 為鍵（曝光／白平衡拖曳不會套用過期填補）。分帶匯出會傳 `row_offset`，修復戳記對齊塗到的列。（3.0.2 出貨時僅 Telea。）
 - **啟動 splash（包裝／安裝版）：** 品牌卡片含版本 · 版本類型與狀態列。frozen 與 Windows 安裝啟動會顯示；裸跑 `python src/main.py` 預設不顯示（除非 `RAWVIEWER_SHOW_SPLASH=1`）。主視窗就緒即關閉（macOS 若 Qt 延遲會重試隱藏）。
-- **ColorChecker 校正：** Color 區段 **Calibrate…** 開啟四角色卡對話框（可搜尋 DPReview 樣本）。儲存的相機設定檔會自動套用到之後同機身、尚無 XMP 的照片；橫幅＋Remove。
+- **ColorChecker 校正：** **設定 → 相機** 或 **工具 → 相機色彩校正…** 開啟四角色卡對話框（可搜尋 DPReview 樣本）。儲存的相機設定檔會自動套用到之後同機身、尚無 XMP 的照片；Adjust 橫幅仍會顯示目前套用的描述檔與 **Remove**。
 
 ### 圖庫捲動與載入
 

@@ -10846,9 +10846,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.dock_side_requested.connect(
                 self._on_adjust_panel_dock_requested
             )
-            self.single_image_adjust_panel.calibrate_requested.connect(
-                self._on_calibrate_camera_requested
-            )
             self._adjust_edit_base_signals = _AdjustEditBaseSignals()
             self._adjust_edit_base_signals.finished.connect(self._on_adjust_edit_base_ready)
             self._adjust_mask_load_signals = _AdjustMaskLoadSignals()
@@ -12094,7 +12091,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         settings_action = QAction("Settings…", self)
         settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
         settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
-        settings_action.setStatusTip("Configure general preferences, memory, caches, and AI models")
+        settings_action.setStatusTip(
+            "Configure general preferences, memory, caches, AI models, and camera calibration"
+        )
         settings_action.triggered.connect(self._open_settings_dialog)
         file_menu.addAction(settings_action)
         self._settings_action = settings_action
@@ -12177,6 +12176,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         tools_menu.addAction(style_brief_action)
         self._style_brief_action = style_brief_action
 
+        tools_menu.addSeparator()
+
+        calibrate_action = QAction("Camera Color Calibration…", self)
+        calibrate_action.setStatusTip(
+            "Calibrate this camera from a ColorChecker chart and manage saved profiles"
+        )
+        calibrate_action.triggered.connect(self._on_calibrate_camera_requested)
+        tools_menu.addAction(calibrate_action)
+        self._calibrate_action = calibrate_action
+
         # Keyboard Shortcuts action (direct in menu bar)
         shortcuts_action = QAction('Keyboard Shortcuts', self)
         shortcuts_action.setStatusTip('Show keyboard shortcuts')
@@ -12237,6 +12246,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         dlg.settings_applied.connect(self._apply_user_settings)
         dlg.custom_models_changed.connect(self._sync_magic_wand_visibility)
         dlg.run_custom_models_requested.connect(self._run_custom_models_on_current_folder)
+        dlg.camera_profiles_changed.connect(self._reload_current_camera_profile_view)
         dlg.exec()
 
     # ------------------------------------------------------------------
@@ -32694,13 +32704,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             except Exception:
                 pass
 
-    def _on_camera_profile_removed(self) -> None:
-        """Re-decode defaults after a saved camera profile was deleted."""
+    def _reload_current_camera_profile_view(self) -> None:
+        """Re-read defaults for the open photo after a profile is saved or removed."""
         path = getattr(self, "current_file_path", None)
-        if not path:
-            return
         panel = getattr(self, "single_image_adjust_panel", None)
-        if panel is None:
+        if not path or panel is None:
             return
         try:
             from raw_adjustments import load_adjustments_for_file
@@ -32708,11 +32716,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             panel.set_adjustments(load_adjustments_for_file(path))
         except Exception:
             pass
+        self._refresh_camera_profile_banner(panel, path)
         self._apply_adjust_panel_preview(full_quality=True)
+
+    def _on_camera_profile_removed(self) -> None:
+        """Re-decode defaults after a saved camera profile was deleted."""
+        self._reload_current_camera_profile_view()
         if hasattr(self, "status_bar") and self.status_bar:
             self.status_bar.showMessage("Camera profile removed", 3000)
 
-    def _on_calibrate_camera_requested(self) -> None:
+    def _on_calibrate_camera_requested(self, parent=None) -> None:
         """Launch interactive camera color calibration dialog for ColorChecker targets."""
         # current_file_path is the viewer's attribute; self.file_path only
         # exists on worker classes, so the old getattr always returned None and
@@ -32724,6 +32737,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         img = None
         factory = None
         source_file = None
+        dlg_parent = parent if parent is not None else self
 
         try:
             from unified_image_processor import UnifiedImageProcessor
@@ -32753,28 +32767,37 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
 
             dlg = ColorCalibrationDialog(
-                img, make, model, iso=iso_val, parent=self,
+                img, make, model, iso=iso_val, parent=dlg_parent,
                 has_factory_profile=factory,
                 source_file=source_file,
             )
             if dlg.exec() == QDialog.DialogCode.Accepted and dlg.calibrated_profile:
-                profile = dlg.calibrated_profile
-                panel = getattr(self, "single_image_adjust_panel", None)
-                if panel is not None:
-                    if "temperature_shift" in profile:
-                        cur_temp = panel._sliders.get("Temperature")
-                        if cur_temp:
-                            cur_temp.setValue(cur_temp.value() + int(profile["temperature_shift"]))
-                    if "tint_shift" in profile:
-                        cur_tint = panel._sliders.get("Tint")
-                        if cur_tint:
-                            cur_tint.setValue(cur_tint.value() + int(profile["tint_shift"]))
+                # Reload WB + HSL from the saved profile when this photo has no
+                # XMP. Adding only temperature/tint on top of the sliders missed
+                # the HSL correction and could stack a second shift.
+                if target_path and os.path.isfile(target_path):
+                    cur_make, cur_model, _cur_iso = self._camera_identity_for_file(target_path)
+                    try:
+                        from color_calibration import normalize_camera_key
 
-                    # Surface the just-saved profile immediately, so the banner
-                    # and its Remove button are available without a reload.
-                    # Banner follows the photo in the viewer, not a DPReview
-                    # sample the user picked only as a ColorChecker reference.
-                    if target_path and os.path.isfile(target_path):
+                        same_camera = normalize_camera_key(dlg.make, dlg.model) == normalize_camera_key(
+                            cur_make, cur_model
+                        )
+                    except Exception:
+                        same_camera = False
+                    panel = getattr(self, "single_image_adjust_panel", None)
+                    if same_camera:
+                        try:
+                            from raw_adjustments import resolve_xmp_path
+
+                            xmp = resolve_xmp_path(target_path)
+                        except Exception:
+                            xmp = None
+                        if not (xmp and os.path.isfile(xmp)):
+                            self._reload_current_camera_profile_view()
+                        elif panel is not None:
+                            self._refresh_camera_profile_banner(panel, target_path)
+                    elif panel is not None:
                         self._refresh_camera_profile_banner(panel, target_path)
 
                 camera_name = f"{dlg.make} {dlg.model}".strip() or "Camera"
@@ -32784,7 +32807,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         except Exception as exc:
             from PyQt6.QtWidgets import QMessageBox
-            QMessageBox.warning(self, "Calibration Error", f"Failed to launch calibration dialog: {exc}")
+            QMessageBox.warning(dlg_parent, "Calibration Error", f"Failed to launch calibration dialog: {exc}")
 
     def _start_noise_stack(self, paths: List[str]) -> None:
         """Noise Reduction Stack: no tuning preview needed, confirm and run."""

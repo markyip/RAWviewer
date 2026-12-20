@@ -23,6 +23,7 @@ from color_calibration import (  # noqa: E402
     calibrate_camera_curves_and_hsl,
     delete_camera_profile,
     describe_camera_profile,
+    list_camera_profiles,
     extract_patch_colors,
     get_camera_profile,
     save_camera_profile,
@@ -133,6 +134,12 @@ def test_profile_save_describe_delete_roundtrip() -> None:
         assert save_camera_profile(make, model, prof, iso=iso)
         assert get_camera_profile(make, model, iso=iso) is not None
         assert describe_camera_profile(make, model, iso=iso)
+        listed = [
+            row for row in list_camera_profiles()
+            if row.get("make") == make and row.get("model") == model
+        ]
+        assert listed, "saved profile missing from list_camera_profiles"
+        assert listed[0].get("iso") == iso
 
         assert delete_camera_profile(make, model, iso=iso) is True
         assert get_camera_profile(make, model, iso=iso) is None

@@ -299,6 +299,58 @@ def get_camera_profile(
         return None
 
 
+def list_camera_profiles() -> List[Dict[str, Any]]:
+    """Saved camera profiles, sorted by camera name then ISO.
+
+    Each row is ``{key, make, model, iso, label}``. Settings uses this to
+    show and remove profiles without reading ``camera_profiles.json`` itself.
+    """
+    path = get_camera_profile_path()
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            registry = json.load(f)
+    except Exception as exc:
+        logger.warning("Could not list camera profiles: %s", exc)
+        return []
+    if not isinstance(registry, dict):
+        return []
+
+    rows: List[Dict[str, Any]] = []
+    for key, prof in registry.items():
+        if not isinstance(prof, dict):
+            continue
+        make = str(prof.get("make") or "").strip()
+        model = str(prof.get("model") or "").strip()
+        iso_raw = prof.get("iso")
+        iso_val: Optional[int] = None
+        if iso_raw not in (None, ""):
+            try:
+                iso_val = int(iso_raw)
+            except (TypeError, ValueError):
+                iso_val = None
+        name = f"{make} {model}".strip() or "Camera"
+        label = f"{name} (ISO {iso_val})" if iso_val else name
+        rows.append(
+            {
+                "key": str(key),
+                "make": make,
+                "model": model,
+                "iso": iso_val,
+                "label": label,
+            }
+        )
+    rows.sort(
+        key=lambda row: (
+            str(row["label"]).lower(),
+            int(row["iso"] or 0),
+            str(row["key"]),
+        )
+    )
+    return rows
+
+
 def delete_camera_profile(
     make: str,
     model: str,

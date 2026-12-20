@@ -1,12 +1,15 @@
 """In-app Settings / Preferences dialog (Cmd+, / Ctrl+,).
 
-Covers non-editing application settings across four focused tabs:
+Covers non-editing application settings across five focused tabs:
   1. General
   2. Gallery & Workflow
   3. Memory & Storage
   4. AI & Models
+  5. Camera
 
 Per-photo editing controls remain strictly in the Adjust panel and Export Options.
+Camera ColorChecker calibration lives here because a saved profile belongs to
+the camera body, not to one photo.
 """
 
 from __future__ import annotations
@@ -338,6 +341,7 @@ class SettingsDialog(QDialog):
     settings_applied = pyqtSignal(dict)
     custom_models_changed = pyqtSignal()
     run_custom_models_requested = pyqtSignal()
+    camera_profiles_changed = pyqtSignal()
 
     def __init__(
         self,
@@ -419,6 +423,7 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self._build_gallery_tab(), "Gallery && Workflow")
         self.tabs.addTab(self._build_memory_tab(), "Memory && Storage")
         self.tabs.addTab(self._build_ai_tab(), "AI && Models")
+        self.tabs.addTab(self._build_camera_tab(), "Camera")
         root.addWidget(self.tabs, 1)
 
         # Bottom action buttons
@@ -463,6 +468,7 @@ class SettingsDialog(QDialog):
         self.set_values(self._initial_prefs)
         self.refresh_memory_stats()
         self.refresh_ai_models()
+        self.refresh_camera_profiles()
 
         try:
             from i18n import get_language, retranslate_widget_tree
@@ -522,6 +528,136 @@ class SettingsDialog(QDialog):
         lay.addLayout(form)
         lay.addStretch(1)
         return page
+
+    def _build_camera_tab(self) -> QWidget:
+        """Camera-body ColorChecker profiles. Not a per-photo Adjust control."""
+        page = QWidget(self)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(12)
+
+        intro = QLabel(
+            "Calibrate a camera from a ColorChecker chart. The saved profile "
+            "applies to later photos from that body until the photo has its own XMP edits.",
+            page,
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet(f"color: {theme.INK_MUTED};")
+        lay.addWidget(intro)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self.calibrate_camera_btn = QPushButton("Calibrate Camera from Color Checker…", page)
+        self.calibrate_camera_btn.setObjectName("settings_calibrate_camera_btn")
+        self.calibrate_camera_btn.setMinimumHeight(34)
+        self.calibrate_camera_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.calibrate_camera_btn.setStyleSheet(theme.form_primary_button_stylesheet())
+        self.calibrate_camera_btn.clicked.connect(self._on_calibrate_camera)
+        btn_row.addWidget(self.calibrate_camera_btn)
+        btn_row.addStretch(1)
+        lay.addLayout(btn_row)
+
+        hdr = QLabel("Saved camera profiles", page)
+        hdr.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
+        lay.addWidget(hdr)
+
+        self.camera_profiles_empty_lbl = QLabel("No saved camera profiles yet.", page)
+        self.camera_profiles_empty_lbl.setStyleSheet(f"color: {theme.INK_MUTED};")
+        lay.addWidget(self.camera_profiles_empty_lbl)
+
+        self.camera_profiles_table = QTableWidget(0, 3, page)
+        self.camera_profiles_table.setObjectName("settings_camera_profiles_table")
+        self.camera_profiles_table.setHorizontalHeaderLabels(["Camera", "ISO", "Action"])
+        self.camera_profiles_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.camera_profiles_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.camera_profiles_table.verticalHeader().setVisible(False)
+        cam_hdr = self.camera_profiles_table.horizontalHeader()
+        cam_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        cam_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        cam_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.camera_profiles_table.setColumnWidth(2, 92)
+        lay.addWidget(self.camera_profiles_table, 1)
+        return page
+
+    def refresh_camera_profiles(self) -> None:
+        table = getattr(self, "camera_profiles_table", None)
+        empty = getattr(self, "camera_profiles_empty_lbl", None)
+        if table is None:
+            return
+        try:
+            from color_calibration import list_camera_profiles
+
+            rows = list_camera_profiles()
+        except Exception:
+            rows = []
+        table.setRowCount(0)
+        for row in rows:
+            idx = table.rowCount()
+            table.insertRow(idx)
+            table.setItem(idx, 0, QTableWidgetItem(str(row.get("label") or "Camera")))
+            iso = row.get("iso")
+            table.setItem(idx, 1, QTableWidgetItem(str(iso) if iso else "Any"))
+            rem_btn = QPushButton("Remove", table)
+            rem_btn.setFixedHeight(24)
+            rem_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+            rem_btn.clicked.connect(
+                lambda _c=False, make=row.get("make") or "", model=row.get("model") or "", iso=row.get("iso"):
+                self._on_remove_camera_profile(make, model, iso)
+            )
+            table.setCellWidget(idx, 2, rem_btn)
+            table.setRowHeight(idx, 32)
+        has_rows = table.rowCount() > 0
+        table.setVisible(has_rows)
+        if empty is not None:
+            empty.setVisible(not has_rows)
+
+    def _camera_profile_keys(self) -> tuple:
+        try:
+            from color_calibration import list_camera_profiles
+
+            return tuple(row.get("key") for row in list_camera_profiles())
+        except Exception:
+            return ()
+
+    def _on_calibrate_camera(self) -> None:
+        before = self._camera_profile_keys()
+        viewer = self._viewer
+        if viewer is not None and hasattr(viewer, "_on_calibrate_camera_requested"):
+            viewer._on_calibrate_camera_requested(parent=self)
+        else:
+            try:
+                from rawviewer_ui.color_calibration_dialog import ColorCalibrationDialog
+            except ModuleNotFoundError:
+                from color_calibration_dialog import ColorCalibrationDialog
+            dlg = ColorCalibrationDialog(None, "", "", parent=self)
+            dlg.exec()
+        self.refresh_camera_profiles()
+        if self._camera_profile_keys() != before:
+            self.camera_profiles_changed.emit()
+
+    def _on_remove_camera_profile(self, make: str, model: str, iso) -> None:
+        iso_bit = f" (ISO {iso})" if iso else ""
+        name = f"{make} {model}".strip() or "this camera"
+        ans = QMessageBox.question(
+            self,
+            "Remove Camera Profile",
+            f"Remove the saved calibration profile for {name}{iso_bit}?\n\n"
+            "Images from this camera will go back to the LibRaw baseline colour. "
+            "Edits already saved to an XMP sidecar are not affected.",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from color_calibration import delete_camera_profile
+
+            removed = delete_camera_profile(make, model, iso=iso)
+            if not removed and iso is not None:
+                removed = delete_camera_profile(make, model, iso=None)
+        except Exception:
+            removed = False
+        self.refresh_camera_profiles()
+        if removed:
+            self.camera_profiles_changed.emit()
 
     def _build_open_with_row(self, page: QWidget) -> QWidget:
         """Windows: repair / remove RAWviewer in Explorer's "Open with" (the

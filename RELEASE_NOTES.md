@@ -118,7 +118,7 @@ These are editor UX / performance on the **existing 3.0 Adjust** — not 3.2 pro
 - **Windows: raise display brightness while Adjust is open** (same as macOS). Uses DDC/CI on the monitor nearest the window, then `\\.\LCD`, then WMI `WmiMonitorBrightness`. Never `SetDeviceGammaRamp`. Disable with `RAWVIEWER_ADJUST_MAX_BRIGHTNESS=0`.
 - **Heal (H) uses NS+Telea on large holes.** Dust stays on fast Telea; bigger strokes run Navier–Stokes then a light Telea clean-up. Inpaint cache is keyed with a weakref to the source buffer (so Exposure/WB ticks cannot reuse a stale fill). Banded export passes `row_offset` so a heal stamp stays on the painted rows. (3.0.2 shipped Telea-only.)
 - **Startup splash (packaged / installed):** branded card with version · edition and a status footer. Shown for frozen and Windows-installed launches; skipped for bare `python src/main.py` unless `RAWVIEWER_SHOW_SPLASH=1`. Dismisses when the main window is ready (macOS retries hide if Qt lags).
-- **ColorChecker calibration:** Color section **Calibrate…** opens a four-corner chart dialog (optional DPReview sample search). Saved camera profile auto-applies to later photos from that body with no XMP; banner + Remove.
+- **ColorChecker calibration:** **Settings → Camera** or **Tools → Camera Color Calibration…** opens a four-corner chart dialog (optional DPReview sample search). Saved camera profile auto-applies to later photos from that body with no XMP; the Adjust banner still shows the active profile and **Remove**.
 
 ### Gallery scroll and load
 

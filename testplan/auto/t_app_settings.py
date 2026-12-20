@@ -121,7 +121,9 @@ def test_settings_dialog_ui_and_i18n() -> None:
             "mcp_live_reload": False,
         }
     )
-    assert dlg.tabs.count() == 4
+    assert dlg.tabs.count() == 5
+    assert dlg.tabs.tabText(4) == "Camera"
+    assert dlg.calibrate_camera_btn.text() == "Calibrate Camera from Color Checker…"
     vals = dlg.values()
     assert vals["memory_mode"] == "performance"
     assert vals["disk_cache_max_mb"] == 4096
@@ -148,13 +150,15 @@ def test_settings_dialog_ui_and_i18n() -> None:
     finally:
         i18n.set_language("en")
 
-    print("  PASS  SettingsDialog 4 tabs, Apply/Reset signals, and live i18n")
+    print("  PASS  SettingsDialog 5 tabs, Apply/Reset signals, and live i18n")
 
 
 def test_main_wiring_present() -> None:
     src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
     assert "menubar.addMenu('Tools')" in src, "Tools menu missing"
     assert 'QAction("Settings…", self)' in src, "Settings menu action missing"
+    assert 'QAction("Camera Color Calibration…", self)' in src, "Camera calibration menu action missing"
+    assert "calibrate_requested.connect" not in src, "Adjust panel should no longer launch calibration"
     assert "self.settings_bottom_button = QPushButton()" in src, "Bottom bar Settings gear button missing"
     assert "def _open_settings_dialog(self" in src, "_open_settings_dialog missing"
     assert "def _apply_user_settings(self, prefs: dict)" in src, "_apply_user_settings missing"
