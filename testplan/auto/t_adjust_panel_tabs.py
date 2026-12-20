@@ -114,6 +114,52 @@ def test_looks_have_their_own_tab():
     print("  OK   Looks on its own tab, shown as a preview grid")
 
 
+def test_clicked_look_highlights_while_pointer_stays_on_preview():
+    """Hover must not cover the selected look until the mouse leaves."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    import raw_lut
+
+    orig = raw_lut.list_managed_luts
+    raw_lut.list_managed_luts = lambda: ["HighlightCheck.cube"]
+    try:
+        p = _panel()
+        p.resize(460, 980)
+        p._panel_tabs.set_current(2)
+        p._refresh_looks_list(select_lut=None)
+        _app.processEvents()
+        looks = p._looks_list
+        assert looks.count() >= 2, "Looks grid did not include the test LUT"
+        item = looks.item(1)
+        rect = looks.visualItemRect(item)
+        pos = rect.center()
+        QTest.mouseMove(looks.viewport(), pos)
+        QTest.mouseClick(
+            looks.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            pos,
+        )
+        _app.processEvents()
+        assert looks.currentItem() is item
+        hover_img = looks.grab().toImage()
+        hover_px = hover_img.pixelColor(rect.left() + 4, rect.bottom() - 4)
+        QTest.mouseMove(looks.viewport(), QPoint(2, 2))
+        _app.processEvents()
+        leave_img = looks.grab().toImage()
+        leave_px = leave_img.pixelColor(rect.left() + 4, rect.bottom() - 4)
+        # Selected caption is ember; hover-only fill is the dark RAISED tone.
+        assert hover_px.red() > 140, (
+            f"clicked look stayed unhighlighted under the pointer: {hover_px.name()}"
+        )
+        assert abs(hover_px.red() - leave_px.red()) < 40, (
+            f"highlight changed after mouse leave: {hover_px.name()} vs {leave_px.name()}"
+        )
+        print("  OK   clicked look stays highlighted while the pointer is on the preview")
+    finally:
+        raw_lut.list_managed_luts = orig
+
+
 def test_switching_toggles_exactly_one_page():
     p = _panel()
     p._panel_tabs.set_current(MASKS)
@@ -215,6 +261,7 @@ def main() -> int:
     test_two_tabs_global_first()
     test_masks_section_is_on_the_masks_page()
     test_looks_have_their_own_tab()
+    test_clicked_look_highlights_while_pointer_stays_on_preview()
     test_local_has_its_own_tab()
     test_switching_toggles_exactly_one_page()
     test_reclicking_active_tab_does_not_deselect()

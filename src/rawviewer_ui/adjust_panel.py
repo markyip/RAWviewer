@@ -3948,6 +3948,12 @@ class ImageAdjustPanelWidget(QWidget):
             QListWidget::item:hover {{
                 background: {theme.RAISED};
             }}
+            /* Hover must not hide the applied look while the pointer is
+               still on the preview that was just clicked. */
+            QListWidget::item:selected:hover {{
+                background: {theme.EMBER_DIM};
+                color: {theme.INK};
+            }}
             QScrollBar:vertical {{
                 background: transparent;
                 width: 8px;
