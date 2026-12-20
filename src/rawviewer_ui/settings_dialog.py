@@ -494,6 +494,9 @@ class SettingsDialog(QDialog):
         root.addLayout(btn_row)
 
         self.set_values(self._initial_prefs)
+        self._applied_prefs = self.values()
+        self._connect_dirty_tracking()
+        self._sync_action_buttons()
         self.refresh_memory_stats()
         self.refresh_ai_models()
         self.refresh_camera_profiles()
@@ -1106,6 +1109,49 @@ class SettingsDialog(QDialog):
             "search_model": str(self.search_model_combo.currentData() or "mobileclip"),
         }
 
+    def _connect_dirty_tracking(self) -> None:
+        """Enable Apply/Cancel only after a preference actually changes."""
+        for combo in (
+            self.language_combo,
+            self.workflow_combo,
+            self.grid_combo,
+            self.map_style_combo,
+            self.memory_mode_combo,
+            self.gpu_decode_combo,
+            self.search_model_combo,
+        ):
+            combo.currentIndexChanged.connect(self._sync_action_buttons)
+        for box in (
+            self.restore_session_cb,
+            self.max_brightness_cb,
+            self.auto_updates_cb,
+            self.cold_tiles_cb,
+            self.mcp_reload_cb,
+            self.rust_core_cb,
+            self.ai_semantic_cb,
+            self.ai_face_cb,
+            self.ai_masks_cb,
+            self.ai_export_cb,
+            self.edge_snap_cb,
+            self.apple_vision_cb,
+        ):
+            box.toggled.connect(self._sync_action_buttons)
+        self.burst_gap_spin.valueChanged.connect(self._sync_action_buttons)
+        self.slideshow_spin.valueChanged.connect(self._sync_action_buttons)
+        self.disk_cache_slider.valueChanged.connect(self._sync_action_buttons)
+
+    def _is_dirty(self) -> bool:
+        return self.values() != getattr(self, "_applied_prefs", self.values())
+
+    def _sync_action_buttons(self, *_args) -> None:
+        dirty = self._is_dirty()
+        cursor = QCursor(
+            Qt.CursorShape.PointingHandCursor if dirty else Qt.CursorShape.ArrowCursor
+        )
+        for btn in (self.apply_btn, self.cancel_btn):
+            btn.setEnabled(dirty)
+            btn.setCursor(cursor)
+
     # ------------------------------------------------ live telemetry & ops
 
     def refresh_memory_stats(self) -> None:
@@ -1331,10 +1377,14 @@ class SettingsDialog(QDialog):
 
     def _on_reset_defaults(self) -> None:
         self.set_values(DEFAULT_APP_SETTINGS)
+        self._sync_action_buttons()
 
     def _on_apply(self) -> None:
-        self.settings_applied.emit(self.values())
+        prefs = self.values()
+        self.settings_applied.emit(prefs)
+        self._applied_prefs = dict(prefs)
         self.refresh_memory_stats()
+        self._sync_action_buttons()
 
     def _on_ok(self) -> None:
         self.settings_applied.emit(self.values())

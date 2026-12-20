@@ -8207,8 +8207,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._apply_top_metadata_text(label)
         if platform.system() != "Darwin" and hasattr(self, "title_bar") and self.title_bar:
             self.title_bar.set_title(f"RAWviewer - {label}")
-        if hasattr(self, "shortcuts_hint_button"):
-            self.shortcuts_hint_button.setToolTip(self._keyboard_shortcuts_tooltip())
 
     def _on_compare_double_clicked(self, source_view, scene_pt) -> None:
         if getattr(self, "view_mode", "") != "compare":
@@ -11660,14 +11658,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         self.shortcuts_hint_button = QPushButton("i")
         self.shortcuts_hint_button.setFlat(True)
-        # Clicking it opens the full cheat sheet. The tooltip stays for a
-        # quick glance, but a tooltip can only be read one line at a time and
-        # disappears the moment you move to try what it said.
+        # Clicking it opens the full cheat sheet. Shortcuts also live in
+        # Settings → Shortcuts, so the bottom bar does not show a hover list.
         self.shortcuts_hint_button.clicked.connect(self.show_keyboard_shortcuts)
         self.shortcuts_hint_button.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
         self.shortcuts_hint_button.setFixedSize(28, 28)
         self.shortcuts_hint_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.shortcuts_hint_button.setToolTip(self._keyboard_shortcuts_tooltip())
         self.shortcuts_hint_button.setStyleSheet(f"""
             QPushButton {{
                 color: {theme.INK_FAINT};
@@ -21299,22 +21295,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             "Space / Double-click — Toggle fit-to-window / 100% zoom\n"
             "Click and drag to pan when zoomed\n"
             "Scroll wheel (fit-to-window): Scroll down = next image, Scroll up = previous image\n\n"
-            "For all other shortcuts, click or hover the 'i' button in the bottom right."
-        )
-
-    def _keyboard_shortcuts_tooltip(self) -> str:
-        """Rich tooltip for the status-bar hint button (padded, no drag-and-drop note)."""
-        lines = [
-            ln.strip()
-            for ln in self._keyboard_shortcuts_help_text().split("\n")
-            if ln.strip()
-        ]
-        body = "<br/>".join(self._format_shortcut_line_html(ln) for ln in lines)
-        return (
-            "<html><head/><body style='margin:0;'>"
-            "<div style='padding:10px 14px; line-height:1.45;'>"
-            f"{body}"
-            "</div></body></html>"
+            "For all other shortcuts, click the 'i' button in the bottom right."
         )
 
     def _set_shortcuts_hint_hovered(self, hovered: bool):
@@ -24625,8 +24606,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 container._raise_single_view_layers()
         self._last_status_signature = None
         self.update_status_bar()
-        if hasattr(self, "shortcuts_hint_button"):
-            self.shortcuts_hint_button.setToolTip(self._keyboard_shortcuts_tooltip())
         QTimer.singleShot(0, self._restore_keyboard_focus)
 
     def _adjust_panel_dock_side(self) -> str:
@@ -42750,9 +42729,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if hasattr(self, "status_counter_label"):
                 self._refresh_image_counter()
             return
-        
-        if hasattr(self, "shortcuts_hint_button"):
-            self.shortcuts_hint_button.setToolTip(self._keyboard_shortcuts_tooltip())
         
         # Show metadata, counter, and sort button when there are files.
         if self.view_mode != "single":

@@ -138,17 +138,28 @@ def test_settings_dialog_ui_and_i18n() -> None:
     assert vals["burst_gap_seconds"] == 2.5
     assert vals["slideshow_interval_sec"] == 6.0
     assert vals["mcp_live_reload"] is False
+    assert not dlg.apply_btn.isEnabled()
+    assert not dlg.cancel_btn.isEnabled()
 
-    # Apply signal emits current values
+    # Apply stays inert until a preference changes, then emits current values
     emitted = []
     dlg.settings_applied.connect(emitted.append)
     dlg.apply_btn.click()
-    assert len(emitted) == 1 and emitted[0]["memory_mode"] == "performance"
+    assert emitted == []
+    dlg.memory_mode_combo.setCurrentIndex(dlg.memory_mode_combo.findData("auto"))
+    assert dlg.apply_btn.isEnabled()
+    assert dlg.cancel_btn.isEnabled()
+    dlg.apply_btn.click()
+    assert len(emitted) == 1 and emitted[0]["memory_mode"] == "auto"
+    assert not dlg.apply_btn.isEnabled()
+    assert not dlg.cancel_btn.isEnabled()
 
     # Reset Defaults restores defaults cleanly
     dlg.reset_btn.click()
     assert dlg.values()["memory_mode"] == "auto"
     assert dlg.values()["disk_cache_max_mb"] == 2048
+    assert dlg.apply_btn.isEnabled()
+    assert dlg.cancel_btn.isEnabled()
 
     # Auto-retranslate on zh_TW
     i18n.set_language("zh_TW")
@@ -171,6 +182,8 @@ def test_main_wiring_present() -> None:
     assert 'QAction("Camera Color Calibration…", self)' in src, "Camera calibration menu action missing"
     assert "calibrate_requested.connect" not in src, "Adjust panel should no longer launch calibration"
     assert "self.settings_bottom_button = QPushButton()" in src, "Bottom bar Settings gear button missing"
+    assert "shortcuts_hint_button.setToolTip" not in src, "Bottom-bar shortcut tooltip should be removed"
+    assert "def _keyboard_shortcuts_tooltip" not in src, "Shortcut hover tooltip helper should be removed"
     assert "def _open_settings_dialog(self" in src, "_open_settings_dialog missing"
     assert "def _apply_user_settings(self, prefs: dict)" in src, "_apply_user_settings missing"
     print("  PASS  main.py File/Tools menu cleanup, Settings action, and gear button wired")
