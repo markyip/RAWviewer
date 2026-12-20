@@ -323,8 +323,8 @@ _GLOBAL_SECTION_ORDER_SETTING = "adjust_panel/global_section_order"
 # sections are slotted into when a saved order predates them.
 _GLOBAL_SECTION_DEFAULT_ORDER = (
     "light",
-    "color",
     "curve",
+    "color",
     "hsl",
     "detail",
     "noise",
@@ -1573,12 +1573,37 @@ def apply_adjust_splitter_dock(splitter: QSplitter, image_widget, panel, side: s
     splitter.setStretchFactor(img_i, 1)
     splitter.setStretchFactor(pan_i, 0)
     if panel.isVisible() and splitter.width() > 1:
-        panel_w = max(
+        # Browse may pin the image child at 400px. That floor plus the panel
+        # is wider than an 800px window, so drop it while the editor is open.
+        if int(image_widget.minimumWidth() or 0) > 120:
+            handle_guess = max(0, int(splitter.handleWidth() or 0))
+            panel_need = max(
+                int(panel.minimumWidth() or 0),
+                int(getattr(panel, "_PANEL_W", 468) or 468),
+            )
+            if int(image_widget.minimumWidth()) + panel_need + handle_guess > splitter.width():
+                image_widget.setMinimumWidth(120)
+        handle = max(0, int(splitter.handleWidth() or 0))
+        avail = max(1, int(splitter.width()) - handle)
+        panel_min = max(
             int(panel.minimumWidth() or 0),
             int(getattr(panel, "_PANEL_W", 468) or 468),
-            int(old_panel_w or 0),
         )
-        image_w = max(120, max(splitter.width(), 1) - panel_w)
+        panel_max = int(panel.maximumWidth() or 0)
+        preferred = max(panel_min, int(old_panel_w or 0))
+        if panel_max > 0:
+            preferred = min(preferred, panel_max)
+        # The photo yields first. Clipping Reset / slider values is worse
+        # than a narrower image well, and a 400px label minimum must not
+        # steal the panel's reserved width on an 800px window.
+        image_floor = 120
+        if avail >= panel_min + image_floor:
+            panel_w = max(panel_min, min(preferred, avail - image_floor))
+        elif avail >= panel_min:
+            panel_w = panel_min
+        else:
+            panel_w = max(1, avail)
+        image_w = max(1, avail - panel_w)
         if side == "left":
             splitter.setSizes([panel_w, image_w])
         else:
@@ -2037,6 +2062,7 @@ class ImageAdjustPanelWidget(QWidget):
             f"color: {theme.INK_FAINT}; font-size: 10px; letter-spacing: 0.2px;"
         )
         hint.setWordWrap(True)
+        hint.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         hint.setToolTip(self._HEADER_HINT_TIPS[0])
         pinned_layout.addWidget(hint)
 
@@ -4620,7 +4646,7 @@ class ImageAdjustPanelWidget(QWidget):
     # keys that page uses while painting.
     _HEADER_HINTS = (
         "E closes",
-        "E closes · P = Add · X = Erase · I = Invert · again to put away · M shows mask · scroll = size",
+        "E closes · P = Add · X = Erase · I = Invert · M shows mask · again to put away",
     )
 
     _HEADER_HINT_TIPS = (

@@ -69,6 +69,35 @@ def test_splitter_left_flips_x():
     check("left dock moved panel x left of the right-dock x", panel.x() < right_panel_x)
 
 
+def test_narrow_window_keeps_panel_width():
+    """800px must not squeeze the 468px panel when the image child wants 400px."""
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    image = QWidget()
+    image.setMinimumWidth(400)
+    panel = ImageAdjustPanelWidget()
+    splitter.addWidget(image)
+    splitter.addWidget(panel)
+    panel.show()
+    image.show()
+    splitter.resize(800, 600)
+    splitter.show()
+    _app.processEvents()
+    apply_adjust_splitter_dock(splitter, image, panel, "right")
+    _app.processEvents()
+    check(
+        "right dock keeps panel at least 468 on an 800px splitter",
+        panel.width() >= 468,
+        f"panel={panel.width()} sizes={splitter.sizes()}",
+    )
+    apply_adjust_splitter_dock(splitter, image, panel, "left")
+    _app.processEvents()
+    check(
+        "left dock keeps panel at least 468 on an 800px splitter",
+        panel.width() >= 468,
+        f"panel={panel.width()} sizes={splitter.sizes()}",
+    )
+
+
 def test_header_button_emits_opposite_side():
     p = ImageAdjustPanelWidget()
     p.set_dock_side("right")
@@ -88,6 +117,7 @@ def test_header_button_emits_opposite_side():
 def main() -> int:
     test_normalize_dock()
     test_splitter_left_flips_x()
+    test_narrow_window_keeps_panel_width()
     test_header_button_emits_opposite_side()
     print(f"\n{len(FAILURES)} failure(s)")
     return 1 if FAILURES else 0

@@ -37,7 +37,7 @@ The header hint line under "Adjust" follows the page:
 
 ```
 Global:  E closes
-Masks:   E closes · P = Add · X = Erase · again to put away · M shows mask · scroll = size
+Masks:   E closes · P = Add · X = Erase · I = Invert · M shows mask · again to put away
 ```
 
 On Global, **D / B / X / H** are hold-to-paint: release the key to end the

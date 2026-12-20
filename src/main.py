@@ -10557,6 +10557,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 border: none;
                 background-color: {theme.VOID};
             }}
+            QScrollArea > QWidget#qt_scrollarea_viewport {{
+                border: none;
+                background-color: {theme.VOID};
+            }}
             QScrollArea > QWidget > QWidget {{
                 border: none;
                 background-color: {theme.VOID};
@@ -10627,7 +10631,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # Use modern folder icon (📁) instead of old style (🗁)
         self.image_label.setText(self._no_image_loaded_help_text())
         self.image_label.setStyleSheet(
-            "QLabel { color: #666; font-size: 15px; background-color: transparent; }")
+            f"QLabel {{ color: {theme.INK_MUTED}; font-size: 15px; background-color: {theme.VOID}; }}")
         self.image_label.setMinimumSize(400, 300)
         self.image_label.setMouseTracking(True)
         cast(Any, self.image_label).mousePressEvent = self.image_mouse_press_event
@@ -10635,6 +10639,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         cast(Any, self.image_label).mouseReleaseEvent = self.image_mouse_release_event
         cast(Any, self.image_label).mouseDoubleClickEvent = self.image_double_click_event
         self.scroll_area.setWidget(self.image_label)
+        # macOS light appearance leaves the viewport on the system Base color
+        # even when the QScrollArea QSS names VOID. Paint it the same way the
+        # Adjust panel paints its own scroll well, or the photo sits on gray.
+        _vp = self.scroll_area.viewport()
+        _vp.setAutoFillBackground(True)
+        _vp.setStyleSheet(f"background-color: {theme.VOID};")
         
         # Install event filter on scroll area to handle wheel events for navigation
         self.scroll_area.viewport().setMouseTracking(True)
@@ -24377,6 +24387,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # hidden panel (editor unreachable).
             # Hide floating browse overlays — Adjust has its own histogram.
             panel.setVisible(True)
+            self._sync_adjust_image_minimum(True)
             self.single_image_histogram.hide()
             self._map_hidden_for_adjust = bool(
                 getattr(self, "_map_overlay_visible", False)
@@ -24431,6 +24442,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if getattr(self, "_adjust_loading_edit_norm", None) is not None:
                 self._set_edit_loading_overlay(None)
             panel.setVisible(False)
+            self._sync_adjust_image_minimum(False)
             if getattr(self, "_histogram_overlay_visible", False):
                 self.single_image_histogram.show()
             if getattr(self, "_map_hidden_for_adjust", False):
@@ -24476,6 +24488,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         except Exception:
             return "right"
 
+    def _sync_adjust_image_minimum(self, editing: bool) -> None:
+        """Let the photo well shrink while Adjust is open.
+
+        Browse keeps a 400×300 label minimum. That plus the 468px panel is
+        wider than the 800px window minimum, and QSplitter then squeezes the
+        panel until Reset clips. Editing drops the floor so the panel keeps
+        its reserved width.
+        """
+        label = getattr(self, "image_label", None)
+        if label is None:
+            return
+        if editing:
+            label.setMinimumSize(240, 180)
+        else:
+            label.setMinimumSize(400, 300)
+
     def _apply_adjust_panel_dock(self, side: str) -> None:
         panel = getattr(self, "single_image_adjust_panel", None)
         splitter = getattr(self, "single_view_splitter", None)
@@ -24489,6 +24517,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         applied = apply_adjust_splitter_dock(splitter, container, panel, side)
         if hasattr(panel, "set_dock_side"):
             panel.set_dock_side(applied)
+        # A 400px image-label minimum plus the 468px panel cannot both fit
+        # in the 800px window minimum. While editing, the photo well yields.
+        if panel.isVisible():
+            self._sync_adjust_image_minimum(True)
         if container is not None and hasattr(container, "relayout_adjust"):
             container.relayout_adjust()
 
@@ -40304,6 +40336,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         
         # Call base class implementation
         super().resizeEvent(event)
+
+        if getattr(self, "_adjust_overlay_visible", False):
+            self._apply_adjust_panel_dock(self._adjust_panel_dock_side())
         
         # Update loading overlay geometry to cover the window
         if hasattr(self, 'loading_overlay') and self.loading_overlay:
@@ -41430,7 +41465,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         else:
             if hasattr(self, 'image_label'):
                 self.image_label.setText(message)
-                self.image_label.setStyleSheet("QLabel { color: #666; font-size: 15px; background-color: transparent; }")
+                self.image_label.setStyleSheet(
+                    f"QLabel {{ color: {theme.INK_MUTED}; font-size: 15px; background-color: {theme.VOID}; }}")
             
         if hasattr(self, 'status_metadata_label'):
             self._apply_top_metadata_text("")
@@ -41466,7 +41502,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # Single view mode - use image_label
             self.image_label.setText(message)
             self.image_label.setStyleSheet(
-                f"QLabel {{ color: {theme.INK_MUTED}; font-size: 15px; }}")
+                f"QLabel {{ color: {theme.INK_MUTED}; font-size: 15px; background-color: {theme.VOID}; }}")
         
         # Clear top metadata when no files
         self._apply_top_metadata_text("")

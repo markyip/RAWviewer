@@ -48,6 +48,11 @@ def test_header_hints_name_the_tools():
         "put away" in masks_hint.lower() or "again" in masks_hint.lower(),
         masks_hint,
     )
+    check(
+        "Masks hint stays short enough for one header line",
+        "scroll = size" not in masks_hint and len(masks_hint) <= 88,
+        masks_hint,
+    )
 
 
 def test_toggle_mask_layer_mode():
