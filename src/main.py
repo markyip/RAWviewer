@@ -23851,11 +23851,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             import logging
 
             bits = 16 if highbit else 8
+            gl_bits = None
+            try:
+                vp = gv.viewport()
+                if hasattr(vp, "format"):
+                    gl_bits = int(vp.format().redBufferSize())
+            except Exception:
+                gl_bits = None
             logging.getLogger(__name__).info(
-                "[DISPLAY] GL RGB path %dx%d %d-bit (skipped QPixmap converter)",
+                "[HIGHBIT] GL RGB path %dx%d %d-bit source, GL buffer %s-bit",
                 width,
                 height,
                 bits,
+                gl_bits if gl_bits is not None else "?",
             )
             return True
         except Exception:
@@ -25650,6 +25658,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     pass
             finally:
                 self._adjust_preview_painting = False
+            logging.getLogger(__name__).info(
+                "[HIGHBIT] Adjust preview painted %dx%d uint16",
+                int(arr.shape[1]),
+                int(arr.shape[0]),
+            )
             return True
         except Exception:
             return False
