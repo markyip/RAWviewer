@@ -189,7 +189,7 @@ def find_stale_edited_photos(
 
 def bake_single_cold_edited_tile(
     photo_path: str,
-    xmp_stamp: Tuple[int, int],
+    xmp_stamp: Optional[Tuple[int, int]] = None,
     *,
     cache=None,
     processor=None,
@@ -208,6 +208,13 @@ def bake_single_cold_edited_tile(
     from unified_image_processor import UnifiedImageProcessor
 
     try:
+        if xmp_stamp is None:
+            # Before the load, so a write landing mid-bake leaves the stamp
+            # stale (re-baked later) instead of vouching for the old edit.
+            from raw_adjustments import resolve_xmp_path
+
+            st = os.stat(resolve_xmp_path(photo_path))
+            xmp_stamp = (int(st.st_mtime_ns), int(st.st_size))
         adj = load_adjustments_for_file(photo_path)
         proc = processor if processor is not None else UnifiedImageProcessor()
         base = proc.decode_raw_edit_base(photo_path, use_full_resolution=False)

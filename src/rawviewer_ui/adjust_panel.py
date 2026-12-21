@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import OrderedDict
+from contextlib import contextmanager
 from typing import Callable, Dict, Sequence
 
 from PyQt6.QtCore import (
@@ -108,6 +109,7 @@ from raw_adjustments import (
 from raw_dodge_burn import DEFAULT_STRENGTH as DB_DEFAULT_STRENGTH
 from raw_dodge_burn import STRENGTH_KEY as DB_STRENGTH_KEY
 from raw_hsl import HSL_COLOR_NAMES
+from rawviewer_ui.motion import GLIDE_MS, Tween, reduced_motion
 from raw_tone_curve import (
     TONE_CURVE_BLUE_KEY,
     TONE_CURVE_GREEN_KEY,
@@ -136,6 +138,26 @@ _EDIT_SETTINGS_CLIPBOARD: dict | None = None
 
 def _edit_settings_clipboard() -> dict | None:
     return _EDIT_SETTINGS_CLIPBOARD
+
+
+# Groups the last "Copy..." chose; plain Ctrl/Cmd+C repeats them.
+_COPY_GROUPS: tuple | None = None
+
+
+def copy_groups() -> tuple:
+    from edit_settings import DEFAULT_GROUPS
+
+    return DEFAULT_GROUPS if _COPY_GROUPS is None else _COPY_GROUPS
+
+
+def set_edit_settings_clipboard(adj: dict, groups: tuple | None = None) -> None:
+    """Copy ``adj``'s settings (a full load of one photo) for pasting."""
+    global _EDIT_SETTINGS_CLIPBOARD, _COPY_GROUPS
+    from edit_settings import capture_settings
+
+    if groups is not None:
+        _COPY_GROUPS = tuple(groups)
+    _EDIT_SETTINGS_CLIPBOARD = capture_settings(adj, copy_groups())
 
 
 # One label column and one control height for every labelled row, so the
@@ -312,6 +334,36 @@ class AdjustValueLabel(QLabel):
             event.accept()
             return
         super().mousePressEvent(event)
+
+
+class _DoubleClickFilter(QObject):
+    """Turns a double-click on a plain label into ``slider``'s reset."""
+
+    def __init__(self, slider):
+        super().__init__(slider)
+        self._slider = slider
+
+    def eventFilter(self, _obj, event) -> bool:
+        if (
+            event.type() == QEvent.Type.MouseButtonDblClick
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._slider.isEnabled()
+        ):
+            self._slider.reset_requested.emit()
+            return True
+        return False
+
+
+def _wire_reset(slider: AdjustSlider, name_label, reset) -> None:
+    """Double-clicking a slider or its name does what its value's click does."""
+
+    def _reset_gliding() -> None:
+        shown = slider.shown_value()
+        reset()
+        slider.glide_from(shown)
+
+    slider.reset_requested.connect(_reset_gliding)
+    name_label.installEventFilter(_DoubleClickFilter(slider))
 
 
 # Which sections stand open the first time the editor is opened in a run.
@@ -626,16 +678,50 @@ class _LooksNameEdit(QLineEdit):
             self.setText(self._original)
 
 
+def _same_settings(a: dict, b: dict) -> bool:
+    for key in a.keys() | b.keys():
+        x, y = a.get(key) or 0, b.get(key) or 0  # unset and 0 mean the same
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            if abs(x - y) > 1e-6:
+                return False
+        elif x != y:
+            return False
+    return True
+
+
 class _LooksRowWidget(QWidget):
     """One Looks list row: optional LUT thumb + name + type badge + remove (×)."""
 
     remove_clicked = pyqtSignal()
     rename_requested = pyqtSignal(str)
+    hover_changed = pyqtSignal(bool)
+
+    def enterEvent(self, event):
+        self._ring.to(1.0)
+        self.hover_changed.emit(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._ring.to(0.0)
+        self.hover_changed.emit(False)
+        super().leaveEvent(event)
+
+    def _on_ring(self, value: float) -> None:
+        # Answers the pointer at once; the photo itself follows a moment later.
+        rgb = tuple(
+            round(a + (b - a) * value)
+            for a, b in zip(theme.LINE_RGB, theme.EMBER_RGB)
+        )
+        self._preview.setStyleSheet(
+            f"background: {theme.VOID}; border-radius: 4px;"
+            f" border: 1px solid rgb{rgb}; color: {theme.INK_FAINT}; font-size: 11px;"
+        )
 
     def __init__(self, name: str, kind: str, parent=None):
         super().__init__(parent)
         self._suppress_item_click = False
         self._kind = kind
+        self._ring = Tween(self, self._on_ring)
         col = QVBoxLayout(self)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
@@ -1407,6 +1493,7 @@ class CollapsibleSection(QWidget):
         super().__init__(parent)
         self._settings_key = settings_key
         self._expanded = self._load_expanded_default()
+        self._unroll_tween: Tween | None = None
 
         main_layout = QVBoxLayout()
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -1502,9 +1589,27 @@ class CollapsibleSection(QWidget):
     def _on_header_pressed(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.set_expanded(not self._expanded)
+            if self._expanded and self.isVisible():
+                self._unroll()
+
+    def _unroll(self) -> None:
+        """Let a section the user just opened grow to its height."""
+        full = self.content.sizeHint().height()
+        if self._unroll_tween is None:
+            self._unroll_tween = Tween(
+                self,
+                lambda h: self.content.setMaximumHeight(round(h)),
+                finished=lambda: self.content.setMaximumHeight(16777215),
+            )
+        if full > 0 and not reduced_motion():
+            self._unroll_tween.value = 0.0
+            self.content.setMaximumHeight(0)
+            self._unroll_tween.to(float(full), GLIDE_MS)
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = bool(expanded)
+        if self._unroll_tween is not None and self._unroll_tween.running():
+            self._unroll_tween.jump(0.0)  # finished: lifts the height limit
         self.content.setVisible(self._expanded)
         self.arrow.setText("▼" if self._expanded else "▶")
         if self._settings_key:
@@ -1544,6 +1649,15 @@ class AdjustSlider(QSlider):
     _THUMB_W = 10
     _THUMB_H = 14
 
+    reset_requested = pyqtSignal()  # double-click
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        # Not passed on: Qt treats it as another press, which would jump the
+        # value to the pointer right after the reset.
+        if event.button() == Qt.MouseButton.LeftButton and self.isEnabled():
+            self.reset_requested.emit()
+        event.accept()
+
     def __init__(self, orientation=Qt.Orientation.Horizontal, parent=None):
         super().__init__(orientation, parent)
         self.setMinimumHeight(22)
@@ -1563,14 +1677,44 @@ class AdjustSlider(QSlider):
         self._center_value: float | None = None  # None -> auto (0 if bipolar, else minimum)
         self._track_gradient: list[tuple[float, str]] | None = None
         self._accent = QColor(theme.EMBER)
+        # Paint only: 0..1 thumb highlight, and how far the thumb is still
+        # drawn from value() while it glides there (see glide_from).
+        self._lit = Tween(self, lambda _v: self.update())
+        self._glide_off = Tween(self, lambda _v: self.update())
+        self.sliderPressed.connect(self._sync_lit)
+        self.sliderReleased.connect(self._sync_lit)
+
+    def _sync_lit(self) -> None:
+        self._lit.to(1.0 if self.isSliderDown() else 0.6 if self.underMouse() else 0.0)
+
+    def shown_value(self) -> float:
+        """Where the thumb is painted; value() except during a glide."""
+        return float(self.value()) + self._glide_off.value
+
+    def glide_from(self, shown: float) -> None:
+        """Paint the thumb travelling from ``shown`` to value(), which has
+        already changed. A thumb being dragged always stays on the pointer."""
+        if self.isSliderDown() or not self.isVisible():
+            return
+        self._glide_off.jump(float(shown) - self.value())
+        self._glide_off.to(0.0, GLIDE_MS)
+
+    def sliderChange(self, change) -> None:
+        # Any other move (drag, wheel, arrow key, next photo) is immediate.
+        if change == QSlider.SliderChange.SliderValueChange and self._glide_off.value:
+            self._glide_off.jump(0.0)
+        super().sliderChange(change)
 
     def enterEvent(self, event) -> None:
         self.setFocus(Qt.FocusReason.MouseFocusReason)
+        self._lit.to(0.6)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         if self.hasFocus() and not self.isSliderDown():
             self.clearFocus()
+        if not self.isSliderDown():
+            self._lit.to(0.0)
         super().leaveEvent(event)
 
     def wheelEvent(self, event) -> None:
@@ -1681,7 +1825,7 @@ class AdjustSlider(QSlider):
             painter.setBrush(QColor(theme.LINE))
         painter.drawRoundedRect(track_rect, 2, 2)
 
-        value_x = self._handle_center_x(self.value(), QRectF(groove), handle.width(), opt.upsideDown)
+        value_x = self._handle_center_x(self.shown_value(), QRectF(groove), handle.width(), opt.upsideDown)
         center_x = self._handle_center_x(
             self._effective_center(), QRectF(groove), handle.width(), opt.upsideDown
         )
@@ -1691,14 +1835,25 @@ class AdjustSlider(QSlider):
             painter.setBrush(self._accent)
             painter.drawRoundedRect(fill_rect, 2, 2)
 
+        lit = self._lit.value
+        grow = 2.0 * lit
         thumb_rect = QRectF(
-            value_x - self._THUMB_W / 2.0,
-            groove.center().y() - self._THUMB_H / 2.0,
-            self._THUMB_W,
-            self._THUMB_H,
+            value_x - (self._THUMB_W + grow) / 2.0,
+            groove.center().y() - (self._THUMB_H + grow) / 2.0,
+            self._THUMB_W + grow,
+            self._THUMB_H + grow,
         )
         painter.setPen(QPen(QColor(*theme.LINE_RGB), 1))
-        painter.setBrush(self._accent if self.underMouse() else QColor(theme.INK))
+        t = min(1.0, lit / 0.6)
+        ink, accent = QColor(theme.INK), self._accent
+        painter.setBrush(
+            QColor(
+                *(
+                    round(a + (b - a) * t)
+                    for a, b in zip(ink.getRgb()[:3], accent.getRgb()[:3])
+                )
+            )
+        )
         painter.drawRoundedRect(thumb_rect, 1.5, 1.5)
         painter.end()
 
@@ -1875,6 +2030,9 @@ class ImageAdjustPanelWidget(QWidget):
     # Fired when an XMP preset is applied so the host can drop per-image local
     # state (dodge/burn mask) that should not ride along with a global look.
     xmp_preset_applied = pyqtSignal()
+    # (temporary settings, local masks still apply) while a look is pointed
+    # at; (None, True) when the pointer leaves. Nothing is saved.
+    look_hovered = pyqtSignal(object, bool)
     # Fired when user requests applying fundamental edits to an entire burst group (adj, member_paths).
     apply_burst_group_requested = pyqtSignal(dict, list)
     # User dropped files that are not .cube / .xmp onto the Looks panel.
@@ -1882,6 +2040,7 @@ class ImageAdjustPanelWidget(QWidget):
     # Crop overlay (Transform): enter/exit mode, aspect lock, apply/cancel/reset.
     crop_mode_changed = pyqtSignal(bool)
     crop_aspect_changed = pyqtSignal(object)  # float|None
+    crop_swap_requested = pyqtSignal()
     crop_apply_requested = pyqtSignal()
     crop_cancel_requested = pyqtSignal()
     crop_reset_requested = pyqtSignal()
@@ -2196,6 +2355,9 @@ class ImageAdjustPanelWidget(QWidget):
         self._saved_lbl.setStyleSheet(
             f"color: {theme.INK_FAINT}; font-size: 11px; font-weight: 600; padding: 0 4px;"
         )
+        self._saved_fade = Tween(
+            self, self._on_saved_fade, finished=self._on_saved_fade_done
+        )
         self._saved_lbl.setVisible(False)
         header.addWidget(self._saved_lbl)
         header.addStretch(1)
@@ -2212,6 +2374,10 @@ class ImageAdjustPanelWidget(QWidget):
             )
         )
         copy_btn.clicked.connect(self._on_copy_settings_clicked)
+        copy_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        copy_btn.customContextMenuRequested.connect(
+            lambda _pos: self.choose_settings_to_copy()
+        )
         header.addWidget(copy_btn)
         self._copy_btn = copy_btn
         self._paste_btn = QPushButton("Paste")
@@ -2233,7 +2399,7 @@ class ImageAdjustPanelWidget(QWidget):
         reset_btn.setToolTip(
             "Reset every adjustment on this photo to its defaults, including "
             "as-shot white balance.\n\n"
-            "Click a single slider's value to reset just that one."
+            "Double-click a slider, or click its value, to reset just that one."
         )
         reset_btn.clicked.connect(self._on_reset_clicked)
         header.addWidget(reset_btn)
@@ -2377,6 +2543,13 @@ class ImageAdjustPanelWidget(QWidget):
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
             )
             self.sect_histogram.content_layout.addWidget(self.histogram_widget)
+            if hasattr(self.histogram_widget, "set_tone_drag_enabled"):
+                hw = self.histogram_widget
+                hw.set_tone_drag_enabled(True)
+                hw.tone_value_text = lambda k: self._value_labels[k].text()
+                hw.tone_drag_started.connect(self._on_histogram_tone_started)
+                hw.tone_dragged.connect(self._on_histogram_tone_dragged)
+                hw.tone_drag_finished.connect(self._on_histogram_tone_finished)
         else:
             self.sect_histogram.hide()
 
@@ -2702,6 +2875,7 @@ class ImageAdjustPanelWidget(QWidget):
             val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             val_lbl.setToolTip("Click to reset")
             val_lbl.clicked.connect(lambda k=spec.key: self._reset_slider(k))
+            _wire_reset(slider, name_lbl, lambda k=spec.key: self._reset_slider(k))
             row.addWidget(val_lbl)
 
             if spec.key == "Temperature":
@@ -2752,6 +2926,9 @@ class ImageAdjustPanelWidget(QWidget):
         self._chroma_nr_amount_value.setText(str(int(CHROMA_NR_ON_VALUE)))
         self._chroma_nr_amount_value.setToolTip("Click to reset")
         self._chroma_nr_amount_value.clicked.connect(self._reset_chroma_nr_amount)
+        _wire_reset(
+            self._chroma_nr_amount_slider, chroma_amt_lbl, self._reset_chroma_nr_amount
+        )
         self._chroma_nr_amount_slider.valueChanged.connect(self._on_chroma_nr_amount_changed)
         self._chroma_nr_amount_slider.sliderReleased.connect(self._on_slider_released)
         chroma_amt_row.addWidget(self._chroma_nr_amount_slider, 1)
@@ -2994,6 +3171,11 @@ class ImageAdjustPanelWidget(QWidget):
         self._db_size_slider = AdjustSlider(Qt.Orientation.Horizontal)
         self._db_size_slider.setRange(8, 400)
         self._db_size_slider.setValue(80)
+        _wire_reset(
+            self._db_size_slider,
+            db_size_lbl,
+            lambda v=80: self._db_size_slider.setValue(v),
+        )
         self._db_size_slider.setToolTip(
             "Brush diameter in pixels.\n"
             "With Dodge/Burn armed: two-finger scroll up/down also changes size "
@@ -3019,6 +3201,11 @@ class ImageAdjustPanelWidget(QWidget):
         # Default was 28 * 0.12 stamp scale ≈ too subtle after full settle;
         # raise flow so a short stroke remains clearly visible after apply.
         self._db_strength_slider.setValue(55)
+        _wire_reset(
+            self._db_strength_slider,
+            db_strength_lbl,
+            lambda v=55: self._db_strength_slider.setValue(v),
+        )
         self._db_strength_slider.setToolTip(
             "Per-stroke flow (low = build up gradually; high = stronger each pass).\n"
             "Also sets how opaque the on-image brush preview looks.\n"
@@ -3047,6 +3234,11 @@ class ImageAdjustPanelWidget(QWidget):
         from raw_dodge_burn import DEFAULT_BRUSH_FEATHER as _DEFAULT_FEATHER
 
         self._db_feather_slider.setValue(int(round(_DEFAULT_FEATHER * 100)))
+        _wire_reset(
+            self._db_feather_slider,
+            db_feather_lbl,
+            lambda v=int(round(_DEFAULT_FEATHER * 100)): self._db_feather_slider.setValue(v),
+        )
         self._db_feather_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._db_feather_slider.setToolTip(
             "Edge softness: 0 paints a hard-edged circle, 100 fades from the "
@@ -3091,6 +3283,9 @@ class ImageAdjustPanelWidget(QWidget):
         self._db_mask_strength_value.setText(f"{DB_DEFAULT_STRENGTH:.2f}")
         self._db_mask_strength_value.setToolTip("Click to reset")
         self._db_mask_strength_value.clicked.connect(self._reset_db_mask_strength)
+        _wire_reset(
+            self._db_mask_strength_slider, db_mask_str_lbl, self._reset_db_mask_strength
+        )
         self._db_mask_strength_slider.valueChanged.connect(self._on_db_mask_strength_changed)
         self._db_mask_strength_slider.sliderReleased.connect(self._on_slider_released)
         db_mask_str_row.addWidget(self._db_mask_strength_slider, 1)
@@ -3257,11 +3452,14 @@ class ImageAdjustPanelWidget(QWidget):
         lbl = getattr(self, "_saved_lbl", None)
         if lbl is None:
             return
+        if not lbl.isVisible():
+            self._saved_fade.jump(0.0)
         if note:
             lbl.setText(note)
         else:
             lbl.setText("Cleared" if cleared else "Saved")
         lbl.setVisible(True)
+        self._saved_fade.to(1.0, GLIDE_MS)
         timer = getattr(self, "_saved_flash_timer", None)
         if timer is None:
             timer = QTimer(self)
@@ -3271,10 +3469,18 @@ class ImageAdjustPanelWidget(QWidget):
         timer.start(3200 if note else 2200)
 
     def _clear_saved_flash(self) -> None:
-        lbl = getattr(self, "_saved_lbl", None)
-        if lbl is not None:
-            lbl.clear()
-            lbl.setVisible(False)
+        self._saved_fade.to(0.0, GLIDE_MS)
+
+    def _on_saved_fade(self, value: float) -> None:
+        self._saved_lbl.setStyleSheet(
+            f"color: {theme.rgba(theme.INK_FAINT_RGB, round(255 * value))};"
+            " font-size: 11px; font-weight: 600; padding: 0 4px;"
+        )
+
+    def _on_saved_fade_done(self) -> None:
+        if self._saved_fade.value <= 0.0:
+            self._saved_lbl.clear()
+            self._saved_lbl.setVisible(False)
 
     def _on_compare_toggled(self, checked: bool) -> None:
         self._sync_compare_icon(checked)
@@ -3531,6 +3737,20 @@ class ImageAdjustPanelWidget(QWidget):
         sect.add_layout(row)
         self._auto_tone_btn = btn
 
+    @contextmanager
+    def gliding(self):
+        """Show the sliders a one-off action moves travelling to their new
+        values. Not for loading a photo: there every slider may differ."""
+        before = [
+            (s, s.shown_value())
+            for s in self.findChildren(AdjustSlider)
+            if s.isVisible()
+        ]
+        yield
+        for slider, shown in before:
+            if abs(shown - slider.value()) >= 1.0:
+                slider.glide_from(shown)
+
     def apply_auto_tone(self, values: dict) -> None:
         """Overwrite Auto keys (WB, Light sliders, CropAngle) and save.
 
@@ -3541,7 +3761,8 @@ class ImageAdjustPanelWidget(QWidget):
         current = self.get_adjustments()
         for key, value in values.items():
             current[key] = float(value)
-        self.set_adjustments(current)
+        with self.gliding():
+            self.set_adjustments(current)
         self._emit_preview_and_save()
 
     def _on_wb_preset_changed(self, _index: int) -> None:
@@ -3662,7 +3883,7 @@ class ImageAdjustPanelWidget(QWidget):
         layout.addLayout(top_row)
 
         self._crop_ratio_wrap = QWidget()
-        ratio_row = QHBoxLayout(self._crop_ratio_wrap)
+        ratio_row = QGridLayout(self._crop_ratio_wrap)
         ratio_row.setContentsMargins(0, 0, 0, 0)
         ratio_row.setSpacing(4)
         self._crop_ratio_btns: dict[str, QPushButton] = {}
@@ -3671,9 +3892,13 @@ class ImageAdjustPanelWidget(QWidget):
             ("Free", None),
             ("Original", "original"),
             ("1:1", 1.0),
+            ("5:4", 5.0 / 4.0),
             ("4:3", 4.0 / 3.0),
+            ("7:5", 7.0 / 5.0),
             ("3:2", 3.0 / 2.0),
             ("16:9", 16.0 / 9.0),
+            ("2:1", 2.0),
+            ("65:24", 65.0 / 24.0),
         )
         for label, _aspect in self._crop_ratio_defs:
             btn = QPushButton(label)
@@ -3683,8 +3908,18 @@ class ImageAdjustPanelWidget(QWidget):
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.setAutoExclusive(True)
             btn.clicked.connect(lambda _=False, lab=label: self._on_crop_ratio(lab))
-            ratio_row.addWidget(btn, 1)
+            i = len(self._crop_ratio_btns)
+            ratio_row.addWidget(btn, i // 4, i % 4)
             self._crop_ratio_btns[label] = btn
+        self._crop_swap_btn = QPushButton("Swap")
+        self._crop_swap_btn.setObjectName("adjust_nr_btn")
+        self._crop_swap_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._crop_swap_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._crop_swap_btn.setToolTip(
+            "Turn the crop on its side: 3:2 becomes 2:3 and back (X)"
+        )
+        self._crop_swap_btn.clicked.connect(self.crop_swap_requested.emit)
+        ratio_row.addWidget(self._crop_swap_btn, 2, 2, 1, 2)
         self._crop_ratio_wrap.setVisible(False)
         layout.addWidget(self._crop_ratio_wrap)
 
@@ -3834,7 +4069,8 @@ class ImageAdjustPanelWidget(QWidget):
         current = self.get_adjustments()
         current["Temperature"] = float(temperature)
         current["Tint"] = float(tint)
-        self.set_adjustments(current)
+        with self.gliding():
+            self.set_adjustments(current)
         self._emit_preview_and_save()
 
     def _build_anamorphic_section(self, sect: CollapsibleSection) -> None:
@@ -3911,7 +4147,7 @@ class ImageAdjustPanelWidget(QWidget):
     def _build_looks_section(self, sect: CollapsibleSection) -> None:
         """Shared library for Creative LUT (.cube) and XMP presets (.xmp)."""
         tip = QLabel(
-            "Drop .cube or .xmp files here. Click a look to apply it; click again to clear. "
+            "Drop .cube or .xmp files here. Point at a look to preview it, click to apply, click again to clear. "
             "× removes it from the library."
         )
         tip.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 11px;")
@@ -3935,6 +4171,13 @@ class ImageAdjustPanelWidget(QWidget):
         drop_layout.setContentsMargins(6, 6, 6, 6)
         drop_layout.setSpacing(4)
 
+        self._xmp_applied_adj: dict | None = None
+        self._look_hover = None
+        self._look_hover_ignore = None
+        self._look_hover_shown = False
+        self._look_hover_timer = QTimer(self)
+        self._look_hover_timer.setSingleShot(True)
+        self._look_hover_timer.timeout.connect(self._start_look_hover)
         self._looks_list = QListWidget()
         self._lut_list = self._looks_list  # legacy alias used by LUT helpers
         self._looks_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -3998,6 +4241,21 @@ class ImageAdjustPanelWidget(QWidget):
         drop.unsupported_dropped.connect(self._on_looks_unsupported_dropped)
         sect.add_widget(drop)
 
+        self._save_preset_btn = QPushButton("Save Edit as Preset…")
+        self._save_preset_btn.setObjectName("adjust_nr_btn")
+        self._save_preset_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._save_preset_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._save_preset_btn.setToolTip(
+            "Save this photo's settings to the library above, to use on other photos"
+        )
+        self._save_preset_btn.clicked.connect(self._on_save_preset_clicked)
+        sect.add_widget(self._save_preset_btn)
+        self._preset_note = QLabel("")
+        self._preset_note.setWordWrap(True)
+        self._preset_note.setStyleSheet(f"color: {theme.EMBER}; font-size: 11px;")
+        self._preset_note.setVisible(False)
+        sect.add_widget(self._preset_note)
+
         amt_row = QHBoxLayout()
         amt_row.setSpacing(6)
         self._lut_amount_name_lbl = QLabel("LUT Amount")
@@ -4014,6 +4272,9 @@ class ImageAdjustPanelWidget(QWidget):
         self._lut_amount_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._lut_amount_slider.valueChanged.connect(self._on_lut_amount_changed)
         self._lut_amount_slider.sliderReleased.connect(self._emit_preview_and_save)
+        _wire_reset(
+            self._lut_amount_slider, self._lut_amount_name_lbl, self._reset_lut_amount
+        )
         amt_row.addWidget(self._lut_amount_slider, 1)
         amt_row.addWidget(self._lut_amount_value)
         sect.add_layout(amt_row)
@@ -4077,6 +4338,7 @@ class ImageAdjustPanelWidget(QWidget):
         lw = getattr(self, "_looks_list", None)
         if lw is None:
             return
+        self.end_look_hover()  # its row is about to be deleted
         self._lut_thumb_token += 1
         root = luts_dir()
         self._lut_thumb_stamps = {}
@@ -4105,6 +4367,9 @@ class ImageAdjustPanelWidget(QWidget):
             none_item.setText("None")
             _set_tr_tip(none_item, "No Creative LUT — click to clear")
             none_row = _LooksRowWidget("None", _LOOKS_NONE_KIND)
+            none_row.hover_changed.connect(
+                lambda on: self._on_look_hover(_LOOKS_NONE_KIND, "", on)
+            )
             none_item.setSizeHint(QSize(_LOOKS_TILE_W, _LOOKS_TILE_H + _LOOKS_CAPTION_H))
             lw.addItem(none_item)
             lw.setItemWidget(none_item, none_row)
@@ -4124,6 +4389,9 @@ class ImageAdjustPanelWidget(QWidget):
                     else "XMP preset — click to paste onto this image; click again to deselect",
                 )
                 row = _LooksRowWidget(name, kind)
+                row.hover_changed.connect(
+                    lambda on, n=name, k=kind: self._on_look_hover(k, n, on)
+                )
                 row.remove_clicked.connect(
                     lambda checked=False, n=name, k=kind: self._remove_look(n, k)
                 )
@@ -4297,6 +4565,125 @@ class ImageAdjustPanelWidget(QWidget):
         self._sync_lut_amount_enabled()
         self._emit_preview_and_save()
 
+    # -- hover preview ----------------------------------------------------
+    _LOOK_HOVER_DELAY_MS = 140  # passing over tiles must not start renders
+
+    def _on_look_hover(self, kind: str, name: str, entered: bool) -> None:
+        look = (kind, name)
+        if not entered:
+            if getattr(self, "_look_hover_ignore", None) == look:
+                self._look_hover_ignore = None
+            if getattr(self, "_look_hover", None) == look:
+                self.end_look_hover()
+            return
+        if getattr(self, "_look_hover_ignore", None) not in (None, look):
+            self._look_hover_ignore = None
+        if self._look_hover_ignore == look or self._look_is_active(kind, name):
+            self.end_look_hover()
+            return
+        self._look_hover = look
+        self._look_hover_timer.start(self._LOOK_HOVER_DELAY_MS)
+
+    def _look_is_active(self, kind: str, name: str) -> bool:
+        if kind == _LOOKS_NONE_KIND:
+            return not self._lut_active_name
+        if kind == "cube":
+            return self._lut_active_name == name
+        # The highlight stays on a preset after its sliders are moved, so
+        # whether it still matches is decided once it is worked out.
+        return False
+
+    def _look_adjustments(self, kind: str, name: str) -> tuple:
+        """(settings as if this look were clicked, local masks still apply)."""
+        adj = self.get_adjustments()
+        if kind == "xmp":
+            from raw_xmp_presets import merge_preset
+
+            return merge_preset(adj, name)
+        from raw_lut import LUT_AMOUNT_KEY, LUT_NAME_KEY
+
+        amount = float(self._lut_amount_slider.value()) or 100.0
+        adj[LUT_NAME_KEY] = name if kind == "cube" else ""
+        adj[LUT_AMOUNT_KEY] = amount if kind == "cube" else 0.0
+        return adj, True
+
+    def _preset_still_applied(self, name: str) -> bool:
+        """The highlighted preset, with no slider moved since it was applied.
+
+        Compared with what the panel read back then, not with the file: slider
+        steps round a file's values, which would look like an edit forever.
+        """
+        return self._xmp_highlight_name == name and _same_settings(
+            self._xmp_applied_adj or {}, self.get_adjustments()
+        )
+
+    def _start_look_hover(self) -> None:
+        look = getattr(self, "_look_hover", None)
+        if look is None or self._block_emit or self.is_crop_mode():
+            return
+        try:
+            adj, masks = self._look_adjustments(*look)
+        except Exception as exc:
+            print(f"[LOOKS] preview failed: {look[1]}: {exc}")
+            return
+        if look[0] == "xmp" and self._preset_still_applied(look[1]):
+            self.end_look_hover()
+            return
+        self._look_hover_shown = True
+        self.look_hovered.emit(adj, masks)
+
+    def hideEvent(self, event):
+        self.end_look_hover()
+        super().hideEvent(event)
+
+    def end_look_hover(self) -> None:
+        """Stop previewing a look and show the photo's own edit again."""
+        if not hasattr(self, "_look_hover_timer"):
+            return  # still being built
+        self._look_hover = None
+        self._look_hover_timer.stop()
+        if getattr(self, "_look_hover_shown", False):
+            self._look_hover_shown = False
+            self.look_hovered.emit(None, True)
+
+    # -- save the current edit as a preset --------------------------------
+    def _on_save_preset_clicked(self) -> None:
+        from edit_settings import GEOMETRY_GROUP, modified_groups
+        from rawviewer_ui.copy_settings_dialog import CopySettingsDialog
+
+        adj = self.get_adjustments()
+        modified = modified_groups(adj)
+        dlg = CopySettingsDialog(
+            self.window(),
+            groups=[g for g in modified if g != GEOMETRY_GROUP],
+            modified=modified,
+            title="Save as Preset",
+            ok_text="Save",
+            ask_name=True,
+        )
+        if dlg.exec():
+            self.save_preset_named(dlg.name_edit.text(), adj, dlg.selected_groups())
+
+    def save_preset_named(self, name: str, adj: dict, groups) -> bool:
+        from raw_xmp_presets import save_preset
+
+        note = self._preset_note
+        try:
+            saved = save_preset(name, adj, groups)
+        except FileExistsError:
+            text = "A preset with that name already exists"
+        except (ValueError, OSError) as exc:
+            text = str(exc)
+        else:
+            self._xmp_highlight_name = saved
+            self._xmp_applied_adj = self.get_adjustments()
+            self._refresh_looks_list(select_lut=self._lut_active_name or None)
+            note.setVisible(False)
+            return True
+        note.setText(_ui_tr(text))
+        note.setVisible(True)
+        return False
+
     def _on_looks_item_clicked(self, item) -> None:
         if item is None or self._block_emit:
             return
@@ -4322,6 +4709,10 @@ class ImageAdjustPanelWidget(QWidget):
             return
         kind = self._looks_item_kind(item)
         name = self._looks_item_name(item)
+        # The click decides; hovering the same tile must not then preview the
+        # look that was just cleared. Until the pointer leaves it.
+        self._look_hover_ignore = (kind, name)
+        self.end_look_hover()
         if kind == _LOOKS_NONE_KIND:
             self._clear_active_lut()
             return
@@ -4340,8 +4731,14 @@ class ImageAdjustPanelWidget(QWidget):
             self._sync_lut_amount_enabled()
             self._emit_preview_and_save()
         elif kind == "xmp":
-            if getattr(self, "_xmp_highlight_name", "") == name:
+            from raw_xmp_presets import preset_groups
+
+            if getattr(self, "_xmp_highlight_name", "") == name and (
+                self._preset_still_applied(name) or not preset_groups(name)
+            ):
                 # Second click: deselect (preset pixels already baked in).
+                # Once its sliders have been moved, a click applies it again --
+                # but never a whole look, which would also clear the masks.
                 self._xmp_highlight_name = ""
                 if lw is not None:
                     lw.setCurrentRow(-1)
@@ -4535,30 +4932,17 @@ class ImageAdjustPanelWidget(QWidget):
         if not name:
             return
         try:
-            from raw_dodge_burn import MASK_KEY
-            from raw_xmp_presets import load_preset_adjustments
+            from raw_xmp_presets import merge_preset
 
-            current = self.get_adjustments()
-            as_shot = current.get(AS_SHOT_TEMP_KEY)
-            preset = load_preset_adjustments(name, as_shot=as_shot)
+            merged, keeps_masks = merge_preset(self.get_adjustments(), name)
         except Exception as exc:
             print(f"[XMP_PRESET] apply failed: {name}: {exc}")
             return
-        # Local paint stays per-image (same as copy/paste settings).
-        preset.pop(MASK_KEY, None)
-        try:
-            from raw_spot_heal import MASK_KEY as HEAL_MASK_KEY
-
-            preset.pop(HEAL_MASK_KEY, None)
-        except Exception:
-            pass
-        preset.pop(AS_SHOT_TEMP_KEY, None)
-        merged = dict(DEFAULT_ADJUSTMENTS)
-        merged.update(preset)
-        if as_shot is not None:
-            merged[AS_SHOT_TEMP_KEY] = as_shot
-        self.xmp_preset_applied.emit()
-        self.set_adjustments(merged)
+        if not keeps_masks:
+            self.xmp_preset_applied.emit()
+        with self.gliding():
+            self.set_adjustments(merged)
+        self._xmp_applied_adj = self.get_adjustments()
         # set_adjustments clears the ephemeral xmp highlight; restore selection
         # on the *new* list items after the rebuild.
         self._xmp_highlight_name = name
@@ -4610,6 +4994,7 @@ class ImageAdjustPanelWidget(QWidget):
             val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             val_lbl.setToolTip("Click to reset")
             val_lbl.clicked.connect(lambda ch=channel: self._reset_hsl_channel(ch))
+            _wire_reset(slider, name_lbl, lambda ch=channel: self._reset_hsl_channel(ch))
             row.addWidget(val_lbl)
             layout.addLayout(row)
             self._hsl_sliders[channel] = slider
@@ -4685,6 +5070,7 @@ class ImageAdjustPanelWidget(QWidget):
         self._emit_preview_and_save()
 
     def set_adjustments(self, adj: Dict[str, float]) -> None:
+        self.end_look_hover()
         # Cancel any pending preview/settle timers from the previous photo so
         # they cannot fire editing_finished and dirty the newly opened photo.
         if hasattr(self, "_preview_timer") and self._preview_timer is not None:
@@ -4995,6 +5381,7 @@ class ImageAdjustPanelWidget(QWidget):
             # click on the photo there is not a dodge stroke you cannot see
             # the controls for.
             self.disarm_dodge_burn()
+        self.end_look_hover()
         self._tab_page_global.setVisible(index == 0)
         self._tab_page_masks.setVisible(masks)
         local_page = getattr(self, "_tab_page_local", None)
@@ -5117,22 +5504,41 @@ class ImageAdjustPanelWidget(QWidget):
     def _on_copy_settings_clicked(self) -> None:
         """Snapshot this image's edit settings into the session clipboard.
 
-        Per-image reference values are excluded (AS_SHOT_TEMP_KEY is the
-        camera's own WB reference for THIS file); dodge/burn masks never pass
+        Which settings: the groups chosen last in the Copy dialog, by default
+        everything except crop and transform. Dodge/burn masks never pass
         through get_adjustments at all, so local paint stays per-image the
         way Lightroom's default paste does.
         """
-        global _EDIT_SETTINGS_CLIPBOARD
-        adj = self.get_adjustments()
-        _EDIT_SETTINGS_CLIPBOARD = {
-            k: v for k, v in adj.items() if k != AS_SHOT_TEMP_KEY
-        }
+        set_edit_settings_clipboard(self.get_adjustments())
         self._paste_btn.setEnabled(True)
+
+    def choose_settings_to_copy(self) -> bool:
+        """Pick the groups to copy (Shift+Ctrl/Cmd+C, or right-click Copy)."""
+        from edit_settings import modified_groups
+        from rawviewer_ui.copy_settings_dialog import CopySettingsDialog
+
+        adj = self.get_adjustments()
+        dlg = CopySettingsDialog(
+            self.window(), groups=copy_groups(), modified=modified_groups(adj)
+        )
+        if not dlg.exec():
+            return False
+        set_edit_settings_clipboard(adj, dlg.selected_groups())
+        self._paste_btn.setEnabled(True)
+        return True
+
+    def sync_paste_enabled(self) -> None:
+        self._paste_btn.setEnabled(_edit_settings_clipboard() is not None)
 
     def _reset_chroma_nr_amount(self) -> None:
         default_val = int(CHROMA_NR_ON_VALUE)
         if hasattr(self, "_chroma_nr_amount_slider") and self._chroma_nr_amount_slider.value() != default_val:
             self._chroma_nr_amount_slider.setValue(default_val)
+            self._emit_preview_and_save()
+
+    def _reset_lut_amount(self) -> None:
+        if self._lut_amount_slider.value() != 100:
+            self._lut_amount_slider.setValue(100)
             self._emit_preview_and_save()
 
     def _reset_db_mask_strength(self) -> None:
@@ -5149,9 +5555,11 @@ class ImageAdjustPanelWidget(QWidget):
             return
         cur = self.get_adjustments()
         prev_lens = float(cur.get("LensCorrectionEnabled", 0.0) or 0.0) > 0.5
-        merged = dict(cur)
-        merged.update(clip)
-        self.set_adjustments(merged)
+        from edit_settings import merge_settings
+
+        merged = merge_settings(cur, clip)
+        with self.gliding():
+            self.set_adjustments(merged)
         after = self.get_adjustments()
         new_lens = float(after.get("LensCorrectionEnabled", 0.0) or 0.0) > 0.5
         if new_lens != prev_lens:
@@ -6657,6 +7065,7 @@ class ImageAdjustPanelWidget(QWidget):
             source.valueChanged.connect(
                 lambda v, dst=mirror: self._mirror_brush_value(dst, v)
             )
+            _wire_reset(mirror, lbl, source.reset_requested.emit)
             row.addWidget(mirror, 1)
             # Value column of the mask sliders below, so the tracks line up.
             row.addSpacing(54)
@@ -6814,6 +7223,7 @@ class ImageAdjustPanelWidget(QWidget):
                 val.setFixedWidth(52)
                 val.setText("0")
                 val.clicked.connect(lambda k=key: self._reset_mask_slider(k))
+                _wire_reset(slider, lbl, lambda k=key: self._reset_mask_slider(k))
                 row.addWidget(val)
                 self._mask_sliders[key] = slider
                 self._mask_value_labels[key] = val
@@ -8574,6 +8984,7 @@ class ImageAdjustPanelWidget(QWidget):
     def _emit_preview_and_save(self) -> None:
         if self._block_emit:
             return
+        self.end_look_hover()
         self._preview_timer.stop()
         settle = getattr(self, "_slider_settle_timer", None)
         if settle is not None:
@@ -8582,6 +8993,34 @@ class ImageAdjustPanelWidget(QWidget):
         # firing a redundant downsized fast-preview right before it (which
         # flashed a blurry low-res frame and delayed the sharp settle render).
         self.editing_finished.emit(self.get_adjustments())
+
+    # Dragging in the histogram holds the matching slider: pressing it down
+    # keeps the auto-settle save away until release, so one drag is one undo
+    # step exactly as if the slider itself had been dragged.
+    def _on_histogram_tone_started(self, key: str) -> None:
+        slider = self._sliders.get(key)
+        self._histogram_tone_start = None
+        if slider is None or not slider.isEnabled():
+            return
+        self._histogram_tone_start = slider.value()
+        slider.setSliderDown(True)
+
+    def _on_histogram_tone_dragged(self, key: str, travel: float) -> None:
+        slider = self._sliders.get(key)
+        start = getattr(self, "_histogram_tone_start", None)
+        if slider is None or start is None:
+            return
+        # Half the slider's range per card width: fine enough to place, and
+        # the end is still reachable from the middle in one drag.
+        span = slider.maximum() - slider.minimum()
+        slider.setValue(int(round(start + travel * 0.5 * span)))
+
+    def _on_histogram_tone_finished(self, key: str) -> None:
+        slider = self._sliders.get(key)
+        if slider is None or getattr(self, "_histogram_tone_start", None) is None:
+            return
+        self._histogram_tone_start = None
+        slider.setSliderDown(False)  # emits sliderReleased -> full render + save
 
     def _on_slider_released(self) -> None:
         if self._block_emit:
@@ -8651,7 +9090,9 @@ class ImageAdjustPanelWidget(QWidget):
             else:
                 default = float(DEFAULT_ADJUSTMENTS.get(key, spec.default_value))
             if slider is not None:
+                shown = slider.shown_value()
                 slider.setValue(spec.value_to_slider(default))
+                slider.glide_from(shown)
             if val_lbl is not None:
                 val_lbl.setText(spec.format_value(default))
         finally:
@@ -8664,7 +9105,8 @@ class ImageAdjustPanelWidget(QWidget):
             getattr(self, "_as_shot_temperature", DEFAULT_ADJUSTMENTS["Temperature"])
         )
         reset["Temperature"] = reset[AS_SHOT_TEMP_KEY]
-        self.set_adjustments(reset)
+        with self.gliding():
+            self.set_adjustments(reset)
         self._hsl_cache = {
             k: float(v)
             for k, v in DEFAULT_ADJUSTMENTS.items()

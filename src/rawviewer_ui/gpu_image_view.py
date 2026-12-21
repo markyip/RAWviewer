@@ -2903,6 +2903,7 @@ class GpuImageView(QGraphicsView):
             if refit and not was_on:
                 self.fit_to_window()
         else:
+            self._crop_dragging = False
             self._crop_item.set_interactive(False)
             self._crop_item.hide()
             self._crop_item._apply_hover_cursor("")
@@ -2914,6 +2915,38 @@ class GpuImageView(QGraphicsView):
     def set_crop_aspect_ratio(self, aspect: float | None) -> None:
         if getattr(self, "_crop_item", None) is not None:
             self._crop_item.set_aspect_ratio(aspect)
+
+    def swap_crop_orientation(self) -> None:
+        if getattr(self, "_crop_item", None) is not None:
+            self._crop_item.swap_orientation()
+
+    def crop_is_portrait(self) -> bool:
+        item = getattr(self, "_crop_item", None)
+        return bool(item is not None and item.is_portrait())
+
+    # -- hold Space to pan while a tool owns the mouse --------------------
+    def space_pans(self) -> bool:
+        """Whether a drag means something else right now (crop, brush)."""
+        return bool(self._has_pixmap) and (
+            bool(getattr(self, "_dodge_burn_mode", False))
+            or (self.is_crop_mode() and self._crop_item.is_interactive())
+        )
+
+    def begin_space_pan(self, *, used: bool = False) -> None:
+        """``used``: the press already did something, so a tap is not a tap."""
+        self._space_pan_held = True
+        self._space_pan_used = bool(used)
+        self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def end_space_pan(self) -> bool:
+        """Stop panning. True when Space was only tapped (nothing dragged)."""
+        if not getattr(self, "_space_pan_held", False):
+            return False
+        self._space_pan_held = False
+        self._manual_pan_start = None
+        self._crop_item._apply_hover_cursor("")
+        self.viewport().unsetCursor()
+        return not getattr(self, "_space_pan_used", False)
 
     def set_crop_insets(self, left: float, right: float, top: float, bottom: float) -> None:
         if getattr(self, "_crop_item", None) is not None:
@@ -3067,6 +3100,7 @@ class GpuImageView(QGraphicsView):
             and not self._fit_mode
             and getattr(self, "_space_pan_held", False)
         ):
+            self._space_pan_used = True
             self._manual_pan_start = event.position().toPoint()
             self._manual_pan_scroll_h = self.horizontalScrollBar().value()
             self._manual_pan_scroll_v = self.verticalScrollBar().value()
@@ -3153,6 +3187,15 @@ class GpuImageView(QGraphicsView):
             else:
                 self._drag_start_pos = None
                 self._drag_started = False
+        elif (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.is_crop_mode()
+            and self._crop_item.is_interactive()
+            and self._crop_item._hit_test(self.mapToScene(event.position().toPoint()))
+        ):
+            # Zoomed in, on the crop frame: the frame moves. Outside it, or
+            # with Space held, the drag pans.
+            self._crop_dragging = True
         elif event.button() == Qt.MouseButton.LeftButton and not self._fit_mode:
             self._manual_pan_start = event.position().toPoint()
             self._manual_pan_scroll_h = self.horizontalScrollBar().value()
@@ -3163,6 +3206,9 @@ class GpuImageView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if getattr(self, "_crop_dragging", False):
+            super().mouseMoveEvent(event)
+            return
         drag = getattr(self, "_gh_drag", None)
         if drag is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             from rawviewer_ui import gradient_handles as gh
@@ -3330,6 +3376,10 @@ class GpuImageView(QGraphicsView):
         self.gradientMaskDragged.emit(kind, params, bool(is_end))
 
     def mouseReleaseEvent(self, event) -> None:
+        if getattr(self, "_crop_dragging", False) and event.button() == Qt.MouseButton.LeftButton:
+            self._crop_dragging = False
+            super().mouseReleaseEvent(event)
+            return
         drag = getattr(self, "_gh_drag", None)
         if drag is not None and event.button() == Qt.MouseButton.LeftButton:
             self._gh_drag = None
@@ -3472,11 +3522,10 @@ class GpuImageView(QGraphicsView):
         if (
             event.key() == Qt.Key.Key_Space
             and not event.isAutoRepeat()
-            and self._dodge_burn_mode
+            and self.space_pans()
             and not self._fit_mode
         ):
-            self._space_pan_held = True
-            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+            self.begin_space_pan()
             event.accept()
             return
         handler = getattr(self, "_shortcut_handler", None)
@@ -3489,9 +3538,7 @@ class GpuImageView(QGraphicsView):
         if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat() and getattr(
             self, "_space_pan_held", False
         ):
-            self._space_pan_held = False
-            self._manual_pan_start = None
-            self.viewport().unsetCursor()
+            self.end_space_pan()
             event.accept()
             return
         super().keyReleaseEvent(event)

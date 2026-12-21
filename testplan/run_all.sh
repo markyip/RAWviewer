@@ -75,6 +75,11 @@ run "gallery hover prefetch" testplan/auto/t_gallery_hover_prefetch.py
 run "editor skip unsupported" testplan/auto/t_editor_skip_unsupported.py
 run "adjust loading overlay" testplan/auto/t_adjust_loading_overlay.py
 run "adjust copy paste shortcuts" testplan/auto/t_adjust_copy_paste_shortcuts.py
+run "paste edits to several photos" testplan/auto/t_batch_paste_settings.py
+run "crop swap, ratios, Space pan" testplan/auto/t_crop_controls.py
+run "histogram drag, double-click reset" testplan/auto/t_direct_adjust.py
+run "look hover preview, own presets" testplan/auto/t_looks_preview_and_presets.py
+run "micro-interactions" testplan/auto/t_micro_interactions.py
 run "adjust workflow restore" testplan/auto/t_adjust_workflow_restore.py
 run "dodge & burn reset" testplan/auto/t_dodge_burn_reset.py
 run "dodge & burn undo" testplan/auto/t_dodge_burn_undo.py

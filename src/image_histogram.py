@@ -171,6 +171,20 @@ class ImageHistogramWidget(QWidget):
     """
 
     view_mode_changed = pyqtSignal(str, float)  # mode, vectorscope zoom
+    # Dragging a tone range of the docked card (see set_tone_drag_enabled).
+    tone_drag_started = pyqtSignal(str)  # adjustment key
+    tone_dragged = pyqtSignal(str, float)  # key, travel in card widths from the press
+    tone_drag_finished = pyqtSignal(str)
+
+    # (key, label, right edge as a fraction of the chart), dark to bright.
+    TONE_ZONES = (
+        ("Blacks2012", "Blacks", 0.10),
+        ("Shadows2012", "Shadows", 0.30),
+        ("Exposure2012", "Exposure", 0.70),
+        ("Highlights2012", "Highlights", 0.90),
+        ("Whites2012", "Whites", 1.01),
+    )
+    _TONE_DRAG_MIN_PX = 3
 
     _MAX_SAMPLE_SIDE = 384
     # 16:9 card (width × height), exact ratio 352:198 = 16:9
@@ -203,6 +217,87 @@ class ImageHistogramWidget(QWidget):
         self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
         self._drag_press_global = None
         self._drag_pos_at_press = None
+        self._tone_enabled = False
+        self._tone_hover = ""
+        self._tone_press_x = None
+        self._tone_active = ""  # key being dragged, once past the threshold
+        self.tone_value_text = None  # callable(key) -> str, set by the panel
+
+    # -- drag a tone range (docked card only) -----------------------------
+    def set_tone_drag_enabled(self, on: bool) -> None:
+        """Docked in the panel, a drag adjusts tone instead of moving the card."""
+        self._tone_enabled = bool(on)
+        self.setMouseTracking(self._tone_enabled)
+
+    def _tone_ready(self) -> bool:
+        # The RAW-sensor view is in stops and the vectorscope is colour:
+        # neither axis is display tone, so the ranges would be a lie there.
+        return (
+            self._tone_enabled
+            and self.isEnabled()
+            and self._view_mode == VIEW_HISTOGRAM
+            and not (self._raw_mode and self._raw_sensor_hist is not None)
+            and self._hr is not None
+        )
+
+    def _chart_rect(self) -> QRect:
+        return self.rect().adjusted(7, 6, -7, -7)
+
+    def tone_key_at(self, x: float) -> str:
+        chart = self._chart_rect()
+        frac = (float(x) - chart.left()) / max(1, chart.width())
+        for key, _label, edge in self.TONE_ZONES:
+            if frac < edge:
+                return key
+        return self.TONE_ZONES[-1][0]
+
+    def _set_tone_hover(self, key: str) -> None:
+        if key != self._tone_hover:
+            self._tone_hover = key
+            self.update()
+
+    def _end_tone_drag(self) -> None:
+        key, self._tone_active, self._tone_press_x = self._tone_active, "", None
+        if key:
+            self.tone_drag_finished.emit(key)
+
+    def hideEvent(self, event):
+        self._end_tone_drag()  # never leave a slider held down
+        self._tone_hover = ""
+        super().hideEvent(event)
+
+    def _paint_tone_zone(self, painter: QPainter, chart: QRect) -> None:
+        if not self._tone_hover or not self._tone_ready():
+            return
+        left = 0.0
+        for key, label, edge in self.TONE_ZONES:
+            if key == self._tone_hover:
+                break
+            left = edge
+        edge = min(1.0, edge)
+        band = QRectF(
+            chart.left() + left * chart.width(), chart.top(),
+            (edge - left) * chart.width(), chart.height(),
+        )
+        painter.fillRect(band, QColor(255, 255, 255, 40 if self._tone_active else 24))
+        text = label
+        try:
+            from i18n import translate_text
+
+            text = translate_text(label)
+        except Exception:
+            pass
+        if callable(self.tone_value_text):
+            text = f"{text}  {self.tone_value_text(key)}"
+        font = painter.font()
+        font.setPointSize(10)
+        painter.setFont(font)
+        painter.setPen(QColor(235, 235, 235, 235))
+        painter.drawText(
+            chart.adjusted(4, 1, -4, 0),
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
+            text,
+        )
 
     def resizeEvent(self, event):
         # Cached polygons are in pixel coordinates of the old size.
@@ -214,10 +309,18 @@ class ImageHistogramWidget(QWidget):
         super().enterEvent(event)
 
     def leaveEvent(self, event):
+        if not self._tone_active:
+            self._set_tone_hover("")
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._tone_enabled:
+            if self._tone_ready():
+                self._tone_press_x = event.position().x()
+                self._set_tone_hover(self.tone_key_at(self._tone_press_x))
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_press_global = event.globalPosition().toPoint()
             self._drag_pos_at_press = self.pos()
@@ -227,6 +330,24 @@ class ImageHistogramWidget(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._tone_enabled:
+            x = event.position().x()
+            if self._tone_press_x is None or not (
+                event.buttons() & Qt.MouseButton.LeftButton
+            ):
+                self._set_tone_hover(self.tone_key_at(x) if self._tone_ready() else "")
+            else:
+                dx = x - self._tone_press_x
+                if not self._tone_active and abs(dx) >= self._TONE_DRAG_MIN_PX:
+                    self._tone_active = self._tone_hover
+                    self.tone_drag_started.emit(self._tone_active)
+                if self._tone_active:
+                    self.tone_dragged.emit(
+                        self._tone_active, dx / max(1, self._chart_rect().width())
+                    )
+                    self.update()
+            event.accept()
+            return
         if (
             self._drag_press_global is not None
             and event.buttons() & Qt.MouseButton.LeftButton
@@ -246,6 +367,12 @@ class ImageHistogramWidget(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._tone_enabled:
+            self._end_tone_drag()
+            x = event.position().x()
+            self._set_tone_hover(self.tone_key_at(x) if self._tone_ready() else "")
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_press_global = None
             self._drag_pos_at_press = None
@@ -414,6 +541,8 @@ class ImageHistogramWidget(QWidget):
                 polys.append(poly)
             self._polys = polys
             self._peaks = peaks
+
+        self._paint_tone_zone(painter, chart)
 
         if self._raw_mode and self._raw_sensor_hist is not None:
             rh = self._raw_sensor_hist

@@ -52,6 +52,35 @@ def main() -> int:
         f"{r2.width():.1f}x{r2.height():.1f}",
     )
 
+    # -- turning the crop on its side --------------------------------------
+    item = CropOverlayItem()
+    item.set_image_size(6000, 4000)
+    item.set_aspect_ratio(1.5)
+    full = item.insets()
+    item.swap_orientation()
+    r = item.crop_rect()
+    check("3:2 becomes 2:3", abs(r.width() / r.height() - 2 / 3) < 1e-6, str(r))
+    check("and is reported upright", item.is_portrait())
+    item.swap_orientation()
+    check("swapping twice returns the same crop",
+          all(abs(a - b) < 1e-9 for a, b in zip(full, item.insets())), str(item.insets()))
+    item.set_aspect_ratio(None)
+    item.set_insets(0.1, 0.3, 0.2, 0.3)  # 3600 x 2000 at (600, 800)
+    item.swap_orientation()
+    r = item.crop_rect()
+    check("a free crop keeps its size when it fits",
+          abs(r.width() - 2000) < 1e-6 and abs(r.height() - 3600) < 1e-6, str(r))
+    check("and stays inside the photo", r.top() >= -1e-6 and r.bottom() <= 4000 + 1e-6, str(r))
+
+    # A frame drawn where the render cannot follow is saved as another crop.
+    from rawviewer_ui.crop_overlay import _place
+    for start in (-1.0, 0.0, 0.5, 2.0):
+        for size in (0.2, 0.444, 0.9):
+            near, far = _place(start, size)
+            check(f"placed crop is one the render can make ({start}, {size})",
+                  0 <= near <= 0.45 + 1e-9 and 0 <= far <= 0.45 + 1e-9 and abs(near + far + size - 1) < 1e-9,
+                  f"{near} {far}")
+
     # Non-interactive preview must not claim edge drags -- otherwise Masks /
     # gradient placement near the photo boundary silently crops and looks
     # like the image itself is resizing.

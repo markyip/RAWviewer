@@ -62,6 +62,124 @@ def import_xmp_preset(src_path: str) -> str:
     return dest_name
 
 
+# rv: attribute naming the setting groups a preset saved here carries. A file
+# without it (Lightroom's, or a photo's sidecar) is a whole look.
+_GROUPS_ATTR = "PresetGroups"
+
+
+def save_preset(name: str, adj: Dict, groups) -> str:
+    """Save ``groups`` of a photo's settings as a preset; return its basename.
+
+    The groups are stored too, so a preset of only Light changes only Light.
+    A taken name is an error, never an overwrite.
+    """
+    import xml.etree.ElementTree as ET
+
+    from edit_settings import ALL_GROUPS, capture_settings, modified_groups
+    from raw_adjustments import (
+        AS_SHOT_TEMP_KEY,
+        DEFAULT_ADJUSTMENTS,
+        RV_NS,
+        _find_or_create_rdf_description,
+        _write_xmp_tree_atomic,
+        write_xmp_adjustments,
+    )
+    from raw_lut import _sanitize_look_name
+
+    base = (name or "").strip()
+    if base.lower().endswith(".xmp"):
+        base = base[:-4]
+    base = _sanitize_look_name(base)
+    if not base:
+        raise ValueError("A preset needs a name")
+    groups = [g for g in ALL_GROUPS if g in set(groups)]
+    if not set(groups) & set(modified_groups(adj)):
+        raise ValueError("Nothing to save: these settings are all at their defaults")
+    wanted = base + ".xmp"
+    if any(n.lower() == wanted.lower() for n in list_managed_presets()):
+        raise FileExistsError(wanted)
+    ref = float((adj or {}).get(AS_SHOT_TEMP_KEY) or DEFAULT_ADJUSTMENTS["Temperature"])
+    # Without a Temperature of its own the file gets none written, which reads
+    # back as "leave the photo at its as-shot white balance".
+    content = {AS_SHOT_TEMP_KEY: ref, "Temperature": ref}
+    content.update(capture_settings(adj, groups))
+    dest = managed_preset_path(wanted)
+    try:
+        write_xmp_adjustments(dest, content)
+        root = ET.parse(dest).getroot()
+        _find_or_create_rdf_description(root).set(
+            f"{{{RV_NS}}}{_GROUPS_ATTR}", ",".join(groups)
+        )
+        _write_xmp_tree_atomic(root, dest)
+    except BaseException:
+        if os.path.isfile(dest):
+            os.remove(dest)
+        raise
+    return wanted
+
+
+def preset_groups(name: str) -> tuple:
+    """Groups a preset saved by RAWviewer covers; () for any other file."""
+    import xml.etree.ElementTree as ET
+
+    from edit_settings import ALL_GROUPS
+    from raw_adjustments import RV_NS
+
+    try:
+        root = ET.parse(managed_preset_path(name)).getroot()
+    except (OSError, ET.ParseError):
+        return ()
+    for el in root.iter():
+        raw = el.get(f"{{{RV_NS}}}{_GROUPS_ATTR}")
+        if raw:
+            return tuple(g for g in ALL_GROUPS if g in raw.split(","))
+    return ()
+
+
+def merge_preset(current: Dict, name: str) -> tuple:
+    """(settings after applying preset ``name``, whether local masks stay).
+
+    A preset saved here replaces only its own groups. Any other file is a
+    whole look: it replaces the global edit, except that the photo keeps its
+    own framing and as-shot white balance unless the file names them.
+    """
+    from edit_settings import capture_settings, merge_settings
+    from raw_adjustments import (
+        AS_SHOT_TEMP_KEY,
+        DEFAULT_ADJUSTMENTS,
+        EXCLUDED_BURST_GROUP_KEYS,
+        parse_xmp_adjustments,
+    )
+    from raw_dodge_burn import MASK_KEY
+    from raw_mask_layers import MASK_LAYERS_KEY
+    from raw_spot_heal import MASK_KEY as HEAL_MASK_KEY
+
+    current = dict(current or {})
+    as_shot = current.get(AS_SHOT_TEMP_KEY)
+    preset = load_preset_adjustments(name, as_shot=as_shot)
+    path = managed_preset_path(name)
+    named = set(parse_xmp_adjustments(path)) if os.path.isfile(path) else set()
+    for key in (MASK_KEY, HEAL_MASK_KEY, MASK_LAYERS_KEY, AS_SHOT_TEMP_KEY):
+        preset.pop(key, None)
+    if as_shot is not None:
+        preset[AS_SHOT_TEMP_KEY] = as_shot
+        if "Temperature" not in named:
+            preset["Temperature"] = as_shot
+
+    groups = preset_groups(name)
+    if groups:
+        return merge_settings(current, capture_settings(preset, groups)), True
+
+    merged = dict(DEFAULT_ADJUSTMENTS)
+    merged.update(preset)
+    crop = {"CropLeft", "CropRight", "CropTop", "CropBottom"}
+    for key in EXCLUDED_BURST_GROUP_KEYS:
+        given = named & crop if key in crop else key in named
+        if not given and key in current:
+            merged[key] = current[key]
+    return merged, False
+
+
 def remove_managed_preset(name: str) -> None:
     path = managed_preset_path(name)
     if os.path.isfile(path):

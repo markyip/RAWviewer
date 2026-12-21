@@ -44,6 +44,7 @@ class CropOverlayItem(QGraphicsObject):
         self._drag_start_insets = (0.0, 0.0, 0.0, 0.0)
         self._hover_mode = ""
         self._interactive = True
+        self._swap_memo = None  # (insets after the last swap, insets before)
         self.hide()
 
     def set_interactive(self, enabled: bool) -> None:
@@ -99,6 +100,36 @@ class CropOverlayItem(QGraphicsObject):
         if self._aspect is not None:
             self._apply_aspect_from_center()
         self.update()
+
+    def is_portrait(self) -> bool:
+        r = self.crop_rect()
+        return r.height() > r.width()
+
+    def swap_orientation(self) -> None:
+        """Turn the crop on its side (3:2 <-> 2:3) around its own centre.
+
+        Same size where it fits, scaled down where it does not. Swapping
+        twice returns to the exact rectangle it started from, which shrinking
+        to fit would otherwise lose.
+        """
+        if self._img_w <= 0 or self._img_h <= 0:
+            return
+        if self._aspect is not None:
+            self._aspect = 1.0 / self._aspect
+        before = self.insets()
+        memo = self._swap_memo
+        if memo is not None and all(abs(a - b) < 1e-9 for a, b in zip(memo[0], before)):
+            self._left, self._right, self._top, self._bottom = memo[1]
+        else:
+            r = self.crop_rect()
+            w, h = r.height(), r.width()
+            k = min(1.0, self._img_w / w, self._img_h / h)
+            wf, hf = w * k / self._img_w, h * k / self._img_h
+            self._left, self._right = _place(r.center().x() / self._img_w - wf / 2, wf)
+            self._top, self._bottom = _place(r.center().y() / self._img_h - hf / 2, hf)
+        self._swap_memo = (self.insets(), before)
+        self.update()
+        self.insetsChanged.emit(self._left, self._right, self._top, self._bottom)
 
     def crop_rect(self) -> QRectF:
         w, h = float(self._img_w), float(self._img_h)
@@ -177,8 +208,12 @@ class CropOverlayItem(QGraphicsObject):
             painter.drawRect(QRectF(hx - hs / 2, hy - hs / 2, hs, hs))
 
     def _handle_scene_size(self) -> float:
-        # Approximate view→scene: keep handles usable when zoomed out.
-        return max(8.0, _HANDLE_VIEW_PX)
+        # Constant size on screen: scene units are image pixels, so a fixed
+        # scene size shrank to a couple of pixels on a fitted large photo.
+        sc = self.scene()
+        views = sc.views() if sc is not None else []
+        scale = abs(views[0].transform().m11()) if views else 1.0
+        return _HANDLE_VIEW_PX / max(1e-3, scale)
 
     def _hit_test(self, pos: QPointF) -> str:
         crop = self.crop_rect()
@@ -226,6 +261,11 @@ class CropOverlayItem(QGraphicsObject):
         if mode == self._hover_mode:
             return
         self._hover_mode = mode
+        sc = self.scene()
+        if sc is not None and any(
+            getattr(v, "_space_pan_held", False) for v in sc.views()
+        ):
+            return  # the pan hand owns the cursor until Space is released
         # Avoid SizeFDiag/SizeBDiag/SizeVer/SizeHor bitmaps — those are the
         # shapes that go through the crashing toCGImage path on this Qt/macOS
         # combo. Cross + SizeAll are enough to signal interactive crop.
@@ -303,10 +343,8 @@ class CropOverlayItem(QGraphicsObject):
             # Preserve size; clamp so we don't push past edges.
             width_frac = 1.0 - l - r
             height_frac = 1.0 - t - b
-            l = np_clip(l + dx, 0.0, 1.0 - width_frac)
-            t = np_clip(t + dy, 0.0, 1.0 - height_frac)
-            r = 1.0 - width_frac - l
-            b = 1.0 - height_frac - t
+            l, r = _place(l + dx, width_frac)
+            t, b = _place(t + dy, height_frac)
         else:
             if "l" in mode:
                 l = np_clip(l + dx, 0.0, _MAX_INSET)
@@ -398,6 +436,17 @@ class CropOverlayItem(QGraphicsObject):
             else:
                 b = np_clip(1.0 - t - new_h, 0.0, _MAX_INSET)
         return l, r, t, b
+
+
+def _place(start: float, size: float) -> tuple[float, float]:
+    """(near, far) insets for a span of ``size``, kept where a crop can be saved.
+
+    The render caps each inset at _MAX_INSET (raw_transform.apply_geometry),
+    so a frame pushed further than that would be drawn here but cut elsewhere.
+    """
+    room = max(0.0, 1.0 - size)
+    near = np_clip(start, max(0.0, room - _MAX_INSET), min(room, _MAX_INSET))
+    return near, max(0.0, room - near)
 
 
 def np_clip(v: float, lo: float, hi: float) -> float:

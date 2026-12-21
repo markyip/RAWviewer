@@ -277,36 +277,16 @@ class RawviewerMcpService:
         return out
 
     def apply_preset(self, path: str, name: str) -> dict[str, Any]:
-        from raw_xmp_presets import load_preset_adjustments
+        from raw_xmp_presets import merge_preset
 
         photo = self._photo(path)
         if not name or not str(name).strip():
             raise McpToolError("Preset name is required")
-        from raw_adjustments import AS_SHOT_TEMP_KEY
-
         current = self._adj(photo)
-        as_shot = current.get(AS_SHOT_TEMP_KEY)
         try:
-            preset = load_preset_adjustments(str(name).strip(), as_shot=as_shot)
+            merged, _keeps_masks = merge_preset(current, str(name).strip())
         except FileNotFoundError as exc:
             raise McpToolError(f"Preset not found: {name}") from exc
-        try:
-            from raw_dodge_burn import MASK_KEY
-
-            preset.pop(MASK_KEY, None)
-        except Exception:
-            pass
-        try:
-            from raw_spot_heal import MASK_KEY as HEAL_MASK_KEY
-
-            preset.pop(HEAL_MASK_KEY, None)
-        except Exception:
-            pass
-        preset.pop(AS_SHOT_TEMP_KEY, None)
-        merged = dict(DEFAULT_ADJUSTMENTS)
-        merged.update(preset)
-        if as_shot is not None:
-            merged[AS_SHOT_TEMP_KEY] = as_shot
         for key in list(DEFAULT_ADJUSTMENTS):
             if key not in merged:
                 continue

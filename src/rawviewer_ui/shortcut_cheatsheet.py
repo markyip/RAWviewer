@@ -82,6 +82,8 @@ _BROWSE = [
             ("Ctrl / ⌘ + Shift + I", "Verified memory-card ingest (SHA-256)"),
             ("Ctrl / ⌘ + click", "Add or remove one photo from the selection"),
             ("Shift + click", "Select everything between two photos"),
+            ("Ctrl / ⌘ + C", "Copy the selected photo's edit settings (add Shift to choose which)"),
+            ("Ctrl / ⌘ + V", "Paste them onto every selected photo (Ctrl / ⌘ + Z takes it back)"),
             ("↑ / ↓", "Scroll"),
             ("E", "Open the Adjust panel"),
         ],
@@ -94,7 +96,12 @@ _EDITOR = [
         [
             ("E / Esc", "Close the Adjust panel (Esc first puts an armed brush away)"),
             ("← / →", "Nudge the focused slider"),
-            ("Space", "Fit to window ↔ 100%"),
+            ("Double-click a slider", "Reset it (its name works too)"),
+            ("Drag in the histogram", "Adjust that tone range: Blacks, Shadows, Exposure, Highlights, Whites"),
+            ("Ctrl / ⌘ + C / V", "Copy / paste edit settings (Shift + C chooses which)"),
+            ("Space", "Fit to window ↔ 100% · hold and drag to pan while cropping or painting"),
+            ("Point at a look", "Preview it on the photo; click to apply"),
+            ("X", "While cropping: turn the crop on its side (3:2 ↔ 2:3)"),
         ],
     ),
     (

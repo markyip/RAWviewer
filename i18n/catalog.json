@@ -2129,9 +2129,9 @@
       "ref": ""
     },
     "adjust.looks_hint": {
-      "en": "Drop .cube or .xmp files here. Click a look to apply it; click again to clear. × removes it from the library.",
-      "zh_TW": "將 .cube 或 .xmp 檔拖到這裡。點一下外觀即可套用，再點一下清除。× 會從資料庫移除。",
-      "ja": ".cube または .xmp をここにドロップ。ルックをクリックで適用、再クリックで解除。× でライブラリから削除。",
+      "en": "Drop .cube or .xmp files here. Point at a look to preview it, click to apply, click again to clear. × removes it from the library.",
+      "zh_TW": "將 .cube 或 .xmp 檔拖到這裡。指向外觀即可預覽，點一下套用，再點一下清除。× 會從資料庫移除。",
+      "ja": ".cube または .xmp をここにドロップ。ルックにポインターを合わせるとプレビュー、クリックで適用、再クリックで解除。× でライブラリから削除。",
       "ref": ""
     },
     "adjust.none": {
@@ -3917,9 +3917,9 @@
       "ref": "tooltip"
     },
     "tip.121": {
-      "en": "Reset every adjustment on this photo to its defaults, including as-shot white balance.\n\nClick a single slider's value to reset just that one.",
-      "zh_TW": "將這張照片的所有調整重設為預設，包括拍攝時白平衡。\n\n按單一滑桿的數值可只重設該項。",
-      "ja": "この写真のすべての調整を初期値に戻します。撮影時ホワイトバランスも含みます。\n\nスライダーの数値をクリックすると、その項目だけリセットできます。",
+      "en": "Reset every adjustment on this photo to its defaults, including as-shot white balance.\n\nDouble-click a slider, or click its value, to reset just that one.",
+      "zh_TW": "將這張照片的所有調整重設為預設，包括拍攝時白平衡。\n\n按兩下滑桿，或按一下其數值，可只重設該項。",
+      "ja": "この写真のすべての調整を初期値に戻します。撮影時ホワイトバランスも含みます。\n\nスライダーをダブルクリック、または数値をクリックすると、その項目だけリセットできます。",
       "ref": "tooltip"
     },
     "tip.122": {
@@ -4304,6 +4304,144 @@
       "en": "Color Range",
       "zh_TW": "色彩範圍",
       "ja": "カラー範囲",
+      "ref": ""
+    },
+    "copy.title": {
+      "en": "Copy Edit Settings",
+      "zh_TW": "拷貝編輯設定",
+      "ja": "編集設定をコピー",
+      "ref": ""
+    },
+    "copy.choose": {
+      "en": "Choose Settings to Copy…",
+      "zh_TW": "選擇要拷貝的設定…",
+      "ja": "コピーする設定を選択…",
+      "ref": ""
+    },
+    "copy.paste": {
+      "en": "Paste Edit Settings",
+      "zh_TW": "貼上編輯設定",
+      "ja": "編集設定をペースト",
+      "ref": ""
+    },
+    "copy.g.wb": {
+      "en": "White Balance",
+      "zh_TW": "白平衡",
+      "ja": "ホワイトバランス",
+      "ref": ""
+    },
+    "copy.g.color": {
+      "en": "Vibrance & Saturation",
+      "zh_TW": "鮮豔度與飽和度",
+      "ja": "自然な彩度と彩度",
+      "ref": ""
+    },
+    "copy.g.hsl": {
+      "en": "Color Mixer (HSL)",
+      "zh_TW": "混色器 (HSL)",
+      "ja": "カラーミキサー (HSL)",
+      "ref": ""
+    },
+    "copy.g.detail": {
+      "en": "Sharpening & Noise",
+      "zh_TW": "銳利化與雜點",
+      "ja": "シャープとノイズ",
+      "ref": ""
+    },
+    "copy.g.look": {
+      "en": "Look (LUT) & Camera Match",
+      "zh_TW": "外觀 (LUT) 與相機匹配",
+      "ja": "ルック (LUT) とカメラマッチ",
+      "ref": ""
+    },
+    "copy.g.lens": {
+      "en": "Lens Corrections",
+      "zh_TW": "鏡頭校正",
+      "ja": "レンズ補正",
+      "ref": ""
+    },
+    "copy.g.geometry": {
+      "en": "Crop & Transform",
+      "zh_TW": "裁切與變形",
+      "ja": "切り抜きと変形",
+      "ref": ""
+    },
+    "copy.all": {
+      "en": "All",
+      "zh_TW": "全部",
+      "ja": "すべて",
+      "ref": ""
+    },
+    "copy.modified": {
+      "en": "Modified",
+      "zh_TW": "已修改",
+      "ja": "変更済み",
+      "ref": ""
+    },
+    "copy.default": {
+      "en": "Default",
+      "zh_TW": "預設",
+      "ja": "初期設定",
+      "ref": ""
+    },
+    "copy.note": {
+      "en": "Masks, healing and dodge/burn always stay on their own photo.",
+      "zh_TW": "遮色片、修復與加亮／加深一律留在原本的照片上。",
+      "ja": "マスク、修復、覆い焼き／焼き込みは常に元の写真に残ります。",
+      "ref": ""
+    },
+    "preset.save": {
+      "en": "Save Edit as Preset…",
+      "zh_TW": "將編輯儲存為預設集…",
+      "ja": "編集をプリセットとして保存…",
+      "ref": ""
+    },
+    "preset.save_tip": {
+      "en": "Save this photo's settings to the library above, to use on other photos",
+      "zh_TW": "將這張照片的設定儲存到上方資料庫，以便用於其他照片",
+      "ja": "この写真の設定を上のライブラリに保存し、ほかの写真で使えるようにします",
+      "ref": ""
+    },
+    "preset.title": {
+      "en": "Save as Preset",
+      "zh_TW": "儲存為預設集",
+      "ja": "プリセットとして保存",
+      "ref": ""
+    },
+    "preset.name": {
+      "en": "Preset name",
+      "zh_TW": "預設集名稱",
+      "ja": "プリセット名",
+      "ref": ""
+    },
+    "preset.taken": {
+      "en": "A preset with that name already exists",
+      "zh_TW": "已有同名的預設集",
+      "ja": "同じ名前のプリセットがあります",
+      "ref": ""
+    },
+    "preset.empty": {
+      "en": "Nothing to save: these settings are all at their defaults",
+      "zh_TW": "沒有可儲存的內容：這些設定都是預設值",
+      "ja": "保存する内容がありません。選択した設定はすべて初期値です",
+      "ref": ""
+    },
+    "preset.save_ok": {
+      "en": "Save",
+      "zh_TW": "儲存",
+      "ja": "保存",
+      "ref": ""
+    },
+    "crop.swap": {
+      "en": "Swap",
+      "zh_TW": "對調",
+      "ja": "入れ替え",
+      "ref": ""
+    },
+    "crop.swap_tip": {
+      "en": "Turn the crop on its side: 3:2 becomes 2:3 and back (X)",
+      "zh_TW": "將裁切轉向：3:2 變成 2:3，再按一次還原 (X)",
+      "ja": "切り抜きの縦横を入れ替えます：3:2 と 2:3 (X)",
       "ref": ""
     }
   }

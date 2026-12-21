@@ -10950,6 +10950,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.xmp_preset_applied.connect(
                 self._on_xmp_preset_applied
             )
+            self.single_image_adjust_panel.look_hovered.connect(self._on_look_hovered)
             self.single_image_adjust_panel.apply_burst_group_requested.connect(
                 self._on_apply_burst_group_requested
             )
@@ -10958,6 +10959,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             self.single_image_adjust_panel.crop_mode_changed.connect(
                 self._on_crop_mode_changed
+            )
+            self.single_image_adjust_panel.crop_swap_requested.connect(
+                self._on_crop_swap_requested
             )
             self.single_image_adjust_panel.crop_aspect_changed.connect(
                 self._on_crop_aspect_changed
@@ -29560,7 +29564,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if aspect == "original":
             w, h = gv.image_size()
             aspect = (float(w) / float(h)) if w > 0 and h > 0 else None
+        elif isinstance(aspect, (int, float)) and aspect > 0 and gv.crop_is_portrait():
+            # "3:2" on an upright crop means 2:3, as in Lightroom.
+            aspect = 1.0 / float(aspect)
         gv.set_crop_aspect_ratio(aspect if isinstance(aspect, (int, float)) else None)
+        self._crop_working_insets = gv.crop_insets()
+
+    def _on_crop_swap_requested(self) -> None:
+        gv = getattr(self, "gpu_view", None)
+        if gv is None or not gv.is_crop_mode():
+            return
+        gv.swap_crop_orientation()
         self._crop_working_insets = gv.crop_insets()
 
     def _on_crop_insets_live(
@@ -30248,6 +30262,24 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._adapt_fast_preview_edge(int(generation))
         dirty_full_quality = bool(getattr(self, "_adjust_preview_dirty_full_quality", False))
         self._adjust_preview_dirty_full_quality = False
+        hover_token = (getattr(self, "_look_hover_gens", None) or {}).pop(
+            int(generation), None
+        )
+        if hover_token is not None:
+            if getattr(self, "_adjust_preview_dirty", False):
+                self._apply_adjust_panel_preview(full_quality=dirty_full_quality)
+            else:
+                self._on_look_hover_rendered(
+                    hover_token,
+                    file_path,
+                    array,
+                    bool(
+                        (getattr(self, "_adjust_preview_submitted_lite", None) or {}).get(
+                            generation
+                        )
+                    ),
+                )
+            return
         if int(generation) != int(getattr(self, "_adjust_preview_gen", 0)):
             if getattr(self, "_adjust_preview_dirty", False):
                 self._apply_adjust_panel_preview(full_quality=dirty_full_quality)
@@ -30475,12 +30507,99 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 adj.pop(MASK_ACTIVE_INDEX_KEY, None)
         return adj
 
+    # -- Hover preview of a look -----------------------------------------
+    # A look being pointed at is rendered like a slider drag, but the frame is
+    # only ever painted: it must not become _adjust_last_render (browse tiles
+    # are baked from that) nor reach the sidecar.
+
+    def _on_look_hovered(self, adj, keep_masks: bool) -> None:
+        if adj is None:
+            self._end_look_hover_preview()
+            return
+        path = getattr(self, "current_file_path", None)
+        gv = getattr(self, "gpu_view", None)
+        if (
+            not path
+            or getattr(self, "_adjust_preview_base_rgb", None) is None
+            or _norm_path(path) != getattr(self, "_adjust_edit_base_path", None)
+            or getattr(self, "_geometry_overlay_preview", False)
+            or getattr(self, "_adjust_mask_load_pending", False)
+            or (gv is not None and (gv.is_compare_mode() or gv.is_crop_mode()))
+        ):
+            return
+        prev = getattr(self, "_look_hover_state", None)
+        if prev is None:
+            settled = not getattr(self, "_adjust_preview_busy", False)
+            rgb_item = getattr(gv, "_rgb_item", None)
+            prev = {
+                "path": path,
+                # A 16-bit frame is on screen: the pixmap is only its 8-bit
+                # stand-in, so the real one has to be rendered again.
+                "highbit": bool(rgb_item is not None and rgb_item.isVisible()),
+                # Shown again the moment the pointer leaves, without a render.
+                "pixmap": getattr(self, "_base_display_pixmap", None) if settled else None,
+            }
+        self._look_hover_state = {
+            **prev,
+            "adj": dict(adj),
+            "keep_masks": bool(keep_masks),
+            "token": int(getattr(self, "_look_hover_token", 0)) + 1,
+        }
+        self._look_hover_token = self._look_hover_state["token"]
+        # Zoomed in, the small drag tier is not painted (it would blur).
+        self._apply_adjust_panel_preview(
+            full_quality=not self._single_view_is_fit_mode()
+        )
+
+    def _end_look_hover_preview(self) -> None:
+        state = getattr(self, "_look_hover_state", None)
+        if state is None:
+            return
+        self._look_hover_state = None
+        if _norm_path(state["path"]) != _norm_path(
+            getattr(self, "current_file_path", "") or ""
+        ) or not self._adjust_panel_active():
+            return
+        pixmap = state["pixmap"]
+        if pixmap is not None and not pixmap.isNull():
+            self._display_adjust_preview_pixmap(pixmap)
+            if not state["highbit"]:
+                return
+        self._apply_adjust_panel_preview(full_quality=True)
+
+    def _on_look_hover_rendered(self, token: int, file_path: str, array, lite: bool) -> None:
+        state = getattr(self, "_look_hover_state", None)
+        if (
+            state is None
+            or state["token"] != token
+            or array is None
+            or _norm_path(file_path) != _norm_path(getattr(self, "current_file_path", "") or "")
+        ):
+            return
+        pixmap = self._numpy_to_qpixmap(array)
+        if pixmap is None or pixmap.isNull():
+            return
+        self._display_adjust_preview_pixmap(pixmap)
+        if lite:
+            # Still there after a moment: replace the draft with a sharp one.
+            QTimer.singleShot(350, lambda t=token: self._sharpen_look_hover(t))
+
+    def _sharpen_look_hover(self, token: int) -> None:
+        state = getattr(self, "_look_hover_state", None)
+        if state is not None and state["token"] == token:
+            self._apply_adjust_panel_preview(full_quality=True)
+
     def _apply_adjust_panel_preview(self, *, full_quality: bool = False) -> None:
         panel = getattr(self, "single_image_adjust_panel", None)
         path = getattr(self, "current_file_path", None)
         if not path:
             return
-        if panel is not None:
+        hover = getattr(self, "_look_hover_state", None)
+        if hover is not None and _norm_path(hover["path"]) != _norm_path(path):
+            hover = self._look_hover_state = None
+        if hover is not None:
+            adj = dict(hover["adj"])
+        elif panel is not None:
             adj = panel.get_adjustments()
         else:
             adj = getattr(self, "_pending_adjust_preview", None)
@@ -30490,15 +30609,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # Drag/lite path: prefix-cache inactive mask layers. Settle clears
             # the hint so the full composite cache is authoritative.
             self._mask_layers_use_active_index = not full_quality
-            adj = self._dodge_burn_overlay_adj(adj)
+            if hover is None or hover["keep_masks"]:
+                adj = self._dodge_burn_overlay_adj(adj)
         except Exception:
             pass
         finally:
             self._mask_layers_use_active_index = False
-        self._sync_geometry_overlay_with_adj(adj)
+        if hover is None:
+            self._sync_geometry_overlay_with_adj(adj)
         if getattr(self, "_crop_preview_uncropped", False):
             adj = self._crop_keys_zeroed(adj)
-        self._pending_adjust_preview = dict(adj)
+        if hover is None:
+            self._pending_adjust_preview = dict(adj)
         norm = _norm_path(path)
         base_full = getattr(self, "_adjust_preview_base_rgb", None)
         if base_full is None or norm != getattr(self, "_adjust_edit_base_path", None):
@@ -30517,6 +30639,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._adjust_preview_busy = True
         self._adjust_preview_gen = int(getattr(self, "_adjust_preview_gen", 0)) + 1
         gen = self._adjust_preview_gen
+        hover_gens = getattr(self, "_look_hover_gens", None)
+        if hover_gens is None:
+            hover_gens = self._look_hover_gens = {}
+        if hover is not None:
+            hover_gens[gen] = hover["token"]
         base_fast = getattr(self, "_adjust_preview_base_rgb_fast", None)
         use_fast = not full_quality and base_fast is not None
         if use_fast:
@@ -31142,6 +31269,250 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
         if getattr(self, "view_mode", "single") == "gallery":
             self._update_gallery_view()
+
+    # -- Copy / paste edit settings from the gallery ---------------------
+
+    def _copy_edit_settings_from(self, path: str, *, choose: bool = False) -> bool:
+        """Copy one gallery photo's saved edits; ``choose`` asks which ones."""
+        from raw_adjustments import load_adjustments_for_file
+        from rawviewer_ui.adjust_panel import copy_groups, set_edit_settings_clipboard
+
+        try:
+            adj = load_adjustments_for_file(path)
+        except Exception as exc:
+            self._show_status(f"Could not read edits: {exc}", 4000)
+            return False
+        groups = None
+        if choose:
+            from edit_settings import modified_groups
+            from rawviewer_ui.copy_settings_dialog import CopySettingsDialog
+
+            dlg = CopySettingsDialog(
+                self, groups=copy_groups(), modified=modified_groups(adj)
+            )
+            if not dlg.exec():
+                return False
+            groups = dlg.selected_groups()
+        set_edit_settings_clipboard(adj, groups)
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if panel is not None and hasattr(panel, "sync_paste_enabled"):
+            panel.sync_paste_enabled()
+        self._show_status(f"Edit settings copied from {os.path.basename(path)}", 3000)
+        return True
+
+    def _gallery_copy_edit_settings(self, *, choose: bool = False) -> None:
+        from common_image_loader import is_raw_file
+        from edit_settings import drop_companion_duplicates
+        from raw_adjustments import resolve_xmp_path
+
+        paths = drop_companion_duplicates(
+            self._gallery_selected_canonical_paths(), is_raw_file, resolve_xmp_path
+        )
+        if len(paths) != 1:
+            self._show_status(
+                "Select one photo to copy its edit settings"
+                if paths
+                else "Select a photo first",
+                3000,
+            )
+            return
+        self._copy_edit_settings_from(paths[0], choose=choose)
+
+    def _paste_edit_settings_to_paths(self, paths: List[str]) -> bool:
+        """Paste the copied settings onto ``paths`` in the background."""
+        from common_image_loader import is_raw_file
+        from edit_settings import drop_companion_duplicates
+        from raw_adjustments import editing_features_enabled, resolve_xmp_path
+        from rawviewer_ui.adjust_panel import _edit_settings_clipboard
+
+        if not editing_features_enabled():
+            return False
+        clip = _edit_settings_clipboard()
+        if not clip:
+            self._show_status("No edit settings to paste", 2500)
+            return False
+        if getattr(self, "_batch_paste", None) is not None:
+            self._show_status("Still pasting the previous batch…", 2500)
+            return False
+        wanted = drop_companion_duplicates(paths, is_raw_file, resolve_xmp_path)
+        targets = [p for p in wanted if self._editing_supported_for_file(p)]
+        if not targets:
+            self._show_status("Select photos to paste onto first", 3000)
+            return False
+        from rawviewer_ui.batch_paste import BatchPasteSignals, BatchPasteWorker
+
+        gen = int(getattr(self, "_batch_paste_gen", 0)) + 1
+        self._batch_paste_gen = gen
+        self._batch_paste = {
+            "gen": gen,
+            "clip": dict(clip),
+            "total": len(targets),
+            "seen": 0,
+            "skipped": len(wanted) - len(targets),
+            "failed": 0,
+            "written": [],  # (path, before, sidecar signature after the write)
+        }
+        signals = BatchPasteSignals(self)
+        signals.loaded.connect(self._on_batch_paste_loaded)
+        signals.failed.connect(self._on_batch_paste_failed)
+        signals.finished.connect(self._on_batch_paste_finished)
+        self._batch_paste_signals = signals
+        self._show_status(f"Pasting edit settings to {len(targets)} photo(s)…", 0)
+        _get_bg_thread_pool().start(BatchPasteWorker(gen, targets, clip, signals))
+        return True
+
+    def _write_edits_for_background_photo(self, path: str, adj: dict) -> None:
+        """Save edits for a photo from outside the editor, dropping stale renders."""
+        from image_cache import get_image_cache
+        from raw_adjustments import write_xmp_adjustments_for_file
+
+        write_xmp_adjustments_for_file(path, adj)
+        self._mark_self_xmp_write(path)
+        get_image_cache().invalidate_file(path)
+        self._invalidate_gallery_edited_memo(path)
+        norm = _norm_path(path)
+        if norm != _norm_path(getattr(self, "current_file_path", "") or ""):
+            return
+        # The photo the editor last held: its sliders, masks and renders are
+        # still the old edit, and the next save would write them back.
+        self._pending_browse_bake_path = None
+        for name in ("_adjust_last_render", "_adjust_hires_render"):
+            setattr(self, name, None)
+            setattr(self, name + "_norm", None)
+        self._disable_undo_tracking = True
+        try:
+            self._sync_adjust_panel_for_current_file(force=True)
+            if getattr(self, "view_mode", "") == "single":
+                self._sync_mask_layer_overlay()
+                if getattr(self, "_adjust_overlay_visible", False):
+                    self._apply_adjust_panel_preview(full_quality=True)
+                else:
+                    self.load_raw_image(path, force_reload=True)
+        finally:
+            self._disable_undo_tracking = False
+
+    def _on_batch_paste_loaded(self, gen: int, path: str, before, after, sig) -> None:
+        job = getattr(self, "_batch_paste", None)
+        if job is None or job["gen"] != gen:
+            return
+        from rawviewer_ui.batch_paste import load_and_merge, sidecar_signature
+
+        job["seen"] += 1
+        try:
+            if sidecar_signature(path) != sig:
+                # Edited between the read and now: merge onto what is there.
+                before, after, sig = load_and_merge(path, job["clip"])
+            if not self._adjustments_match(after, before):
+                self._write_edits_for_background_photo(path, after)
+                self._record_undo_step(path, before)
+                job["written"].append((path, before, sidecar_signature(path)))
+        except Exception as exc:
+            job["failed"] += 1
+            logging.getLogger(__name__).warning(
+                "Paste settings: could not save %s: %s", path, exc
+            )
+        self._show_status(
+            f"Pasting edit settings… {job['seen']} / {job['total']}", 0
+        )
+
+    def _on_batch_paste_failed(self, gen: int, _path: str, _err: str) -> None:
+        job = getattr(self, "_batch_paste", None)
+        if job is not None and job["gen"] == gen:
+            job["seen"] += 1
+            job["failed"] += 1
+
+    def _on_batch_paste_finished(self, gen: int) -> None:
+        job = getattr(self, "_batch_paste", None)
+        if job is None or job["gen"] != gen:
+            return
+        self._batch_paste = None
+        written = job["written"]
+        if written:
+            self._last_gallery_paste = written
+        parts = [f"Edit settings pasted to {len(written)} photo(s)"]
+        same = job["total"] - len(written) - job["failed"]
+        if same > 0:
+            parts.append(f"{same} already matched")
+        if job["skipped"]:
+            parts.append(f"{job['skipped']} cannot be edited")
+        if job["failed"]:
+            parts.append(f"{job['failed']} failed")
+        self._show_status(" · ".join(parts), 6000)
+        self._refresh_edited_tiles([p for p, _b, _s in written])
+
+    def _undo_gallery_paste(self) -> bool:
+        """Take back the last paste onto a selection. False if there is none."""
+        written = getattr(self, "_last_gallery_paste", None)
+        if not written:
+            return False
+        from rawviewer_ui.batch_paste import sidecar_signature
+
+        self._last_gallery_paste = None
+        undone, kept = [], 0
+        for path, before, sig in written:
+            if sidecar_signature(path) != sig:
+                kept += 1  # rated or edited since: that newer work stays
+                continue
+            try:
+                self._write_edits_for_background_photo(path, before)
+            except Exception as exc:
+                kept += 1
+                logging.getLogger(__name__).warning(
+                    "Undo paste: could not restore %s: %s", path, exc
+                )
+                continue
+            history = (getattr(self, "_undo_stack", None) or {}).get(path)
+            if history and self._adjustments_match(history[-1], before):
+                history.pop()
+            undone.append(path)
+        msg = f"Paste undone on {len(undone)} photo(s)"
+        if kept:
+            msg += f" · {kept} changed since and left as they are"
+        self._show_status(msg, 5000)
+        self._refresh_edited_tiles(undone)
+        return True
+
+    def _refresh_edited_tiles(self, paths: List[str]) -> None:
+        """Repaint tiles whose edits changed; RAW ones are re-rendered first."""
+        if not paths:
+            return
+        self._refresh_gallery_bookmark_visuals()
+        for path in paths:
+            self._on_batch_tile_ready(path)
+        try:
+            from common_image_loader import is_raw_file
+            from cold_edited_tile_regen import cold_edited_tiles_enabled
+
+            raws = [p for p in paths if is_raw_file(p)]
+            if not raws or not cold_edited_tiles_enabled():
+                return
+            from rawviewer_ui.batch_paste import TileBakeSignals, TileBakeWorker
+
+            token = int(getattr(self, "_batch_tile_token", 0)) + 1
+            self._batch_tile_token = token
+            pending = dict.fromkeys(getattr(self, "_batch_tiles_pending", None) or [])
+            pending.update(dict.fromkeys(raws))
+            self._batch_tiles_pending = list(pending)
+            signals = TileBakeSignals(self)
+            signals.ready.connect(self._on_batch_tile_ready)
+            self._batch_tile_signals = signals
+            _get_bg_thread_pool().start(
+                TileBakeWorker(
+                    list(pending),
+                    signals,
+                    lambda: int(getattr(self, "_batch_tile_token", 0)) != token,
+                )
+            )
+        except Exception:
+            logging.getLogger(__name__).debug("tile refresh failed", exc_info=True)
+
+    def _on_batch_tile_ready(self, path: str) -> None:
+        pending = getattr(self, "_batch_tiles_pending", None)
+        if pending and self.sender() is not None and path in pending:
+            pending.remove(path)
+        self._on_cold_edited_tile_ready(
+            int(getattr(self, "_cold_tile_regen_gen", 0)), path
+        )
 
     def _schedule_cold_edited_tile_regen(self, paths: List[str]) -> None:
         """Kick off low-priority background baking of cold-folder edited XMP tiles."""
@@ -32127,7 +32498,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         new_angle = float(np.clip(angle, -45.0, 45.0))
         old_angle = float(adj.get("CropAngle", 0.0) or 0.0)
         adj["CropAngle"] = new_angle
-        panel.set_adjustments(adj)
+        with panel.gliding():
+            panel.set_adjustments(adj)
         panel._emit_preview_and_save()
         if hasattr(self, "status_bar"):
             if new_angle == 0.0:
@@ -33709,6 +34081,34 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
         queue_act.triggered.connect(lambda _checked=False: self._add_paths_to_export_queue(paths))
         menu.addAction(queue_act)
+
+        from raw_adjustments import editing_features_enabled
+
+        if editing_features_enabled():
+            from rawviewer_ui.adjust_panel import _edit_settings_clipboard
+
+            menu.addSeparator()
+            if n == 1:
+                copy_act = QAction("Copy Edit Settings", self)
+                copy_act.triggered.connect(
+                    lambda _checked=False: self._copy_edit_settings_from(paths[0])
+                )
+                menu.addAction(copy_act)
+                choose_act = QAction("Choose Settings to Copy…", self)
+                choose_act.triggered.connect(
+                    lambda _checked=False: self._copy_edit_settings_from(
+                        paths[0], choose=True
+                    )
+                )
+                menu.addAction(choose_act)
+            paste_act = QAction(
+                f"Paste Edit Settings to {n}" if n > 1 else "Paste Edit Settings", self
+            )
+            paste_act.setEnabled(_edit_settings_clipboard() is not None)
+            paste_act.triggered.connect(
+                lambda _checked=False: self._paste_edit_settings_to_paths(paths)
+            )
+            menu.addAction(paste_act)
 
         self._populate_stitch_actions(menu, paths)
 
@@ -39417,12 +39817,32 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._bump_gallery_rating_presence_epoch()
         self._refresh_rating_visuals_for_paths(self._catalog_paths_for_action(path))
         self._update_single_view_rating_display(rating)
+        self._pop_rating_stars(rating)
 
         if not saved:
             self.status_bar.showMessage("Rating set, but couldn't save to XMP sidecar", 3000)
         else:
             stars_str = "⭐" * rating if rating > 0 else "Cleared"
             self.status_bar.showMessage(f"Rating set to: {stars_str}", 2000)
+
+    def _pop_rating_stars(self, rating: int) -> None:
+        """The stars just given swell and settle, one after the other."""
+        from rawviewer_ui.motion import Tween, reduced_motion
+
+        if reduced_motion():
+            return
+        for i, btn in enumerate((getattr(self, "_rating_star_buttons", None) or [])[:rating]):
+            tween = getattr(btn, "_pop_tween", None)
+            if tween is None:
+                tween = btn._pop_tween = Tween(
+                    btn, lambda px, b=btn: b.setIconSize(QSize(round(px), round(px))), 13.0
+                )
+
+            def _pop(t=tween):
+                t.jump(18.0)
+                t.to(13.0, 220)
+
+            QTimer.singleShot(i * 35, _pop)
 
     def _update_single_view_rating_display(self, rating: int):
         """Update the bottom-bar star rating control for the current image."""
@@ -40036,6 +40456,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _shortcut_activate_undo(self) -> None:
         if self._shortcut_blocked_by_text_input():
             return
+        if getattr(self, "view_mode", "single") == "gallery" and self._undo_gallery_paste():
+            return
         path = getattr(self, "current_file_path", None)
         if not path:
             return
@@ -40066,7 +40488,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         try:
             panel = getattr(self, "single_image_adjust_panel", None)
             if panel is not None:
-                panel.set_adjustments(old_adj)
+                with panel.gliding():
+                    panel.set_adjustments(old_adj)
             # Mask is not a panel slider — restore the live buffer before
             # editing_finished re-serializes whatever is in _dodge_burn_mask.
             self._apply_dodge_burn_mask_from_adj(old_adj)
@@ -40113,7 +40536,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         try:
             panel = getattr(self, "single_image_adjust_panel", None)
             if panel is not None:
-                panel.set_adjustments(next_adj)
+                with panel.gliding():
+                    panel.set_adjustments(next_adj)
             self._apply_dodge_burn_mask_from_adj(next_adj)
             self._apply_spot_heal_mask_from_adj(next_adj)
             self._apply_mask_layers_from_adj(next_adj)
@@ -40239,6 +40663,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             panel = getattr(self, "single_image_adjust_panel", None)
             if ctrl_or_cmd:
                 if key == Qt.Key.Key_C:
+                    if panel is not None and (
+                        modifiers & Qt.KeyboardModifier.ShiftModifier
+                    ):
+                        if panel.choose_settings_to_copy():
+                            self._show_status("Edit settings copied", 2000)
+                        return True
                     if panel is not None:
                         panel._on_copy_settings_clicked()
                         if hasattr(self, "status_bar") and self.status_bar:
@@ -40255,6 +40685,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                             if hasattr(self, "status_bar") and self.status_bar:
                                 self.status_bar.showMessage("No edit settings to paste", 2000)
                         return True
+            if (
+                key == Qt.Key.Key_X
+                and not ctrl_or_cmd
+                and panel is not None
+                and getattr(panel, "_crop_active", False) is True
+            ):
+                self._on_crop_swap_requested()
+                return True
             if key == Qt.Key.Key_M and not ctrl_or_cmd:
                 if panel is not None:
                     panel.toggle_dodge_burn_show_mask()
@@ -40293,6 +40731,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 and hasattr(panel, "toggle_mask_invert")
                 and panel.toggle_mask_invert()
             ):
+                return True
+
+        if vm == "gallery" and ctrl_or_cmd and key in (Qt.Key.Key_C, Qt.Key.Key_V):
+            from raw_adjustments import editing_features_enabled
+
+            if editing_features_enabled():
+                if key == Qt.Key.Key_V:
+                    self._paste_edit_settings_to_paths(
+                        self._gallery_selected_canonical_paths()
+                    )
+                else:
+                    self._gallery_copy_edit_settings(
+                        choose=bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+                    )
                 return True
 
         if key == Qt.Key.Key_Escape:
@@ -40346,6 +40798,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     and self.current_file_path
                     and self.is_animated_image(_require_str_path(self.current_file_path))
                 ):
+                    return True
+                gv = getattr(self, "gpu_view", None)
+                if gv is not None and gv.space_pans():
+                    # A drag belongs to the crop frame or the brush, so Space
+                    # is held to pan. A tap still toggles zoom -- on release
+                    # when zoomed in, since only then is it known to be a tap.
+                    gv._sync_fit_mode_flag()
+                    fitted = bool(gv._fit_mode)
+                    if fitted:
+                        self.toggle_zoom()
+                    gv.begin_space_pan(used=fitted)
                     return True
                 import logging
                 logger = logging.getLogger(__name__)
@@ -43880,6 +44343,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 if app is not None and app.activeWindow() is self:
                     if self._handle_app_shortcut(event):
                         return True
+
+        if (
+            et == QEvent.Type.KeyRelease
+            and event.key() == Qt.Key.Key_Space
+            and not event.isAutoRepeat()
+        ):
+            gv = getattr(self, "gpu_view", None)
+            if gv is not None and getattr(gv, "_space_pan_held", False):
+                if gv.end_space_pan():
+                    self.toggle_zoom()
+                return True
+        if et == QEvent.Type.WindowDeactivate:
+            gv = getattr(self, "gpu_view", None)
+            if gv is not None and getattr(gv, "_space_pan_held", False):
+                gv.end_space_pan()  # its release will never arrive
 
         if HOLD_TO_PAINT and event.type() == QEvent.Type.KeyRelease:
             if not event.isAutoRepeat() and not self._shortcut_blocked_by_text_input():
