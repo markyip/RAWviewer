@@ -1034,7 +1034,11 @@ def rgb_array_to_qpixmap(rgb_image: np.ndarray) -> QPixmap:
     """
     if rgb_image is None or not hasattr(rgb_image, "shape"):
         return QPixmap()
-    if rgb_image.dtype != np.uint8:
+    if rgb_image.dtype == np.uint16:
+        rgb_image = np.clip(
+            (rgb_image.astype(np.uint32) + 128) // 257, 0, 255
+        ).astype(np.uint8)
+    elif rgb_image.dtype != np.uint8:
         rgb_image = rgb_image.astype(np.uint8, copy=False)
     if not rgb_image.flags["C_CONTIGUOUS"]:
         rgb_image = np.ascontiguousarray(rgb_image)

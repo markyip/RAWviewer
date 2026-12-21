@@ -149,18 +149,27 @@ class RgbGlImageItem(QGraphicsObject):
         if arr.ndim != 3 or arr.shape[2] < 3:
             raise ValueError(f"expected HxWx3+ RGB, got shape={getattr(arr, 'shape', None)}")
         if arr.dtype == np.uint16:
-            arr = (arr / 257.0).astype(np.uint8)
+            rgb = np.ascontiguousarray(arr[:, :, :3])
+            packed = np.empty((rgb.shape[0], rgb.shape[1], 4), dtype=np.uint16)
+            packed[:, :, :3] = rgb
+            packed[:, :, 3] = 65535
+            arr = packed
         elif np.issubdtype(arr.dtype, np.floating):
             from raw_tone_recovery import _encode_srgb8
             arr = _encode_srgb8(np.clip(arr.astype(np.float32), 0.0, None))
         elif arr.dtype != np.uint8:
             arr = np.clip(arr, 0, 255).astype(np.uint8)
-        if arr.shape[2] > 3:
+        if arr.dtype == np.uint8 and arr.shape[2] > 3:
             arr = np.ascontiguousarray(arr[:, :, :3])
         h, w = int(arr.shape[0]), int(arr.shape[1])
         self.prepareGeometryChange()
         self._arr = arr
-        self._qimage = QImage(arr.data, w, h, 3 * w, QImage.Format.Format_RGB888)
+        if arr.dtype == np.uint16:
+            self._qimage = QImage(
+                arr.data, w, h, 8 * w, QImage.Format.Format_RGBX64
+            )
+        else:
+            self._qimage = QImage(arr.data, w, h, 3 * w, QImage.Format.Format_RGB888)
         # Keep numpy alive for as long as QImage borrows its buffer.
         self._qimage._ndarray = arr  # type: ignore[attr-defined]
         self._w, self._h = w, h
@@ -903,17 +912,24 @@ class GpuImageView(QGraphicsView):
             # CUDA↔GL Phase 2c paints with fixed-function textured quads
             # (glBegin / GL_TEXTURE_2D). Qt6's default Core Profile strips
             # those; without Compatibility the item fills with a solid colour.
+            fmt = QSurfaceFormat()
+            fmt.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
+            fmt.setSwapBehavior(QSurfaceFormat.SwapBehavior.DoubleBuffer)
+            # Ask for a 10-bit drawable so 16-bit preview sources are not
+            # crushed to 8-bit at composite time. 16-bit GL contexts failed
+            # to become valid on this stack; 10-bit succeeded.
+            fmt.setRedBufferSize(10)
+            fmt.setGreenBufferSize(10)
+            fmt.setBlueBufferSize(10)
+            fmt.setAlphaBufferSize(2)
             if gpu_cuda_gl_enabled():
-                fmt = QSurfaceFormat()
-                fmt.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
                 fmt.setVersion(3, 3)
                 fmt.setProfile(
                     QSurfaceFormat.OpenGLContextProfile.CompatibilityProfile
                 )
                 fmt.setDepthBufferSize(24)
                 fmt.setStencilBufferSize(8)
-                fmt.setSwapBehavior(QSurfaceFormat.SwapBehavior.DoubleBuffer)
-                gl.setFormat(fmt)
+            gl.setFormat(fmt)
             gl.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             self.setViewport(gl)
             # Re-enable tracking on the new viewport (HoverMove works before first click).
@@ -1729,6 +1745,11 @@ class GpuImageView(QGraphicsView):
         if getattr(self, "_use_rgb_gl", False):
             img = self._rgb_item.to_qimage()
             if img is not None and not img.isNull():
+                if img.format() in (
+                    QImage.Format.Format_RGBX64,
+                    QImage.Format.Format_RGBA64,
+                ):
+                    img = img.convertToFormat(QImage.Format.Format_RGB888)
                 return QPixmap.fromImage(img)
             return QPixmap()
         return self._item.pixmap() if getattr(self, "_has_pixmap", False) else QPixmap()
@@ -1871,10 +1892,12 @@ class GpuImageView(QGraphicsView):
         self.zoomChanged.emit(self.current_scale())
 
     def set_rgb_numpy(self, rgb, preserve_view=None, *, exact_framing: bool = False) -> bool:
-        """Display HxWx3 uint8 RGB via OpenGL ``drawImage`` (no ``QPixmap``).
+        """Display HxWx3 uint8 or encoded uint16 RGB via ``drawImage``.
 
-        Returns False if the buffer is unsuitable (caller should fall back to
-        ``set_pixmap``). Framing semantics match ``set_pixmap``.
+        uint16 frames stay in ``Format_RGBX64`` so the preview is not crushed
+        through ``QPixmap``. Returns False if the buffer is unsuitable
+        (caller should fall back to ``set_pixmap``). Framing semantics match
+        ``set_pixmap``.
         """
         try:
             import numpy as np
@@ -1883,6 +1906,8 @@ class GpuImageView(QGraphicsView):
                 return False
             arr = np.asarray(rgb)
             if arr.ndim != 3 or arr.shape[2] < 3:
+                return False
+            if arr.dtype not in (np.uint8, np.uint16):
                 return False
             new_h, new_w = int(arr.shape[0]), int(arr.shape[1])
             if new_w <= 0 or new_h <= 0:

@@ -77,6 +77,15 @@ def main() -> int:
         neutralize_browse_highlights(linear) is linear,
     )
 
+    encoded = np.zeros((24, 24, 3), dtype=np.uint16)
+    encoded[:] = (65535, 204 * 257, 65535)
+    lifted = neutralize_browse_highlights(encoded, encoded=True)
+    check(
+        "encoded 16-bit magenta highlight lifts green",
+        int(lifted[12, 12, 1]) > 204 * 257,
+        str(tuple(int(v) for v in lifted[12, 12])),
+    )
+
     if FAILURES:
         print(f"\nFAIL t_browse_highlight_neutralize ({len(FAILURES)})")
         return 1

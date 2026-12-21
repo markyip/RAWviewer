@@ -621,7 +621,12 @@ class UnifiedImageProcessor:
                 from perf_metrics import perf_mark
 
                 _t0 = _time.perf_counter()
-                out = apply_adjustments_to_rgb(rgb_image, adj)
+                src = rgb_image
+                if getattr(src, "dtype", None) == np.uint16:
+                    from fast_raw_decode import encoded_uint16_to_uint8
+
+                    src = encoded_uint16_to_uint8(src)
+                out = apply_adjustments_to_rgb(src, adj)
                 perf_mark(
                     "sidecar_apply",
                     (_time.perf_counter() - _t0) * 1000.0,
@@ -2293,7 +2298,8 @@ class UnifiedImageProcessor:
                                 rgb_image = finish_full_decode(
                                     unpacked,
                                     cancel_check=_load_task_cancelled,
-                                    prefer_gpu=prefer_gpu_decode_enabled(),
+                                    prefer_gpu=False,
+                                    return_encoded16=True,
                                 )
                             except DecodeCancelled:
                                 raise
@@ -2320,6 +2326,7 @@ class UnifiedImageProcessor:
                                 params,
                                 rawpy_lock=_fast_lock,
                                 cancel_check=_load_task_cancelled,
+                                return_encoded16=True,
                             )
                     elif params_supported_half(params):
                         # Fit-view half tier via the fast pixel path so the
@@ -2331,7 +2338,9 @@ class UnifiedImageProcessor:
                         if unpacked is not None:
                             try:
                                 rgb_image = decode_half_from_unpacked(
-                                    unpacked, cancel_check=_load_task_cancelled
+                                    unpacked,
+                                    cancel_check=_load_task_cancelled,
+                                    return_encoded16=True,
                                 )
                             except DecodeCancelled:
                                 raise
@@ -2374,7 +2383,9 @@ class UnifiedImageProcessor:
                 try:
                     import concurrent.futures
 
-                    future = executor.submit(decode_raw_file, file_path, params)
+                    pool_params = dict(params)
+                    pool_params["output_bps"] = 16
+                    future = executor.submit(decode_raw_file, file_path, pool_params)
                     while True:
                         if _load_task_cancelled():
                             future.cancel()
@@ -2422,7 +2433,9 @@ class UnifiedImageProcessor:
                     with _heavy_fallback_semaphore:
                         if _load_task_cancelled():
                             return None
-                        rgb_image = raw.postprocess(**params)
+                        rawpy_params = dict(params)
+                        rawpy_params["output_bps"] = 16
+                        rgb_image = raw.postprocess(**rawpy_params)
                 from perf_metrics import perf_mark
 
                 perf_mark(
@@ -2432,15 +2445,13 @@ class UnifiedImageProcessor:
                     tier="full" if use_full_resolution else "half",
                 )
 
-            if (
-                rgb_image is not None
-                and isinstance(rgb_image, np.ndarray)
-                and rgb_image.dtype == np.uint8
-            ):
+            if rgb_image is not None and isinstance(rgb_image, np.ndarray):
                 try:
                     from raw_highlight_neutralize import neutralize_browse_highlights
 
-                    rgb_image = neutralize_browse_highlights(rgb_image)
+                    rgb_image = neutralize_browse_highlights(
+                        rgb_image, encoded=rgb_image.dtype == np.uint16
+                    )
                 except Exception:
                     pass
             
@@ -2577,6 +2588,10 @@ class UnifiedImageProcessor:
                                 rgb = rgb.to_numpy()
                             if rgb is None:
                                 return
+                            if getattr(rgb, "dtype", None) == np.uint16:
+                                from fast_raw_decode import encoded_uint16_to_uint8
+
+                                rgb = encoded_uint16_to_uint8(rgb)
                             if self._async_cache_gen_current(fp) != expected:
                                 return
 

@@ -107,6 +107,7 @@ run "capture-time-only sort" testplan/auto/t_capture_time_only_sort.py
 run "resolution crossfade decision" testplan/auto/t_resolution_crossfade_decision.py
 run "RAW pipeline optimizations & fixes" testplan/auto/t_raw_pipeline_optimizations.py
 run "Browse RAW highlight neutralization" testplan/auto/t_browse_highlight_neutralize.py
+run "16-bit display preview" testplan/auto/t_display_highbit_preview.py
 run "3.1 audit bug fixes" testplan/auto/t_audit_bugfixes.py
 run "Rust core & new culling/ingest features" testplan/auto/t_rust_core_and_features.py
 run "LibRaw latest runtime optimizations" testplan/auto/t_libraw_optimizations.py

@@ -6,9 +6,9 @@ point and green does not, the matrix turns those highlights magenta.
 Water sparkles on Sony files are the usual case; the camera JPEG renders
 the same sparkles white.
 
-This pass runs on the 8-bit browse decode only. It finds locally bright
-sparkles and near-clipped low-chroma highlights, then lifts the lagging
-channels toward white. Saturated colour, skin, and sky stay put.
+This pass runs on the browse decode. It finds locally bright sparkles and
+near-clipped low-chroma highlights, then lifts the lagging channels toward
+white. Saturated colour, skin, and sky stay put.
 """
 
 from __future__ import annotations
@@ -29,24 +29,40 @@ def _channel_max_min(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return mx, mn
 
 
-def neutralize_browse_highlights(rgb: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    """Return an 8-bit RGB copy with clipped speculars pulled toward white.
+def _as_detect_u8(img: np.ndarray) -> np.ndarray:
+    if img.dtype == np.uint8:
+        return img
+    return np.clip((img.astype(np.uint32) + 128) // 257, 0, 255).astype(np.uint8)
 
-    Non-uint8 buffers, non-RGB arrays, and frames with no candidate
-    highlights are returned unchanged.
+
+def neutralize_browse_highlights(
+    rgb: Optional[np.ndarray], *, encoded: bool = False
+) -> Optional[np.ndarray]:
+    """Return an RGB copy with clipped speculars pulled toward white.
+
+    uint8 browse buffers are always eligible. uint16 buffers are treated as
+    scene-linear edit bases and left unchanged unless ``encoded=True``, which
+    marks a BT.709-encoded 16-bit browse frame.
     """
     if rgb is None or cv2 is None:
         return rgb
-    if not isinstance(rgb, np.ndarray) or rgb.dtype != np.uint8:
+    if not isinstance(rgb, np.ndarray):
+        return rgb
+    if rgb.dtype == np.uint8:
+        peak = 255.0
+    elif encoded and rgb.dtype == np.uint16:
+        peak = 65535.0
+    else:
         return rgb
     if rgb.ndim != 3 or rgb.shape[2] < 3 or rgb.size == 0:
         return rgb
 
     img = rgb[:, :, :3]
+    detect = _as_detect_u8(img)
     h, w = img.shape[:2]
     scale = 4 if max(h, w) >= 1600 else (2 if max(h, w) >= 400 else 1)
     sw, sh = max(1, w // scale), max(1, h // scale)
-    small = img if scale == 1 else cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
+    small = detect if scale == 1 else cv2.resize(detect, (sw, sh), interpolation=cv2.INTER_AREA)
 
     mx_s, mn_s = _channel_max_min(small)
     chroma_s = cv2.subtract(mx_s, mn_s)
@@ -55,7 +71,7 @@ def neutralize_browse_highlights(rgb: Optional[np.ndarray]) -> Optional[np.ndarr
     sparkle = (cv2.subtract(luma, local) >= 14) & (mx_s >= 145) & (chroma_s <= 170)
     # Clip cores are detected on the full frame so a one-pixel magenta
     # sparkle is not lost in the downsample.
-    mx, mn = _channel_max_min(img)
+    mx, mn = _channel_max_min(detect)
     chroma = cv2.subtract(mx, mn)
     clip_full = (mx >= 248) & (chroma <= 150)
     clip_small = (
@@ -93,9 +109,11 @@ def neutralize_browse_highlights(rgb: Optional[np.ndarray]) -> Optional[np.ndarr
     peak_ch = pix.max(axis=1)
     ww = weight[selected][:, None]
     pix = pix + ww * (peak_ch[:, None] - pix)
-    lift = np.clip((peak_ch - 190.0) / 50.0, 0.0, 1.0)[:, None]
-    pix = pix + ww * lift * (255.0 - pix)
-    out[selected] = np.clip(pix, 0, 255).astype(np.uint8)
+    lift_start = 190.0 if peak <= 255.0 else 190.0 * 257.0
+    lift_span = 50.0 if peak <= 255.0 else 50.0 * 257.0
+    lift = np.clip((peak_ch - lift_start) / lift_span, 0.0, 1.0)[:, None]
+    pix = pix + ww * lift * (peak - pix)
+    out[selected] = np.clip(pix, 0, peak).astype(rgb.dtype)
     if rgb.shape[2] == 3:
         return out
     merged = np.array(rgb, copy=True, order="C")

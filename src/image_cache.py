@@ -2880,7 +2880,12 @@ class ImageCache(QObject):
                 from PIL import Image
                 import io
                 if preview.dtype != np.uint8:
-                    preview = preview.astype(np.uint8)
+                    if preview.dtype == np.uint16:
+                        preview = np.clip(
+                            (preview.astype(np.uint32) + 128) // 257, 0, 255
+                        ).astype(np.uint8)
+                    else:
+                        preview = preview.astype(np.uint8)
                 pil_img = Image.fromarray(preview)
                 w, h = pil_img.size
                 scale = min(256 / w, 256 / h)
@@ -3003,7 +3008,12 @@ class ImageCache(QObject):
                 from PIL import Image
                 import io
                 if preview.dtype != np.uint8:
-                    preview = preview.astype(np.uint8)
+                    if preview.dtype == np.uint16:
+                        preview = np.clip(
+                            (preview.astype(np.uint32) + 128) // 257, 0, 255
+                        ).astype(np.uint8)
+                    else:
+                        preview = preview.astype(np.uint8)
                 pil_img = Image.fromarray(preview)
                 w, h = pil_img.size
                 scale = min(512 / w, 512 / h)

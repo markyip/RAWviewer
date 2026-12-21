@@ -1058,6 +1058,25 @@ def _apply_display_stage_staged(
         return img
 
 
+def render_adjust_preview_uint16(
+    rgb_image: np.ndarray,
+    adj: dict[str, float],
+    cache: "PreviewStageCache",
+    *,
+    preview_lite: bool = False,
+    settle_fast: bool = False,
+) -> np.ndarray:
+    """Same staged Adjust preview as ``render_adjust_preview_uint8``, 16-bit encode."""
+    return render_adjust_preview_uint8(
+        rgb_image,
+        adj,
+        cache,
+        preview_lite=preview_lite,
+        settle_fast=settle_fast,
+        output_bps=16,
+    )
+
+
 def render_adjust_preview_uint8(
     rgb_image: np.ndarray,
     adj: dict[str, float],
@@ -1065,6 +1084,7 @@ def render_adjust_preview_uint8(
     *,
     preview_lite: bool = False,
     settle_fast: bool = False,
+    output_bps: int = 8,
 ) -> np.ndarray:
     """
     Staged/cached equivalent of process_linear_edit_buffer(preview=True) +
@@ -1115,6 +1135,7 @@ def render_adjust_preview_uint8(
         merged.get(CAMERA_MATCH_KEY),
         bool(preview_lite),
         bool(settle_fast),
+        int(output_bps),
     )
     with cache.lock:
         if (
@@ -1127,17 +1148,21 @@ def render_adjust_preview_uint8(
     # into stage_out would let the next worker tick mutate pixels already
     # queued for the UI thread's QPixmap conversion.
     encoded = None
-    try:
-        from rawviewer_core_bridge import rust_encode_bt709_u8
+    peak = 65535.0 if int(output_bps) >= 16 else 255.0
+    if int(output_bps) >= 16:
+        encoded = _encode_uint16_srgb_banded(display)
+    else:
+        try:
+            from rawviewer_core_bridge import rust_encode_bt709_u8
 
-        encoded = rust_encode_bt709_u8(display, _gamma_lut8())
-    except Exception:
-        encoded = None
-    if encoded is None:
-        idx = _quantize_linear16(display)
-        encoded = np.ascontiguousarray(_gamma_lut8()[idx])
-    encoded = apply_pipeline_lut_encoded(encoded, merged, 255.0)
-    encoded = apply_channel_curves_encoded(encoded, merged, 255.0)
+            encoded = rust_encode_bt709_u8(display, _gamma_lut8())
+        except Exception:
+            encoded = None
+        if encoded is None:
+            idx = _quantize_linear16(display)
+            encoded = np.ascontiguousarray(_gamma_lut8()[idx])
+    encoded = apply_pipeline_lut_encoded(encoded, merged, peak)
+    encoded = apply_channel_curves_encoded(encoded, merged, peak)
     with cache.lock:
         if not cache._reset_pending:
             cache.encode_key = encode_key

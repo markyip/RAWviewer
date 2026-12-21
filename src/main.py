@@ -2590,9 +2590,9 @@ class _AdjustPreviewWorker(QRunnable):
                 # denoise/PV2012 tone/tonemap on every tick.
                 # preview_lite: cheaper PV2012 on the downsampled drag base;
                 # settle_fast: full base with lighter chroma damp.
-                from raw_edit_pipeline import render_adjust_preview_uint8
+                from raw_edit_pipeline import render_adjust_preview_uint16
 
-                out = render_adjust_preview_uint8(
+                out = render_adjust_preview_uint16(
                     self.base_rgb,
                     self.adj,
                     self.stage_cache,
@@ -2617,7 +2617,7 @@ class _AdjustPreviewWorker(QRunnable):
                     from raw_adjustments import apply_adjustments_to_linear
 
                     out = apply_adjustments_to_linear(self.base_rgb, self.adj)
-            if out is not None and str(getattr(out, "dtype", "")) != "uint8":
+            if out is not None and str(getattr(out, "dtype", "")) not in {"uint8", "uint16"}:
                 from raw_tone_recovery import _encode_srgb8
 
                 out = _encode_srgb8(np.clip(out.astype(np.float32), 0.0, None))
@@ -23787,15 +23787,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         try:
             from rawviewer_ui.gpu_image_view import gpu_gl_tex_enabled
 
-            if not gpu_gl_tex_enabled():
-                return False
             gv = getattr(self, "gpu_view", None)
             if gv is None or channels != 3:
                 return False
             import numpy as np
 
             arr = np.asarray(rgb_image)
-            if arr.dtype != np.uint8 or arr.ndim != 3 or arr.shape[2] < 3:
+            highbit = arr.dtype == np.uint16
+            if not highbit and not gpu_gl_tex_enabled():
+                return False
+            if arr.dtype not in (np.uint8, np.uint16) or arr.ndim != 3 or arr.shape[2] < 3:
                 return False
             arr = np.ascontiguousarray(arr)
             cur_path = getattr(self, "current_file_path", None) or ""
@@ -23813,9 +23814,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._is_half_size_displayed = bool(is_half_size)
             prev_displayed = getattr(self, "_displayed_content_path", None)
             self._displayed_content_path = cur_path
-            # Lightweight 1x1 placeholder pixmap so null-checks don't clear state.
-            # Real pixels live in the GL RGB item.
-            if getattr(self, "current_pixmap", None) is None or (
+            # Histogram / null-checks still want a QPixmap. High-bit paint keeps
+            # the real pixels in the RGB item; expose an 8-bit proxy pixmap.
+            proxy = None
+            try:
+                proxy = gv.pixmap()
+            except Exception:
+                proxy = None
+            if proxy is not None and not proxy.isNull() and proxy.width() > 1:
+                self.current_pixmap = proxy
+            elif getattr(self, "current_pixmap", None) is None or (
                 hasattr(self.current_pixmap, "isNull") and self.current_pixmap.isNull()
             ):
                 from PyQt6.QtGui import QPixmap as _QP
@@ -23842,10 +23850,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 pass
             import logging
 
+            bits = 16 if highbit else 8
             logging.getLogger(__name__).info(
-                "[DISPLAY] GL-tex RGB path %dx%d (skipped QPixmap converter)",
+                "[DISPLAY] GL RGB path %dx%d %d-bit (skipped QPixmap converter)",
                 width,
                 height,
+                bits,
             )
             return True
         except Exception:
@@ -24340,6 +24350,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 else:
                     logger.info("[DISPLAY] Checking for cached pixmap")
                     cached_pixmap = self.image_cache.get_pixmap(self.current_file_path)
+                    if (
+                        cached_pixmap is not None
+                        and getattr(rgb_image, "dtype", None) == np.uint16
+                    ):
+                        cached_pixmap = None
                     if cached_pixmap is not None:
                         input_aspect = width / height
                         cached_aspect = cached_pixmap.width() / cached_pixmap.height()
@@ -24406,6 +24421,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 return
 
             # Convert to QPixmap (preview / sub-full-res path stays on UI thread)
+            if (
+                getattr(rgb_image, "dtype", None) == np.uint16
+                and channels == 3
+                and self._try_display_rgb_via_gl_tex(
+                    rgb_image,
+                    width=width,
+                    height=height,
+                    channels=channels,
+                    is_half_size=is_half_size,
+                )
+            ):
+                return
             if rgb_image.dtype == np.uint16:
                 rgb_image = (rgb_image / 257.0).astype(np.uint8)
             elif np.issubdtype(rgb_image.dtype, np.floating):
@@ -25588,6 +25615,44 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return False
         self._display_adjust_preview_pixmap(pixmap)
         return True
+
+    def _try_display_adjust_highbit(self, array) -> bool:
+        """Paint a 16-bit Adjust preview through the RGB GL item."""
+        try:
+            import numpy as np
+
+            gv = getattr(self, "gpu_view", None)
+            if gv is None or array is None:
+                return False
+            arr = np.asarray(array)
+            if arr.dtype != np.uint16 or arr.ndim != 3 or arr.shape[2] < 3:
+                return False
+            if self._should_defer_adjust_preview_paint(
+                self._numpy_to_qpixmap(arr)
+            ):
+                return False
+            preserve = not self._single_view_is_fit_mode()
+            if not gv.set_rgb_numpy(arr, preserve_view=preserve, exact_framing=True):
+                return False
+            proxy = gv.pixmap()
+            self._adjust_preview_painting = True
+            try:
+                self._orientation_already_applied = True
+                if proxy is not None and not proxy.isNull():
+                    self._base_display_pixmap = proxy
+                    self.current_pixmap = proxy
+                path = getattr(self, "current_file_path", None)
+                if path:
+                    self._displayed_content_path = path
+                try:
+                    self._sync_single_image_histogram()
+                except Exception:
+                    pass
+            finally:
+                self._adjust_preview_painting = False
+            return True
+        except Exception:
+            return False
 
     def _display_adjust_preview_pixmap(self, pixmap: QPixmap) -> None:
         """Paint adjust live-preview without navigation cross-fades or loader races."""
@@ -30065,6 +30130,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 pixmap = self._numpy_to_qpixmap(array)
             except Exception:
                 pixmap = None
+            display_array = array
+            if getattr(array, "dtype", None) == np.uint16:
+                try:
+                    from fast_raw_decode import encoded_uint16_to_uint8
+
+                    array = encoded_uint16_to_uint8(array)
+                except Exception:
+                    pass
             dirty_now = bool(getattr(self, "_adjust_preview_dirty", False))
             # A newer request is already queued — do not paint/cache this stale
             # generation (was flashing the previous slider values, then settling).
@@ -30075,7 +30148,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if pixmap is not None and not pixmap.isNull():
                 deferred = self._should_defer_adjust_preview_paint(pixmap)
                 if not deferred:
-                    self._display_adjust_preview_pixmap(pixmap)
+                    painted = False
+                    if getattr(display_array, "dtype", None) == np.uint16:
+                        painted = self._try_display_adjust_highbit(display_array)
+                    if not painted:
+                        self._display_adjust_preview_pixmap(pixmap)
                 # Cache this exact render as the new instant-gain baseline
                 # (see _try_instant_gain_preview): array is uint8 RGB, ready
                 # for cv2.LUT with no further conversion. While zoomed, do not
@@ -30466,6 +30543,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     a = load_adjustments_for_file(fp)
                 else:
                     a = dict(a)
+                if getattr(rgb, "dtype", None) == np.uint16:
+                    from fast_raw_decode import encoded_uint16_to_uint8
+
+                    rgb = encoded_uint16_to_uint8(rgb)
                 if not is_default_adjustments(a):
                     rgb = apply_adjustments_to_rgb(rgb, a)
                 h, w = rgb.shape[:2]

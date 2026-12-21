@@ -609,6 +609,17 @@ def gamma_curve16() -> np.ndarray:
     return _GAMMA_CURVE16
 
 
+def encoded_uint16_to_uint8(rgb: np.ndarray) -> np.ndarray:
+    """Down-convert a BT.709-encoded uint16 browse buffer to uint8.
+
+    Browse caches and sidecar helpers still treat uint16 as scene-linear, so
+    any path that leaves the high-bit display pipeline must quantize first.
+    """
+    if rgb is None or getattr(rgb, "dtype", None) != np.uint16:
+        return rgb
+    return np.clip((rgb.astype(np.uint32) + 128) // 257, 0, 255).astype(np.uint8)
+
+
 def _gamma_lut8() -> np.ndarray:
     """dcraw gamma_curve for gamma=(2.222, 4.5): BT.709 OETF, 16-bit -> 8-bit.
 
@@ -963,6 +974,7 @@ def finish_full_decode(
     return_linear: bool = False,
     *,
     prefer_gpu: bool = False,
+    return_encoded16: bool = False,
 ) -> Optional[np.ndarray]:
     """Full-resolution pixel math (scale/demosaic/matrix/gamma) on an unpack.
 
@@ -983,6 +995,9 @@ def finish_full_decode(
     to exercise the GPU path (e.g. stashed full-tier zoom when
     ``prefer_gpu_decode_enabled()``, or a parity/benchmark script).
     """
+    if return_encoded16:
+        return_linear = False
+        prefer_gpu = False
     if prefer_gpu:
         try:
             mp_cap = gpu_decode_max_megapixels()
@@ -1040,8 +1055,16 @@ def finish_full_decode(
     h, w = mosaic.shape
     code = getattr(cv2, f"COLOR_Bayer{_BAYER_TO_CV2[unpacked.pat_str]}2RGB_EA")
     rgb_cam = unpacked.rgb_cam
-    glut = None if return_linear else _gamma_lut8()
-    out = np.empty((h, w, 3), dtype=np.uint16 if return_linear else np.uint8)
+    if return_linear:
+        glut = None
+    elif return_encoded16:
+        glut = gamma_curve16()
+    else:
+        glut = _gamma_lut8()
+    out = np.empty(
+        (h, w, 3),
+        dtype=np.uint16 if (return_linear or return_encoded16) else np.uint8,
+    )
     pat_items = tuple(((dy, dx), int(ci)) for (dy, dx), ci in np.ndenumerate(pattern))
     try:
         from rawviewer_core_bridge import (
@@ -1088,7 +1111,11 @@ def finish_full_decode(
             cv2.transform(rgb, rgb_cam, dst=out[y0:y1])
         else:
             cv2.transform(rgb, rgb_cam, dst=rgb)
-            if use_rust and rust_gamma_u16_to_u8 is not None:
+            if (
+                not return_encoded16
+                and use_rust
+                and rust_gamma_u16_to_u8 is not None
+            ):
                 if rust_gamma_u16_to_u8(rgb, glut, dst=out[y0:y1], n_threads=1) is None:
                     out[y0:y1] = glut[rgb]
             else:
@@ -1111,7 +1138,9 @@ def finish_full_decode(
         raise DecodeCancelled(unpacked.file_path)
 
     perf_mark(
-        "decode_full_cpu_linear" if return_linear else "decode_full_cpu",
+        "decode_full_cpu_linear"
+        if return_linear
+        else ("decode_full_cpu_u16" if return_encoded16 else "decode_full_cpu"),
         (time.perf_counter() - _t0) * 1000.0,
         unpacked.file_path,
         mp=out.shape[0] * out.shape[1] / 1e6,
@@ -1134,18 +1163,22 @@ def decode_half_from_unpacked(
     unpacked: UnpackedRaw,
     cancel_check: Optional[Callable[[], bool]] = None,
     return_linear: bool = False,
+    return_encoded16: bool = False,
 ) -> Optional[np.ndarray]:
     """Demosaic-free half-size tier from an existing unpack (fit-view paint)."""
     from perf_metrics import perf_timer
 
     with perf_timer("decode_half", unpacked.file_path):
-        return _decode_half_from_unpacked_impl(unpacked, cancel_check, return_linear)
+        return _decode_half_from_unpacked_impl(
+            unpacked, cancel_check, return_linear, return_encoded16
+        )
 
 
 def _decode_half_from_unpacked_impl(
     unpacked: UnpackedRaw,
     cancel_check: Optional[Callable[[], bool]] = None,
     return_linear: bool = False,
+    return_encoded16: bool = False,
 ) -> Optional[np.ndarray]:
     cv2 = _import_cv2()
     if cv2 is None:
@@ -1158,26 +1191,27 @@ def _decode_half_from_unpacked_impl(
     _abort_if_cancelled()
     # Hybrid Rust fused half-size decode (~4.7x faster, single cache-resident
     # pass across cores, GIL-free).
-    try:
-        from rawviewer_core_bridge import rust_bayer_half_decode
+    if not return_encoded16:
+        try:
+            from rawviewer_core_bridge import rust_bayer_half_decode
 
-        rust_out = rust_bayer_half_decode(
-            unpacked.mosaic,
-            unpacked.pattern,
-            unpacked.black,
-            unpacked.scale_mul,
-            unpacked.rgb_cam,
-            None if return_linear else _gamma_lut8(),
-            return_linear=return_linear,
-            n_threads=_fast_raw_worker_count(),
-        )
-        if rust_out is not None:
-            _abort_if_cancelled()
-            return rust_out
-    except DecodeCancelled:
-        raise
-    except Exception:
-        pass
+            rust_out = rust_bayer_half_decode(
+                unpacked.mosaic,
+                unpacked.pattern,
+                unpacked.black,
+                unpacked.scale_mul,
+                unpacked.rgb_cam,
+                None if return_linear else _gamma_lut8(),
+                return_linear=return_linear,
+                n_threads=_fast_raw_worker_count(),
+            )
+            if rust_out is not None:
+                _abort_if_cancelled()
+                return rust_out
+        except DecodeCancelled:
+            raise
+        except Exception:
+            pass
 
     mosaic = unpacked.mosaic
     h, w = mosaic.shape
@@ -1204,8 +1238,16 @@ def _decode_half_from_unpacked_impl(
 
     h2, w2 = h // 2, w // 2
     rgb_cam = unpacked.rgb_cam
-    glut = None if return_linear else _gamma_lut8()
-    out = np.empty((h2, w2, 3), dtype=np.uint16 if return_linear else np.uint8)
+    if return_linear:
+        glut = None
+    elif return_encoded16:
+        glut = gamma_curve16()
+    else:
+        glut = _gamma_lut8()
+    out = np.empty(
+        (h2, w2, 3),
+        dtype=np.uint16 if (return_linear or return_encoded16) else np.uint8,
+    )
 
     _abort_if_cancelled()
     cancelled = False
@@ -1266,6 +1308,7 @@ def try_fast_raw_decode(
     rawpy_lock: Optional[Any] = None,
     cancel_check: Optional[Any] = None,
     return_linear: bool = False,
+    return_encoded16: bool = False,
 ) -> Optional[np.ndarray]:
     """Full-resolution decode matching rawpy semantics for ``params``.
 
@@ -1278,6 +1321,8 @@ def try_fast_raw_decode(
         return None
     try:
         is_half = params.get("half_size", False)
+        if return_encoded16:
+            return_linear = False
         supported = params_supported_half(params, return_linear=return_linear) if is_half else params_supported(params, return_linear=return_linear)
         if not supported:
             logger.info(
@@ -1293,7 +1338,12 @@ def try_fast_raw_decode(
         # If half_size is requested, try to run the fast half-size decode
         if params.get("half_size", False):
             # GPU half-size isn't implemented yet, so use CPU
-            out = decode_half_from_unpacked(unpacked, cancel_check=cancel_check, return_linear=return_linear)
+            out = decode_half_from_unpacked(
+                unpacked,
+                cancel_check=cancel_check,
+                return_linear=return_linear,
+                return_encoded16=return_encoded16,
+            )
             if out is not None:
                 logger.info(
                     "[FAST_RAW] %s decoded half-size in %.0fms (pattern=%s)",
@@ -1303,7 +1353,7 @@ def try_fast_raw_decode(
                 )
                 return out
 
-        if prefer_gpu_decode_enabled():
+        if prefer_gpu_decode_enabled() and not return_encoded16:
             try:
                 mp_cap = gpu_decode_max_megapixels()
                 mosaic_mp = (
@@ -1348,7 +1398,11 @@ def try_fast_raw_decode(
                 logger.warning("[FAST_RAW] GPU decode attempt failed, falling back to CPU: %s", e)
 
         out = finish_full_decode(
-            unpacked, cancel_check=cancel_check, return_linear=return_linear, prefer_gpu=False
+            unpacked,
+            cancel_check=cancel_check,
+            return_linear=return_linear,
+            prefer_gpu=False,
+            return_encoded16=return_encoded16,
         )
         if out is None:
             return None
