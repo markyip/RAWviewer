@@ -47,28 +47,33 @@ def test_fast_mode_exif_cache_preserves_color_and_keywords():
             f.write(b"\xff\xd8\xff\xe0dummy-jpeg-bytes")
 
         cache = PersistentEXIFCache(cache_dir)
-        cache.put(
-            photo,
-            {
-                "orientation": 1,
-                "camera_make": "Sony",
-                "camera_model": "A7IV",
-                "capture_time": "2026:01:15 10:00:00",
-                "original_width": 6000,
-                "original_height": 4000,
-                "rating": 4,
-                "color_label": "Green",
-                "keywords": ["street", "tokyo"],
-                "exif_data": {},
-            },
-            commit=True,
-        )
-        got = cache.get_multiple([photo], fast_mode=True)
-        row = got.get(photo)
-        assert row is not None, "Expected cached row in fast_mode=True"
-        assert row.get("color_label") == "Green", f"Expected Green, got {row.get('color_label')!r}"
-        assert row.get("keywords") == ["street", "tokyo"], f"Got {row.get('keywords')!r}"
-        assert row.get("rating") == 4
+        try:
+            cache.put(
+                photo,
+                {
+                    "orientation": 1,
+                    "camera_make": "Sony",
+                    "camera_model": "A7IV",
+                    "capture_time": "2026:01:15 10:00:00",
+                    "original_width": 6000,
+                    "original_height": 4000,
+                    "rating": 4,
+                    "color_label": "Green",
+                    "keywords": ["street", "tokyo"],
+                    "exif_data": {},
+                },
+                commit=True,
+            )
+            got = cache.get_multiple([photo], fast_mode=True)
+            row = got.get(photo)
+            assert row is not None, "Expected cached row in fast_mode=True"
+            assert row.get("color_label") == "Green", f"Expected Green, got {row.get('color_label')!r}"
+            assert row.get("keywords") == ["street", "tokyo"], f"Got {row.get('keywords')!r}"
+            assert row.get("rating") == 4
+        finally:
+            # Windows keeps the SQLite file locked until the connection closes,
+            # so TemporaryDirectory cleanup fails with WinError 32 if this is skipped.
+            cache.close()
 
 
 def test_semantic_search_color_filters():
@@ -207,7 +212,8 @@ def test_single_view_color_dot_display_sync():
     from xmp_catalog import COLOR_LABELS
 
     class _Host:
-        pass
+        def _ui_tip(self, widget, english: str) -> None:
+            widget.setToolTip(english or "")
 
     host = _Host()
     host._color_label_buttons = []
