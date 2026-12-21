@@ -73,7 +73,7 @@ GLASS_BG_HOVER = rgba(RAISED_RGB, 232)
 GLASS_RIM = rgba(INK_RGB, 28)
 GLASS_RIM_HI = rgba(INK_RGB, 54)
 GLASS_PILL_RADIUS = 18
-# Frosted gallery search: warm light veil over a blurred photo backdrop.
+# Frosted gallery search: white veil. Live gallery grab/blur is not used.
 GLASS_FROST_RGB = INK_RGB
 GLASS_FROST_ALPHA = 132
 GLASS_FROST_ALPHA_ACTIVE = 158

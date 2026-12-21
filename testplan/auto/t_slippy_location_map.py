@@ -115,6 +115,27 @@ class TestSlippyMapEngine(unittest.TestCase):
         self.assertIsNotNone(hit)
         self.assertEqual(hit.cluster_id, c_in[0].cluster_id)
 
+    def test_decode_tile_image_reads_palette_png(self):
+        from location_map_engine import decode_tile_image
+
+        src = QImage(32, 24, QImage.Format.Format_ARGB32)
+        src.fill(QColor(40, 120, 200))
+        from PyQt6.QtCore import QByteArray, QBuffer, QIODevice
+
+        blob = QByteArray()
+        buf = QBuffer(blob)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.assertTrue(src.save(buf, "PNG"))
+        decoded = decode_tile_image(bytes(blob))
+        self.assertIsNotNone(decoded)
+        self.assertFalse(decoded.isNull())
+        self.assertEqual((decoded.width(), decoded.height()), (32, 24))
+        pix = decoded.pixelColor(4, 4)
+        self.assertGreater(pix.blue(), 150)
+
+        self.assertIsNone(decode_tile_image(b"not-a-tile"))
+        self.assertIsNone(decode_tile_image(None))
+
     def test_tile_cache_style_partitioning_and_ancestor_fallback(self):
         from location_map_engine import AsyncTileStore, TileCache
 

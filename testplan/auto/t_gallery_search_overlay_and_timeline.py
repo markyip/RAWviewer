@@ -82,17 +82,20 @@ def test_gallery_search_overlay_facets_and_expansion():
     ov.show()
     ov.reposition_in_parent()
     app.processEvents()
-    ov._refresh_backdrop()
-    app.processEvents()
-    assert not ov._backdrop.isNull(), "frosted search bar should capture a blurred gallery backdrop"
+    shot = ov.grab()
+    assert not shot.isNull(), "white frosted search bar should paint"
+    sample = shot.toImage().pixelColor(max(2, shot.width() // 2), max(2, shot.height() // 2))
+    assert sample.red() > 200 and sample.green() > 200 and sample.blue() > 200, (
+        f"search pill should paint a white frost, got {sample.red(), sample.green(), sample.blue()}"
+    )
+    assert not hasattr(ov, "_refresh_backdrop"), "search frost must not grab the gallery while scrolling"
 
     ov.search_input.setFocus()
     app.processEvents()
     ov.search_input.setText("savile")
-    ov._refresh_backdrop()
     app.processEvents()
-    assert ov.search_input.hasFocus(), "backdrop capture must keep keyboard focus on the search field"
-    assert ov.search_input.text() == "savile", "backdrop capture must not clear the search text"
+    assert ov.search_input.hasFocus(), "search field must keep keyboard focus"
+    assert ov.search_input.text() == "savile", "search text must stay after focus"
 
     hides = {"n": 0}
     orig_hide = ov.hideEvent
@@ -106,10 +109,10 @@ def test_gallery_search_overlay_facets_and_expansion():
     while time.time() < deadline:
         app.processEvents()
         time.sleep(0.01)
-    assert ov.isVisible(), "frosted search bar must stay visible after backdrop capture"
-    assert hides["n"] <= 4, f"backdrop capture must not hide/show in a loop, hid {hides['n']} times"
+    assert ov.isVisible(), "frosted search bar must stay visible"
+    assert hides["n"] <= 4, f"search bar must not hide/show in a loop, hid {hides['n']} times"
 
-    # Scrolling must not grab+blur the gallery on every tick.
+    # Scrolling must not recapture or move the search pill.
     scroll_host = QWidget()
     scroll_host.resize(1100, 720)
     scroll = QScrollArea(scroll_host)
@@ -119,32 +122,26 @@ def test_gallery_search_overlay_facets_and_expansion():
     scroll.setWidget(inner)
     scroll_host.show()
     scroll_ov = GallerySearchOverlay(scroll_host)
-    scroll_ov._backdrop_warmup_armed = True
     scroll_ov.show()
     scroll_ov.reposition_in_parent()
     app.processEvents()
-    scroll_ov._refresh_backdrop()
-    app.processEvents()
+    start_pos = scroll_ov.pos()
     grabs = {"n": 0}
-    orig_refresh = scroll_ov._refresh_backdrop
+    orig_grab = scroll_host.grab
 
-    def _count_refresh():
+    def _count_grab(*args, **kwargs):
         grabs["n"] += 1
-        orig_refresh()
+        return orig_grab(*args, **kwargs)
 
-    scroll_ov._refresh_backdrop = _count_refresh
+    scroll_host.grab = _count_grab
     bar = scroll.verticalScrollBar()
     for value in (40, 80, 120, 180, 240):
         bar.setValue(value)
         app.processEvents()
         time.sleep(0.02)
-    assert grabs["n"] == 0, f"backdrop recapture ran {grabs['n']} time(s) during scroll"
-    settle_deadline = time.time() + 0.45
-    while time.time() < settle_deadline and grabs["n"] == 0:
-        app.processEvents()
-        time.sleep(0.01)
-    assert grabs["n"] == 1, f"backdrop should recapture once after scroll settles, got {grabs['n']}"
-    scroll_ov._refresh_backdrop = orig_refresh
+    assert grabs["n"] == 0, f"gallery grab ran {grabs['n']} time(s) during scroll"
+    assert scroll_ov.pos() == start_pos, "search pill must stay put while the gallery scrolls"
+    scroll_host.grab = orig_grab
     scroll_ov.close()
     scroll_host.close()
 

@@ -522,19 +522,52 @@ def fetch_tile_bytes(
     return data
 
 
+def decode_tile_image(data: Optional[bytes]) -> Optional["QImage"]:
+    """Decode map-tile bytes into a GUI-safe QImage.
+
+    Qt is tried first. Palette PNGs from OpenStreetMap then fall back to Pillow
+    so a packaged build still paints tiles when QImage.loadFromData fails.
+    """
+    if not data:
+        return None
+    from PyQt6.QtGui import QImage
+
+    cand = QImage()
+    if cand.loadFromData(data) and not cand.isNull():
+        converted = cand.convertToFormat(QImage.Format.Format_ARGB32)
+        return converted if not converted.isNull() else cand
+
+    try:
+        import io
+
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as im:
+            rgba = im.convert("RGBA")
+            width, height = rgba.size
+            raw = rgba.tobytes("raw", "RGBA")
+        qimg = QImage(raw, width, height, width * 4, QImage.Format.Format_RGBA8888)
+        if qimg.isNull():
+            return None
+        return qimg.copy()
+    except Exception as exc:
+        logger.debug("[tile] decode failed: %s", exc)
+        return None
+
+
 class AsyncTileStore:
     """Thread-safe async tile fetcher + GUI-thread QPixmap LRU cache.
 
-    Background ``QRunnable`` workers decode tile bytes into ``QImage`` off the
-    GUI thread; a Qt signal delivers the ``QImage`` to the GUI thread where it
-    is converted to ``QPixmap`` and stored in the bounded LRU.
+    Background workers only fetch bytes. Decode and QPixmap conversion stay on
+    the GUI thread: packaged macOS builds were downloading OSM PNGs and then
+    dropping worker-thread QImages, which left the map as a blank basemap.
     """
 
     def __init__(self, cache_dir: Path, *, max_memory_tiles: int = 256) -> None:
         from PyQt6.QtCore import QObject, pyqtSignal
 
         class _Signals(QObject):
-            tile_decoded = pyqtSignal(str, int, int, int, object)  # style, z, x, y, QImage|None
+            tile_fetched = pyqtSignal(str, int, int, int, object)  # style, z, x, y, bytes|None
             tile_ready = pyqtSignal(str, int, int, int)
 
         self._signals = _Signals()
@@ -546,7 +579,7 @@ class AsyncTileStore:
         self._failed_until: dict[tuple[str, int, int, int], float] = {}
         self._lock = threading.Lock()
         self._closed = False
-        self._signals.tile_decoded.connect(self._on_tile_decoded)
+        self._signals.tile_fetched.connect(self._on_tile_fetched)
 
     def close(self) -> None:
         self._closed = True
@@ -580,39 +613,48 @@ class AsyncTileStore:
                 return
             self._inflight.add(key)
 
+        cfg = TILE_STYLES.get(style, TILE_STYLES[DEFAULT_TILE_STYLE])
+        cached = self._cache.get(z, x, y, style=cfg.key, min_bytes=cfg.min_tile_bytes)
+        if cached is not None:
+            try:
+                data = cached.read_bytes()
+            except OSError:
+                data = None
+            if data:
+                self._on_tile_fetched(style, z, x, y, data)
+                return
+
         from PyQt6.QtCore import QRunnable, QThreadPool
-        from PyQt6.QtGui import QImage
 
         store = self
 
         class _FetchTask(QRunnable):
             def run(self_task) -> None:
-                img = None
+                data = None
                 try:
                     if not store._closed:
                         data = fetch_tile_bytes(style, z, x, y, store._cache)
-                        if data and not store._closed:
-                            cand = QImage()
-                            if cand.loadFromData(data) and not cand.isNull():
-                                img = cand
                 except Exception:
-                    img = None
+                    data = None
                 if not store._closed:
                     try:
-                        store._signals.tile_decoded.emit(style, z, x, y, img)
+                        store._signals.tile_fetched.emit(style, z, x, y, data)
                     except RuntimeError:
                         pass
 
         QThreadPool.globalInstance().start(_FetchTask())
 
-    def _on_tile_decoded(self, style: str, z: int, x: int, y: int, img: object) -> None:
+    def _on_tile_fetched(self, style: str, z: int, x: int, y: int, data: object) -> None:
         key = (style, z, x, y)
+        raw = data if isinstance(data, (bytes, bytearray)) else None
+        img = decode_tile_image(bytes(raw) if raw is not None else None)
         with self._lock:
             self._inflight.discard(key)
             if img is None:
                 import time as _time
 
                 self._failed_until[key] = _time.monotonic() + 12.0
+                logger.warning("[tile] decode failed %s z=%d (%d,%d)", style, z, x, y)
                 return
             self._failed_until.pop(key, None)
 
@@ -622,6 +664,11 @@ class AsyncTileStore:
 
         pm = QPixmap.fromImage(img)
         if pm.isNull():
+            with self._lock:
+                import time as _time
+
+                self._failed_until[key] = _time.monotonic() + 12.0
+            logger.warning("[tile] pixmap failed %s z=%d (%d,%d)", style, z, x, y)
             return
         self._pixmaps[key] = pm
         self._pixmaps.move_to_end(key)

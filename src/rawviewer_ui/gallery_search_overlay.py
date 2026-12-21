@@ -1,6 +1,6 @@
 """Always-visible translucent top Gallery Search pill + expanding Smart Facets Drawer.
 
-Floats over the top-center of the gallery in warm-neutral frosted glass:
+Floats over the top-center of the gallery as a white frosted pill:
 - Collapsed (default): slim translucent pill that dims gently when idle and
   brightens smoothly on hover/focus, showing active filter chips.
 - Expanded (click / focus / Cmd+F / chevron): smoothly animates open (200ms OutCubic)
@@ -20,16 +20,13 @@ from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
     QPoint,
-    QRect,
     QRectF,
     QSize,
     Qt,
-    QTimer,
     QVariantAnimation,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush,
     QColor,
     QCursor,
     QPainter,
@@ -38,11 +35,7 @@ from PyQt6.QtGui import (
     QPixmap,
 )
 from PyQt6.QtWidgets import (
-    QAbstractScrollArea,
     QFrame,
-    QGraphicsBlurEffect,
-    QGraphicsPixmapItem,
-    QGraphicsScene,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -64,26 +57,6 @@ try:
     import qtawesome as qta
 except Exception:
     qta = None
-
-
-def _blur_pixmap(src: QPixmap, radius: float) -> QPixmap:
-    """Return a blurred copy of ``src`` for the frosted-glass backdrop."""
-    if src.isNull():
-        return QPixmap()
-    scene = QGraphicsScene()
-    item = QGraphicsPixmapItem(src)
-    blur = QGraphicsBlurEffect()
-    blur.setBlurRadius(float(radius))
-    blur.setBlurHints(QGraphicsBlurEffect.BlurHint.QualityHint)
-    item.setGraphicsEffect(blur)
-    scene.addItem(item)
-    out = QPixmap(src.size())
-    out.setDevicePixelRatio(src.devicePixelRatio())
-    out.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(out)
-    scene.render(painter, QRectF(out.rect()), QRectF(src.rect()))
-    painter.end()
-    return out
 
 
 class GallerySearchOverlay(QWidget):
@@ -109,7 +82,7 @@ class GallerySearchOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
         # gallery_container styles every child QWidget with an opaque VOID fill.
-        # That stylesheet paints over the frosted pill unless this overlay opts out.
+        # That stylesheet paints over the white frost unless this overlay opts out.
         self.setStyleSheet("background: transparent; border: none;")
         self.setMouseTracking(True)
 
@@ -126,16 +99,6 @@ class GallerySearchOverlay(QWidget):
         self._color_chips: Dict[str, AnimatedFilterChip] = {}
         self._label_chips: Dict[str, AnimatedFilterChip] = {}
         self._quick_chips: Dict[str, AnimatedFilterChip] = {}
-        self._backdrop = QPixmap()
-        self._backdrop_pending = False
-        self._backdrop_refreshing = False
-        self._backdrop_warmup_armed = False
-        self._watched_scroll: Optional[QAbstractScrollArea] = None
-        # Grab+blur on every scrollbar tick hitches gallery scrolling. Keep the
-        # last frost until the gesture settles, then capture once.
-        self._backdrop_scroll_timer = QTimer(self)
-        self._backdrop_scroll_timer.setSingleShot(True)
-        self._backdrop_scroll_timer.timeout.connect(self._schedule_backdrop_refresh)
 
         # Hover glow animation for the outer frosted-glass surface
         self._hover_anim = QVariantAnimation(self)
@@ -461,99 +424,7 @@ class GallerySearchOverlay(QWidget):
                     self.set_expanded(False, animate=True)
                     self.search_input.clearFocus()
                     return True
-        if not self._backdrop_refreshing and obj is not self:
-            et = event.type()
-            if et in (QEvent.Type.Resize, QEvent.Type.Show):
-                self._schedule_backdrop_refresh()
-            elif et == QEvent.Type.Wheel:
-                self._defer_backdrop_refresh_until_scroll_settles()
         return super().eventFilter(obj, event)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        # Backdrop capture moves this widget briefly. That must not
-        # schedule another capture, or the pill flickers itself out of view.
-        if self._backdrop_refreshing:
-            return
-        self._install_backdrop_watchers()
-        self._schedule_backdrop_refresh()
-        if not self._backdrop_warmup_armed:
-            self._backdrop_warmup_armed = True
-            for delay in (80, 250, 700):
-                QTimer.singleShot(delay, self._schedule_backdrop_refresh)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        if not self._backdrop_refreshing:
-            self._schedule_backdrop_refresh()
-
-    def moveEvent(self, event) -> None:
-        super().moveEvent(event)
-        if not self._backdrop_refreshing:
-            self._schedule_backdrop_refresh()
-
-    def _install_backdrop_watchers(self) -> None:
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        parent.installEventFilter(self)
-        scroll = parent.findChild(QAbstractScrollArea)
-        if scroll is None or scroll is self._watched_scroll:
-            return
-        self._watched_scroll = scroll
-        scroll.installEventFilter(self)
-        viewport = scroll.viewport()
-        if viewport is not None:
-            viewport.installEventFilter(self)
-        bar = scroll.verticalScrollBar()
-        if bar is not None:
-            bar.valueChanged.connect(self._defer_backdrop_refresh_until_scroll_settles)
-
-    def _defer_backdrop_refresh_until_scroll_settles(self, *_args) -> None:
-        """Keep the current frost while the gallery is moving; recapture after idle."""
-        if self._backdrop_refreshing:
-            return
-        # Drop a capture that was already queued for the next frame so a
-        # scroll tick cannot grab+blur on the UI thread mid-gesture.
-        self._backdrop_pending = False
-        self._backdrop_scroll_timer.start(160)
-
-    def _schedule_backdrop_refresh(self, *_args) -> None:
-        if self._backdrop_refreshing or self._backdrop_pending:
-            return
-        if self._backdrop_scroll_timer.isActive():
-            return
-        self._backdrop_pending = True
-        QTimer.singleShot(16, self._refresh_backdrop)
-
-    def _refresh_backdrop(self) -> None:
-        self._backdrop_pending = False
-        if self._backdrop_refreshing or not self.isVisible():
-            return
-        if self._backdrop_scroll_timer.isActive():
-            return
-        parent = self.parentWidget()
-        if parent is None or self.width() < 2 or self.height() < 2:
-            return
-        self._backdrop_refreshing = True
-        had_focus = self.search_input.hasFocus()
-        old_pos = self.pos()
-        try:
-            # Move the pill aside instead of hide/show. Hiding drops the
-            # native first responder, so typing into the search field stops.
-            self.move(-max(self.width(), 1) - 8, old_pos.y())
-            grabbed = parent.grab(QRect(old_pos, self.size()))
-            self.move(old_pos)
-            self.raise_()
-            self._backdrop = _blur_pixmap(grabbed, theme.GLASS_BLUR_RADIUS)
-        finally:
-            if self.pos() != old_pos:
-                self.move(old_pos)
-            self.raise_()
-            if had_focus:
-                self.search_input.setFocus()
-            self._backdrop_refreshing = False
-        self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -567,13 +438,10 @@ class GallerySearchOverlay(QWidget):
         path.addRoundedRect(rect, radius, radius)
         p.setClipPath(path)
 
-        if not self._backdrop.isNull():
-            p.drawPixmap(self.rect(), self._backdrop)
-        frost_a = int(
-            theme.GLASS_FROST_ALPHA
-            + (theme.GLASS_FROST_ALPHA_ACTIVE - theme.GLASS_FROST_ALPHA) * t
-        )
-        p.fillPath(path, QColor(*theme.GLASS_FROST_RGB, frost_a))
+        # Static white frost: no gallery grab/blur, so scrolling stays free.
+        frost_a = int(214 + 24 * t)
+        p.fillPath(path, QColor(255, 255, 255, frost_a))
+        p.fillPath(path, QColor(255, 255, 255, int(28 + 16 * t)))
         p.setClipping(False)
 
         if self.search_input.hasFocus():
@@ -588,8 +456,6 @@ class GallerySearchOverlay(QWidget):
         rim = QRectF(rect.left() + radius, rect.top() + 0.8, max(0.0, rect.width() - 2 * radius), 1.0)
         p.fillRect(rim, QColor(255, 255, 255, int(50 + 30 * t)))
         p.end()
-        if self._backdrop.isNull():
-            self._schedule_backdrop_refresh()
 
     # ---------------------------------------------------- expand / collapse
 
@@ -719,7 +585,6 @@ class GallerySearchOverlay(QWidget):
         self.setFixedWidth(target_w)
         self.move(x, self._TOP_MARGIN + self._top_inset())
         self.raise_()
-        self._schedule_backdrop_refresh()
 
     # ---------------------------------------------------- facet population
 
