@@ -32892,6 +32892,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._last_semantic_query = "map:location"
         self.image_files = filtered
         if getattr(self, "view_mode", "single") != "gallery":
+            # Gallery layout/counter updates skip unless view_mode is already gallery.
+            self.view_mode = "gallery"
+            self._stop_slideshow()
             self._show_gallery_view()
         else:
             self._update_gallery_view()

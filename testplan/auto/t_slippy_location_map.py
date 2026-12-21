@@ -221,6 +221,17 @@ class TestSlippyMapEngine(unittest.TestCase):
             self.assertEqual(selected, [[single_cluster.members[0].path]])
             self.assertNotIn("dark", TILE_STYLE_ORDER)
 
+            # Pin click from single view must flip view_mode before gallery layout.
+            main_src = (_REPO_ROOT / "src" / "main.py").read_text(encoding="utf-8")
+            start = main_src.find("def _on_location_map_photos_selected")
+            self.assertNotEqual(start, -1)
+            handler_src = main_src[start : start + 1800]
+            mode_idx = handler_src.find('self.view_mode = "gallery"')
+            show_idx = handler_src.find("self._show_gallery_view()")
+            self.assertNotEqual(mode_idx, -1)
+            self.assertNotEqual(show_idx, -1)
+            self.assertLess(mode_idx, show_idx)
+
             # AlbumMapDialog renders cleanly and populates sidebar
             dlg = AlbumMapDialog(
                 w._tile_store,
