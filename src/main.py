@@ -39879,6 +39879,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 return
             if self._clear_gallery_rating_filter():
                 return
+            if self._gallery_has_active_top_filters():
+                self._on_top_search_clear_all()
+                return
         elif vm == "single":
             gv = getattr(self, "gpu_view", None)
             if gv is not None and hasattr(gv, "is_color_pick_mode") and gv.is_color_pick_mode():

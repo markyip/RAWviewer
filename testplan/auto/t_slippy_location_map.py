@@ -231,6 +231,14 @@ class TestSlippyMapEngine(unittest.TestCase):
             self.assertNotEqual(mode_idx, -1)
             self.assertNotEqual(show_idx, -1)
             self.assertLess(mode_idx, show_idx)
+            esc_src = main_src[
+                main_src.find("def _shortcut_activate_escape") : main_src.find(
+                    "def _shortcut_activate_escape"
+                )
+                + 2200
+            ]
+            self.assertIn("self._gallery_has_active_top_filters()", esc_src)
+            self.assertIn("self._on_top_search_clear_all()", esc_src)
 
             # AlbumMapDialog renders cleanly and populates sidebar
             dlg = AlbumMapDialog(
