@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent, QPixmap
-from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
+from PyQt6.QtWidgets import QApplication, QPushButton, QScrollArea, QWidget
 
 app = QApplication.instance() or QApplication(sys.argv)
 
@@ -108,6 +108,45 @@ def test_gallery_search_overlay_facets_and_expansion():
         time.sleep(0.01)
     assert ov.isVisible(), "frosted search bar must stay visible after backdrop capture"
     assert hides["n"] <= 4, f"backdrop capture must not hide/show in a loop, hid {hides['n']} times"
+
+    # Scrolling must not grab+blur the gallery on every tick.
+    scroll_host = QWidget()
+    scroll_host.resize(1100, 720)
+    scroll = QScrollArea(scroll_host)
+    scroll.setGeometry(0, 0, 1100, 720)
+    inner = QWidget()
+    inner.resize(1100, 4000)
+    scroll.setWidget(inner)
+    scroll_host.show()
+    scroll_ov = GallerySearchOverlay(scroll_host)
+    scroll_ov._backdrop_warmup_armed = True
+    scroll_ov.show()
+    scroll_ov.reposition_in_parent()
+    app.processEvents()
+    scroll_ov._refresh_backdrop()
+    app.processEvents()
+    grabs = {"n": 0}
+    orig_refresh = scroll_ov._refresh_backdrop
+
+    def _count_refresh():
+        grabs["n"] += 1
+        orig_refresh()
+
+    scroll_ov._refresh_backdrop = _count_refresh
+    bar = scroll.verticalScrollBar()
+    for value in (40, 80, 120, 180, 240):
+        bar.setValue(value)
+        app.processEvents()
+        time.sleep(0.02)
+    assert grabs["n"] == 0, f"backdrop recapture ran {grabs['n']} time(s) during scroll"
+    settle_deadline = time.time() + 0.45
+    while time.time() < settle_deadline and grabs["n"] == 0:
+        app.processEvents()
+        time.sleep(0.01)
+    assert grabs["n"] == 1, f"backdrop should recapture once after scroll settles, got {grabs['n']}"
+    scroll_ov._refresh_backdrop = orig_refresh
+    scroll_ov.close()
+    scroll_host.close()
 
     # Always-visible slim pill by default
     assert ov.isVisible()

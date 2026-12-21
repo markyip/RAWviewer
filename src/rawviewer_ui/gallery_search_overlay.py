@@ -131,6 +131,11 @@ class GallerySearchOverlay(QWidget):
         self._backdrop_refreshing = False
         self._backdrop_warmup_armed = False
         self._watched_scroll: Optional[QAbstractScrollArea] = None
+        # Grab+blur on every scrollbar tick hitches gallery scrolling. Keep the
+        # last frost until the gesture settles, then capture once.
+        self._backdrop_scroll_timer = QTimer(self)
+        self._backdrop_scroll_timer.setSingleShot(True)
+        self._backdrop_scroll_timer.timeout.connect(self._schedule_backdrop_refresh)
 
         # Hover glow animation for the outer frosted-glass surface
         self._hover_anim = QVariantAnimation(self)
@@ -456,17 +461,12 @@ class GallerySearchOverlay(QWidget):
                     self.set_expanded(False, animate=True)
                     self.search_input.clearFocus()
                     return True
-        if (
-            not self._backdrop_refreshing
-            and obj is not self
-            and event.type()
-            in (
-                QEvent.Type.Resize,
-                QEvent.Type.Show,
-                QEvent.Type.Wheel,
-            )
-        ):
-            self._schedule_backdrop_refresh()
+        if not self._backdrop_refreshing and obj is not self:
+            et = event.type()
+            if et in (QEvent.Type.Resize, QEvent.Type.Show):
+                self._schedule_backdrop_refresh()
+            elif et == QEvent.Type.Wheel:
+                self._defer_backdrop_refresh_until_scroll_settles()
         return super().eventFilter(obj, event)
 
     def showEvent(self, event) -> None:
@@ -507,10 +507,21 @@ class GallerySearchOverlay(QWidget):
             viewport.installEventFilter(self)
         bar = scroll.verticalScrollBar()
         if bar is not None:
-            bar.valueChanged.connect(self._schedule_backdrop_refresh)
+            bar.valueChanged.connect(self._defer_backdrop_refresh_until_scroll_settles)
+
+    def _defer_backdrop_refresh_until_scroll_settles(self, *_args) -> None:
+        """Keep the current frost while the gallery is moving; recapture after idle."""
+        if self._backdrop_refreshing:
+            return
+        # Drop a capture that was already queued for the next frame so a
+        # scroll tick cannot grab+blur on the UI thread mid-gesture.
+        self._backdrop_pending = False
+        self._backdrop_scroll_timer.start(160)
 
     def _schedule_backdrop_refresh(self, *_args) -> None:
         if self._backdrop_refreshing or self._backdrop_pending:
+            return
+        if self._backdrop_scroll_timer.isActive():
             return
         self._backdrop_pending = True
         QTimer.singleShot(16, self._refresh_backdrop)
@@ -518,6 +529,8 @@ class GallerySearchOverlay(QWidget):
     def _refresh_backdrop(self) -> None:
         self._backdrop_pending = False
         if self._backdrop_refreshing or not self.isVisible():
+            return
+        if self._backdrop_scroll_timer.isActive():
             return
         parent = self.parentWidget()
         if parent is None or self.width() < 2 or self.height() < 2:

@@ -685,7 +685,7 @@ def _extract_embedded_jpeg_by_scan_impl(file_path: str, max_size: int) -> Option
                 for area, segment, w, h in candidates:
                     decoded = decode_embedded_jpeg_bytes(segment, max_size)
                     if decoded is not None:
-                        logger.info(
+                        logger.debug(
                             "[TIFF_PARSE] Found and successfully decoded preview: %dx%d for %s",
                             w, h, os.path.basename(file_path)
                         )
