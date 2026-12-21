@@ -395,6 +395,19 @@ def main() -> int:
             f"{elapsed_ms:.1f}ms (budget {budget_ms:.0f}ms x load {scale:.2f})",
         )
 
+    # Mask Shadows / Highlights: each lifts its own end of the range only.
+    ramp = np.empty((40, 40, 3), dtype=np.float32)
+    ramp[:20], ramp[20:] = 0.01, 0.7
+    for key, moved, still in (("Shadows2012", 5, 35), ("Highlights2012", 35, 5)):
+        for amount in (50.0, -50.0):
+            res = apply_mask_layers(ramp.copy(), MaskLayerStack(layers=[
+                MaskLayer(np.ones((40, 40), dtype=np.float32), adjustments={key: amount})]))
+            gain = float(res[moved, 20, 1] / ramp[moved, 20, 1])
+            other = float(res[still, 20, 1] / ramp[still, 20, 1])
+            check(f"mask {key} {amount:+.0f} moves only its own tones",
+                  (gain > 1.1 if amount > 0 else gain < 0.9) and abs(other - 1.0) < 0.05,
+                  f"own {gain:.3f} other {other:.3f}")
+
     # Unchanged-stack repeat tick (the common case: user drags an unrelated
     # LATER slider, e.g. Sharpness, while mask layers and everything
     # upstream of them are untouched, so `img` is the same array identity

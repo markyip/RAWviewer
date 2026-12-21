@@ -2698,8 +2698,8 @@ class _AdjustCompareOriginalWorker(QRunnable):
         self.signals.finished.emit(self.file_path, out)
 
 
-# Live-drag max edge: the CEILING for the drag-time preview. 1280 keeps the
-# preview from looking like a stretched 640px thumbnail on HiDPI displays, but
+# Live-drag max edge: the CEILING for the drag-time preview, reached only on
+# machines whose ticks fit the budget. A large edge keeps the preview from looking like a stretched 640px thumbnail on HiDPI displays, but
 # a tone slider (Exposure / Contrast) on the staged path measured ~197ms per
 # tick at 1280 vs ~125ms at 1024 and ~48ms at 640 (M-series, 2026-12-19), far
 # over the 80ms slider throttle. So the edge actually used adapts to the tick
@@ -26059,7 +26059,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
             import cv2
 
-            from raw_adjustments import _kelvin_to_rgb
+            from raw_adjustments import wb_reference_temperature, wb_temperature_rb_gains
 
             inv_g = 1.0 / 2.222
             f = 2.0 ** (
@@ -26070,11 +26070,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             t_new = float(adj.get("Temperature", 0.0))
             t_old = float(last_adj.get("Temperature", 0.0))
             if t_new > 1000.0 and t_old > 1000.0 and abs(t_new - t_old) > 0.5:
-                rn, gn, bn = _kelvin_to_rgb(t_new)
-                ro, go, bo = _kelvin_to_rgb(t_old)
-                if min(gn, go, ro, bo) > 1e-5:
-                    gains[0] *= ((rn / ro) / (gn / go)) ** inv_g
-                    gains[2] *= ((bn / bo) / (gn / go)) ** inv_g
+                ref = wb_reference_temperature(adj)
+                rn, bn = wb_temperature_rb_gains(t_new, ref)
+                ro, bo = wb_temperature_rb_gains(t_old, ref)
+                if min(ro, bo) > 1e-5:
+                    gains[0] *= (rn / ro) ** inv_g
+                    gains[2] *= (bn / bo) ** inv_g
             tint_new = float(adj.get("Tint", 0.0))
             tint_old = float(last_adj.get("Tint", 0.0))
             if abs(tint_new - tint_old) > 1e-4:

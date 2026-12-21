@@ -1030,7 +1030,7 @@ an unrelated "bookmark for sharing" star icon in the toolbar
 `xml.etree.ElementTree`, but it only ever touches the Camera-Raw-Settings
 namespace:
 ```python
-CRS_NS = "http://adobe.com/camera-raw-settings/1.0/"
+CRS_NS = "http://ns.adobe.com/camera-raw-settings/1.0/"
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 X_NS = "adobe:ns:meta/"
 ```

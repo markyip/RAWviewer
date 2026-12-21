@@ -32,11 +32,11 @@ END = "/></rdf:RDF></x:xmpmeta>"
 
 d = tempfile.mkdtemp(prefix="xmp_t_")
 try:
-    def fresh(name, attrs):
+    def fresh(name, attrs, uri="http://ns.adobe.com/"):
         img = os.path.join(d, name + ".CR3")
         open(img, "wb").write(b"\0" * 64)
         xmp = os.path.join(d, name + ".xmp")
-        open(xmp, "w").write(HDR + attrs + END)
+        open(xmp, "w").write(HDR.replace("http://adobe.com/", uri) + attrs + END)
         RA._XMP_ROOT_CACHE.clear()
         return img, xmp
 
@@ -78,7 +78,7 @@ try:
     print("  OK   RAWviewer writes Adobe-semantics crop / WB / NR flags and round-trips")
 
     # Legacy RAWviewer sidecar: inset semantics, no HasCrop / marker
-    img, xmp = fresh("legacy", 'crs:CropRight="0.1" crs:CropBottom="0.2" crs:Exposure2012="0.3"')
+    img, xmp = fresh("legacy", 'crs:CropRight="0.1" crs:CropBottom="0.2" crs:Exposure2012="0.3"', uri="http://adobe.com/")
     a = RA.load_adjustments_for_file(img)
     assert abs(a["CropRight"] - 0.1) < 1e-6 and abs(a["CropBottom"] - 0.2) < 1e-6
     print("  OK   legacy RAWviewer inset sidecars load unchanged")

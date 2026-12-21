@@ -77,6 +77,10 @@ MASK_ACTIVE_INDEX_KEY = "_mask_layers_active_index"
 SUPPORTED_ADJUSTMENT_KEYS = (
     "Exposure2012",
     "Contrast2012",
+    # Regional linear gain, same math as the global sliders
+    # (raw_pv2012.apply_regional_linear_exposure) limited to the layer.
+    "Highlights2012",
+    "Shadows2012",
     "Temperature",
     "Tint",
     "Saturation",
@@ -165,7 +169,8 @@ def _apply_layer_adjustments(
     Contrast use a local approximation here (Contrast2012 is normally
     folded into the global PV2012 tone LUT, out of scope per the module
     docstring). Order mirrors the global pipeline: WB -> exposure ->
-    contrast -> saturation/vibrance -> dehaze -> HSL -> detail.
+    contrast -> highlights/shadows -> saturation/vibrance -> dehaze -> HSL
+    -> detail.
     """
     from raw_edit_pipeline import _apply_saturation_vibrance, _apply_wb_tint
     from raw_effects import apply_dehaze
@@ -195,6 +200,20 @@ def _apply_layer_adjustments(
     if abs(contrast) > 1e-4:
         factor = 1.0 + (contrast / 100.0)
         out = (out - 0.5) * factor + 0.5
+
+    shadows = float(adjustments.get("Shadows2012", 0.0))
+    highlights = float(adjustments.get("Highlights2012", 0.0))
+    if abs(shadows) > 1e-4 or abs(highlights) > 1e-4:
+        from raw_pv2012 import apply_regional_linear_exposure
+        from raw_tone_recovery import _luminance
+
+        # Plain per-pixel luminance as the region mask (not the global
+        # path's local base layer), so the result doesn't depend on the
+        # layer's ROI strip and matches the Android shader.
+        lum = _luminance(out).astype(np.float32, copy=False)
+        out, _gain = apply_regional_linear_exposure(
+            out, shadows, highlights, fast=preview, shadow_mask_lum=lum
+        )
 
     saturation = float(adjustments.get("Saturation", 0.0))
     vibrance = float(adjustments.get("Vibrance", 0.0))

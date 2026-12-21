@@ -282,8 +282,12 @@ class RawviewerMcpService:
         photo = self._photo(path)
         if not name or not str(name).strip():
             raise McpToolError("Preset name is required")
+        from raw_adjustments import AS_SHOT_TEMP_KEY
+
+        current = self._adj(photo)
+        as_shot = current.get(AS_SHOT_TEMP_KEY)
         try:
-            preset = load_preset_adjustments(str(name).strip())
+            preset = load_preset_adjustments(str(name).strip(), as_shot=as_shot)
         except FileNotFoundError as exc:
             raise McpToolError(f"Preset not found: {name}") from exc
         try:
@@ -298,10 +302,6 @@ class RawviewerMcpService:
             preset.pop(HEAL_MASK_KEY, None)
         except Exception:
             pass
-        from raw_adjustments import AS_SHOT_TEMP_KEY
-
-        current = self._adj(photo)
-        as_shot = current.get(AS_SHOT_TEMP_KEY)
         preset.pop(AS_SHOT_TEMP_KEY, None)
         merged = dict(DEFAULT_ADJUSTMENTS)
         merged.update(preset)

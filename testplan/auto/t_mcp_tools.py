@@ -187,7 +187,7 @@ def main() -> int:
 
     import raw_xmp_presets
 
-    def _fake_preset(name: str):
+    def _fake_preset(name: str, as_shot=None):
         return {**DEFAULT_ADJUSTMENTS, "Exposure2012": 0.25}
 
     raw_xmp_presets.load_preset_adjustments = _fake_preset  # type: ignore

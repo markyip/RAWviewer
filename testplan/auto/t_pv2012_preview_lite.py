@@ -110,14 +110,37 @@ def main() -> int:
         "render_adjust_preview_uint8 lite is uint8",
         out is not None and out.dtype == np.uint8,
     )
+    # The edit base is shared by every render of a photo: no slider may change it.
+    import rawviewer_core_bridge as bridge
+    from raw_adjustments import DEFAULT_ADJUSTMENTS
+
+    shared = np.random.default_rng(0).random((60, 80, 3), dtype=np.float32) * 0.5
+    pristine = shared.copy()
+    real_wb = bridge.rust_wb_exposure_db_f32
+    try:
+        for kernel, fn in (("native", real_wb), ("numpy", lambda *a, **k: None)):
+            bridge.rust_wb_exposure_db_f32 = fn
+            for key, val in (("Exposure2012", 0.7), ("Tint", 20.0), ("Shadows2012", 50.0)):
+                for lite in (False, True):
+                    render_adjust_preview_uint8(
+                        shared, {**DEFAULT_ADJUSTMENTS, key: val}, PreviewStageCache(), preview_lite=lite
+                    )
+                    check(
+                        f"{key} leaves the shared edit base alone ({kernel} WB, lite={lite})",
+                        np.array_equal(shared, pristine),
+                    )
+                    shared[:] = pristine
+    finally:
+        bridge.rust_wb_exposure_db_f32 = real_wb
+
     main_py = os.path.join(
         os.path.dirname(__file__), "..", "..", "src", "main.py"
     )
     with open(main_py, "r", encoding="utf-8") as f:
         main_src = f.read()
     check(
-        "_ADJUST_FAST_PREVIEW_MAX_EDGE is 1280",
-        "_ADJUST_FAST_PREVIEW_MAX_EDGE = 1280" in main_src,
+        "_ADJUST_FAST_PREVIEW_MAX_EDGE is 1600",
+        "_ADJUST_FAST_PREVIEW_MAX_EDGE = 1600" in main_src,
     )
 
     print(f"\n{len(FAILURES)} failure(s)")

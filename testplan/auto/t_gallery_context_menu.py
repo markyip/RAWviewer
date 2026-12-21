@@ -88,6 +88,8 @@ def _stub_viewer(selected=None):
     v._selected = list(selected or [])
     v.messages = []
     v.epoch_bumps = 0
+    v._ui_tr = lambda text, *a, **k: text
+    v._ui_tip = lambda text, *a, **k: text
 
     v.status_bar = types.SimpleNamespace(
         showMessage=lambda msg, *a, **k: v.messages.append(msg)

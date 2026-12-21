@@ -128,11 +128,9 @@ def _apply_wb_tint(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
     g_mul = 1.0
     b_mul = 1.0
     if temp_val > 1000.0 and abs(temp_val - ref_temp) > 1.0:
-        r_tgt, g_tgt, b_tgt = _kelvin_to_rgb(temp_val)
-        r_ref, g_ref, b_ref = _kelvin_to_rgb(ref_temp)
-        if g_ref > 1e-5 and g_tgt > 1e-5:
-            r_mul = (r_tgt / r_ref) / (g_tgt / g_ref)
-            b_mul = (b_tgt / b_ref) / (g_tgt / g_ref)
+        from raw_adjustments import wb_temperature_rb_gains
+
+        r_mul, b_mul = wb_temperature_rb_gains(temp_val, ref_temp)
     elif abs(temp_val) > 1e-4 and temp_val <= 1000.0:
         scale = temp_val / 100.0
         r_mul = 1.0 + scale * 0.1
@@ -150,13 +148,8 @@ def _apply_wb_tint(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
                 return rust_out
         except Exception:
             pass
-    if abs(r_mul - 1.0) >= 1e-7:
-        img[:, :, 0] *= r_mul
-    if abs(g_mul - 1.0) >= 1e-7:
-        img[:, :, 1] *= g_mul
-    if abs(b_mul - 1.0) >= 1e-7:
-        img[:, :, 2] *= b_mul
-    return img
+    # A new array, like the Rust kernel: img can be the shared edit base.
+    return img * np.array([r_mul, g_mul, b_mul], dtype=np.float32)
 
 
 def _apply_saturation_vibrance(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
@@ -934,7 +927,10 @@ def process_linear_edit_buffer_staged(
 
                 exp_val = float(merged.get("Exposure2012", 0.0))
                 if abs(exp_val) > 1e-4:
-                    img *= 2.0 ** exp_val
+                    # Not in place: with nothing before it to copy, img still IS
+                    # the shared edit base, and every Exposure change would
+                    # stack on the last one.
+                    img = img * np.float32(2.0 ** exp_val)
 
                 mask = _resolve_db_mask(merged)
                 if mask is not None:

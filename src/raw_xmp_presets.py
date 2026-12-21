@@ -97,8 +97,27 @@ def rename_managed_preset(old_name: str, new_name: str) -> str:
     return wanted
 
 
-def load_preset_adjustments(name: str) -> Dict[str, float]:
-    """Load global edit settings from a managed preset basename."""
-    from raw_adjustments import load_adjustments_from_xmp
+def load_preset_adjustments(name: str, as_shot: float | None = None) -> Dict[str, float]:
+    """Load global edit settings from a managed preset basename.
 
-    return load_adjustments_from_xmp(managed_preset_path(name))
+    Pass the target photo's ``as_shot`` reference: a preset saved by an older
+    RAWviewer stores Temperature in the old, reversed direction and is
+    converted against it, exactly as that photo's own sidecar would be.
+    """
+    from raw_adjustments import (
+        legacy_temperature_to_current,
+        load_adjustments_from_xmp,
+        parse_xmp_adjustments,
+        xmp_temperature_is_legacy,
+    )
+
+    path = managed_preset_path(name)
+    adj = load_adjustments_from_xmp(path)
+    if (
+        as_shot
+        and float(as_shot) > 0
+        and "Temperature" in parse_xmp_adjustments(path)
+        and xmp_temperature_is_legacy(path, rv_only=True)
+    ):
+        adj["Temperature"] = legacy_temperature_to_current(float(adj["Temperature"]), float(as_shot))
+    return adj

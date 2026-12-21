@@ -1547,13 +1547,23 @@ class PersistentThumbnailCache:
             if key in self._rekey_misses:
                 return None
         try:
+            basename = os.path.basename(file_path).lower()
+            # Rows are committed in batches: a tile cached moments before the
+            # move is still pending under its old path. Commit it first, or the
+            # lookup misses and the path is remembered as uncached for good.
+            with self.lock:
+                if any(
+                    p[0] == file_size and p[1] == file_mtime
+                    and os.path.basename(str(old)).lower() == basename
+                    for old, p in self._pending_puts.items()
+                ):
+                    self._flush_locked()
             conn = self._get_connection()
             rows = conn.execute(
                 "SELECT file_path, cache_file FROM thumbnail_cache "
                 "WHERE file_size = ? AND file_mtime = ?",
                 (file_size, file_mtime),
             ).fetchall()
-            basename = os.path.basename(file_path).lower()
             for old_path, cache_file in rows:
                 if os.path.basename(str(old_path)).lower() != basename:
                     continue

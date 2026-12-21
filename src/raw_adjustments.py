@@ -5,6 +5,7 @@ Applies Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Temp, Tint, Sat
 
 from __future__ import annotations
 
+import math
 import os
 from rawpy_gil import rawpy_imread_warm
 import tempfile
@@ -214,7 +215,10 @@ def recovery_baseline_slider_hints() -> dict[str, float]:
 def is_pv2012_tone_slider(key: str) -> bool:
     return key in _PV2012_TONE_SLIDER_KEYS
 
-CRS_NS = "http://adobe.com/camera-raw-settings/1.0/"
+CRS_NS = "http://ns.adobe.com/camera-raw-settings/1.0/"
+# What RAWviewer wrote until 2026-12-21: missing the "ns.", so Lightroom never
+# saw our edits nor we its. Still read (_normalize_crs_namespace), never written.
+OLD_CRS_NS = "http://adobe.com/camera-raw-settings/1.0/"
 # RAWviewer's own develop keys (no Adobe equivalent) live in a private
 # namespace so they can never clash with a current or future Adobe name.
 # Sidecars written before 3.2 kept them under crs:; both are read.
@@ -590,6 +594,73 @@ _XMP_ROOT_CACHE_MAX = 8
 _XMP_ROOT_CACHE_LOCK = threading.Lock()
 
 
+_OLD_CRS_FLAG = "rawviewer-old-crs"  # on a cached (never written) root only
+_WB_LOCALS = ("WhiteBalance", "Temperature", "Tint")
+_CROP_LOCALS = ("HasCrop", "CropLeft", "CropTop", "CropRight", "CropBottom", "CropAngle")
+
+
+def _top_descriptions(root) -> list:
+    """The photo's own rdf:Description elements (direct children of rdf:RDF).
+
+    Lightroom nests more of them inside crs:Look and its masks, with their own
+    Exposure2012 / ToneCurvePV2012; those are not the photo's settings.
+    """
+    out = []
+    for el in root.iter():
+        if isinstance(el.tag, str) and el.tag.split("}")[-1] == "RDF":
+            out += [c for c in el if isinstance(c.tag, str) and c.tag.split("}")[-1] == "Description"]
+    return out
+
+
+def _process_version(value) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _normalize_crs_namespace(root) -> bool:
+    """Move OLD_CRS_NS settings to Adobe's namespace in place; True if there were any.
+
+    A file can hold both (Lightroom's settings plus an older RAWviewer's). For
+    a key in both, the old one wins: it is what RAWviewer has been showing.
+    Crop and white balance are each taken as a whole, since their keys only
+    mean something together. Android's XmpSidecar.normalizeCrs is the same rule.
+    """
+    old, new = "{" + OLD_CRS_NS + "}", "{" + CRS_NS + "}"
+    descs = _top_descriptions(root)
+    names = set()
+    marked = False
+    for d in descs:
+        names.update(k[len(old):] for k in d.attrib if k.startswith(old))
+        names.update(c.tag[len(old):] for c in d if isinstance(c.tag, str) and c.tag.startswith(old))
+        marked = marked or "{" + RV_NS + "}" + TEMPERATURE_FORMAT_KEY in d.attrib
+    if not names:
+        return False
+    drop = set(names)
+    if names & set(_CROP_LOCALS):
+        drop.update(_CROP_LOCALS)
+    # Without the direction marker a kept Adobe Temperature would be taken for
+    # one of our old, reversed ones.
+    if names & set(_WB_LOCALS) or not marked:
+        drop.update(_WB_LOCALS)
+    adobe_pv = max((_process_version(d.get(new + "ProcessVersion")) for d in descs), default=0.0)
+    for d in descs:
+        for k in [k for k in d.attrib if k.startswith(new) and k[len(new):] in drop]:
+            if k != new + "ProcessVersion":
+                del d.attrib[k]
+        for c in [c for c in d if isinstance(c.tag, str) and c.tag.startswith(new) and c.tag[len(new):] in drop]:
+            d.remove(c)
+        for k in [k for k in d.attrib if k.startswith(old)]:
+            v = d.attrib.pop(k)
+            if k != old + "ProcessVersion" or _process_version(v) > adobe_pv:
+                d.set(new + k[len(old):], v)
+        for c in d:
+            if isinstance(c.tag, str) and c.tag.startswith(old):
+                c.tag = new + c.tag[len(old):]
+    return True
+
+
 def _cached_xmp_root(xmp_path: str):
     """Parsed root element for a sidecar, memoised on (mtime_ns, size).
 
@@ -616,6 +687,8 @@ def _cached_xmp_root(xmp_path: str):
             return hit[1]
     try:
         root = ET.parse(xmp_path).getroot()
+        if _normalize_crs_namespace(root):
+            root.set(_OLD_CRS_FLAG, "1")
     except Exception:
         return None
     with _XMP_ROOT_CACHE_LOCK:
@@ -1051,7 +1124,7 @@ def _parse_point_curve_from_xmp(xmp_path: str, tag_name: str) -> str:
             "rdf": RDF_NS,
             "crs": CRS_NS,
         }
-        for desc in root.findall(".//rdf:Description", ns):
+        for desc in _top_descriptions(root):
             for child in desc:
                 tag = child.tag
                 local_key = tag.split("}")[-1] if "}" in tag else tag.split(":")[-1]
@@ -1099,8 +1172,7 @@ def _parse_crs_child_text_from_xmp(xmp_path: str, local_name: str) -> str:
         root = _cached_xmp_root(xmp_path)
         if root is None:
             return ""
-        ns = {"rdf": RDF_NS, "crs": CRS_NS}
-        for desc in root.findall(".//rdf:Description", ns):
+        for desc in _top_descriptions(root):
             for child in desc:
                 tag = child.tag
                 local_key = tag.split("}")[-1] if "}" in tag else tag.split(":")[-1]
@@ -1127,8 +1199,7 @@ def _parse_crs_string_from_xmp(xmp_path: str, local_name: str) -> str:
         root = _cached_xmp_root(xmp_path)
         if root is None:
             return ""
-        ns = {"rdf": RDF_NS, "crs": CRS_NS}
-        for desc in root.findall(".//rdf:Description", ns):
+        for desc in _top_descriptions(root):
             for key, val in desc.attrib.items():
                 local_key = key.split("}")[-1] if "}" in key else key.split(":")[-1]
                 if local_key == local_name and val:
@@ -1141,6 +1212,79 @@ def _parse_crs_string_from_xmp(xmp_path: str, local_name: str) -> str:
     except Exception:
         pass
     return ""
+
+
+def xmp_temperature_is_legacy(xmp_path: str, *, rv_only: bool = False) -> bool:
+    """True when the sidecar's Kelvin Temperature uses RAWviewer's old direction.
+
+    Sidecars written since the flip carry rv:RVTemperatureFormat. Without it,
+    a sidecar is RAWviewer-authored (old direction) when it has any rv: key
+    (every RAWviewer develop write adds rv:CameraMatch), or uses OLD_CRS_NS
+    (only RAWviewer did) and lacks crs:HasCrop; anything else is Adobe's own
+    and already uses Lightroom's direction. A Lightroom sidecar later re-saved by
+    an old RAWviewer is indistinguishable from a RAWviewer one and is treated
+    as RAWviewer's.
+
+    ``rv_only`` drops the missing-HasCrop rule, for preset files: Lightroom
+    presets usually carry no crop settings at all.
+    """
+    if not xmp_path or not os.path.isfile(xmp_path):
+        return False
+    try:
+        root = _cached_xmp_root(xmp_path)
+    except Exception:
+        return False
+    if root is None:
+        return False
+    rv_prefix = "{" + RV_NS + "}"
+    has_rv = False
+    has_crop_flag = False
+    for el in root.iter():
+        if isinstance(el.tag, str) and el.tag.startswith(rv_prefix):
+            if el.tag[len(rv_prefix):] == TEMPERATURE_FORMAT_KEY:
+                return False
+            has_rv = True
+        for key in el.attrib:
+            if key.startswith(rv_prefix):
+                if key[len(rv_prefix):] == TEMPERATURE_FORMAT_KEY:
+                    return False
+                has_rv = True
+            elif key == "{" + CRS_NS + "}HasCrop":
+                has_crop_flag = True
+    return has_rv or (not rv_only and not has_crop_flag and root.get(_OLD_CRS_FLAG) is not None)
+
+
+def _convert_legacy_mask_temperatures(serial: str) -> str:
+    """Rewrite old-direction mask Temperatures (absolute K, 5500 neutral) in RVMaskLayers JSON."""
+    import json
+
+    try:
+        data = json.loads(serial)
+    except Exception:
+        return serial
+    neutral = float(DEFAULT_ADJUSTMENTS["Temperature"])
+    changed = False
+
+    def walk(node):
+        nonlocal changed
+        if isinstance(node, dict):
+            adjs = node.get("adjustments")
+            if isinstance(adjs, dict) and "Temperature" in adjs:
+                try:
+                    t = float(adjs["Temperature"])
+                except (TypeError, ValueError):
+                    t = 0.0
+                if t > 1000.0:
+                    adjs["Temperature"] = legacy_temperature_to_current(t, neutral)
+                    changed = True
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data)
+    return json.dumps(data) if changed else serial
 
 
 def load_adjustments_from_xmp(xmp_path: str) -> Dict[str, float]:
@@ -1187,6 +1331,8 @@ def load_adjustments_from_xmp(xmp_path: str) -> Dict[str, float]:
 
     mask_layers_serial = parse_mask_layers_from_xmp(xmp_path)
     if mask_layers_serial:
+        if xmp_temperature_is_legacy(xmp_path):
+            mask_layers_serial = _convert_legacy_mask_temperatures(mask_layers_serial)
         adj[MASK_LAYERS_KEY] = mask_layers_serial
     from raw_lut import LUT_NAME_KEY, LUT_SPACE_DEFAULT, LUT_SPACE_KEY
 
@@ -1245,6 +1391,12 @@ def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
         has_xmp_temp = "Temperature" in parse_xmp_adjustments(xmp_path)
         parsed = load_adjustments_from_xmp(xmp_path)
         parsed.pop(AS_SHOT_TEMP_KEY, None)
+        if has_xmp_temp and xmp_temperature_is_legacy(xmp_path):
+            # Old RAWviewer direction: convert against this photo's as-shot
+            # reference so the photo looks exactly as it did.
+            parsed["Temperature"] = legacy_temperature_to_current(
+                float(parsed.get("Temperature", as_shot)), as_shot
+            )
         adj.update(parsed)
         # Edits authored before Camera Match existed (crs:CameraMatch absent
         # but other edits present) keep the look they were made with.
@@ -1306,6 +1458,76 @@ def wb_reference_temperature(adj: Dict[str, float] | None) -> float:
     return float(adj.get(AS_SHOT_TEMP_KEY, DEFAULT_ADJUSTMENTS["Temperature"]))
 
 
+# Marks a sidecar whose crs:Temperature (Kelvin) uses Lightroom's direction:
+# a LOWER value cools the image (it names a warmer light to correct for).
+# RAWviewer sidecars without it were written with the reversed direction
+# (lower = warmer) and are converted on read; see legacy_temperature_to_current.
+TEMPERATURE_FORMAT_KEY = "RVTemperatureFormat"
+TEMPERATURE_FORMAT_CURRENT = "2"
+
+
+# Kelvin range of the Temperature slider; also the domain the light-colour
+# model (_kelvin_to_rgb) is evaluated on for WB gains.
+WB_TEMPERATURE_MIN = 2000.0
+WB_TEMPERATURE_MAX = 12000.0
+
+
+def wb_temperature_reflect(temp: float, ref_temp: float) -> float:
+    """Reflect ``temp`` about ``ref_temp`` within [WB_TEMPERATURE_MIN, WB_TEMPERATURE_MAX].
+
+    Log-linear on each side: [ref, max] maps onto [ref, min] and back, so the
+    map is its own inverse and never leaves the slider range (where the light
+    colour model is well behaved, even for a 3000 K tungsten reference).
+    """
+    lo, hi = WB_TEMPERATURE_MIN, WB_TEMPERATURE_MAX
+    ref = min(max(float(ref_temp), lo * 1.001), hi / 1.001)
+    t = min(max(float(temp), lo), hi)
+    if t >= ref:
+        frac = math.log(t / ref) / math.log(hi / ref)
+        return ref * (lo / ref) ** frac
+    frac = math.log(ref / t) / math.log(ref / lo)
+    return ref * (hi / ref) ** frac
+
+
+def wb_temperature_rb_gains(temp: float, ref_temp: float) -> tuple[float, float]:
+    """R and B gains (G = 1) for an absolute Kelvin Temperature vs the reference.
+
+    Lightroom direction: Temperature names the light being corrected for, so a
+    value below the reference cools the image and above warms it. Implemented
+    as the original light-colour ratio evaluated at the reflected Kelvin
+    (wb_temperature_reflect): the slider reaches exactly the looks it always
+    could, in the opposite direction, and old sidecars convert exactly
+    (legacy_temperature_to_current). Android's ColorTemperature.kt matches.
+    """
+    ref = float(ref_temp)
+    t = float(temp)
+    if t <= 1e-6 or ref <= 1e-6 or abs(t - ref) <= 0.5:
+        return 1.0, 1.0
+    eff = wb_temperature_reflect(t, ref)
+    r_tgt, g_tgt, b_tgt = _kelvin_to_rgb(eff)
+    r_ref, g_ref, b_ref = _kelvin_to_rgb(ref)
+    if g_ref <= 1e-5 or g_tgt <= 1e-5:
+        return 1.0, 1.0
+    return (r_tgt / r_ref) / (g_tgt / g_ref), (b_tgt / b_ref) / (g_tgt / g_ref)
+
+
+def legacy_temperature_to_current(temp: float, ref_temp: float) -> float:
+    """Convert a pre-RVTemperatureFormat Kelvin value so it renders the same.
+
+    Old sidecars used the light-colour ratio at ``temp`` directly (the slider
+    kept it within 2000-12000 K); the current formula evaluates it at the
+    reflected Kelvin, and the reflection is its own inverse, so this is exact.
+    Relative values (<= 1000, non-RAW) already used Lightroom's direction.
+    """
+    t = float(temp)
+    ref = float(ref_temp)
+    if t <= 1000.0 or ref <= 0.0:
+        return t
+    if abs(t - ref) <= 0.5:
+        return t
+    return round(wb_temperature_reflect(t, ref), 1)
+
+
 def is_neutral_wb(adj: Dict[str, float] | None) -> bool:
     if not adj:
         return True
@@ -1333,32 +1555,30 @@ def solve_white_balance_from_sample(
     g = max(float(g), 1e-6)
     b = max(float(b), 1e-6)
     ref_temp = float(ref_temp) if ref_temp and ref_temp > 0 else DEFAULT_ADJUSTMENTS["Temperature"]
-    r_ref, g_ref, b_ref = _kelvin_to_rgb(ref_temp)
 
     def rb_scale_ratio(t: float) -> float:
-        r_t, g_t, b_t = _kelvin_to_rgb(t)
-        scale_r = (r_t / r_ref) / (g_t / g_ref)
-        scale_b = (b_t / b_ref) / (g_t / g_ref)
+        scale_r, scale_b = wb_temperature_rb_gains(t, ref_temp)
         return scale_r / scale_b
 
+    # Neutral needs r*scale_r == b*scale_b, i.e. scale_r/scale_b == b/r. In
+    # Lightroom's direction the R/B gain ratio RISES with Temperature.
     target = b / r
     lo, hi = 2000.0, 12000.0
-    ratio_lo, ratio_hi = rb_scale_ratio(lo), rb_scale_ratio(hi)  # monotonically decreasing
-    if target >= ratio_lo:
+    ratio_lo, ratio_hi = rb_scale_ratio(lo), rb_scale_ratio(hi)
+    if target <= ratio_lo:
         temperature = lo
-    elif target <= ratio_hi:
+    elif target >= ratio_hi:
         temperature = hi
     else:
         for _ in range(40):
             mid = (lo + hi) / 2.0
-            if rb_scale_ratio(mid) > target:
+            if rb_scale_ratio(mid) < target:
                 lo = mid
             else:
                 hi = mid
         temperature = (lo + hi) / 2.0
 
-    r_t, g_t, b_t = _kelvin_to_rgb(temperature)
-    scale_r = (r_t / r_ref) / (g_t / g_ref)
+    scale_r, _scale_b = wb_temperature_rb_gains(temperature, ref_temp)
     final_r = r * scale_r
     tint = ((1.0 - final_r / g) / 0.1) * 150.0 if g > 1e-6 else 0.0
     tint = max(-150.0, min(150.0, tint))
@@ -1524,17 +1744,11 @@ def parse_xmp_adjustments(xmp_path: str) -> dict[str, float]:
         if root is None:
             return adjustments
 
-        ns = {
-            'rdf': 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
-            'x': 'adobe:ns:meta/',
-            'crs': 'http://adobe.com/camera-raw-settings/1.0/'
-        }
-        
         # crs: first, then rv: (RAWviewer's own keys; wins over a legacy
         # crs: copy of the same key).
         for want_uri, want_prefix in ((CRS_NS, 'crs'), (RV_NS, 'rv')):
             # 1. Attributes on rdf:Description elements
-            for desc in root.findall('.//rdf:Description', ns):
+            for desc in _top_descriptions(root):
                 for key, val in desc.attrib.items():
                     local_key = key
                     if '}' in key:
@@ -1558,7 +1772,7 @@ def parse_xmp_adjustments(xmp_path: str) -> dict[str, float]:
                         pass
 
             # 2. Child elements under rdf:Description
-            for desc in root.findall('.//rdf:Description', ns):
+            for desc in _top_descriptions(root):
                 for child in desc:
                     tag = child.tag
                     local_key = tag
@@ -1572,7 +1786,11 @@ def parse_xmp_adjustments(xmp_path: str) -> dict[str, float]:
                             continue
                     elif want_prefix != 'crs':
                         continue
-                    if child.text:
+                    if child.text and child.text.strip():
+                        if want_prefix == 'rv':
+                            strings[local_key] = child.text.strip()
+                        else:
+                            strings.setdefault(local_key, child.text.strip())
                         try:
                             adjustments[local_key] = float(child.text.strip())
                         except ValueError:
@@ -1640,6 +1858,7 @@ _OUR_CRS_ATTR_LOCALS = frozenset(RELEVANT_ADJUSTMENT_KEYS) | frozenset(
         "LuminanceSmoothing",
         "LensProfileEnable",
         _RV_CROP_FORMAT_KEY,
+        TEMPERATURE_FORMAT_KEY,
     }
 )
 _OUR_CRS_CHILD_LOCALS = frozenset(
@@ -1672,6 +1891,7 @@ _RV_ONLY_LOCALS = frozenset(
         "LensCorrectionEnabled",  # Adobe alias LensProfileEnable stays crs:
         "LuminanceNoiseReduction",  # Adobe alias LuminanceSmoothing stays crs:
         _RV_CROP_FORMAT_KEY,
+        TEMPERATURE_FORMAT_KEY,
         "DodgeBurnMask",
         "SpotHealMask",
         "RVMaskLayers",
@@ -1735,7 +1955,10 @@ def _strip_our_crs_fields(desc: ET.Element) -> None:
             desc.remove(child)
     for child in list(desc):
         local = _crs_local_name(child.tag)
-        if local not in _OUR_CRS_CHILD_LOCALS:
+        # Some tools write the sliders as elements; left behind, they would
+        # override the attributes written next.
+        slider = local in _OUR_CRS_ATTR_LOCALS and len(child) == 0
+        if local not in _OUR_CRS_CHILD_LOCALS and not slider:
             continue
         if child.tag.startswith(f"{{{CRS_NS}}}") or (
             not child.tag.startswith("{") and local in _OUR_CRS_CHILD_LOCALS
@@ -1841,6 +2064,7 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
     if os.path.isfile(xmp_path):
         try:
             root = ET.parse(xmp_path).getroot()
+            _normalize_crs_namespace(root)
         except Exception:
             root = None
 
@@ -1852,14 +2076,16 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
                 os.remove(xmp_path)
             return
         desc = _find_or_create_rdf_description(root)
-        _strip_our_crs_fields(desc)
+        descs = _top_descriptions(root) or [desc]
+        for d in descs:
+            _strip_our_crs_fields(d)
         rating_attr = f"{{{XMP_NS}}}Rating"
         if existing_rating > 0:
             desc.set(rating_attr, str(existing_rating))
         # else: leave xmp:Rating as found. A Bridge/Lightroom reject is "-1",
         # which RAWviewer reads as 0; popping it here silently un-rejected
         # the photo whenever its edits were reset.
-        if not _sidecar_has_foreign_content(desc) and existing_rating <= 0:
+        if not any(_sidecar_has_foreign_content(d) for d in descs) and existing_rating <= 0:
             if os.path.isfile(xmp_path):
                 os.remove(xmp_path)
             return
@@ -1875,11 +2101,15 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
         desc = _find_or_create_rdf_description(root)
 
     # Replace our fields in place; leave Look / masks / Grain / etc. alone.
-    _strip_our_crs_fields(desc)
-
     from raw_pv2012 import PROCESS_VERSION, TONE_CURVE_NAME_2012
 
-    desc.set(f"{{{CRS_NS}}}ProcessVersion", PROCESS_VERSION)
+    # Never downgrade Lightroom's process version: its masks and Look need it.
+    descs = _top_descriptions(root) or [desc]
+    versions = [PROCESS_VERSION] + [d.get(f"{{{CRS_NS}}}ProcessVersion") for d in descs]
+    for d in descs:
+        _strip_our_crs_fields(d)
+
+    desc.set(f"{{{CRS_NS}}}ProcessVersion", max(versions, key=_process_version))
     desc.set(f"{{{CRS_NS}}}ToneCurveName2012", TONE_CURVE_NAME_2012)
     if existing_rating > 0:
         desc.set(f"{{{XMP_NS}}}Rating", str(existing_rating))
@@ -1929,6 +2159,10 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
         if not has_geometry({k: v for k, v in merged.items() if k not in insets}):
             desc.set(f"{{{CRS_NS}}}HasCrop", "True")
         desc.set(f"{{{RV_NS}}}{_RV_CROP_FORMAT_KEY}", "2")
+
+    # Every develop write states its Temperature direction, so a sidecar is
+    # only ever converted once (see TEMPERATURE_FORMAT_KEY).
+    desc.set(f"{{{RV_NS}}}{TEMPERATURE_FORMAT_KEY}", TEMPERATURE_FORMAT_CURRENT)
 
     # CameraMatch is written even at its default (on): a sidecar with edits
     # but no CameraMatch is read as a pre-Camera-Match edit and loads with it
@@ -2295,11 +2529,9 @@ def _apply_adjustments_to_srgb_core(img: np.ndarray, merged: dict[str, float]) -
     tint_val = float(merged.get("Tint", 0.0))
     ref_temp = wb_reference_temperature(merged)
     if temp_val > 1000.0 and abs(temp_val - ref_temp) > 0.5:
-        r_tgt, g_tgt, b_tgt = _kelvin_to_rgb(temp_val)
-        r_ref, g_ref, b_ref = _kelvin_to_rgb(ref_temp)
-        if g_ref > 1e-5 and g_tgt > 1e-5:
-            img[:, :, 0] *= (r_tgt / r_ref) / (g_tgt / g_ref)
-            img[:, :, 2] *= (b_tgt / b_ref) / (g_tgt / g_ref)
+        r_gain, b_gain = wb_temperature_rb_gains(temp_val, ref_temp)
+        img[:, :, 0] *= r_gain
+        img[:, :, 2] *= b_gain
     elif abs(temp_val) > 1e-4 and temp_val <= 1000.0:
         # Lightroom-style relative offset when not stored as Kelvin
         scale = temp_val / 100.0

@@ -105,7 +105,7 @@ def main() -> int:
                 '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
                 '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
                 '<rdf:Description rdf:about="" '
-                'xmlns:crs="http://adobe.com/camera-raw-settings/1.0/" '
+                'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
                 'crs:GrainAmount="25" crs:LookTable="1"/>\n'
                 "</rdf:RDF></x:xmpmeta>\n"
             )

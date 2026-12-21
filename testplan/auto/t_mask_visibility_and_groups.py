@@ -465,7 +465,8 @@ def main() -> int:
     # Exposure/Contrast under Light, WB and saturation under Color: the same
     # split the Global tab uses.
     by_group = {t: [k for k, *_ in specs] for t, specs in p4._MASK_SLIDER_GROUPS}
-    check("Light holds the tone controls", by_group["Light"] == ["Exposure2012", "Contrast2012"])
+    check("Light holds the tone controls", by_group["Light"]
+          == ["Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012"], str(by_group["Light"]))
     check(
         "Color holds WB and saturation",
         by_group["Color"] == ["Temperature", "Tint", "Saturation", "Vibrance"],

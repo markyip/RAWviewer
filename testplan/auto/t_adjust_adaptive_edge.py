@@ -91,11 +91,12 @@ def test_edge_only_changes_between_drags_and_skips_cold_ticks():
     edge = lambda: max(v._adjust_preview_base_rgb_fast.shape[:2])
     cost = lambda e, at1280: at1280 * (e / 1280.0) ** 2
 
-    assert edge() == 1280
+    ceiling = M._ADJUST_FAST_PREVIEW_MAX_EDGE
+    assert edge() == ceiling
     tick(900.0)  # cold first tick: ignored
     for _ in range(12):  # Exposure drag: ~197ms at 1280
         tick(cost(edge(), 197.0))
-        assert edge() == 1280, "lite ticks must never swap the base"
+        assert edge() == ceiling, "lite ticks must never swap the base"
     tick(300.0, lite=False)  # release -> settle lands -> apply
     assert edge() == 1024, edge()  # floor
     assert Cache.resets == 1
@@ -104,7 +105,7 @@ def test_edge_only_changes_between_drags_and_skips_cold_ticks():
         tick(20.0)
     assert edge() == 1024
     tick(300.0, lite=False)
-    assert edge() == 1280, edge()  # grew back (1.25x step, capped)
+    assert edge() == 1280, edge()  # grew back one 1.25x step
     tick(300.0, lite=False)  # a second settle with nothing pending: no-op
     assert edge() == 1280 and Cache.resets == 2
 

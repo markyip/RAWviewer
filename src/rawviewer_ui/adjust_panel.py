@@ -4538,12 +4538,12 @@ class ImageAdjustPanelWidget(QWidget):
             from raw_dodge_burn import MASK_KEY
             from raw_xmp_presets import load_preset_adjustments
 
-            preset = load_preset_adjustments(name)
+            current = self.get_adjustments()
+            as_shot = current.get(AS_SHOT_TEMP_KEY)
+            preset = load_preset_adjustments(name, as_shot=as_shot)
         except Exception as exc:
             print(f"[XMP_PRESET] apply failed: {name}: {exc}")
             return
-        current = self.get_adjustments()
-        as_shot = current.get(AS_SHOT_TEMP_KEY)
         # Local paint stays per-image (same as copy/paste settings).
         preset.pop(MASK_KEY, None)
         try:
@@ -5660,7 +5660,8 @@ class ImageAdjustPanelWidget(QWidget):
     # would imply it does something else.
     #
     # This is every adjustment raw_mask_layers can actually apply: the list
-    # is SUPPORTED_ADJUSTMENT_KEYS. Highlights/Shadows/Whites/Blacks are
+    # is SUPPORTED_ADJUSTMENT_KEYS. Highlights/Shadows are the same
+    # scene-linear regional gain as the global sliders; Whites/Blacks are
     # absent because they live in the global PV2012 tone LUT and have no
     # per-region implementation, and Tone Curve is excluded on cost (see
     # the raw_mask_layers docstring).
@@ -5670,6 +5671,8 @@ class ImageAdjustPanelWidget(QWidget):
             (
                 ("Exposure2012", "Exposure", -300, 300, 100.0),
                 ("Contrast2012", "Contrast", -100, 100, 1.0),
+                ("Highlights2012", "Highlights", -100, 100, 1.0),
+                ("Shadows2012", "Shadows", -100, 100, 1.0),
             ),
         ),
         (
