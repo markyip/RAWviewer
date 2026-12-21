@@ -20,6 +20,11 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: "1"
       RAWVIEWER_SIDECAR_ADJUSTMENTS: "0"
+      # Print as it runs and dump the Python stack on a native crash: piped
+      # stdout is block-buffered, so a hard exit otherwise loses every line
+      # (t_raster_ai_denoise exited 1 with an empty log).
+      PYTHONUNBUFFERED: "1"
+      PYTHONFAULTHANDLER: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: prefix-dev/setup-pixi@v0.11.4
