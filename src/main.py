@@ -2767,6 +2767,76 @@ def _adjust_fast_preview_max_edge() -> int:
 # rather than a sky.
 _AI_MASK_MIN_COVERAGE = 0.002
 
+# Default mask names the create tools write. A group whose name is still one
+# of these, or an earlier auto-joined "A + B", can be renamed when another
+# mask joins it. A name the user typed is left alone.
+_MASK_DEFAULT_NAMES = frozenset({
+    "Brush",
+    "Linear Gradient",
+    "Radial Gradient",
+    "Face / Portrait",
+    "Luminance",
+    "Color",
+    "Smart Object",
+    "Subject",
+    "Sky",
+    "Depth",
+    "Blur background",
+    "Background blur",
+    "Face Skin",
+    "Eyes",
+    "Eyebrows",
+    "Lips",
+    "Teeth",
+    "Full Face",
+})
+
+
+def _mask_layer_has_edits(layer) -> bool:
+    """True when a mask carries a non-default adjustment or amount."""
+    adj = getattr(layer, "adjustments", None) or {}
+    for key, value in adj.items():
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            if value:
+                return True
+            continue
+        default = 100.0 if key == "BlurFocus" else 0.0
+        if abs(number - default) > 1e-4:
+            return True
+    try:
+        amount = float(getattr(layer, "amount", 1.0))
+    except (TypeError, ValueError):
+        amount = 1.0
+    return abs(amount - 1.0) > 1e-4
+
+
+def _mask_name_is_default(name: str) -> bool:
+    text = str(name or "").strip()
+    if not text:
+        return True
+    if text in _MASK_DEFAULT_NAMES:
+        return True
+    if text.startswith("Mask ") and text[5:].isdigit():
+        return True
+    parts = [part.strip() for part in text.split(" + ")]
+    return len(parts) > 1 and all(_mask_name_is_default(part) for part in parts)
+
+
+def _mask_group_auto_name(layer) -> str:
+    """Name a group after its parts while the user has not renamed it."""
+    components = getattr(layer, "components", None) or []
+    if components:
+        names = []
+        for comp in components:
+            label = str(getattr(comp, "name", "") or "").strip() or "Mask"
+            names.append(label)
+        return " + ".join(names)
+    name = str(getattr(layer, "name", "") or "").strip()
+    return name if _mask_name_is_default(name) else ""
+
+
 # Layer names match the buttons that make them -- a row called "AI Subject"
 # under a button called "Smart Object" is a puzzle the user has to solve.
 _AI_MASK_LAYER_NAMES = {
@@ -10789,6 +10859,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             self.single_image_adjust_panel.mask_group_requested.connect(
                 self._on_mask_group_requested
+            )
+            self.single_image_adjust_panel.mask_group_undo_requested.connect(
+                self._on_mask_group_undo_requested
             )
             self.single_image_adjust_panel.mask_reorder_requested.connect(
                 self._on_mask_reorder_requested
@@ -26199,14 +26272,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             and 0 <= int(idx) < len(stack.layers)
         )
 
+    def _on_mask_group_undo_requested(self) -> None:
+        """Undo the grouping the mask panel just announced."""
+        self._shortcut_activate_undo()
+        panel = getattr(self, "single_image_adjust_panel", None)
+        hide = getattr(panel, "hide_mask_group_notice", None)
+        if callable(hide):
+            hide()
+
     def _on_mask_group_requested(self, src_index: int, dst_index: int) -> None:
         """Drag one mask onto another: fold the source in as a component.
 
-        The target keeps its adjustments and the source's are DISCARDED --
-        a component holds coverage only, exactly one adjustment set per mask
-        (Lightroom's model). That is a real loss, so it is announced and the
-        source's settings are the only thing that goes; its coverage is
-        preserved in full.
+        A group holds exactly one adjustment set. If the target is still at
+        its defaults, the dragged mask's adjustments move onto the group so
+        the edit the user can already see is kept. If the target already has
+        adjustments, the dragged mask's are discarded and the panel says so.
         """
         panel = getattr(self, "single_image_adjust_panel", None)
         stack = getattr(self, "_mask_layer_stack", None)
@@ -26233,6 +26313,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 source=layer.source,
             )
 
+        previous_name = target.name or ""
+        previous_auto = _mask_group_auto_name(target)
+        target_has_edits = _mask_layer_has_edits(target)
+        source_has_edits = _mask_layer_has_edits(source)
+
         if not target.is_group:
             # Promote the target in place: its own coverage becomes the first
             # component, its adjustments stay on the group.
@@ -26245,7 +26330,25 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         else:
             target.components.append(_as_component(source))
 
-        lost = bool(source.adjustments)
+        transferred = False
+        lost = False
+        if source_has_edits and not target_has_edits:
+            target.adjustments = dict(source.adjustments or {})
+            try:
+                target.amount = float(source.amount)
+            except (TypeError, ValueError, AttributeError):
+                target.amount = 1.0
+            transferred = True
+        elif source_has_edits and target_has_edits:
+            lost = True
+
+        if (
+            not previous_name
+            or previous_name == previous_auto
+            or _mask_name_is_default(previous_name)
+        ):
+            target.name = _mask_group_auto_name(target)
+
         del stack.layers[src_index]
         target.touch()
 
@@ -26255,11 +26358,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
         self._on_adjust_panel_editing_finished(panel.get_adjustments())
         name = source.name or "mask"
-        self._show_status(
-            f"Grouped “{name}”"
-            + (" — its adjustments were discarded" if lost else ""),
-            5000,
-        )
+        if transferred:
+            notice = (
+                f"Grouped “{name}”. Its adjustments moved onto the group "
+                "because the other mask had none."
+            )
+        elif lost:
+            notice = (
+                f"Grouped “{name}”. Its adjustments were discarded because "
+                "the group already had adjustments. Undo restores them."
+            )
+        else:
+            notice = f"Grouped “{name}”."
+        show_notice = getattr(panel, "show_mask_group_notice", None)
+        if callable(show_notice):
+            show_notice(notice)
+        self._show_status(notice, 5000)
 
     def _on_mask_ungroup_requested(
         self, group_index: int, comp_index: int, new_index: int

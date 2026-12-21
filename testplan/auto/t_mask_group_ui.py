@@ -93,6 +93,38 @@ def main() -> int:
         all(not c.adjustments for c in g.components),
     )
     check("the loss is announced", any("discarded" in s for s in host.status), str(host.status))
+    check(
+        "the panel shows the discard and offers undo",
+        p._mask_group_notice.isVisible() and "discarded" in p._mask_group_notice_text.text(),
+        p._mask_group_notice_text.text(),
+    )
+    check("a custom group name is kept", g.name == "Keeper", g.name)
+
+    # A target that is still at its defaults takes the dragged mask's edits.
+    plain = _layer("Linear Gradient", 5)
+    edited = _layer("Radial Gradient", 20, {"Exposure2012": 2.19})
+    edited.amount = 0.8
+    st_keep = MaskLayerStack(layers=[plain, edited])
+    p_keep = _panel(st_keep)
+    h_keep = _Host(p_keep, st_keep)
+    group_fn(h_keep, 1, 0)
+    kept = st_keep.layers[0]
+    check(
+        "default target keeps the dragged adjustments",
+        abs(kept.adjustments.get("Exposure2012", 0) - 2.19) < 1e-6,
+        str(kept.adjustments),
+    )
+    check("default target keeps the dragged amount", abs(kept.amount - 0.8) < 1e-6, str(kept.amount))
+    check(
+        "default group is named after both masks",
+        kept.name == "Linear Gradient + Radial Gradient",
+        kept.name,
+    )
+    check(
+        "keeping the adjustments is announced",
+        any("moved onto the group" in s for s in h_keep.status),
+        str(h_keep.status),
+    )
 
     # Coverage of both must survive even though the adjustments did not.
     al = g.alpha_at(H, W)

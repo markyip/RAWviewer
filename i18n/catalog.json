@@ -4137,6 +4137,174 @@
       "zh_TW": "查詢會比對 EXIF 中繼資料、檔名與 GPS 地點。\n請在設定 → AI 與模型啟用語意搜尋，以使用 AI 搜尋。",
       "ja": "クエリは EXIF メタデータ、ファイル名、GPS の場所に一致します。\nAI検索を使うには 設定 → AIとモデル でセマンティック検索を有効にしてください。",
       "ref": "tooltip"
+    },
+    "mask.new_brush": {
+      "en": "New brush mask",
+      "zh_TW": "新增筆刷遮罩",
+      "ja": "新しいブラシマスク",
+      "ref": ""
+    },
+    "mask.new_brush_short": {
+      "en": "New brush",
+      "zh_TW": "新筆刷",
+      "ja": "新規ブラシ",
+      "ref": ""
+    },
+    "mask.linear_short": {
+      "en": "Linear",
+      "zh_TW": "線性",
+      "ja": "線形",
+      "ref": ""
+    },
+    "mask.radial_short": {
+      "en": "Radial",
+      "zh_TW": "放射狀",
+      "ja": "円形",
+      "ref": ""
+    },
+    "mask.face_short": {
+      "en": "Face",
+      "zh_TW": "人臉",
+      "ja": "顔",
+      "ref": ""
+    },
+    "mask.smart_short": {
+      "en": "Smart",
+      "zh_TW": "智慧",
+      "ja": "スマート",
+      "ref": ""
+    },
+    "mask.paint_this": {
+      "en": "Paint this mask (P)",
+      "zh_TW": "塗繪此遮罩 (P)",
+      "ja": "このマスクを塗る (P)",
+      "ref": ""
+    },
+    "mask.rename": {
+      "en": "Rename",
+      "zh_TW": "重新命名",
+      "ja": "名前を変更",
+      "ref": ""
+    },
+    "mask.group_with": {
+      "en": "Group with",
+      "zh_TW": "與以下遮罩組成群組",
+      "ja": "次とグループ化",
+      "ref": ""
+    },
+    "mask.whole_group": {
+      "en": "whole group",
+      "zh_TW": "整個群組",
+      "ja": "グループ全体",
+      "ref": ""
+    },
+    "mask.inverted_word": {
+      "en": "inverted",
+      "zh_TW": "已反轉",
+      "ja": "反転済み",
+      "ref": ""
+    },
+    "mask.grouped": {
+      "en": "Grouped",
+      "zh_TW": "已組成群組",
+      "ja": "グループ化しました",
+      "ref": ""
+    },
+    "mask.group_moved": {
+      "en": "Its adjustments moved onto the group because the other mask had none.",
+      "zh_TW": "另一個遮罩沒有調整，因此這些調整已移到群組上。",
+      "ja": "もう一方のマスクに調整がなかったため、調整をグループへ移しました。",
+      "ref": ""
+    },
+    "mask.group_discarded": {
+      "en": "Its adjustments were discarded because the group already had adjustments. Undo restores them.",
+      "zh_TW": "群組已有調整，因此這些調整已捨棄。復原可以把它們找回來。",
+      "ja": "グループにすでに調整があったため、その調整は破棄されました。取り消すと元に戻ります。",
+      "ref": ""
+    },
+    "mask.drag_group_hint": {
+      "en": "Drag a mask onto another to group them.",
+      "zh_TW": "將遮罩拖到另一個遮罩上即可組成群組。",
+      "ja": "マスクを別のマスクへドラッグしてグループ化します。",
+      "ref": ""
+    },
+    "mask.eye_hide": {
+      "en": "Hide this mask's overlay — the adjustment still applies",
+      "zh_TW": "隱藏此遮罩的疊加顯示 — 調整仍會套用",
+      "ja": "このマスクのオーバーレイを隠す — 調整は適用されたままです",
+      "ref": ""
+    },
+    "mask.eye_show": {
+      "en": "Show this mask's overlay again — the adjustment still applies",
+      "zh_TW": "再次顯示此遮罩的疊加 — 調整仍會套用",
+      "ja": "このマスクのオーバーレイを再表示 — 調整は適用されたままです",
+      "ref": ""
+    },
+    "mask.eye_overlay_only": {
+      "en": "Overlay only — select this mask to show its overlay. The adjustment still applies",
+      "zh_TW": "僅控制疊加顯示 — 選取此遮罩才會顯示其疊加。調整仍會套用",
+      "ja": "オーバーレイのみ — このマスクを選ぶとオーバーレイが表示されます。調整は適用されたままです",
+      "ref": ""
+    },
+    "mask.face_skin": {
+      "en": "Face Skin",
+      "zh_TW": "臉部皮膚",
+      "ja": "顔の肌",
+      "ref": ""
+    },
+    "mask.eyes": {
+      "en": "Eyes",
+      "zh_TW": "眼睛",
+      "ja": "目",
+      "ref": ""
+    },
+    "mask.eyebrows": {
+      "en": "Eyebrows",
+      "zh_TW": "眉毛",
+      "ja": "眉",
+      "ref": ""
+    },
+    "mask.lips": {
+      "en": "Lips",
+      "zh_TW": "嘴唇",
+      "ja": "唇",
+      "ref": ""
+    },
+    "mask.teeth": {
+      "en": "Teeth",
+      "zh_TW": "牙齒",
+      "ja": "歯",
+      "ref": ""
+    },
+    "mask.full_face": {
+      "en": "Full Face",
+      "zh_TW": "全臉",
+      "ja": "顔全体",
+      "ref": ""
+    },
+    "mask.background_blur": {
+      "en": "Background blur",
+      "zh_TW": "背景模糊",
+      "ja": "背景ぼかし",
+      "ref": ""
+    },
+    "mask.face_portrait_ellipsis": {
+      "en": "Face / Portrait…",
+      "zh_TW": "人臉／人像…",
+      "ja": "顔／人物…",
+      "ref": ""
+    },
+    "mask.luminance_range": {
+      "en": "Luminance Range",
+      "zh_TW": "亮度範圍",
+      "ja": "輝度範囲",
+      "ref": ""
+    },
+    "mask.color_range": {
+      "en": "Color Range",
+      "zh_TW": "色彩範圍",
+      "ja": "カラー範囲",
+      "ref": ""
     }
   }
 }

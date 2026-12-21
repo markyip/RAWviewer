@@ -1,7 +1,7 @@
 """Masks tab: create tools always at the top; mask menu copies settings.
 
-* No masks: the labelled Create grid. One or more: the same buttons as a
-  single row of icons, still above the mask list (no "+ New Mask" menu).
+* No masks: the labelled Create grid. One or more: the same buttons with
+  short labels, still above the mask list (no "+ New Mask" menu).
 * The row menu offers Copy / Paste Mask Settings (the sliders, not the
   coverage) and no longer Reset Mask Sliders or Copy / Paste Masks.
 """
@@ -47,9 +47,9 @@ def test_create_row_always_on_top():
     app.processEvents()
     assert wrap.isVisibleTo(p), "create tools hidden once a mask exists"
     assert p._mask_create_compact is True
-    assert all(not b.text() and b.toolTip() for b in btns.values()), "row must be icons with tooltips"
-    ys = {b.geometry().y() for b in btns.values()}
-    assert len(ys) == 1, f"icons not on one row: {ys}"
+    assert all(b.text() and b.toolTip() for b in btns.values()), "create tools lost their labels"
+    assert p._mask_create_head.isVisibleTo(p), "Create heading hidden once a mask exists"
+    assert btns["brush"].text() == "New brush", btns["brush"].text()
     assert not p._mask_new_menu_btn.isVisibleTo(p), "+ New Mask still shown"
     col = wrap.parentWidget().layout()
     assert col.indexOf(wrap) < col.indexOf(p._mask_stack_head), "create row not above the list"
@@ -61,7 +61,7 @@ def test_create_row_always_on_top():
     p.set_mask_layer_stack(MaskLayerStack([]))
     app.processEvents()
     assert p._mask_create_compact is False and all(b.text() for b in btns.values())
-    print("  OK   create tools: labelled grid with no masks, icon row on top with masks")
+    print("  OK   create tools: labelled grid with no masks, short labels on top with masks")
 
 
 def test_menu_copies_settings_not_masks():

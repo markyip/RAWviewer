@@ -313,6 +313,8 @@ def main() -> int:
             self._mask_layer_stack = two
             self.gpu_view = _GV()
             self._mask_overlay_forced_by_stroke = False
+            # The real viewer reads this cap when it redraws the overlay.
+            self._MASK_OVERLAY_STROKE_MAX_DIM = 1280
 
         def _sync_dodge_burn_mask_overlay(self):
             pass

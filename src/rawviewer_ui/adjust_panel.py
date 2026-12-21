@@ -971,31 +971,52 @@ class MaskTreeWidget(QTreeWidget):
                 ("intersect", "Blend: Intersect (∩)"),
             ):
                 act = menu.addAction(
-                    label,
+                    _ui_tr(label),
                     lambda _c=False, g=g_idx, c=c_idx, m=mode_key: self.component_blend_set.emit(g, c, m),
                 )
                 act.setCheckable(True)
                 act.setChecked(cur_blend == mode_key)
             menu.addSeparator()
             menu.addAction(
-                "Move Out of Group",
+                _ui_tr("Rename"),
+                lambda _c=False, it=item: self.editItem(it, 0),
+            )
+            menu.addSeparator()
+            menu.addAction(
+                _ui_tr("Move Out of Group"),
                 lambda _c=False, g=g_idx, c=c_idx: self.ungroup_requested.emit(g, c, g + 1),
             )
             menu.addSeparator()
             menu.addAction(
-                "Duplicate Component",
+                _ui_tr("Duplicate Component"),
                 lambda _c=False, g=g_idx, c=c_idx: self.component_duplicate_requested.emit(g, c),
             )
             menu.addAction(
-                "Delete Component",
+                _ui_tr("Delete Component"),
                 lambda _c=False, g=g_idx, c=c_idx: self.component_delete_requested.emit(g, c),
             )
         else:
             idx = self.indexOfTopLevelItem(item)
             if idx < 0:
                 return
+            menu.addAction(
+                _ui_tr("Rename"),
+                lambda _c=False, it=item: self.editItem(it, 0),
+            )
+            if self.topLevelItemCount() > 1:
+                group_menu = menu.addMenu(_ui_tr("Group with"))
+                for other in range(self.topLevelItemCount()):
+                    if other == idx:
+                        continue
+                    other_item = self.topLevelItem(other)
+                    label = other_item.text(0) if other_item is not None else f"Mask {other + 1}"
+                    group_menu.addAction(
+                        label,
+                        lambda _c=False, s=idx, d=other: self.group_requested.emit(s, d),
+                    )
+            menu.addSeparator()
             inv = menu.addAction(
-                "Invert Mask (I)",
+                _ui_tr("Invert Mask (I)"),
                 lambda _c=False, i=idx: self.row_invert_requested.emit(i),
             )
             inv.setCheckable(True)
@@ -1006,11 +1027,11 @@ class MaskTreeWidget(QTreeWidget):
                 inv.setChecked(False)
             menu.addSeparator()
             menu.addAction(
-                "Duplicate Mask",
+                _ui_tr("Duplicate Mask"),
                 lambda _c=False, i=idx: self.row_duplicate_requested.emit(i),
             )
             menu.addAction(
-                "Duplicate && Invert Mask",
+                _ui_tr("Duplicate & Invert Mask").replace("&", "&&"),
                 lambda _c=False, i=idx: self.row_duplicate_invert_requested.emit(i),
             )
             menu.addSeparator()
@@ -1018,11 +1039,11 @@ class MaskTreeWidget(QTreeWidget):
             # (here or on another photo). Copying the mask itself is what
             # Duplicate is for; resetting is the Adjust section's Reset.
             menu.addAction(
-                "Copy Mask Settings",
+                _ui_tr("Copy Mask Settings"),
                 lambda _c=False, i=idx: self.row_copy_settings_requested.emit(i),
             )
             paste = menu.addAction(
-                "Paste Mask Settings",
+                _ui_tr("Paste Mask Settings"),
                 lambda _c=False, i=idx: self.row_paste_settings_requested.emit(i),
             )
             getter = self.settings_clipboard_getter
@@ -1032,7 +1053,7 @@ class MaskTreeWidget(QTreeWidget):
                 paste.setEnabled(False)
             menu.addSeparator()
             menu.addAction(
-                "Delete Mask",
+                _ui_tr("Delete Mask"),
                 lambda _c=False, i=idx: self.row_delete_requested.emit(i),
             )
         menu.exec(event.globalPos())
@@ -1823,6 +1844,8 @@ class ImageAdjustPanelWidget(QWidget):
     # Drag one mask onto another to group them: (source index, target index).
     # The host owns the stack, so it performs the move and the undo entry.
     mask_group_requested = pyqtSignal(int, int)
+    # Undo button on the grouping notice. The host owns the undo stack.
+    mask_group_undo_requested = pyqtSignal()
     # Drag between rows to reorder: (source index, new position).
     mask_reorder_requested = pyqtSignal(int, int)
     # Drag a component out of its group: (group, component, new position).
@@ -5564,10 +5587,13 @@ class ImageAdjustPanelWidget(QWidget):
             return
         self._mask_block = True
         try:
+            selected = self.active_mask_index()
             for i in range(lst.topLevelItemCount()):
                 item = lst.topLevelItem(i)
                 if item is not None and i < len(stack.layers):
-                    self._apply_mask_row_visibility(item, stack.layers[i])
+                    self._apply_mask_row_visibility(
+                        item, stack.layers[i], selected=(i == selected)
+                    )
         finally:
             self._mask_block = False
 
@@ -5696,7 +5722,8 @@ class ImageAdjustPanelWidget(QWidget):
         row = QHBoxLayout(wrap)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
-        label = QLabel(title.upper())
+        label = QLabel(_ui_tr(title).upper())
+        label.setProperty("_i18n_en_text", title)
         label.setStyleSheet(
             f"color: {theme.INK}; font-size: 10px; font-weight: 700; "
             "letter-spacing: 1.4px;"
@@ -5704,9 +5731,11 @@ class ImageAdjustPanelWidget(QWidget):
         row.addWidget(label)
         row.addStretch(1)
         if note:
-            hint = QLabel(note)
+            hint = QLabel(_ui_tr(note))
+            hint.setProperty("_i18n_en_text", note)
             hint.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 10px;")
             row.addWidget(hint)
+            wrap._note_label = hint
         return wrap
 
     # Shown after a mask's name when it is inverted. An inverted mask covers
@@ -5716,27 +5745,66 @@ class ImageAdjustPanelWidget(QWidget):
     _INVERTED_SUFFIX = " (inverted)"
 
     @classmethod
+    def _display_mask_name(cls, name: str) -> str:
+        """Show a stored mask name in the UI language.
+
+        Default tool names stay English in the file so a later rename, or a
+        photo opened in another language, still matches the tool that made
+        them. Only the row text is translated.
+        """
+        text = str(name or "").strip()
+        if not text:
+            return text
+        if " + " in text:
+            parts = [part.strip() for part in text.split(" + ")]
+            if len(parts) > 1 and all(parts):
+                return " + ".join(cls._display_mask_name(part) for part in parts)
+        return _ui_tr(text)
+
+    @classmethod
+    def _canonical_mask_name(cls, edited: str, previous: str) -> str:
+        """Keep the stored English name when the edit is only its translation."""
+        text = str(edited or "").strip()
+        previous = str(previous or "").strip()
+        if not text:
+            return previous
+        if text == previous or text == cls._display_mask_name(previous):
+            return previous
+        return text
+
+    @classmethod
     def _mask_row_label(cls, layer, index: int) -> str:
-        base = layer.name or f"Mask {index + 1}"
-        return base + (cls._INVERTED_SUFFIX if getattr(layer, "invert", False) else "")
+        base = cls._display_mask_name(layer.name or f"Mask {index + 1}")
+        if getattr(layer, "invert", False):
+            return base + " (" + _ui_tr("inverted") + ")"
+        return base
 
     @classmethod
     def _strip_inverted_suffix(cls, text: str) -> str:
         """Renaming edits the row text, suffix and all -- do not store it."""
         out = str(text)
-        while out.endswith(cls._INVERTED_SUFFIX):
-            out = out[: -len(cls._INVERTED_SUFFIX)]
+        suffixes = (
+            cls._INVERTED_SUFFIX,
+            " (" + _ui_tr("inverted") + ")",
+        )
+        changed = True
+        while changed:
+            changed = False
+            for suffix in suffixes:
+                if suffix and out.endswith(suffix):
+                    out = out[: -len(suffix)]
+                    changed = True
         return out.strip()
 
-    @staticmethod
-    def _component_label(comp) -> str:
+    @classmethod
+    def _component_label(cls, comp) -> str:
         """Row text for a component: its name, and how it combines.
 
         The blend is the one thing a component has that a plain mask does
         not, and it decides whether the row adds, removes, or intersects
         coverage -- too important to leave to an icon.
         """
-        base = comp.name or "Brush"
+        base = cls._display_mask_name(comp.name or "Brush")
         blend = getattr(comp, "blend", "add")
         if blend == "subtract":
             return f"− {base}"
@@ -5768,6 +5836,8 @@ class ImageAdjustPanelWidget(QWidget):
 
         self._mask_list = MaskTreeWidget()
         self._mask_list.setMaximumHeight(160)
+        self._mask_list.itemExpanded.connect(lambda *_: self._sync_mask_list_height())
+        self._mask_list.itemCollapsed.connect(lambda *_: self._sync_mask_list_height())
         self._mask_list.setIconSize(QSize(self._MASK_ICON_BOX, self._MASK_ICON_BOX))
         self._mask_list.setStyleSheet(
             f"""
@@ -5905,6 +5975,40 @@ class ImageAdjustPanelWidget(QWidget):
         col.addWidget(self._mask_truncated_banner)
 
         col.addWidget(self._mask_list)
+
+        self._mask_drag_hint = QLabel(
+            "Drag a mask onto another to group them."
+        )
+        self._mask_drag_hint.setWordWrap(True)
+        self._mask_drag_hint.setStyleSheet(
+            f"color: {theme.INK_FAINT}; font-size: 11px; padding: 0 2px;"
+        )
+        _set_tr_text(
+            self._mask_drag_hint,
+            "Drag a mask onto another to group them.",
+        )
+        self._mask_drag_hint.setVisible(False)
+        col.addWidget(self._mask_drag_hint)
+
+        self._mask_group_notice = QWidget()
+        notice_row = QHBoxLayout(self._mask_group_notice)
+        notice_row.setContentsMargins(0, 0, 0, 0)
+        notice_row.setSpacing(6)
+        self._mask_group_notice_text = QLabel("")
+        self._mask_group_notice_text.setWordWrap(True)
+        self._mask_group_notice_text.setStyleSheet(
+            f"color: {theme.INK}; font-size: 11px;"
+        )
+        self._mask_group_notice_undo = QPushButton("Undo")
+        self._mask_group_notice_undo.setObjectName("adjust_db_btn")
+        self._mask_group_notice_undo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._mask_group_notice_undo.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        _set_tr_text(self._mask_group_notice_undo, "Undo")
+        self._mask_group_notice_undo.clicked.connect(self.mask_group_undo_requested.emit)
+        notice_row.addWidget(self._mask_group_notice_text, 1)
+        notice_row.addWidget(self._mask_group_notice_undo)
+        self._mask_group_notice.setVisible(False)
+        col.addWidget(self._mask_group_notice)
 
         # ---- Lightroom Component Composition Row (+ Add / − Subtract / ∩ Intersect) ----
         self._mask_compose_wrap = QWidget()
@@ -6074,16 +6178,17 @@ class ImageAdjustPanelWidget(QWidget):
         for kind, label, _hint, is_ai in self._MASK_CREATE_ITEMS:
             if is_ai and not ai_available:
                 continue
-            btn = self._make_mask_create_button(kind, label)
+            shown = "New brush mask" if kind == "brush" else label
+            btn = self._make_mask_create_button(kind, shown)
             self._mask_create_buttons[kind] = btn
-            self._mask_create_labels[kind] = label
+            self._mask_create_labels[kind] = shown
         self._mask_create_compact = None
         self._set_mask_create_compact(False)
         create_wrap_col.addLayout(create_grid)
         # At the top of the Masks tab, always: the labelled grid while the
-        # photo has no masks, one row of icons once it does (Lightroom keeps
-        # its create strip there too). It used to vanish behind a
-        # "+ New Mask" menu once a mask existed.
+        # photo has no masks, and the same tools with short labels once it
+        # does. The labels stay so a later mask is still one named press.
+        # It used to collapse to icons, and the names disappeared with them.
         col.insertWidget(col.indexOf(self._mask_stack_head), self._mask_create_wrap)
 
         # What the picked tool is waiting for. The armed button lights, but
@@ -6184,17 +6289,18 @@ class ImageAdjustPanelWidget(QWidget):
         # SELECTED mask, and it sits beside Erase, which shrinks it. Called
         # Paint it read as a way to start a mask -- which is what it used to
         # be, before Create new mask took that over.
-        self._mask_paint_btn = QPushButton("Brush (P)")
+        self._mask_paint_btn = QPushButton("Paint this mask (P)")
+        _set_tr_text(self._mask_paint_btn, "Paint this mask (P)")
         self._mask_erase_btn = QPushButton("Erase (X)")
         self._mask_invert_btn = QPushButton("Invert (I)")
         for btn, tip in (
             (
                 self._mask_paint_btn,
-                "Brush (P) — brush more coverage into the SELECTED mask.\n\n"
+                "Paint this mask (P) — brush more coverage into the SELECTED mask.\n\n"
                 "Press P or click this button to arm; press / click again to "
                 "put the brush away. Click or drag on the photo to paint.\n"
                 "Repeated strokes build toward full coverage.\n"
-                "To start a separate mask instead, use the Brush button under\n"
+                "To start a separate mask instead, use New brush mask under\n"
                 "Create new mask.\n"
                 "Size, Flow, Feather and Edge Assist are under Brush while painting.",
             ),
@@ -6599,7 +6705,9 @@ class ImageAdjustPanelWidget(QWidget):
         params_head_row = QHBoxLayout()
         params_head_row.setContentsMargins(0, 0, 0, 0)
         params_head_row.setSpacing(6)
-        params_head_row.addWidget(self._mask_section_head("Adjust", "inside the mask"), 1)
+        adjust_head = self._mask_section_head("Adjust", "inside the mask")
+        self._mask_adjust_note = getattr(adjust_head, "_note_label", None)
+        params_head_row.addWidget(adjust_head, 1)
         self._mask_reset_btn = QPushButton("Reset")
         self._mask_reset_btn.setObjectName("adjust_db_btn")
         self._mask_reset_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -6739,9 +6847,100 @@ class ImageAdjustPanelWidget(QWidget):
 
     # -- host API -------------------------------------------------------
 
+    def show_mask_group_notice(self, text: str) -> None:
+        """Show the grouping result in the panel, with Undo.
+
+        The status bar's normal message area is covered by a permanent
+        widget, so a grouping that discarded adjustments has to say so here.
+        """
+        notice = getattr(self, "_mask_group_notice", None)
+        label = getattr(self, "_mask_group_notice_text", None)
+        if notice is None or label is None:
+            return
+        label.setText(self._localized_group_notice(str(text or "")))
+        notice.setVisible(bool(text))
+
+    def hide_mask_group_notice(self) -> None:
+        notice = getattr(self, "_mask_group_notice", None)
+        if notice is not None:
+            notice.setVisible(False)
+
+    @staticmethod
+    def _localized_group_notice(text: str) -> str:
+        """Translate the three grouping sentences, keeping the mask name."""
+        import re
+
+        moved = re.fullmatch(
+            r"Grouped “(.+)”. Its adjustments moved onto the group "
+            r"because the other mask had none.",
+            text,
+        )
+        discarded = re.fullmatch(
+            r"Grouped “(.+)”. Its adjustments were discarded because "
+            r"the group already had adjustments. Undo restores them.",
+            text,
+        )
+        plain = re.fullmatch(r"Grouped “(.+)”.", text)
+        if moved:
+            name = ImageAdjustPanelWidget._display_mask_name(moved.group(1))
+            return (
+                _ui_tr("Grouped")
+                + f" “{name}”. "
+                + _ui_tr(
+                    "Its adjustments moved onto the group because the other mask had none."
+                )
+            )
+        if discarded:
+            name = ImageAdjustPanelWidget._display_mask_name(discarded.group(1))
+            return (
+                _ui_tr("Grouped")
+                + f" “{name}”. "
+                + _ui_tr(
+                    "Its adjustments were discarded because the group already had adjustments. Undo restores them."
+                )
+            )
+        if plain:
+            name = ImageAdjustPanelWidget._display_mask_name(plain.group(1))
+            return _ui_tr("Grouped") + f" “{name}”."
+        return _ui_tr(text)
+
+    def _sync_mask_list_height(self) -> None:
+        """Grow the list with its rows, and scroll only after eight rows."""
+        lst = getattr(self, "_mask_list", None)
+        if lst is None:
+            return
+        rows = 0
+        for i in range(lst.topLevelItemCount()):
+            rows += 1
+            item = lst.topLevelItem(i)
+            if item is not None and item.isExpanded():
+                rows += item.childCount()
+        rows = max(1, rows)
+        row_h = lst.sizeHintForRow(0) if lst.topLevelItemCount() else 0
+        if row_h <= 0:
+            row_h = self._MASK_ICON_BOX + 8
+        shown = min(rows, 8)
+        height = shown * row_h + 8
+        lst.setMinimumHeight(height)
+        lst.setMaximumHeight(height)
+
+    def _sync_mask_adjust_note(self) -> None:
+        """Say when the sliders edit the whole group, not the selected part."""
+        note = getattr(self, "_mask_adjust_note", None)
+        if note is None:
+            return
+        english = (
+            "whole group"
+            if self.active_component_index() is not None
+            else "inside the mask"
+        )
+        note.setProperty("_i18n_en_text", english)
+        note.setText(_ui_tr(english))
+
     def set_mask_layer_stack(self, stack) -> None:
         """Point the section at the host's live MaskLayerStack (or None)."""
         self._mask_stack = stack
+        self.hide_mask_group_notice()
         # Unbinding is a file change or a reset -- put every tool away,
         # including AI Selection. Distinct from merely having no masks, which
         # is also what a click that found nothing leaves behind: that must NOT
@@ -6946,7 +7145,7 @@ class ImageAdjustPanelWidget(QWidget):
 
         def _add_item(kind: str, label: str) -> None:
             btn = buttons.get(kind)
-            act = menu.addAction(label)
+            act = menu.addAction(_ui_tr(label))
             if btn is not None and not btn.isEnabled():
                 act.setEnabled(False)
                 saved_tip = btn.property("_i18n_en_tip")
@@ -7003,7 +7202,7 @@ class ImageAdjustPanelWidget(QWidget):
         )
         for tool_kind, label in basic_tools:
             menu.addAction(
-                label,
+                _ui_tr(label),
                 lambda _c=False, i=idx, b=blend, t=tool_kind: self.mask_component_add_requested.emit(i, b, t),
             )
         if ai_masks_enabled():
@@ -7015,7 +7214,7 @@ class ImageAdjustPanelWidget(QWidget):
                 ("depth", "Depth"),
             ):
                 menu.addAction(
-                    label,
+                    _ui_tr(label),
                     lambda _c=False, i=idx, b=blend, t=tool_kind: self.mask_component_add_requested.emit(i, b, t),
                 )
         menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
@@ -7129,7 +7328,9 @@ class ImageAdjustPanelWidget(QWidget):
                     & ~Qt.ItemFlag.ItemIsDropEnabled
                     | Qt.ItemFlag.ItemIsDragEnabled
                 )
-                self._apply_mask_row_visibility(item, layer)
+                self._apply_mask_row_visibility(
+                    item, layer, selected=(i == (self.active_mask_index() or 0))
+                )
                 if getattr(layer, "is_group", False):
                     # Drops land ON a mask to group with it, so a group must
                     # accept them; a component row must not, since two-level
@@ -7165,6 +7366,9 @@ class ImageAdjustPanelWidget(QWidget):
             self._sync_mask_row_highlight()
         finally:
             self._mask_block = False
+        self._refresh_mask_row_eyes()
+        self._sync_mask_list_height()
+        self._sync_mask_adjust_note()
         self._sync_mask_sliders_from_active()
         self._sync_mask_controls_enabled()
         self._sync_mask_tab_badge()
@@ -7286,19 +7490,27 @@ class ImageAdjustPanelWidget(QWidget):
     _MASK_ICON_BOX = 34
 
     @classmethod
-    def _apply_mask_row_visibility(cls, item, layer) -> None:
-        """Draw one row in its overlay-shown/overlay-hidden state."""
-        visible = not bool(getattr(layer, "overlay_hidden", False))
-        item.setIcon(1, _mask_eye_icon(visible, cls._MASK_ICON_BOX))
-        item.setToolTip(
-            1,
-            "Hide this mask's overlay — the adjustment still applies"
-            if visible
-            else "Show this mask's overlay again",
-        )
-        # The name greys out too, so the state is readable without hunting
-        # for which of a dozen small icons is the crossed-out one.
-        item.setForeground(0, QBrush(QColor(theme.INK if visible else theme.INK_FAINT)))
+    def _apply_mask_row_visibility(cls, item, layer, selected: bool = False) -> None:
+        """Draw one row's overlay eye.
+
+        The eye only shows or hides the coloured overlay. The adjustment
+        still applies. Unselected rows keep a readable name and an open eye,
+        because only the selected mask's overlay is drawn -- a slashed eye
+        on every other row looked as if those masks were turned off.
+        """
+        overlay_on = selected and not bool(getattr(layer, "overlay_hidden", False))
+        item.setIcon(1, _mask_eye_icon(overlay_on or not selected, cls._MASK_ICON_BOX))
+        if selected and not overlay_on:
+            tip = "Show this mask's overlay again — the adjustment still applies"
+        elif selected:
+            tip = "Hide this mask's overlay — the adjustment still applies"
+        else:
+            tip = "Overlay only — select this mask to show its overlay. The adjustment still applies"
+        item.setToolTip(1, _ui_tr(tip))
+        # Only the selected row greys out when its own overlay is hidden.
+        # Other rows stay readable: their overlay is simply not the one on screen.
+        name_on = (not selected) or overlay_on
+        item.setForeground(0, QBrush(QColor(theme.INK if name_on else theme.INK_FAINT)))
 
     def _on_mask_row_clicked(self, item, column: int) -> None:
         """A click in the eye column toggles that row; column 0 selects."""
@@ -7332,7 +7544,9 @@ class ImageAdjustPanelWidget(QWidget):
             layer.overlay_hidden = True
             self._mask_block = True
             try:
-                self._apply_mask_row_visibility(item, layer)
+                self._apply_mask_row_visibility(
+                    item, layer, selected=(row == self.active_mask_index())
+                )
             finally:
                 self._mask_block = False
         self.mask_coverage_changed.emit()
@@ -7467,7 +7681,7 @@ class ImageAdjustPanelWidget(QWidget):
     # Measured on a real frame the two agree on WHAT to select (IoU 0.976) --
     # the difference is edge quality, which is the whole product of a mask.
     _MASK_CREATE_ITEMS = (
-        ("brush", "Brush", "New empty mask — then press P to paint.", False),
+        ("brush", "New brush mask", "New empty mask — then press P to paint.", False),
         ("linear", "Linear Gradient", "Drag across the photo to place a linear gradient.", False),
         ("radial", "Radial Gradient", "Drag from center outward to place a radial gradient.", False),
         ("face", "Face / Portrait", "", False),
@@ -7481,10 +7695,10 @@ class ImageAdjustPanelWidget(QWidget):
 
     # Longer form for the buttons, which have room for a tooltip.
     _MASK_CREATE_TIPS = {
-        "brush": "Brush — start a NEW empty mask.\n\n"
-                 "Does not arm the paint brush — press P (or click Add) to "
+        "brush": "New brush mask — start a NEW empty mask.\n\n"
+                 "Does not arm the paint brush — press P (or Paint this mask) to "
                  "paint coverage into it.\n"
-                 "To grow a mask you already have, select it and use Add.",
+                 "To grow a mask you already have, select it and use Paint this mask.",
         "linear": "Linear Gradient — drag across the photo.\n\n"
                   "Full coverage on the start side, smoothly fading across the "
                   "dragged transition band to zero on the end side.\n"
@@ -7541,11 +7755,26 @@ class ImageAdjustPanelWidget(QWidget):
     # Brush is NOT included: it only creates an empty mask; P / Add arms paint.
     _MASK_ARMED_KINDS = ("linear", "radial", "ai_click", "luma", "color")
 
+    _MASK_CREATE_SHORT = {
+        "brush": "New brush",
+        "linear": "Linear",
+        "radial": "Radial",
+        "face": "Face",
+        "luma": "Luminance",
+        "color": "Color",
+        "ai_click": "Smart",
+        "subject": "Subject",
+        "sky": "Sky",
+        "depth": "Depth",
+    }
+
     def _set_mask_create_compact(self, compact: bool) -> None:
-        """Lay the create buttons out as a labelled grid or a row of icons.
+        """Lay the create buttons out with full labels, or short ones.
 
         The same buttons either way, so enable state, the "already masked"
-        tooltip and the lit armed tool carry across the switch.
+        tooltip and the lit armed tool carry across the switch. Short labels
+        stay on the buttons after the first mask: an icon-only row hid which
+        tool each button starts.
         """
         compact = bool(compact)
         if getattr(self, "_mask_create_compact", None) == compact:
@@ -7560,24 +7789,19 @@ class ImageAdjustPanelWidget(QWidget):
         for c in range(max(2, len(buttons))):
             grid.setColumnStretch(c, 0)
         for slot, (kind, btn) in enumerate(buttons.items()):
-            label = self._mask_create_labels.get(kind, "")
-            if compact:
-                btn.setText("")
-                btn.setMinimumWidth(0)
-                btn.setAccessibleName(label)
-                grid.addWidget(btn, 0, slot)
-                grid.setColumnStretch(slot, 1)
-            else:
-                btn.setText(label)
-                grid.addWidget(btn, slot // 2, slot % 2)
-        if not compact:
-            grid.setColumnStretch(0, 1)
-            grid.setColumnStretch(1, 1)
+            full = self._mask_create_labels.get(kind, "")
+            label = self._MASK_CREATE_SHORT.get(kind, full) if compact else full
+            _set_tr_text(btn, label)
+            btn.setMinimumWidth(0)
+            btn.setAccessibleName(full)
+            # Two columns keep the names readable in the narrow mask panel.
+            # One row of ten labelled buttons does not fit.
+            grid.addWidget(btn, slot // 2, slot % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
         head = getattr(self, "_mask_create_head", None)
         if head is not None:
-            # The row's tooltips name each tool; the heading would only cost
-            # a line above a strip whose job is obvious once a mask exists.
-            head.setVisible(not compact)
+            head.setVisible(True)
 
     def _make_mask_create_button(self, kind: str, label: str) -> QPushButton:
         """One creation tool as a button.
@@ -7587,10 +7811,11 @@ class ImageAdjustPanelWidget(QWidget):
         before they moved behind a menu. Clicking a lit one puts it away.
         """
         btn = QPushButton(label)
+        _set_tr_text(btn, label)
         btn.setObjectName("adjust_db_btn")
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        btn.setToolTip(self._MASK_CREATE_TIPS.get(kind, ""))
+        _set_tr_tip(btn, self._MASK_CREATE_TIPS.get(kind, ""))
         icon_name = _MASK_CREATE_ICONS.get(kind)
         if icon_name:
             _apply_tool_icon(btn, icon_name)
@@ -7774,6 +7999,10 @@ class ImageAdjustPanelWidget(QWidget):
         if lst is not None:
             # An empty list box is just a hole in the panel.
             lst.setVisible(has_layer)
+        hint = getattr(self, "_mask_drag_hint", None)
+        if hint is not None:
+            count = lst.topLevelItemCount() if lst is not None else 0
+            hint.setVisible(has_layer and count > 1)
         for attr in (
             "_mask_stack_head",
             "_mask_this_wrap",
@@ -7782,9 +8011,8 @@ class ImageAdjustPanelWidget(QWidget):
             widget = getattr(self, attr, None)
             if widget is not None:
                 widget.setVisible(has_layer)
-        # Create stays at the top: labelled while there are no masks, a
-        # compact icon row once there are, so the list and sliders still sit
-        # together above the fold.
+        # Create stays at the top: full labels while there are no masks,
+        # short labels once there are, so each tool is still named.
         create_wrap = getattr(self, "_mask_create_wrap", None)
         if create_wrap is not None:
             create_wrap.setVisible(True)
@@ -7925,6 +8153,8 @@ class ImageAdjustPanelWidget(QWidget):
     def _on_mask_row_changed(self, _row: int) -> None:
         if self._mask_block:
             return
+        self._refresh_mask_row_eyes()
+        self._sync_mask_adjust_note()
         self._sync_mask_sliders_from_active()
         self._sync_mask_controls_enabled()
         # Rule 1 again: with the overlay up, it follows the selection rather
@@ -7948,7 +8178,15 @@ class ImageAdjustPanelWidget(QWidget):
             return
         layer = stack.layers[row]
         if item.parent() is None:
-            layer.name = self._strip_inverted_suffix(item.text(0))
+            edited = self._strip_inverted_suffix(item.text(0))
+            layer.name = self._canonical_mask_name(edited, layer.name or "")
+            # The editor may have been showing a translation. Put the row
+            # back to the display form of the stored name.
+            self._mask_block = True
+            try:
+                item.setText(0, self._mask_row_label(layer, row))
+            finally:
+                self._mask_block = False
             return
         # A component row: rename the component, not its group.
         idx = item.parent().indexOfChild(item)
@@ -7958,7 +8196,13 @@ class ImageAdjustPanelWidget(QWidget):
                 if raw_txt.startswith(pfx):
                     raw_txt = raw_txt[len(pfx):]
                     break
-            layer.components[idx].name = raw_txt.strip() or "Brush"
+            comp = layer.components[idx]
+            comp.name = self._canonical_mask_name(raw_txt.strip(), comp.name or "") or "Brush"
+            self._mask_block = True
+            try:
+                item.setText(0, self._component_label(comp))
+            finally:
+                self._mask_block = False
 
     def _on_mask_delete_clicked(self) -> None:
         idx = self.active_mask_index()

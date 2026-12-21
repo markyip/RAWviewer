@@ -67,7 +67,7 @@ print("@@" + json.dumps({
     "depth": offered("Depth"),
     "bokeh": bool(p._mask_ai_bokeh_btn.parent() is not None and p._mask_ai_bokeh_btn.isEnabled()),
     "click": offered("Smart Object"),
-    "brush_item": offered("Brush"),
+    "brush_item": offered("New brush mask"),
     "ai_btns_enabled": bool(p._mask_ai_subject_btn.isEnabled()),
     "export_ai": [x for x in _export if x.startswith("AI ")],
     "export_plain": [x for x in _export if not x.startswith("AI ")],

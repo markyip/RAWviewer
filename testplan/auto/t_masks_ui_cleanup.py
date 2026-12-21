@@ -265,7 +265,7 @@ def test_create_section_shows_every_way_to_start_a_mask():
     # Gradients & Luminance / Color sit with Brush (no model download). AI Selection
     # leads the AI group: it is ~10x cheaper than Smart Object.
     assert [b.text() for b in btns.values()] == [
-        "Brush", "Linear Gradient", "Radial Gradient", "Face / Portrait", "Luminance", "Color",
+        "New brush mask", "Linear Gradient", "Radial Gradient", "Face / Portrait", "Luminance", "Color",
         "Smart Object", "Subject", "Sky", "Depth",
     ], [b.text() for b in btns.values()]
     assert getattr(p, "_mask_add_btn", None) is None, "New empty mask came back"
@@ -895,7 +895,7 @@ def test_masks_tab_is_grouped_by_what_a_control_acts_on():
         p._mask_ai_depth_btn, p._mask_ai_bokeh_btn, p._mask_ai_click_btn,
     )}
     assert labels == {
-        "Brush (P)", "Subject", "Sky", "Depth",
+        "Paint this mask (P)", "Subject", "Sky", "Depth",
         "Blur background", "Smart Object"
     }, labels
     print("  OK   the tab is grouped by what each control acts on")
@@ -940,7 +940,7 @@ def test_tool_buttons_carry_quiet_leading_icons():
         assert not btn.icon().isNull(), f"{kind} create button has no icon"
         assert btn.text(), f"{kind} create button lost its label"
     for btn, label in (
-        (p._mask_paint_btn, "Brush"),
+        (p._mask_paint_btn, "Paint"),
         (p._mask_erase_btn, "Erase"),
         (p._mask_invert_btn, "Invert"),
         (p._dodge_btn, "Dodge"),
