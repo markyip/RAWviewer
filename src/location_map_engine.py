@@ -111,7 +111,8 @@ TILE_STYLES: dict[str, TileStyleConfig] = {
         dark_attribution=True,
     ),
 }
-TILE_STYLE_ORDER: tuple[str, ...] = ("map", "dark", "satellite", "terrain")
+# Dark/CARTO is omitted: those tiles now watermark "API KEY REQUIRED".
+TILE_STYLE_ORDER: tuple[str, ...] = ("map", "satellite", "terrain")
 DEFAULT_TILE_STYLE = "map"
 
 

@@ -210,21 +210,22 @@ class TestSlippyMapEngine(unittest.TestCase):
             w._canvas.zoom_by(+1.0, QPointF(180.0, 132.0))
             self.assertGreater(w._canvas.viewport.zoom, z0)
 
-            # Clicking a single-photo cluster emits photo_selected
-            selected: list[str] = []
-            w.photo_selected.connect(selected.append)
+            # Clicking a pin asks the gallery to show that cluster's photos
+            selected: list[list[str]] = []
+            w.photos_selected.connect(selected.append)
             single_cluster = next(
                 (c for c in w._canvas.clusters if c.count == 1), None
             )
             self.assertIsNotNone(single_cluster)
             w._canvas._handle_cluster_click(single_cluster)
-            self.assertEqual(selected, [single_cluster.members[0].path])
+            self.assertEqual(selected, [[single_cluster.members[0].path]])
+            self.assertNotIn("dark", TILE_STYLE_ORDER)
 
             # AlbumMapDialog renders cleanly and populates sidebar
             dlg = AlbumMapDialog(
                 w._tile_store,
                 pts,
-                initial_style="dark",
+                initial_style="map",
                 thumbnail_provider=lambda _p, _sz: thumb_pm,
             )
             dlg_shot = dlg.grab()

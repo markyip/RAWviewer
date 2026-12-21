@@ -2,7 +2,7 @@
 
 Zero Chromium / QtWebEngine required:
 - 60 fps smooth drag-pan and cursor-anchored wheel zoom with async tile pyramid
-- Multi-style basemap switcher (Map / Dark / Satellite / Terrain)
+- Multi-style basemap switcher (Map / Satellite / Terrain)
 - Dynamic LocateIt-style GPS cluster pins with count badges
 - Hover thumbnail strip (reads RAWviewer's cached thumbnails directly)
 - Expandable full-window Album Map dialog sharing the same tile cache
@@ -428,7 +428,7 @@ class ClusterHoverPopup(QFrame):
 
             extra = cluster.count - len(members)
             if extra > 0:
-                self._more_lbl.setText(f"+{extra} more — click pin to zoom in")
+                self._more_lbl.setText(f"+{extra} more — click pin to show in gallery")
                 self._more_lbl.show()
             else:
                 self._more_lbl.hide()
@@ -465,6 +465,7 @@ class _SlippyMapCanvas(QWidget):
     """Interactive 60 fps pure-Qt slippy-tile canvas with pan, zoom, and clusters."""
 
     photo_selected = pyqtSignal(str)
+    photos_selected = pyqtSignal(list)  # cluster member paths
     cluster_clicked = pyqtSignal(object)  # MapCluster
     viewport_changed = pyqtSignal(float, float, float)  # center_lat, center_lon, zoom
 
@@ -860,33 +861,9 @@ class _SlippyMapCanvas(QWidget):
         self._selected_cluster_id = cluster.cluster_id
         self._hover_popup.hide()
         self.cluster_clicked.emit(cluster)
-
-        if cluster.count == 1:
-            self.photo_selected.emit(cluster.members[0].path)
-            return
-
-        # Multi-photo cluster: if members span > ~2m and we can zoom in further,
-        # zoom smoothly into the cluster to split it (just like Leaflet).
-        lats = [m.lat for m in cluster.members]
-        lons = [m.lon for m in cluster.members]
-        spread = max(max(lats) - min(lats), max(lons) - min(lons))
-        if spread > 1e-4 and self._viewport.zoom < self._viewport.max_zoom - 0.5:
-            self._viewport.fit_bounds(
-                [(m.lat, m.lon) for m in cluster.members],
-                max(100.0, float(self.width())),
-                max(100.0, float(self.height())),
-                padding_px=44.0,
-                max_zoom=self._viewport.max_zoom,
-            )
-            self._rebuild_clusters()
-            self.update()
-            self.viewport_changed.emit(
-                self._viewport.center_lat, self._viewport.center_lon, self._viewport.zoom
-            )
-        else:
-            # Tightly co-located burst: jump to first non-current (or first) member
-            target = next((m for m in cluster.members if not m.is_current), cluster.members[0])
-            self.photo_selected.emit(target.path)
+        paths = [m.path for m in cluster.members if getattr(m, "path", None)]
+        if paths:
+            self.photos_selected.emit(paths)
 
 
 # ---------------------------------------------------------------------------
@@ -962,6 +939,7 @@ class AlbumMapDialog(QDialog):
     """Full-window interactive album GPS map (pure Qt, shares AsyncTileStore)."""
 
     photo_selected = pyqtSignal(str)
+    photos_selected = pyqtSignal(list)
 
     def __init__(
         self,
@@ -1074,6 +1052,7 @@ class AlbumMapDialog(QDialog):
         self._canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._canvas.set_thumbnail_provider(thumbnail_provider)
         self._canvas.photo_selected.connect(self._on_photo_selected)
+        self._canvas.photos_selected.connect(self._on_photos_selected)
         self._canvas.cluster_clicked.connect(self._populate_sidebar)
         body.addWidget(self._canvas, 1)
 
@@ -1199,6 +1178,10 @@ class AlbumMapDialog(QDialog):
     def _on_photo_selected(self, path: str) -> None:
         self.photo_selected.emit(path)
 
+    def _on_photos_selected(self, paths: list) -> None:
+        self.photos_selected.emit(list(paths or []))
+        self.close()
+
 
 # ---------------------------------------------------------------------------
 # Floating Single-View Map Overlay Card (toggled with M)
@@ -1248,6 +1231,7 @@ class ImageLocationMapWidget(QWidget):
     """Draggable interactive GPS map card overlay (pan, zoom, styles, clusters, expand)."""
 
     photo_selected = pyqtSignal(str)
+    photos_selected = pyqtSignal(list)
     close_requested = pyqtSignal()
 
     _HEADER_H = 28
@@ -1317,7 +1301,7 @@ class ImageLocationMapWidget(QWidget):
         self._style_btn = QPushButton("Map", self._header)
         self._style_btn.setFixedHeight(20)
         self._style_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._style_btn.setToolTip("Switch map style (Map / Dark / Satellite / Terrain)")
+        self._style_btn.setToolTip("Switch map style (Map / Satellite / Terrain)")
         self._style_btn.setStyleSheet(btn_qss)
         self._style_btn.clicked.connect(self._on_cycle_style)
         hdr.addWidget(self._style_btn)
@@ -1358,6 +1342,7 @@ class ImageLocationMapWidget(QWidget):
         )
         self._canvas.setFixedSize(WIDGET_W, WIDGET_H)
         self._canvas.photo_selected.connect(self.photo_selected.emit)
+        self._canvas.photos_selected.connect(self.photos_selected.emit)
         layout.addWidget(self._canvas)
 
     def set_album_gps_provider(
@@ -1480,6 +1465,7 @@ class ImageLocationMapWidget(QWidget):
             parent=self.window(),
         )
         dlg.photo_selected.connect(self.photo_selected.emit)
+        dlg.photos_selected.connect(self.photos_selected.emit)
         self._album_dialog = dlg
         dlg.show()
 

@@ -10694,6 +10694,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.single_image_location_map.photo_selected.connect(
             self._on_location_map_photo_selected
         )
+        self.single_image_location_map.photos_selected.connect(
+            self._on_location_map_photos_selected
+        )
         self.single_image_location_map.close_requested.connect(
             self._on_location_map_close_requested
         )
@@ -32861,6 +32864,43 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.load_raw_image(file_path)
         except Exception as exc:
             logger.warning("Failed to open photo from location map: %s", exc)
+
+    def _on_location_map_photos_selected(self, photo_paths: list) -> None:
+        """Show the clicked map pin's photos in gallery view."""
+        paths = [p for p in (photo_paths or []) if p]
+        if not paths:
+            return
+        base_files = list(
+            getattr(self, "_semantic_search_backup_files", None)
+            or getattr(self, "image_files", [])
+            or []
+        )
+        if not base_files:
+            base_files = list(paths)
+        if self._semantic_search_backup_files is None:
+            self._semantic_search_backup_files = list(base_files)
+        wanted = {os.path.normcase(os.path.abspath(p)) for p in paths}
+        filtered = [
+            p
+            for p in self._semantic_search_backup_files
+            if os.path.normcase(os.path.abspath(p)) in wanted
+        ]
+        if not filtered:
+            filtered = [p for p in paths if os.path.isfile(p)]
+        if not filtered:
+            return
+        self._last_semantic_query = "map:location"
+        self.image_files = filtered
+        if getattr(self, "view_mode", "single") != "gallery":
+            self._show_gallery_view()
+        else:
+            self._update_gallery_view()
+        count = len(filtered)
+        noun = "photo" if count == 1 else "photos"
+        self._show_status(
+            f"Showing {count} {noun} from this map location (Esc to clear)",
+            4500,
+        )
 
     def _on_location_map_close_requested(self) -> None:
         self._map_overlay_visible = False
