@@ -14,7 +14,8 @@ host can keep navigation / status / histogram behaviour identical.
 
 Environment toggles:
 - ``RAWVIEWER_GPU_VIEW=0``       Disable; use legacy scroll-area single-image view.
-- ``RAWVIEWER_GPU_VIEW_NO_GL=1`` Use the raster viewport (debug / fallback).
+- ``RAWVIEWER_GPU_VIEW_NO_GL=1`` Use the raster viewport. Default on macOS, see
+  ``opengl_viewport_enabled``; set ``0`` there to get the OpenGL viewport back.
 - ``RAWVIEWER_GPU_GL_TEX=1``     Paint RGB via ``QImage`` on the OpenGL viewport
   (skip ``QPixmap``). Opt-in Phase 2b step toward CUDA↔GL.
 - ``RAWVIEWER_GPU_CUDA_GL=1``    Keep decode on CUDA and upload via
@@ -105,6 +106,23 @@ class CompareHandleItem(QGraphicsEllipseItem):
 
 def _env_true(name: str) -> bool:
     return str(os.environ.get(name, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def opengl_viewport_enabled() -> bool:
+    """Whether the single-image view should use a ``QOpenGLWidget`` viewport.
+
+    Off by default on macOS. One QOpenGLWidget anywhere in a window, even
+    hidden, moves the whole window onto Qt's GPU-composited flush path, and
+    destroying the widget does not move it back. That cost the gallery about a
+    quarter of its scroll updates and doubled its stall time, while the raster
+    viewport zooms and pans a 45 MP photo at least as smoothly (it uses more
+    CPU while the photo is moving). ``RAWVIEWER_GPU_VIEW_NO_GL`` overrides the
+    default in either direction.
+    """
+    raw = str(os.environ.get("RAWVIEWER_GPU_VIEW_NO_GL", "")).strip()
+    if raw:
+        return not _env_true("RAWVIEWER_GPU_VIEW_NO_GL")
+    return sys.platform != "darwin"
 
 
 def gpu_gl_tex_enabled() -> bool:
@@ -902,7 +920,13 @@ class GpuImageView(QGraphicsView):
 
     # ------------------------------------------------------------------ setup
     def _maybe_enable_opengl(self) -> None:
-        if _env_true("RAWVIEWER_GPU_VIEW_NO_GL"):
+        if not opengl_viewport_enabled():
+            # A GL viewport always repaints in full, and the overlays (brush
+            # ring, gradient handles, guides) were built against that. Partial
+            # updates could leave trails behind them.
+            self.setViewportUpdateMode(
+                QGraphicsView.ViewportUpdateMode.FullViewportUpdate
+            )
             return
         try:
             from PyQt6.QtGui import QSurfaceFormat
@@ -2217,10 +2241,13 @@ class GpuImageView(QGraphicsView):
             return None
         try:
             target = QRect(0, 0, w, h)
-            pix = QPixmap(w, h)
+            # Physical pixels: a 1x snapshot looks soft on a Retina display.
+            dpr = float(vp.devicePixelRatioF())
+            pix = QPixmap(round(w * dpr), round(h * dpr))
+            pix.setDevicePixelRatio(dpr)
             pix.fill(Qt.GlobalColor.transparent)
             painter = QPainter(pix)
-            self.render(painter, target, target)
+            self.render(painter, QRectF(target), target)
             painter.end()
             if not pix.isNull():
                 return pix

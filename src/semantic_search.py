@@ -948,8 +948,9 @@ def log_inference_acceleration_profile(force: bool = False) -> None:
 
     gpu_view = os.environ.get("RAWVIEWER_GPU_VIEW", "1").strip().lower()
     if gpu_view not in ("0", "false", "no", "off"):
-        no_gl = os.environ.get("RAWVIEWER_GPU_VIEW_NO_GL", "").strip().lower()
-        if no_gl in ("1", "true", "yes", "on"):
+        from rawviewer_ui.gpu_image_view import opengl_viewport_enabled
+
+        if not opengl_viewport_enabled():
             parts.append("display=Qt raster viewport")
         else:
             parts.append("display=Qt OpenGL viewport (vendor-agnostic)")
