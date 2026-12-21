@@ -162,7 +162,12 @@ def _decode_heif_edit_base(file_path: str):
         import pillow_heif
 
         hf = pillow_heif.open_heif(file_path, convert_hdr_to_8bit=False)
-        arr = np.asarray(hf)
+        # Copy while ``hf`` is alive: np.asarray only wraps libheif's decoded
+        # buffer, which is freed with ``hf``. For 8-bit RGB nothing below
+        # copies, so the edit base pointed at freed memory -- read by luck on
+        # macOS, an access violation on Windows (pillow-heif 1.4.0).
+        arr = np.array(hf, copy=True)
+        del hf
     except Exception:
         return None
     if arr.ndim != 3 or arr.shape[2] < 3:
