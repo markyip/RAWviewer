@@ -106,7 +106,7 @@ def main() -> int:
                 '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
                 '<rdf:Description rdf:about="" '
                 'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
-                'crs:GrainAmount="25" crs:LookTable="1"/>\n'
+                'crs:LensBlurAmount="25" crs:LookTable="1"/>\n'
                 "</rdf:RDF></x:xmpmeta>\n"
             )
         adj2 = dict(DEFAULT_ADJUSTMENTS)
@@ -114,7 +114,7 @@ def main() -> int:
         adj2["Exposure2012"] = 0.5
         write_xmp_adjustments_for_file(img, adj2)
         text = open(xmp, encoding="utf-8").read()
-        check("merge keeps GrainAmount", "GrainAmount" in text and "25" in text)
+        check("merge keeps LensBlurAmount", "LensBlurAmount" in text and "25" in text)
         check("merge keeps LookTable", "LookTable" in text)
         check("merge writes Exposure2012", "Exposure2012" in text)
         back2 = load_adjustments_for_file(img)

@@ -67,3 +67,17 @@ for fx, fy in ((0.5, 0.5), (0.25, 0.5), (0.75, 0.5), (0.5, 0.75)):
     c = img.pixelColor(int(img.width() * fx), int(img.height() * fy))
     assert (c.red(), c.green(), c.blue()) == (10, 200, 30), (fx, fy, c.getRgb())
 print("PASS: crossfade snapshot is full resolution and fills the view")
+
+# Qt reads a little past the last pixel of a 16-bit image it scales smoothly;
+# without memory of ours there, painting crashed whenever the next page was unmapped.
+import numpy as np
+
+item = view._rgb_item
+frame = np.full((600, 800, 3), 40000, np.uint16)
+frame[-1] = 7
+item.set_rgb_uint8(frame)
+owner = item._arr.base
+spare = owner.ctypes.data + owner.nbytes - (item._arr.ctypes.data + item._arr.nbytes)
+assert item._arr.shape == (600, 800, 4) and spare >= 800 * 8, spare
+assert (item._arr[..., :3] == frame).all() and (owner[-1] == owner[-2]).all()
+print("PASS: 16-bit photo keeps a spare row after its last one")

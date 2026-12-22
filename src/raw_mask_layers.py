@@ -56,6 +56,7 @@ Design (mirrors raw_dodge_burn.DodgeBurnMask):
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -94,6 +95,60 @@ SUPPORTED_ADJUSTMENT_KEYS = (
     "Blur",
     "BlurFocus",
 )
+
+
+# Feather / Grow at full slider: this share of the frame's long edge, so the
+# edge looks the same on a fitted preview and in the export.
+EDGE_MAX_FRACTION = 0.03
+# Computed at whatever size keeps the kernels this small.
+_EDGE_GROW_PX = 20.0
+_EDGE_SIGMA_PX = 8.0
+# The banded renderer asks for one mask from several threads at once.
+_EDGE_LOCK = threading.RLock()
+
+
+def refine_mask_edge(alpha: np.ndarray, feather: float, grow: float) -> np.ndarray:
+    """Expand (grow > 0) or shrink a mask, then soften its edge.
+
+    May come back smaller than it went in; callers resize to what they need.
+    """
+    import cv2
+
+    out = np.ascontiguousarray(alpha, dtype=np.float32)
+    long_edge = float(max(out.shape[:2]))
+    unit = EDGE_MAX_FRACTION * long_edge / 100.0
+    scale = 1.0
+
+    def shrink_to(img, want):
+        have = max(img.shape[:2]) / long_edge
+        if want >= have * 0.98:
+            return img, have
+        size = (max(1, round(alpha.shape[1] * want)), max(1, round(alpha.shape[0] * want)))
+        return cv2.resize(img, size, interpolation=cv2.INTER_AREA), want
+
+    radius = abs(float(grow)) * unit
+    if radius > 0.05:
+        out, scale = shrink_to(out, min(1.0, _EDGE_GROW_PX / radius))
+        r = radius * scale
+        op = cv2.dilate if grow > 0 else cv2.erode
+
+        def at(n: int) -> np.ndarray:
+            if n < 1:
+                return out
+            return op(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * n + 1, 2 * n + 1)))
+
+        lo = int(r)
+        frac = r - lo  # whole-pixel kernels would make the slider jump
+        first = at(lo)
+        out = first if frac < 0.02 else first * (1.0 - frac) + at(lo + 1) * frac
+    sigma = max(0.0, float(feather)) * unit
+    if sigma > 0.05:
+        out, scale = shrink_to(out, min(1.0, _EDGE_SIGMA_PX / sigma))
+        # Replicated border: a mask that reaches the frame edge stays full there.
+        out = cv2.GaussianBlur(
+            out, (0, 0), max(0.05, sigma * scale), borderType=cv2.BORDER_REPLICATE
+        )
+    return np.clip(out, 0.0, 1.0)
 
 
 def _hsl_keys() -> tuple:
@@ -274,6 +329,10 @@ class MaskLayer:
     # Master Amount multiplier (Lightroom-style 0.0..2.0, default 1.0 = 100%).
     # Scales every delta slider on this mask proportionally in one drag.
     amount: float = 1.0
+    # Edge of the finished coverage: softened (0..100), grown or shrunk
+    # (-100..100). Kept apart from the alpha, so both can be taken back.
+    feather: float = 0.0
+    grow: float = 0.0
     # Optional parametric gradient geometry (normalized 0..1 coordinates) for
     # linear/radial gradient layers & components.
     gradient_params: Optional[dict] = None
@@ -304,6 +363,7 @@ class MaskLayer:
     _empty_cache: Optional[tuple] = field(default=None, compare=False, repr=False)
     _bbox_cache: Optional[tuple] = field(default=None, compare=False, repr=False)
     _group_alpha_cache: Optional[tuple] = field(default=None, compare=False, repr=False)
+    _edge_cache: Optional[tuple] = field(default=None, compare=False, repr=False)
 
     @classmethod
     def empty(cls, height: int, width: int, **kwargs) -> "MaskLayer":
@@ -315,6 +375,45 @@ class MaskLayer:
         self._empty_cache = None
         self._bbox_cache = None
         self._group_alpha_cache = None
+        self._edge_cache = None
+
+    @property
+    def has_edge(self) -> bool:
+        return abs(self.feather) > 1e-3 or abs(self.grow) > 1e-3
+
+    def take_edge_from(self, other: "MaskLayer") -> None:
+        """Move ``other``'s edge settings here: its coverage now lives here."""
+        self.feather, self.grow = other.feather, other.grow
+        other.feather = other.grow = 0.0
+        other.touch()
+        self.touch()
+
+    def _edge_alpha(self) -> np.ndarray:
+        """Coverage with feather and grow applied, at a size that suits them."""
+        with _EDGE_LOCK:
+            key = (self.version, self._components_version(), self.feather, self.grow)
+            cache = self._edge_cache
+            if cache is not None and cache[0] == key:
+                return cache[1]
+            raw = self._combined_alpha_at(*self.frame_shape()) if self.is_group else self.alpha
+            out = refine_mask_edge(raw, self.feather, self.grow)
+            self._edge_cache = (key, out)
+            return out
+
+    def _edge_reach_px(self) -> int:
+        """How far feather and grow can carry coverage past the raw alpha."""
+        if not self.has_edge:
+            return 0
+        unit = EDGE_MAX_FRACTION * max(self.frame_shape()) / 100.0
+        return int(np.ceil((max(0.0, self.grow) + 4.0 * max(0.0, self.feather)) * unit * 1.1)) + 4
+
+    def _widened(self, box: Optional[tuple]) -> Optional[tuple]:
+        pad = self._edge_reach_px()
+        if box is None or pad == 0:
+            return box
+        h, w = self.frame_shape()
+        return (max(0, box[0] - pad), min(h, box[1] + pad),
+                max(0, box[2] - pad), min(w, box[3] + pad))
 
     @property
     def is_group(self) -> bool:
@@ -360,7 +459,8 @@ class MaskLayer:
     def _components_version(self) -> tuple:
         """Version tuple that changes whenever any component does."""
         return tuple(
-            (c.version, c.blend, c.enabled, c.invert) for c in self.components
+            (c.version, c.blend, c.enabled, c.invert, c.feather, c.grow)
+            for c in self.components
         )
 
     def alpha_at(self, height: int, width: int) -> np.ndarray:
@@ -370,12 +470,14 @@ class MaskLayer:
         components. The compositor asks for the same size every tick, so
         callers benefit from reusing the returned array when possible.
         """
+        if self.has_edge:
+            return resize_alpha_to(self._edge_alpha(), height, width)
         if self.is_group:
             return self._combined_alpha_at(height, width)
         return resize_alpha_to(self.alpha, height, width)
 
     def effective_alpha(self) -> np.ndarray:
-        return (1.0 - self.alpha) if self.invert else self.alpha
+        return self.effective_alpha_at(*self.frame_shape())
 
     def effective_alpha_at(self, height: int, width: int) -> np.ndarray:
         """``alpha_at`` with ``invert`` applied -- what the compositor blends."""
@@ -450,16 +552,14 @@ class MaskLayer:
                         boxes.append(b)
             if not boxes:
                 return None
-            return (
+            return self._widened((
                 min(b[0] for b in boxes), max(b[1] for b in boxes),
                 min(b[2] for b in boxes), max(b[3] for b in boxes),
-            )
+            ))
         cached = self._bbox_cache
-        if cached is not None and cached[0] == self.version:
-            return cached[1]
-        result = _nonzero_bbox(self.alpha)
-        self._bbox_cache = (self.version, result)
-        return result
+        if cached is None or cached[0] != self.version:
+            cached = self._bbox_cache = (self.version, _nonzero_bbox(self.alpha))
+        return self._widened(cached[1])
 
     def fingerprint(self) -> str:
         """Cheap stage-cache key: shape + mutation version + adjustment values."""
@@ -473,6 +573,8 @@ class MaskLayer:
             group_sig = ":grp[" + "|".join(c.fingerprint() for c in self.components) + "]"
         amt = max(0.0, min(2.0, float(getattr(self, "amount", 1.0))))
         amt_sig = f":amt{amt:.3f}" if abs(amt - 1.0) > 1e-4 else ""
+        if self.has_edge:
+            amt_sig += f":edge{self.feather:.2f}/{self.grow:.2f}"
         return (
             f"mem:{int(h)}x{int(w)}:v{int(self.version)}:inv{int(self.invert)}"
             f":en{enabled_sig}:bl{self.blend}:k{self.kind}{amt_sig}{group_sig}:{adj_sig}"

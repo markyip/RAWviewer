@@ -305,6 +305,23 @@ def _storable_smart_refine(recipe) -> Optional[dict]:
     return out or None
 
 
+def _write_edge(item: dict, layer: MaskLayer) -> None:
+    for key in ("feather", "grow"):
+        value = float(getattr(layer, key, 0.0) or 0.0)
+        if abs(value) > 1e-3:
+            item[key] = round(value, 2)
+
+
+def _read_edge(entry: dict) -> dict:
+    out = {}
+    for key, low in (("feather", 0.0), ("grow", -100.0)):
+        try:
+            out[key] = max(low, min(100.0, float(entry.get(key, 0.0) or 0.0)))
+        except (TypeError, ValueError):
+            out[key] = 0.0
+    return out
+
+
 def serialize_stack(stack: Optional[MaskLayerStack]) -> str:
     """Encode as a JSON list; "" for None/empty (matches serialize_mask's contract)."""
     # Not stack.is_empty(): that reports empty when every layer is merely
@@ -345,6 +362,7 @@ def serialize_stack(stack: Optional[MaskLayerStack]) -> str:
         amt = float(getattr(layer, "amount", 1.0))
         if abs(amt - 1.0) > 1e-4:
             item["amount"] = round(max(0.0, min(2.0, amt)), 4)
+        _write_edge(item, layer)
         gparams = getattr(layer, "gradient_params", None)
         if isinstance(gparams, dict) and gparams:
             item["gradient"] = gparams
@@ -373,6 +391,7 @@ def _component_entry(comp: MaskLayer) -> Optional[dict]:
         "source": comp.source,
         "kind": comp.kind,
     }
+    _write_edge(entry, comp)
     gparams = getattr(comp, "gradient_params", None)
     if isinstance(gparams, dict) and gparams:
         entry["gradient"] = gparams
@@ -422,6 +441,7 @@ def _serialize_group(layer: MaskLayer) -> Optional[dict]:
     amt = float(getattr(layer, "amount", 1.0))
     if abs(amt - 1.0) > 1e-4:
         out["amount"] = round(max(0.0, min(2.0, amt)), 4)
+    _write_edge(out, layer)
     return out
 
 
@@ -440,6 +460,7 @@ def _deserialize_group(entry: dict, common: dict, raw_components: list):
             "source": str(raw.get("source", "") or ""),
             "kind": str(raw.get("kind", "") or "brush"),
             "gradient_params": raw.get("gradient") if isinstance(raw.get("gradient"), dict) else None,
+            **_read_edge(raw),
         }
         alpha = _decode_alpha(str(raw.get("alpha", "") or ""))
         if alpha is None:
@@ -520,6 +541,7 @@ def deserialize_stack(serial: str) -> Optional[MaskLayerStack]:
             "source": str(entry.get("source", "") or ""),
             "amount": amt,
             "gradient_params": entry.get("gradient") if isinstance(entry.get("gradient"), dict) else None,
+            **_read_edge(entry),
         }
 
         raw_components = entry.get("components")
@@ -538,7 +560,8 @@ def deserialize_stack(serial: str) -> Optional[MaskLayerStack]:
                 continue
             # Fall through on a malformed component list: the baked "alpha"
             # is still a faithful render of the group, so the mask survives
-            # as a flat layer rather than vanishing.
+            # as a flat layer rather than vanishing. Its edge is baked in too.
+            common["feather"] = common["grow"] = 0.0
 
         alpha = _decode_alpha(str(entry.get("alpha", "")))
         if alpha is None:

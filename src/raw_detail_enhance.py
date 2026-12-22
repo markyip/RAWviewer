@@ -109,6 +109,31 @@ def apply_clarity2012(display_linear: np.ndarray, amount: float) -> np.ndarray:
     return _unsharp_luma(display_linear, sigma=10.0, amount=strength)
 
 
+def apply_texture(
+    display_linear: np.ndarray, amount: float, *, long_edge: int | None = None
+) -> np.ndarray:
+    """Medium-size detail (Texture, −100…+100): between Sharpness and Clarity.
+
+    The size follows the picture, not the pixel, so a fitted preview shows
+    what the export will. Strong edges are held back to avoid halos.
+    """
+    val = float(amount)
+    if abs(val) < 1e-4:
+        return display_linear
+    img = np.clip(display_linear.astype(np.float32, copy=False), 0.0, None)
+    y = _luma(img)
+    long_edge = int(long_edge or max(img.shape[:2]))
+    sigma = float(np.clip(long_edge / 1500.0, 0.8, 8.0))
+    base = _gaussian_blur_luma(y, sigma)
+    ratio = y / np.maximum(base, 1e-4)
+    d = np.clip(ratio - 1.0, -0.9, 4.0)
+    d = d / (1.0 + np.abs(d) * 5.0)
+    # Deep shadows hold mostly noise.
+    d *= y / (y + 0.004)
+    factor = np.clip(1.0 + d * (val / 100.0) * (1.8 if val > 0 else 1.0), 0.2, 3.0)
+    return _multiply_by_2d_factor(img, factor.astype(np.float32, copy=False))
+
+
 def apply_defringe(display_linear: np.ndarray, amount: float) -> np.ndarray:
     """
     Suppress purple/green fringing at high-contrast edges (display-linear RGB).
@@ -178,8 +203,12 @@ def apply_defringe(display_linear: np.ndarray, amount: float) -> np.ndarray:
     return out
 
 
-def apply_detail_enhancements(display_linear: np.ndarray, merged: dict[str, float]) -> np.ndarray:
-    """Sharpness → clarity → defringe on display-linear float RGB."""
+def apply_detail_enhancements(
+    display_linear: np.ndarray, merged: dict[str, float], *, long_edge: int | None = None
+) -> np.ndarray:
+    """Sharpness → texture → clarity → defringe on display-linear float RGB.
+
+    ``long_edge``: of the whole picture, when this is only a band of it."""
     if display_linear is None:
         return display_linear
     out = display_linear
@@ -188,6 +217,9 @@ def apply_detail_enhancements(display_linear: np.ndarray, merged: dict[str, floa
     defringe = float(merged.get("Defringe", 0.0))
     if sharp > 0.0:
         out = apply_sharpness(out, sharp)
+    texture = float(merged.get("Texture", 0.0) or 0.0)
+    if abs(texture) > 1e-4:
+        out = apply_texture(out, texture, long_edge=long_edge)
     if abs(clarity) > 1e-4:
         out = apply_clarity2012(out, clarity)
     if defringe > 0.0:

@@ -29,7 +29,7 @@ def check(name, ok, detail=""):
 XMP = """<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF
  xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""
  xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmlns:xmp="http://ns.adobe.com/xap/1.0/"
- crs:GrainAmount="33"/></rdf:RDF></x:xmpmeta>"""
+ crs:LensBlurAmount="33"/></rdf:RDF></x:xmpmeta>"""
 
 
 def main() -> int:
@@ -133,7 +133,7 @@ def main() -> int:
               (a.get(MASK_LAYERS_KEY), a.get(MASK_KEY)) == ("SERIAL-ABC", "PAINT"))
         check("crop survives", abs(a["CropRight"] - 0.1) < 1e-6 and a["CropLeft"] == 0)
         check("rating survives", ra.parse_xmp_rating(ax) == 4)
-        check("another program's field survives", 'GrainAmount="33"' in open(ax).read())
+        check("another program's field survives", 'LensBlurAmount="33"' in open(ax).read())
         check("as-shot source leaves the target at its own as-shot",
               "Temperature" not in ra.parse_xmp_adjustments(ax) and a["Temperature"] == 3200.0)
         for n in ("b.CR3", "c.jpg"):

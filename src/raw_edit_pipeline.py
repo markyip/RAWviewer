@@ -274,9 +274,8 @@ def _apply_display_stage(
     total_h: int | None = None,
     dehaze_guide: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
-    """Tone map → sat/vib → HSL → detail (display-linear float [0, 1])."""
+    """Tone map → sat/vib → colour → detail → grain (display-linear float [0, 1])."""
     from raw_detail_enhance import apply_detail_enhancements
-    from raw_hsl import apply_hsl_adjustments
 
     display = _tone_map_for_display(img, merged)
     if merged:
@@ -288,9 +287,33 @@ def _apply_display_stage(
             total_h=total_h,
             dehaze_guide=dehaze_guide,
         )
-        display = apply_hsl_adjustments(display, merged)
-    display = apply_detail_enhancements(display, merged)
-    return display
+        display = _apply_color_stage(display, merged)
+    long_edge = max(int(total_h or display.shape[0]), int(display.shape[1]))
+    display = apply_detail_enhancements(display, merged, long_edge=long_edge)
+    return _apply_grain_stage(display, merged, y_range=y_range, total_h=total_h)
+
+
+def _apply_color_stage(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
+    """Color Mixer → Point Color → Color Grading. All per pixel."""
+    from raw_color_grade import apply_color_grade, apply_point_colors
+    from raw_hsl import apply_hsl_adjustments
+
+    img = apply_hsl_adjustments(img, merged)
+    img = apply_point_colors(img, merged)
+    return apply_color_grade(img, merged)
+
+
+def _apply_grain_stage(img, merged, *, y_range=None, total_h=None) -> np.ndarray:
+    amount = float(merged.get("GrainAmount", 0.0) or 0.0) if merged else 0.0
+    if amount <= 1e-3:
+        return img
+    from raw_effects import GRAIN_DEFAULTS, apply_grain
+
+    size, rough = (
+        GRAIN_DEFAULTS[k] if merged.get(k) is None else float(merged[k])
+        for k in ("GrainSize", "GrainFrequency")
+    )
+    return apply_grain(img, amount, size, rough, y_range=y_range, total_h=total_h)
 
 
 def _linear_pipeline_worker_count(height: int) -> int:
@@ -666,7 +689,7 @@ class PreviewStageCache:
             # later slider tick recompute those stages.
             kept = {id(self.base_ref)}
             priority = (self.preferred, "tone", "pre_tone", "geom_warp", "pre_geom",
-                        "color", "dehaze", "sat_vib", "detail", "vignette", "tonemap", "geom")
+                        "color", "dehaze", "sat_vib", "detail", "grain", "vignette", "tonemap", "geom")
             for name in dict.fromkeys(priority):
                 buf = self.stage_out.get(name)
                 if buf is None or id(buf) in kept:
@@ -763,9 +786,13 @@ _SAT_VIB_KEYS = ("Saturation", "Vibrance")
 _DEHAZE_KEYS = ("Dehaze",)
 _VIGNETTE_KEYS = ("PostCropVignetteAmount", "PostCropVignetteMidpoint")
 _HSL_KEYS = _hsl_color_keys()
-_COLOR_KEYS = _SAT_VIB_KEYS + _VIGNETTE_KEYS + _DEHAZE_KEYS + _HSL_KEYS
+from raw_color_grade import GRADE_KEYS as _GRADE_KEYS, POINT_KEYS as _POINT_KEYS  # noqa: E402
+from raw_effects import GRAIN_KEYS as _GRAIN_KEYS  # noqa: E402
 
-_DETAIL_KEYS = ("Sharpness", "Clarity2012", "Defringe")
+_COLOR_STAGE_KEYS = _HSL_KEYS + _POINT_KEYS + _GRADE_KEYS
+_COLOR_KEYS = _SAT_VIB_KEYS + _VIGNETTE_KEYS + _DEHAZE_KEYS + _COLOR_STAGE_KEYS
+
+_DETAIL_KEYS = ("Sharpness", "Texture", "Clarity2012", "Defringe")
 
 
 def _stage_key(merged: dict, keys: tuple) -> tuple:
@@ -996,7 +1023,6 @@ def _apply_display_stage_staged(
 ) -> np.ndarray:
     """Cached equivalent of _apply_display_stage for the preview path."""
     from raw_detail_enhance import apply_detail_enhancements
-    from raw_hsl import apply_hsl_adjustments
 
     with cache.lock:
         tone_key = cache.stage_keys.get("tone")
@@ -1007,8 +1033,8 @@ def _apply_display_stage_staged(
         keys = {"tonemap": (tone_key,)}
         previous = "tonemap"
         for name, fields in (("sat_vib", _SAT_VIB_KEYS), ("dehaze", _DEHAZE_KEYS),
-                             ("vignette", _VIGNETTE_KEYS), ("color", _HSL_KEYS),
-                             ("detail", _DETAIL_KEYS)):
+                             ("vignette", _VIGNETTE_KEYS), ("color", _COLOR_STAGE_KEYS),
+                             ("detail", _DETAIL_KEYS), ("grain", _GRAIN_KEYS)):
             keys[name] = (keys[previous], _stage_key(merged, fields))
             previous = name
 
@@ -1045,9 +1071,11 @@ def _apply_display_stage_staged(
                     img = apply_vignette(img, value, midpoint=float(
                         VIGNETTE_MIDPOINT_DEFAULT if mp is None else mp))
             elif name == "color":
-                img = apply_hsl_adjustments(img, merged)
-            else:
+                img = _apply_color_stage(img, merged)
+            elif name == "detail":
                 img = apply_detail_enhancements(img, merged)
+            else:
+                img = _apply_grain_stage(img, merged)
             cache.stage_out[name] = img
             cache.stage_keys[name] = keys[name]
         cache.trim()

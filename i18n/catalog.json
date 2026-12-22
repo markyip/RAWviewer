@@ -4443,6 +4443,312 @@
       "zh_TW": "將裁切轉向：3:2 變成 2:3，再按一次還原 (X)",
       "ja": "切り抜きの縦横を入れ替えます：3:2 と 2:3 (X)",
       "ref": ""
+    },
+    "adjust.texture": {
+      "en": "Texture",
+      "zh_TW": "紋理",
+      "ja": "テクスチャ",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.grain": {
+      "en": "Grain",
+      "zh_TW": "顆粒",
+      "ja": "粒子",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.grain_size": {
+      "en": "Grain Size",
+      "zh_TW": "顆粒大小",
+      "ja": "粒子サイズ",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.roughness": {
+      "en": "Roughness",
+      "zh_TW": "粗糙度",
+      "ja": "粗さ",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.balance": {
+      "en": "Balance",
+      "zh_TW": "平衡",
+      "ja": "バランス",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.blending": {
+      "en": "Blending",
+      "zh_TW": "混合",
+      "ja": "ブレンド",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.midtones": {
+      "en": "Midtones",
+      "zh_TW": "中間調",
+      "ja": "中間調",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.bring_out_or_soften_medium_size_detail_such_as_s": {
+      "en": "Bring out or soften medium-size detail such as skin, bark or hair",
+      "zh_TW": "強化或柔化皮膚、樹皮或毛髮等中等大小的細節",
+      "ja": "肌、樹皮、髪などの中くらいの質感を強調または柔らかくします",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.how_far_the_shadow_midtone_and_highlight_tints_o": {
+      "en": "How far the shadow, midtone and highlight tints overlap",
+      "zh_TW": "陰影、中間調與亮部色調的重疊程度",
+      "ja": "シャドウ、中間調、ハイライトの色味が重なる範囲",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.right_more_of_the_picture_counts_as_highlights_l": {
+      "en": "Right: more of the picture counts as highlights. Left: as shadows",
+      "zh_TW": "向右：更多區域視為亮部。向左：更多區域視為陰影",
+      "ja": "右：より広い範囲をハイライトとして扱います。左：シャドウとして扱います",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.color_grading": {
+      "en": "Color Grading",
+      "zh_TW": "顏色分級",
+      "ja": "カラーグレーディング",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.point_color": {
+      "en": "Point Color",
+      "zh_TW": "點顏色",
+      "ja": "ポイントカラー",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.pick_color": {
+      "en": "Pick Color",
+      "zh_TW": "選取顏色",
+      "ja": "色を選択",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.range": {
+      "en": "Range",
+      "zh_TW": "範圍",
+      "ja": "範囲",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.remove_this_color": {
+      "en": "Remove this color",
+      "zh_TW": "移除此顏色",
+      "ja": "この色を削除",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.click_then_click_a_color_in_the_photo_esc_cancel": {
+      "en": "Click, then click a color in the photo. Esc cancels.",
+      "zh_TW": "按一下，再於照片中點選顏色。Esc 取消。",
+      "ja": "クリックしてから写真内の色をクリックします。Escで中止します。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.favorites": {
+      "en": "Favorites",
+      "zh_TW": "常用",
+      "ja": "お気に入り",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.add_to_favorites": {
+      "en": "Add to Favorites",
+      "zh_TW": "加入常用",
+      "ja": "お気に入りに追加",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.remove_from_favorites": {
+      "en": "Remove From Favorites",
+      "zh_TW": "從常用移除",
+      "ja": "お気に入りから削除",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.right_click_the_name_of_any_slider_to_keep_it_he": {
+      "en": "Right-click the name of any slider to keep it here.",
+      "zh_TW": "在任何滑桿名稱上按右鍵，即可加到這裡。",
+      "ja": "スライダー名を右クリックすると、ここに追加できます。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.dust": {
+      "en": "Dust",
+      "zh_TW": "灰塵",
+      "ja": "ほこり",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.find_dust": {
+      "en": "Find Dust",
+      "zh_TW": "尋找灰塵",
+      "ja": "ほこりを検出",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.show_spots": {
+      "en": "Show Spots",
+      "zh_TW": "顯示斑點",
+      "ja": "スポットを表示",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.sensitivity": {
+      "en": "Sensitivity",
+      "zh_TW": "靈敏度",
+      "ja": "感度",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.find_sensor_dust_on_smooth_areas_such_as_sky_and": {
+      "en": "Find sensor dust on smooth areas such as sky and heal it.\nCheck the marked spots; Erase Strokes (X) takes one back.",
+      "zh_TW": "在天空等平滑區域尋找感光元件灰塵並修復。\n請檢查標記的斑點；清除筆觸 (X) 可還原個別斑點。",
+      "ja": "空などの滑らかな部分にあるセンサーのほこりを検出して修復します。\n印の付いた箇所を確認してください。ストローク消去 (X) で個別に戻せます。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.show_anything_that_differs_from_its_surroundings": {
+      "en": "Show anything that differs from its surroundings in white on black.\nHeal (H) works while this is on.",
+      "zh_TW": "以黑底白色顯示與周圍不同之處。\n開啟時仍可使用修復 (H)。",
+      "ja": "周囲と異なる部分を黒地に白で表示します。\n表示中も修復 (H) を使えます。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.higher_shows_and_finds_fainter_spots": {
+      "en": "Higher shows and finds fainter spots",
+      "zh_TW": "數值越高，越能顯示並找出較淡的斑點",
+      "ja": "高くすると、より薄いスポットも表示・検出します",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.feather": {
+      "en": "Feather",
+      "zh_TW": "羽化",
+      "ja": "ぼかし",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.grow_shrink": {
+      "en": "Grow / Shrink",
+      "zh_TW": "擴張／收縮",
+      "ja": "拡張／縮小",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.soften_the_edge_of_this_mask": {
+      "en": "Soften the edge of this mask",
+      "zh_TW": "柔化此遮罩的邊緣",
+      "ja": "このマスクの境界をぼかします",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.move_the_edge_of_this_mask_outward_right_or_inwa": {
+      "en": "Move the edge of this mask outward (right) or inward (left)",
+      "zh_TW": "將此遮罩邊緣向外（右）或向內（左）移動",
+      "ja": "このマスクの境界を外側（右）または内側（左）に動かします",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.show_luminance_map": {
+      "en": "Show luminance map",
+      "zh_TW": "顯示明度圖",
+      "ja": "輝度マップを表示",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.show_the_photo_by_brightness_alone_while_you_pic": {
+      "en": "Show the photo by brightness alone while you pick a tone",
+      "zh_TW": "選擇色調時僅以亮度顯示照片",
+      "ja": "階調を選ぶ間、写真を明るさだけで表示します",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.guided_upright": {
+      "en": "Guided Upright",
+      "zh_TW": "參考線校正",
+      "ja": "ガイド付き補正",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.clear_lines": {
+      "en": "Clear Lines",
+      "zh_TW": "清除線條",
+      "ja": "線を消去",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.draw_lines_along_edges_that_should_be_vertical_o": {
+      "en": "Draw lines along edges that should be vertical or horizontal,\nthen Apply to straighten and square the photo to them.\nTwo lines the same way also correct converging edges.",
+      "zh_TW": "沿著應為垂直或水平的邊緣畫線，\n再按「套用」以此拉直並校正照片。\n同方向的兩條線還可校正匯聚的邊緣。",
+      "ja": "垂直または水平になるべき線に沿って線を引き、\n「適用」を押すと写真を傾き補正します。\n同じ向きに2本引くと、すぼまりも補正します。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.versions": {
+      "en": "Versions",
+      "zh_TW": "版本",
+      "ja": "バージョン",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.version_name": {
+      "en": "Version name",
+      "zh_TW": "版本名稱",
+      "ja": "バージョン名",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.save_version": {
+      "en": "Save Version",
+      "zh_TW": "儲存版本",
+      "ja": "バージョンを保存",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.keep_the_whole_edit_masks_included_under_a_name_": {
+      "en": "Keep the whole edit, masks included, under a name in this photo's sidecar",
+      "zh_TW": "將完整編輯（包括遮罩）以名稱儲存在此照片的附屬檔中",
+      "ja": "マスクを含む編集全体に名前を付け、この写真のサイドカーに保存します",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.point_to_preview_click_to_apply_right_click_for_": {
+      "en": "Point to preview, click to apply. Right-click for more.",
+      "zh_TW": "指向可預覽，按一下可套用。按右鍵顯示更多。",
+      "ja": "ポイントでプレビュー、クリックで適用。右クリックでその他の操作。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.rename": {
+      "en": "Rename…",
+      "zh_TW": "重新命名…",
+      "ja": "名前を変更…",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.replace_with_current_edit": {
+      "en": "Replace With Current Edit",
+      "zh_TW": "以目前的編輯取代",
+      "ja": "現在の編集で置き換え",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.rename_version": {
+      "en": "Rename Version",
+      "zh_TW": "重新命名版本",
+      "ja": "バージョン名を変更",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.delete_version": {
+      "en": "Delete Version",
+      "zh_TW": "刪除版本",
+      "ja": "バージョンを削除",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.click_a_color_in_the_photo_to_adjust_it_esc_to_c": {
+      "en": "Click a color in the photo to adjust it — Esc to cancel",
+      "zh_TW": "點選照片中的顏色以調整 — Esc 取消",
+      "ja": "調整する色を写真内でクリック — Escで中止",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.draw_up_to_4_lines_along_edges_that_should_be_ve": {
+      "en": "Draw up to 4 lines along edges that should be vertical or horizontal, then Apply — right-click removes a line",
+      "zh_TW": "沿應為垂直或水平的邊緣最多畫 4 條線，再按「套用」— 按右鍵可移除線條",
+      "ja": "垂直または水平になるべき線に沿って最大4本引き、「適用」— 右クリックで線を削除",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.looking_for_dust": {
+      "en": "Looking for dust…",
+      "zh_TW": "正在尋找灰塵…",
+      "ja": "ほこりを探しています…",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.could_not_look_for_dust_try_again": {
+      "en": "Could not look for dust — try again",
+      "zh_TW": "無法尋找灰塵 — 請再試一次",
+      "ja": "ほこりを検出できませんでした — もう一度お試しください",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.no_dust_found_raise_sensitivity_to_look_for_fain": {
+      "en": "No dust found. Raise Sensitivity to look for fainter spots.",
+      "zh_TW": "找不到灰塵。提高靈敏度可尋找較淡的斑點。",
+      "ja": "ほこりは見つかりませんでした。感度を上げると薄いスポットも探します。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "adjust.the_photo_is_still_loading_try_again_in_a_moment": {
+      "en": "The photo is still loading — try again in a moment",
+      "zh_TW": "照片仍在載入 — 請稍後再試",
+      "ja": "写真を読み込み中です — 少し待ってからお試しください",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
     }
   }
 }

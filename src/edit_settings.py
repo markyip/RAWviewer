@@ -16,6 +16,13 @@ from raw_adjustments import (
     DEFAULT_ADJUSTMENTS,
     RECOVERY_BASELINE_KEY,
 )
+from raw_color_grade import (
+    GRADE_BALANCE_KEY,
+    GRADE_BLENDING_KEY,
+    GRADE_KEYS,
+    POINT_KEYS,
+)
+from raw_effects import GRAIN_KEYS
 from raw_hsl import HSL_COLOR_NAMES
 from raw_lut import LUT_AMOUNT_KEY, LUT_NAME_KEY, LUT_SPACE_KEY
 from raw_tone_curve import (
@@ -69,10 +76,13 @@ SETTING_GROUPS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
             for c in HSL_COLOR_NAMES
         ),
     ),
+    ("point_color", "Point Color", POINT_KEYS),
+    ("grade", "Color Grading", GRADE_KEYS),
     (
         "effects",
         "Effects",
-        ("Clarity2012", "Dehaze", "PostCropVignetteAmount", "PostCropVignetteMidpoint"),
+        ("Texture", "Clarity2012", "Dehaze", "PostCropVignetteAmount",
+         "PostCropVignetteMidpoint", *GRAIN_KEYS),
     ),
     (
         "detail",
@@ -166,7 +176,8 @@ def modified_groups(adj: Dict) -> Tuple[str, ...]:
             if key == "Temperature":
                 changed = not _is_as_shot(adj or {})
             elif key in (LUT_SPACE_KEY, "DenoiseDetail", "PostCropVignetteMidpoint",
-                         "DenoiseMethod"):
+                         "DenoiseMethod", "GrainSize", "GrainFrequency",
+                         GRADE_BALANCE_KEY, GRADE_BLENDING_KEY):
                 continue  # qualifies another setting; no effect on its own
             else:
                 value = (adj or {}).get(key)

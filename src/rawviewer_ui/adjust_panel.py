@@ -108,6 +108,8 @@ from raw_adjustments import (
 )
 from raw_dodge_burn import DEFAULT_STRENGTH as DB_DEFAULT_STRENGTH
 from raw_dodge_burn import STRENGTH_KEY as DB_STRENGTH_KEY
+from raw_color_grade import GRADE_BALANCE_KEY, GRADE_BLENDING_KEY, GRADE_REGIONS
+from raw_effects import GRAIN_KEYS
 from raw_hsl import HSL_COLOR_NAMES
 from rawviewer_ui.motion import GLIDE_MS, Tween, reduced_motion
 from raw_tone_curve import (
@@ -246,6 +248,11 @@ _SLIDER_TRACK_GRADIENTS: dict[str, list[tuple[float, str]]] = {
     "Temperature": [(0.0, "#4A73B5"), (0.5, theme.LINE), (1.0, "#C98A46")],
     "Tint": [(0.0, "#4A9B5E"), (0.5, theme.LINE), (1.0, "#B457A0")],
 }
+_HUE_GRADIENT = [
+    (0.0, "#B85450"), (1 / 6, "#B0A045"), (2 / 6, "#4F9B58"), (3 / 6, "#4A9FA5"),
+    (4 / 6, "#5268B8"), (5 / 6, "#A552A8"), (1.0, "#B85450"),
+]
+_SLIDER_TRACK_GRADIENTS.update({region[2]: _HUE_GRADIENT for region in GRADE_REGIONS})
 
 
 def _qta_icon_safe(name: str, *, color: str, size: int = 20) -> QIcon:
@@ -378,7 +385,7 @@ def _wire_reset(slider: AdjustSlider, name_label, reset) -> None:
 # Collapsed by default would have hidden every slider behind a header the
 # moment the groups became foldable.
 _SECTION_DEFAULT_EXPANDED = frozenset(
-    {"histogram", "light", "mask_light", "mask_color", "mask_detail"}
+    {"histogram", "versions", "light", "mask_light", "mask_color", "mask_detail"}
 )
 
 # Collapse state for the rest of the run, keyed by section settings_key.
@@ -419,6 +426,8 @@ _GLOBAL_SECTION_DEFAULT_ORDER = (
     "curve",
     "color",
     "hsl",
+    "point_color",
+    "grade",
     "detail",
     "noise",
     "effects",
@@ -437,7 +446,7 @@ def _sanitize_section_order(saved) -> list:
       * a key that no longer exists (a section was renamed or removed) --
         dropped;
       * a key that did not exist when the order was saved (a section was ADDED
-        in a later version) -- appended in canonical order, because a section
+        in a later version) -- placed after its canonical neighbour, because a section
         absent from the saved list would otherwise never be laid out at all.
     """
     known = list(_GLOBAL_SECTION_DEFAULT_ORDER)
@@ -449,8 +458,16 @@ def _sanitize_section_order(saved) -> list:
         if isinstance(key, str) and key in known and key not in seen:
             order.append(key)
             seen.add(key)
-    order.extend(k for k in known if k not in seen)
+    for i, key in enumerate(known):
+        if key not in seen:
+            # New since the order was saved: next to its usual neighbour.
+            before = known[i - 1] if i else None
+            order.insert(order.index(before) + 1 if before in order else 0, key)
     return order
+
+
+# Keys of the sliders repeated in the Favorites section, as a JSON list.
+_FAVORITE_SLIDERS_SETTING = "adjust/favorite_sliders"
 
 
 class _FileDropFrame(QFrame):
@@ -1830,7 +1847,7 @@ class AdjustSlider(QSlider):
             self._effective_center(), QRectF(groove), handle.width(), opt.upsideDown
         )
         fill_left, fill_right = (value_x, center_x) if value_x < center_x else (center_x, value_x)
-        if fill_right - fill_left > 0.5:
+        if fill_right - fill_left > 0.5 and self._track_gradient is not _HUE_GRADIENT:
             fill_rect = QRectF(fill_left, track_y, fill_right - fill_left, self._TRACK_HEIGHT)
             painter.setBrush(self._accent)
             painter.drawRoundedRect(fill_rect, 2, 2)
@@ -1948,6 +1965,7 @@ class ImageAdjustPanelWidget(QWidget):
     reset_requested = pyqtSignal()
     export_requested = pyqtSignal(str, dict, bool, bool)  # format id, adjustments, use_ai_denoise, use_ai_upscale
     recovery_baseline_requested = pyqtSignal()
+    point_color_picker_toggled = pyqtSignal(bool)  # same, for Point Color
     wb_picker_toggled = pyqtSignal(bool)  # True: arm the WB dropper; False: cancel
     compare_toggled = pyqtSignal(bool)  # True: show compare-with-original split view
     # Host should dock the panel: "left" or "right" (QSplitter, not a window).
@@ -1968,6 +1986,16 @@ class ImageAdjustPanelWidget(QWidget):
     auto_wb_requested = pyqtSignal()
     auto_tone_requested = pyqtSignal()
     auto_straighten_requested = pyqtSignal()
+    # Guided Upright: tool on/off, then solve or drop the drawn guides.
+    upright_toggled = pyqtSignal(bool)
+    upright_apply_requested = pyqtSignal()
+    upright_clear_requested = pyqtSignal()
+    # Named versions of this photo's edit (id, except save: name).
+    version_save_requested = pyqtSignal(str)
+    version_apply_requested = pyqtSignal(str)
+    version_update_requested = pyqtSignal(str)
+    version_rename_requested = pyqtSignal(str)
+    version_delete_requested = pyqtSignal(str)
     dodge_burn_mode_changed = pyqtSignal(object)
     dodge_burn_clear_requested = pyqtSignal()
     # Masks section (raw_mask_layers.MaskLayerStack). Structure ops go
@@ -2025,6 +2053,7 @@ class ImageAdjustPanelWidget(QWidget):
     # "paint" / "erase" / "ai_click" / None -- see main.py._on_mask_layer_mode_changed.
     mask_layer_mode_changed = pyqtSignal(object)
     spot_heal_clear_requested = pyqtSignal()
+    dust_find_requested = pyqtSignal(int)  # sensitivity 0..100
     dodgeBurnMaskToggled = pyqtSignal(bool)
     dodge_burn_brush_changed = pyqtSignal()  # size/flow changed — refresh brush cursor
     # Fired when an XMP preset is applied so the host can drop per-image local
@@ -2033,6 +2062,9 @@ class ImageAdjustPanelWidget(QWidget):
     # (temporary settings, local masks still apply) while a look is pointed
     # at; (None, True) when the pointer leaves. Nothing is saved.
     look_hovered = pyqtSignal(object, bool)
+    mask_edge_changed = pyqtSignal()
+    # "luma" / "spots" / "" -- show the photo in a form that helps one tool.
+    inspection_requested = pyqtSignal(str)
     # Fired when user requests applying fundamental edits to an entire burst group (adj, member_paths).
     apply_burst_group_requested = pyqtSignal(dict, list)
     # User dropped files that are not .cube / .xmp onto the Looks panel.
@@ -2476,6 +2508,7 @@ class ImageAdjustPanelWidget(QWidget):
             display_order=(0, 3, 1, 2),  # Global · Local · Masks · Looks
         )
         self._panel_tabs.changed.connect(self._on_panel_tab_changed)
+        self._panel_tabs.changed.connect(self._sync_inspection)
         tabs_wrap = QWidget()
         tabs_wrap.setObjectName("adjust_tabbar_wrap")
         tabs_wrap.setStyleSheet(
@@ -2565,6 +2598,8 @@ class ImageAdjustPanelWidget(QWidget):
         if not _SHOW_HSL_UI:
             self.sect_hsl.hide()
 
+        self.sect_point_color = CollapsibleSection("Point Color", settings_key="point_color")
+        self.sect_grade = CollapsibleSection("Color Grading", settings_key="grade")
         self.sect_detail = CollapsibleSection("Detail", settings_key="detail")
         self.sect_noise = CollapsibleSection("Noise Reduction", settings_key="noise")
         self.sect_effects = CollapsibleSection("Effects", settings_key="effects")
@@ -2597,12 +2632,24 @@ class ImageAdjustPanelWidget(QWidget):
             "color": self.sect_color,
             "curve": self.sect_curve,
             "hsl": self.sect_hsl,
+            "point_color": self.sect_point_color,
+            "grade": self.sect_grade,
             "detail": self.sect_detail,
             "noise": self.sect_noise,
             "effects": self.sect_effects,
             "transform": self.sect_transform,
             "anamorphic": self.sect_anamorphic,
         }
+        # Above the arrangeable sections and not one of them: it stays on top.
+        from rawviewer_ui.favorite_sliders import FavoriteSliders
+
+        self.sect_favorites = CollapsibleSection("Favorites", settings_key="favorites")
+        self._favorites = FavoriteSliders(
+            self._new_adjust_slider, _wire_reset, _ROW_LABEL_W
+        )
+        self._favorites.menu_requested.connect(self._show_favorite_menu)
+        self.sect_favorites.add_widget(self._favorites)
+        global_layout.addWidget(self.sect_favorites)
         self._section_order = _sanitize_section_order(self._load_section_order())
         self._apply_section_order()
         self._section_drag_key = None
@@ -2633,6 +2680,20 @@ class ImageAdjustPanelWidget(QWidget):
 
         # Looks page: same treatment -- the tab names it, so no accordion
         # header, and always open.
+        from rawviewer_ui.versions_widget import VersionsWidget
+
+        self.sect_versions = CollapsibleSection("Versions", settings_key="versions")
+        self._versions = VersionsWidget()
+        self._versions.save_requested.connect(self.version_save_requested)
+        self._versions.apply_requested.connect(self._on_version_clicked)
+        self._versions.update_requested.connect(self.version_update_requested)
+        self._versions.rename_requested.connect(self.version_rename_requested)
+        self._versions.delete_requested.connect(self.version_delete_requested)
+        self._versions.hovered.connect(
+            lambda vid, on: self._on_look_hover("version", vid, on)
+        )
+        self.sect_versions.add_widget(self._versions)
+        looks_layout.addWidget(self.sect_versions)
         looks_layout.addWidget(self.sect_lut)
         self.sect_lut.header.setVisible(False)
         self.sect_lut.set_expanded(True)
@@ -2772,6 +2833,14 @@ class ImageAdjustPanelWidget(QWidget):
         # Build HSL mixer inside the HSL section
         if _SHOW_HSL_UI:
             self._build_hsl_section(self.sect_hsl.content_layout)
+        from rawviewer_ui.point_color import PointColorWidget
+
+        self._point_color = PointColorWidget()
+        self._point_color.changed.connect(self._schedule_live_preview)
+        self._point_color.finished.connect(self._emit_preview_and_save)
+        self._point_color.picker_toggled.connect(self.point_color_picker_toggled.emit)
+        self.sect_point_color.add_widget(self._point_color)
+        self._build_grade_regions(self.sect_grade)
 
         # WB situation presets (Daylight/Cloudy/…) sit above Temp/Tint.
         self._build_wb_preset_row(self.sect_color)
@@ -2795,7 +2864,12 @@ class ImageAdjustPanelWidget(QWidget):
                     target_layout = self._tone_curve_param_layout
                 else:
                     target_sect = self.sect_curve
-            elif spec.key in {"Sharpness", "Clarity2012", "Defringe"}:
+            elif spec.key in self._grade_layouts:
+                target_sect = None
+                target_layout = self._grade_layouts[spec.key]
+            elif spec.key in (GRADE_BALANCE_KEY, GRADE_BLENDING_KEY):
+                target_sect = self.sect_grade
+            elif spec.key in {"Sharpness", "Texture", "Clarity2012", "Defringe"}:
                 target_sect = self.sect_detail
             elif spec.key in {"LuminanceNoiseReduction", "DenoiseDetail"}:
                 target_sect = self.sect_noise
@@ -2808,6 +2882,7 @@ class ImageAdjustPanelWidget(QWidget):
                 "PostCropVignetteAmount",
                 "PostCropVignetteMidpoint",
                 "Dehaze",
+                *GRAIN_KEYS,
             }:
                 target_sect = self.sect_effects
             else:
@@ -2827,24 +2902,15 @@ class ImageAdjustPanelWidget(QWidget):
                 name_lbl.setToolTip(spec.tooltip)
             row.addWidget(name_lbl)
 
-            slider = AdjustSlider(Qt.Orientation.Horizontal)
-            slider.setTracking(True)
-            slider.setRange(spec.minimum, spec.maximum)
-            slider.setSingleStep(spec.single_step)
-            slider.setPageStep(max(spec.single_step, (spec.maximum - spec.minimum) // 20))
-            # ClickFocus (from AdjustSlider.__init__) stays: a clicked slider
-            # owns Left/Right for value nudging until focus moves elsewhere.
-            gradient = _SLIDER_TRACK_GRADIENTS.get(spec.key)
-            if gradient is not None:
-                slider.set_track_gradient(gradient)
+            slider = self._new_adjust_slider(spec)
             if spec.tooltip:
                 slider.setToolTip(spec.tooltip)
             if spec.key == "Temperature":
-                slider.set_center_value(self._as_shot_temperature)
                 self._temperature_slider = slider
-            elif spec.key == "PostCropVignetteMidpoint":
-                # Default Midpoint is 50 (LR); fill from the middle like Amount.
-                slider.set_center_value(50.0)
+            name_lbl.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            name_lbl.customContextMenuRequested.connect(
+                lambda _pos, k=spec.key: self._show_favorite_menu(k)
+            )
             slider.sliderMoved.connect(
                 lambda _v, k=spec.key, fmt=spec.format_value: self._update_slider_label(
                     k, fmt
@@ -2888,6 +2954,7 @@ class ImageAdjustPanelWidget(QWidget):
             self._sliders[spec.key] = slider
             self._value_labels[spec.key] = val_lbl
 
+        self._load_favorites()
         self._build_crop_controls(self.sect_transform)
 
         # Chroma NR
@@ -3123,6 +3190,7 @@ class ImageAdjustPanelWidget(QWidget):
         self._heal_clear_btn.clicked.connect(self.spot_heal_clear_requested.emit)
         clear_row.addWidget(self._heal_clear_btn, 1)
         db_container_layout.addLayout(remove_row)
+        self._build_dust_rows(db_container_layout)
 
         db_actions_row = QHBoxLayout()
         db_actions_row.setSpacing(6)
@@ -3571,6 +3639,76 @@ class ImageAdjustPanelWidget(QWidget):
         except Exception:
             return []
 
+    # -- favorites ---------------------------------------------------------
+    def _new_adjust_slider(self, spec) -> AdjustSlider:
+        slider = AdjustSlider(Qt.Orientation.Horizontal)
+        slider.setTracking(True)
+        slider.setRange(spec.minimum, spec.maximum)
+        slider.setSingleStep(spec.single_step)
+        slider.setPageStep(max(spec.single_step, (spec.maximum - spec.minimum) // 20))
+        # ClickFocus (from AdjustSlider.__init__) stays: a clicked slider
+        # owns Left/Right for value nudging until focus moves elsewhere.
+        gradient = _SLIDER_TRACK_GRADIENTS.get(spec.key)
+        if gradient is not None:
+            slider.set_track_gradient(gradient)
+        if spec.key == "Temperature":
+            slider.set_center_value(self._as_shot_temperature)
+        elif spec.key in {
+            "PostCropVignetteMidpoint", "GrainSize", "GrainFrequency", GRADE_BLENDING_KEY,
+        }:
+            # Non-zero default: fill from there, so untouched looks untouched.
+            slider.set_center_value(float(spec.default_value))
+        return slider
+
+    def _load_favorites(self) -> None:
+        import json
+
+        try:
+            keys = json.loads(self._settings().value(_FAVORITE_SLIDERS_SETTING, "") or "[]")
+        except Exception:
+            keys = []
+        for key in keys if isinstance(keys, list) else []:
+            self._add_favorite(key)
+        # Open once it holds something, unless it was folded away this run.
+        if self._favorites.keys() and "favorites" not in _SECTION_EXPANDED_SESSION:
+            self.sect_favorites.set_expanded(True)
+
+    def _add_favorite(self, key: str) -> None:
+        spec = next((s for s in SLIDER_SPECS if s.key == key), None)
+        if spec is not None and key in self._sliders:
+            self._favorites.add(spec, self._sliders[key])
+
+    def set_favorite(self, key: str, on: bool) -> None:
+        import json
+
+        if on:
+            self._add_favorite(key)
+            self.sect_favorites.set_expanded(True)
+        else:
+            self._favorites.remove(key)
+        self._settings().setValue(
+            _FAVORITE_SLIDERS_SETTING, json.dumps(self._favorites.keys())
+        )
+        try:
+            from i18n import get_language, retranslate_widget_tree
+
+            if get_language() != "en":
+                retranslate_widget_tree(self.sect_favorites)
+        except Exception:
+            pass
+
+    def _show_favorite_menu(self, key: str) -> None:
+        on = key in self._favorites.keys()
+        menu = QMenu(self)
+        act = menu.addAction(
+            _ui_tr("Remove From Favorites") if on else _ui_tr("Add to Favorites")
+        )
+        # After the menu has closed: removing deletes the row it hangs from.
+        act.triggered.connect(
+            lambda: QTimer.singleShot(0, lambda: self.set_favorite(key, not on))
+        )
+        menu.exec(QCursor.pos())
+
     def _save_section_order(self) -> None:
         import json
 
@@ -3882,6 +4020,47 @@ class ImageAdjustPanelWidget(QWidget):
 
         layout.addLayout(top_row)
 
+        self._upright_btn = QPushButton("Guided Upright")
+        self._upright_btn.setToolTip(
+            "Draw lines along edges that should be vertical or horizontal,\n"
+            "then Apply to straighten and square the photo to them.\n"
+            "Two lines the same way also correct converging edges."
+        )
+        self._upright_btn.setCheckable(True)
+        self._upright_btn.toggled.connect(self._on_upright_toggled)
+        layout.addWidget(self._upright_btn)
+        self._upright_wrap = QWidget()
+        up_row = QHBoxLayout(self._upright_wrap)
+        up_row.setContentsMargins(0, 0, 0, 0)
+        up_row.setSpacing(6)
+        self._upright_apply_btn = QPushButton("Apply")
+        self._upright_clear_btn = QPushButton("Clear Lines")
+        self._upright_cancel_btn = QPushButton("Cancel")
+        self._upright_apply_btn.clicked.connect(self.upright_apply_requested.emit)
+        self._upright_clear_btn.clicked.connect(self.upright_clear_requested.emit)
+        self._upright_cancel_btn.clicked.connect(self.cancel_upright)
+        for btn in (self._upright_apply_btn, self._upright_clear_btn, self._upright_cancel_btn):
+            up_row.addWidget(btn, 1)
+        for btn in (
+            self._upright_btn, self._upright_apply_btn,
+            self._upright_clear_btn, self._upright_cancel_btn,
+        ):
+            btn.setObjectName("adjust_nr_btn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._upright_wrap.setVisible(False)
+        self.set_upright_guide_count(0)
+        layout.addWidget(self._upright_wrap)
+        # Another tool on the photo takes over.
+        for signal in (
+            self.dodge_burn_mode_changed, self.mask_layer_mode_changed,
+            self.wb_picker_toggled, self.point_color_picker_toggled,
+            self.transform_interaction,
+        ):
+            signal.connect(lambda armed: self.cancel_upright() if armed else None)
+        if hasattr(self, "_panel_tabs"):
+            self._panel_tabs.changed.connect(lambda *_a: self.cancel_upright())
+
         self._crop_ratio_wrap = QWidget()
         ratio_row = QGridLayout(self._crop_ratio_wrap)
         ratio_row.setContentsMargins(0, 0, 0, 0)
@@ -3966,7 +4145,29 @@ class ImageAdjustPanelWidget(QWidget):
                     btn.setAutoExclusive(True)
                     btn.blockSignals(False)
 
+    def _on_upright_toggled(self, on: bool) -> None:
+        self.end_look_hover()
+        if on:
+            self.disarm_dodge_burn()
+        self.set_upright_guide_count(0)
+        self._upright_wrap.setVisible(on)
+        self.upright_toggled.emit(on)
+
+    def is_upright_active(self) -> bool:
+        btn = getattr(self, "_upright_btn", None)
+        return btn is not None and btn.isChecked()
+
+    def cancel_upright(self, *_a) -> None:
+        if self.is_upright_active():
+            self._upright_btn.setChecked(False)
+
+    def set_upright_guide_count(self, count: int) -> None:
+        self._upright_apply_btn.setEnabled(count > 0)
+        self._upright_clear_btn.setEnabled(count > 0)
+
     def _on_crop_toggled(self, checked: bool) -> None:
+        if checked:
+            self.cancel_upright()
         self._crop_active = bool(checked)
         self._sync_crop_subcontrols_visible(self._crop_active)
         if self._crop_active:
@@ -4596,6 +4797,11 @@ class ImageAdjustPanelWidget(QWidget):
     def _look_adjustments(self, kind: str, name: str) -> tuple:
         """(settings as if this look were clicked, local masks still apply)."""
         adj = self.get_adjustments()
+        if kind == "version":
+            from raw_versions import version_adjustments
+
+            # Its own masks come along, in place of the photo's current ones.
+            return version_adjustments(self._versions.version(name), adj), False
         if kind == "xmp":
             from raw_xmp_presets import merge_preset
 
@@ -4632,8 +4838,84 @@ class ImageAdjustPanelWidget(QWidget):
         self._look_hover_shown = True
         self.look_hovered.emit(adj, masks)
 
+    def _on_version_clicked(self, version_id: str) -> None:
+        self.end_look_hover()
+        # Just applied: the pointer still being on it is not a new preview.
+        self._look_hover_ignore = ("version", version_id)
+        self.version_apply_requested.emit(version_id)
+
+    def versions(self) -> list:
+        return self._versions.versions()
+
+    def version(self, version_id: str) -> dict | None:
+        return self._versions.version(version_id)
+
+    def set_versions_enabled(self, on: bool) -> None:
+        """Off when the stored versions cannot be read: saving would lose them."""
+        self._versions.setEnabled(on)
+
+    def set_versions(self, versions: list) -> None:
+        self.end_look_hover()
+        self._versions.set_versions(versions)
+
+    def _build_dust_rows(self, col: QVBoxLayout) -> None:
+        """Find dust spots, or show them so they can be healed by hand."""
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        lbl = QLabel("Dust")
+        lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+        lbl.setFixedWidth(_ROW_LABEL_W)
+        row.addWidget(lbl)
+        self._dust_find_btn = QPushButton("Find Dust")
+        self._dust_find_btn.setToolTip(
+            "Find sensor dust on smooth areas such as sky and heal it.\n"
+            "Check the marked spots; Erase Strokes (X) takes one back."
+        )
+        self._dust_find_btn.clicked.connect(
+            lambda: self.dust_find_requested.emit(self.dust_sensitivity())
+        )
+        self._dust_show_btn = QPushButton("Show Spots")
+        self._dust_show_btn.setCheckable(True)
+        self._dust_show_btn.setToolTip(
+            "Show anything that differs from its surroundings in white on black.\n"
+            "Heal (H) works while this is on."
+        )
+        self._dust_show_btn.toggled.connect(lambda _on: self._sync_inspection())
+        for btn in (self._dust_find_btn, self._dust_show_btn):
+            btn.setObjectName("adjust_db_btn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            row.addWidget(btn, 1)
+        col.addLayout(row)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        lbl = QLabel("Sensitivity")
+        lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+        lbl.setFixedWidth(_ROW_LABEL_W)
+        row.addWidget(lbl)
+        self._dust_slider = AdjustSlider(Qt.Orientation.Horizontal)
+        self._dust_slider.setRange(0, 100)
+        self._dust_slider.setValue(50)
+        self._dust_slider.set_center_value(50.0)
+        self._dust_slider.setToolTip("Higher shows and finds fainter spots")
+        self._dust_slider.valueChanged.connect(lambda _v: self._sync_inspection(force=True))
+        _wire_reset(self._dust_slider, lbl, lambda: self._dust_slider.setValue(50))
+        row.addWidget(self._dust_slider, 1)
+        row.addSpacing(54)
+        col.addLayout(row)
+
+    def dust_sensitivity(self) -> int:
+        return int(self._dust_slider.value())
+
+    def set_dust_busy(self, busy: bool) -> None:
+        self._dust_find_btn.setEnabled(not busy)
+
     def hideEvent(self, event):
         self.end_look_hover()
+        if hasattr(self, "_dust_show_btn"):
+            self._dust_show_btn.setChecked(False)
+        self.cancel_upright()
         super().hideEvent(event)
 
     def end_look_hover(self) -> None:
@@ -4951,6 +5233,48 @@ class ImageAdjustPanelWidget(QWidget):
         )
         self.editing_finished.emit(self.get_adjustments())
 
+    def _build_grade_regions(self, sect) -> None:
+        """Region buttons; the slider loop fills one page of sliders each."""
+        row = QHBoxLayout()
+        row.setSpacing(0)
+        self._grade_btns: Dict[str, QPushButton] = {}
+        self._grade_pages: Dict[str, QWidget] = {}
+        self._grade_layouts: Dict[str, QVBoxLayout] = {}
+        for rid, label, *keys in GRADE_REGIONS:
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton { background: #272219; color: #96897A;"
+                " border: 1px solid #404040; padding: 4px 2px; font-size: 11px; }"
+                "QPushButton:checked { background: #404040; color: #FFFFFF; }"
+            )
+            btn.clicked.connect(lambda _c=False, r=rid: self._show_grade_region(r))
+            row.addWidget(btn, 1)
+            page = QWidget()
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(6)
+            self._grade_btns[rid], self._grade_pages[rid] = btn, page
+            for key in keys:
+                self._grade_layouts[key] = lay
+        sect.add_layout(row)
+        for page in self._grade_pages.values():
+            sect.add_widget(page)
+        self._show_grade_region("shadow")
+
+    def _show_grade_region(self, region: str) -> None:
+        for rid, btn in self._grade_btns.items():
+            btn.setChecked(rid == region)
+            self._grade_pages[rid].setVisible(rid == region)
+
+    def set_point_color_picker_active(self, active: bool) -> None:
+        self._point_color.set_picker_active(active)
+
+    def add_point_color_sample(self, sample: dict) -> bool:
+        return self._point_color.add_sample(sample)
+
     def _build_hsl_section(self, layout: QVBoxLayout) -> None:
         color_row = QHBoxLayout()
         color_row.setSpacing(6)
@@ -5101,6 +5425,7 @@ class ImageAdjustPanelWidget(QWidget):
             temp_slider = getattr(self, "_temperature_slider", None)
             if temp_slider is not None:
                 temp_slider.set_center_value(self._as_shot_temperature)
+            self._favorites.set_center("Temperature", self._as_shot_temperature)
             for spec in SLIDER_SPECS:
                 slider = self._sliders.get(spec.key)
                 val_lbl = self._value_labels.get(spec.key)
@@ -5126,6 +5451,7 @@ class ImageAdjustPanelWidget(QWidget):
             if hasattr(self, "_hsl_sliders"):
                 self._current_hsl_color = self._hsl_color_name()
                 self._load_hsl_sliders_from_adj(self._hsl_cache)
+            self._point_color.load(merged)
             self.set_recovery_baseline(
                 float(merged.get(RECOVERY_BASELINE_KEY, 0.0)) > 0.5
             )
@@ -5212,6 +5538,7 @@ class ImageAdjustPanelWidget(QWidget):
             self._refresh_looks_list(select_lut=self._lut_active_name or None)
         finally:
             self._block_emit = False
+        self.cancel_upright()
 
     def _set_nr_checked(self, on: bool) -> None:
         btn = getattr(self, "_nr_btn", None)
@@ -5627,6 +5954,7 @@ class ImageAdjustPanelWidget(QWidget):
             self._flush_hsl_cache_from_sliders()
             for key, val in self._hsl_cache.items():
                 out[key] = float(val)
+        out.update(self._point_color.values())
         if self._recovery_baseline:
             out[RECOVERY_BASELINE_KEY] = 1.0
         l, r, t, b = self.get_crop_insets()
@@ -6612,6 +6940,17 @@ class ImageAdjustPanelWidget(QWidget):
         self._mask_armed_hint.setVisible(False)
         # Right under the create buttons that armed it.
         col.insertWidget(col.indexOf(self._mask_create_wrap) + 1, self._mask_armed_hint)
+        self._mask_luma_map_btn = QCheckBox("Show luminance map")
+        self._mask_luma_map_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._mask_luma_map_btn.setToolTip(
+            "Show the photo by brightness alone while you pick a tone"
+        )
+        self._mask_luma_map_btn.setStyleSheet(
+            f"QCheckBox {{ color: {theme.INK}; font-size: 12px; spacing: 6px; }}"
+        )
+        self._mask_luma_map_btn.setVisible(False)
+        self._mask_luma_map_btn.toggled.connect(lambda _on: self._sync_inspection())
+        col.insertWidget(col.indexOf(self._mask_armed_hint) + 1, self._mask_luma_map_btn)
 
         # Duplicate and Delete are created here but belong to "This mask"
         # below -- they act on the selected mask, not on the set of them.
@@ -7114,6 +7453,7 @@ class ImageAdjustPanelWidget(QWidget):
         params_col.setContentsMargins(0, 0, 0, 0)
         params_col.setSpacing(6)
         params_col.addWidget(self._mask_rule())
+        self._build_mask_edge_rows(params_col)
         params_head_row = QHBoxLayout()
         params_head_row.setContentsMargins(0, 0, 0, 0)
         params_head_row.setSpacing(6)
@@ -8316,6 +8656,18 @@ class ImageAdjustPanelWidget(QWidget):
             )
         label.setText(hint)
         label.setVisible(bool(hint))
+        self._mask_luma_map_btn.setVisible(mode == "luma")
+        self._sync_inspection()
+
+    def _sync_inspection(self, *_args, force: bool = False) -> None:
+        want = ""
+        if self._dust_show_btn.isChecked() and self.panel_tab() == 3:
+            want = "spots"
+        if self.mask_layer_mode() == "luma" and self._mask_luma_map_btn.isChecked():
+            want = "luma"
+        if want != getattr(self, "_inspection", "") or (force and want):
+            self._inspection = want
+            self.inspection_requested.emit(want)
 
     def reset_mask_pick(self, layer_count: int = 0) -> None:
         """A different photo: list its masks, but wait for a pick to show sliders.
@@ -8452,7 +8804,7 @@ class ImageAdjustPanelWidget(QWidget):
         amt_sl = getattr(self, "_mask_amount_slider", None)
         if amt_sl is not None:
             amt_sl.setEnabled(has_layer)
-        for slider in self._mask_sliders.values():
+        for slider in (*self._mask_sliders.values(), *self._mask_edge_sliders.values()):
             slider.setEnabled(has_layer)
         # A paint or erase brush with no mask has nothing to act on. AI
         # Selection does: it creates its own mask from the click. Disarming it
@@ -8483,6 +8835,10 @@ class ImageAdjustPanelWidget(QWidget):
                 amt_sl.setValue(pct)
                 if amt_lbl is not None:
                     amt_lbl.setText(f"{pct}%")
+            target = self._mask_edge_target()
+            for field, slider in self._mask_edge_sliders.items():
+                slider.setValue(int(round(getattr(target, field, 0.0))) if target else 0)
+                self._on_mask_edge_changed(field, slider.value())  # label only: blocked
             self._mask_invert_btn.setChecked(bool(layer.invert) if layer is not None else False)
             effect = getattr(self, "_mask_effect_btn", None)
             if effect is not None:
@@ -8777,6 +9133,71 @@ class ImageAdjustPanelWidget(QWidget):
         self._mask_overlay_for_editing_adjustments()
         self._schedule_live_preview()
 
+    # (MaskLayer field, label, minimum, maximum, tooltip)
+    _MASK_EDGE_SPECS = (
+        ("feather", "Feather", 0, 100, "Soften the edge of this mask"),
+        ("grow", "Grow / Shrink", -100, 100,
+         "Move the edge of this mask outward (right) or inward (left)"),
+    )
+
+    def _build_mask_edge_rows(self, col: QVBoxLayout) -> None:
+        """Feather and Grow / Shrink: where the mask reaches, not what it does."""
+        self._mask_edge_sliders: Dict[str, QSlider] = {}
+        self._mask_edge_labels: Dict[str, QLabel] = {}
+        for field, label, lo, hi, tip in self._MASK_EDGE_SPECS:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            name = QLabel(label)
+            name.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+            name.setFixedWidth(_ROW_LABEL_W)
+            row.addWidget(name)
+            slider = AdjustSlider(Qt.Orientation.Horizontal)
+            slider.setRange(lo, hi)
+            slider.setToolTip(tip)
+            slider.valueChanged.connect(lambda v, f=field: self._on_mask_edge_changed(f, v))
+            slider.sliderReleased.connect(self._on_slider_released)
+            row.addWidget(slider, 1)
+            val = AdjustValueLabel()
+            val.setStyleSheet(f"color: {theme.EMBER}; font-size: 12px;")
+            val.setFixedWidth(52)
+            val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            val.setToolTip("Click to reset")
+            reset = lambda f=field: self._reset_mask_edge(f)  # noqa: E731
+            val.clicked.connect(reset)
+            _wire_reset(slider, name, reset)
+            row.addWidget(val)
+            col.addLayout(row)
+            self._mask_edge_sliders[field], self._mask_edge_labels[field] = slider, val
+
+    def _mask_edge_target(self):
+        """The selected part of a combined mask, otherwise the whole mask."""
+        layer = self._active_mask_layer()
+        part = self.active_component_index() if layer is not None else None
+        if part is not None and 0 <= part < len(layer.components):
+            return layer.components[part]
+        return layer
+
+    def _on_mask_edge_changed(self, field: str, value: int) -> None:
+        self._mask_edge_labels[field].setText(f"{value}" if field == "feather" else f"{value:+d}")
+        target = self._mask_edge_target()
+        if self._mask_block or target is None:
+            return
+        setattr(target, field, float(value))
+        target.touch()
+        layer = self._active_mask_layer()
+        if layer is not target:
+            layer.touch()
+        # The edge itself is what is being judged, so show it.
+        self.force_mask_overlay_visible()
+        self.mask_edge_changed.emit()
+        self._schedule_live_preview()
+
+    def _reset_mask_edge(self, field: str) -> None:
+        slider = self._mask_edge_sliders[field]
+        if slider.value() != 0 and self._mask_edge_target() is not None:
+            slider.setValue(0)
+            self._emit_preview_and_save()
+
     def _on_mask_amount_changed(self, value: int) -> None:
         lbl = getattr(self, "_mask_amount_value", None)
         if lbl is not None:
@@ -8845,6 +9266,9 @@ class ImageAdjustPanelWidget(QWidget):
             list(getattr(self, "_sliders", {}).values())
             + list(getattr(self, "_mask_sliders", {}).values())
             + list(getattr(self, "_hsl_sliders", {}).values())
+            + list(self._point_color.sliders.values())
+            + list(self._mask_edge_sliders.values())
+            + list(self._favorites.sliders().values())
         )
         for _attr in (
             "_mask_amount_slider",

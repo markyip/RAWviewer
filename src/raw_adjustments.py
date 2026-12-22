@@ -5,6 +5,7 @@ Applies Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Temp, Tint, Sat
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 from rawpy_gil import rawpy_imread_warm
@@ -17,6 +18,8 @@ from dataclasses import dataclass
 from typing import Callable, Dict
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 # Per-sidecar-path locks serializing write_xmp_rating/write_xmp_adjustments.
 # Both read the existing file, compute a full replacement in memory, then
@@ -117,6 +120,20 @@ for _hsl_color in HSL_COLOR_NAMES:
     DEFAULT_ADJUSTMENTS[f"HueAdjustment{_hsl_color}"] = 0.0
     DEFAULT_ADJUSTMENTS[f"SaturationAdjustment{_hsl_color}"] = 0.0
     DEFAULT_ADJUSTMENTS[f"LuminanceAdjustment{_hsl_color}"] = 0.0
+
+from raw_color_grade import (  # noqa: E402
+    GRADE_BALANCE_KEY,
+    GRADE_BLENDING_KEY,
+    GRADE_DEFAULTS,
+    GRADE_REGIONS,
+    POINT_DEFAULTS,
+)
+from raw_effects import GRAIN_DEFAULTS  # noqa: E402
+
+DEFAULT_ADJUSTMENTS["Texture"] = 0.0
+DEFAULT_ADJUSTMENTS.update(GRAIN_DEFAULTS)
+DEFAULT_ADJUSTMENTS.update(GRADE_DEFAULTS)
+DEFAULT_ADJUSTMENTS.update(POINT_DEFAULTS)
 
 RELEVANT_ADJUSTMENT_KEYS = frozenset(DEFAULT_ADJUSTMENTS.keys())
 AS_SHOT_TEMP_KEY = "AsShotTemperature"
@@ -334,6 +351,10 @@ SLIDER_SPECS: tuple[SliderSpec, ...] = (
     _slider_linear("Saturation", "Saturation", -100, 100, 0.0),
     _slider_linear("Vibrance", "Vibrance", -100, 100, 0.0),
     _slider_linear("Sharpness", "Sharpness", 0, 150, 0.0, fmt=lambda x: f"{x:.0f}"),
+    _slider_linear(
+        "Texture", "Texture", -100, 100, 0.0,
+        tooltip="Bring out or soften medium-size detail such as skin, bark or hair",
+    ),
     _slider_linear("Clarity2012", "Clarity", -100, 100, 0.0),
     _slider_linear("Defringe", "Defringe", 0, 100, 0.0),
     _slider_linear("LuminanceNoiseReduction", "Luma NR", 0, 100, 0.0, fmt=lambda x: f"{x:.0f}"),
@@ -360,6 +381,26 @@ SLIDER_SPECS: tuple[SliderSpec, ...] = (
         fmt=lambda x: f"{x:.0f}",
     ),
     _slider_linear("Dehaze", "Dehaze", -100, 100, 0.0),
+    _slider_linear("GrainAmount", "Grain", 0, 100, 0.0, fmt=lambda x: f"{x:.0f}"),
+    _slider_linear("GrainSize", "Grain Size", 0, 100, 25.0, fmt=lambda x: f"{x:.0f}"),
+    _slider_linear("GrainFrequency", "Roughness", 0, 100, 50.0, fmt=lambda x: f"{x:.0f}"),
+    *(
+        spec
+        for _id, _label, _hue, _sat, _lum in GRADE_REGIONS
+        for spec in (
+            _slider_linear(_hue, "Hue", 0, 360, 0.0, fmt=lambda x: f"{x:.0f}°"),
+            _slider_linear(_sat, "Saturation", 0, 100, 0.0, fmt=lambda x: f"{x:.0f}"),
+            _slider_linear(_lum, "Luminance", -100, 100, 0.0),
+        )
+    ),
+    _slider_linear(
+        GRADE_BLENDING_KEY, "Blending", 0, 100, 50.0, fmt=lambda x: f"{x:.0f}",
+        tooltip="How far the shadow, midtone and highlight tints overlap",
+    ),
+    _slider_linear(
+        GRADE_BALANCE_KEY, "Balance", -100, 100, 0.0,
+        tooltip="Right: more of the picture counts as highlights. Left: as shadows",
+    ),
 )
 
 
@@ -1398,6 +1439,10 @@ def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
                 float(parsed.get("Temperature", as_shot)), as_shot
             )
         adj.update(parsed)
+        if not has_xmp_temp:
+            # Before the check below: a default Temperature is not an edit, and
+            # took Camera Match off photos with only a rating or versions.
+            adj["Temperature"] = as_shot
         # Edits authored before Camera Match existed (crs:CameraMatch absent
         # but other edits present) keep the look they were made with.
         if "CameraMatch" not in parse_xmp_adjustments(xmp_path) and not is_default_adjustments_for_sidecar(
@@ -1877,7 +1922,7 @@ _OUR_CRS_CHILD_LOCALS = frozenset(
 
 
 # Keys with no Adobe equivalent: written under rv:, read from rv: or crs:.
-_RV_ONLY_LOCALS = frozenset(
+_RV_ONLY_LOCALS = frozenset(POINT_DEFAULTS) | frozenset(
     {
         "AnamorphicRatio",
         "CameraMatch",
@@ -2048,17 +2093,29 @@ def _write_xmp_tree_atomic(root: ET.Element, xmp_path: str) -> None:
         raise
 
 
-def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
-    existing_rating = parse_xmp_rating(xmp_path)
-    merged = dict(DEFAULT_ADJUSTMENTS)
-    merged.update(adj or {})
-
+def _register_xmp_namespaces() -> None:
     ET.register_namespace("x", X_NS)
     ET.register_namespace("rdf", RDF_NS)
     ET.register_namespace("crs", CRS_NS)
     ET.register_namespace("rv", RV_NS)
     ET.register_namespace("xmp", XMP_NS)
     ET.register_namespace("dc", DC_NS)
+
+
+def _sidecar_has_own_content(desc: ET.Element) -> bool:
+    """Whether RAWviewer settings are stored here, format markers aside."""
+    markers = (_RV_CROP_FORMAT_KEY, TEMPERATURE_FORMAT_KEY)
+    names = [a for a in desc.attrib if a.startswith((f"{{{RV_NS}}}", f"{{{CRS_NS}}}"))]
+    names += [c.tag for c in desc if c.tag.startswith((f"{{{RV_NS}}}", f"{{{CRS_NS}}}"))]
+    return any(_crs_local_name(n) not in markers for n in names)
+
+
+def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
+    existing_rating = parse_xmp_rating(xmp_path)
+    merged = dict(DEFAULT_ADJUSTMENTS)
+    merged.update(adj or {})
+
+    _register_xmp_namespaces()
 
     root = None
     if os.path.isfile(xmp_path):
@@ -2067,6 +2124,8 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
             _normalize_crs_namespace(root)
         except Exception:
             root = None
+
+    from raw_versions import put_versions, versions_text
 
     if is_default_adjustments_for_sidecar(merged):
         if root is None:
@@ -2077,15 +2136,23 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
             return
         desc = _find_or_create_rdf_description(root)
         descs = _top_descriptions(root) or [desc]
+        versions_kept = versions_text(descs)
         for d in descs:
             _strip_our_crs_fields(d)
+        if versions_kept:
+            put_versions(desc, versions_kept)
+            desc.set(f"{{{RV_NS}}}{TEMPERATURE_FORMAT_KEY}", TEMPERATURE_FORMAT_CURRENT)
         rating_attr = f"{{{XMP_NS}}}Rating"
         if existing_rating > 0:
             desc.set(rating_attr, str(existing_rating))
         # else: leave xmp:Rating as found. A Bridge/Lightroom reject is "-1",
         # which RAWviewer reads as 0; popping it here silently un-rejected
         # the photo whenever its edits were reset.
-        if not any(_sidecar_has_foreign_content(d) for d in descs) and existing_rating <= 0:
+        if (
+            not versions_kept
+            and not any(_sidecar_has_foreign_content(d) for d in descs)
+            and existing_rating <= 0
+        ):
             if os.path.isfile(xmp_path):
                 os.remove(xmp_path)
             return
@@ -2106,8 +2173,11 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
     # Never downgrade Lightroom's process version: its masks and Look need it.
     descs = _top_descriptions(root) or [desc]
     versions = [PROCESS_VERSION] + [d.get(f"{{{CRS_NS}}}ProcessVersion") for d in descs]
+    versions_kept = versions_text(descs)
     for d in descs:
         _strip_our_crs_fields(d)
+    if versions_kept:
+        put_versions(desc, versions_kept)
 
     desc.set(f"{{{CRS_NS}}}ProcessVersion", max(versions, key=_process_version))
     desc.set(f"{{{CRS_NS}}}ToneCurveName2012", TONE_CURVE_NAME_2012)

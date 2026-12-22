@@ -74,6 +74,10 @@ def _fallback_range(key: str) -> tuple[float, float] | None:
         "LuminanceAdjustment"
     ):
         return -100.0, 100.0
+    if key.startswith("PointColor"):
+        if key.endswith("Hue"):
+            return 0.0, 360.0
+        return (-100.0, 100.0) if key.endswith("Shift") else (0.0, 100.0)
     if key in ("ColorNoiseReduction", "CreativeLUTAmount"):
         return 0.0, 100.0
     if key in DEFAULT_ADJUSTMENTS:

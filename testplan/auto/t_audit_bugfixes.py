@@ -237,6 +237,9 @@ def main() -> int:
         def _cancel_wb_picker(self):
             self.cancelled = True
 
+        def _cancel_upright(self):
+            return False
+
         def _disarm_adjust_brushes_if_any(self):
             return False
 

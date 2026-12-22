@@ -180,6 +180,7 @@ def main() -> int:
     h._adjust_preview_signals = None
     h._single_view_is_fit_mode = lambda: True
     h._adjust_panel_active = lambda: True
+    h._upright_active = lambda: False
     h._dodge_burn_overlay_adj = lambda a: {**a, "MASKS": 1}
     h._sync_geometry_overlay_with_adj = lambda a: None
     h._adapt_fast_preview_edge = lambda g: None

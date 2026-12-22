@@ -168,10 +168,14 @@ class RgbGlImageItem(QGraphicsObject):
             raise ValueError(f"expected HxWx3+ RGB, got shape={getattr(arr, 'shape', None)}")
         if arr.dtype == np.uint16:
             rgb = np.ascontiguousarray(arr[:, :, :3])
-            packed = np.empty((rgb.shape[0], rgb.shape[1], 4), dtype=np.uint16)
-            packed[:, :, :3] = rgb
+            # One spare row: Qt's raster engine reads past the last pixel when
+            # it scales a 16-bit image smoothly, which crashed the app whenever
+            # the memory after the buffer was unmapped.
+            packed = np.empty((rgb.shape[0] + 1, rgb.shape[1], 4), dtype=np.uint16)
+            packed[:-1, :, :3] = rgb
             packed[:, :, 3] = 65535
-            arr = packed
+            packed[-1] = packed[-2]
+            arr = packed[:-1]
         elif np.issubdtype(arr.dtype, np.floating):
             from raw_tone_recovery import _encode_srgb8
             arr = _encode_srgb8(np.clip(arr.astype(np.float32), 0.0, None))
@@ -697,6 +701,8 @@ class GpuImageView(QGraphicsView):
     aiNegativeClick = pyqtSignal(QPointF)
     # Interactive Linear / Radial gradient mask drag: (kind, normalized_params, is_end)
     gradientMaskDragged = pyqtSignal(str, dict, bool)
+    # Guided Upright: a line was drawn or removed; the number there are now.
+    guidesChanged = pyqtSignal(int)
     # A placed gradient's handle was dragged: (kind, new params, is_end).
     gradientHandleDragged = pyqtSignal(str, dict, bool)
     # Mouse left the photo (or the view) while a brush tool was armed — host
@@ -736,6 +742,9 @@ class GpuImageView(QGraphicsView):
         self._img_h = 0
         self._overlay_item = None
         self._clipping_item = None
+        self._inspection_item = None
+        self._inspection_render = None
+        self._photo_serial = 0  # goes up with every new image shown
         self._grid_mode = "off"
         self._shortcut_handler = None
         self._edr_initialized = False
@@ -833,6 +842,10 @@ class GpuImageView(QGraphicsView):
         self._grid_item = CompositionGridGraphicsItem()
         self._scene.addItem(self._grid_item)
 
+        self._inspection_item = QGraphicsPixmapItem()
+        self._inspection_item.setZValue(4)  # over the photo, under mask tints
+        self._inspection_item.hide()
+        self._scene.addItem(self._inspection_item)
         self._clipping_item = QGraphicsPixmapItem()
         self._clipping_item.setZValue(15)
         self._clipping_item.setTransformationMode(Qt.TransformationMode.FastTransformation)
@@ -1376,13 +1389,16 @@ class GpuImageView(QGraphicsView):
         try:
             import numpy as np
 
-            pm = self._item.pixmap()
-            if pm is None or pm.isNull():
-                return None
-            key = (int(pm.cacheKey()), int(h), int(w))
+            # Not self._item: a 16-bit preview is drawn by another item.
+            key = (self._photo_serial, int(self._item.pixmap().cacheKey()), int(h), int(w))
             cached = getattr(self, "_bw_background_cache", None)
             if cached is not None and cached[0] == key:
                 return cached[1]
+            pm = self._item.pixmap()
+            if pm is None or pm.isNull():
+                pm = self.pixmap()
+            if pm is None or pm.isNull():
+                return None
             qimg = pm.toImage().scaled(
                 w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation
             ).convertToFormat(QImage.Format.Format_RGBA8888)
@@ -1761,6 +1777,138 @@ class GpuImageView(QGraphicsView):
         item.setOffset(0, 0)
         item.show()
 
+    # -- inspection view: the photo redrawn to make one thing easy to see ----
+    def set_inspection(self, render) -> None:
+        """Cover the photo with ``render(gray)`` (both uint8 HxW); None removes it.
+
+        Painted only. Redrawn whenever a new render of the photo arrives, so
+        it always shows the photo as it is now.
+        """
+        self._inspection_render = render
+        self._refresh_inspection()
+
+    # ------------------------------------------------ Guided Upright lines
+    def set_guide_tool(self, on: bool) -> None:
+        """Arm drawing of straight lines on the photo. Off forgets them."""
+        on = bool(on) and self._has_pixmap
+        if on == self.is_guide_tool():
+            return
+        self._guide_tool = on
+        self._guides = []
+        self._guide_drag = None
+        if on:
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self._apply_pointer_cursor()
+        self._redraw_guides()
+
+    def is_guide_tool(self) -> bool:
+        return bool(getattr(self, "_guide_tool", False))
+
+    def guides(self) -> list:
+        """Drawn lines as (x0, y0, x1, y1) shares of the frame."""
+        return list(getattr(self, "_guides", []))
+
+    def clear_guides(self) -> None:
+        self._guides = []
+        self._redraw_guides()
+        self.guidesChanged.emit(0)
+
+    def _guide_share(self, view_pos) -> tuple:
+        pt = self._clamped_scene_point(view_pos)
+        return pt.x() / max(1, self._img_w), pt.y() / max(1, self._img_h)
+
+    def _redraw_guides(self) -> None:
+        item = getattr(self, "_guides_item", None)
+        lines = self.guides() if self.is_guide_tool() else []
+        drag = getattr(self, "_guide_drag", None)
+        if drag is not None:
+            lines.append(drag)
+        if not lines:
+            if item is not None:
+                item.hide()
+            return
+        from PyQt6.QtGui import QPainterPath
+
+        if item is None:
+            item = self._guides_item = self._scene.addPath(QPainterPath())
+            pen = QPen(QColor(*_MASK_TINT_ACTIVE), 2.0)
+            pen.setCosmetic(True)
+            item.setPen(pen)
+            item.setZValue(30)
+        path = QPainterPath()
+        for x0, y0, x1, y1 in lines:
+            path.moveTo(x0 * self._img_w, y0 * self._img_h)
+            path.lineTo(x1 * self._img_w, y1 * self._img_h)
+        item.setPath(path)
+        item.show()
+
+    def _guide_near(self, view_pos) -> int | None:
+        """Index of the line within 10 screen pixels of ``view_pos``."""
+        best, near = None, 10.0
+        px, py = float(view_pos.x()), float(view_pos.y())
+        for i, (x0, y0, x1, y1) in enumerate(self.guides()):
+            a = self.mapFromScene(QPointF(x0 * self._img_w, y0 * self._img_h))
+            b = self.mapFromScene(QPointF(x1 * self._img_w, y1 * self._img_h))
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            t = ((px - a.x()) * dx + (py - a.y()) * dy) / max(1.0, dx * dx + dy * dy)
+            t = max(0.0, min(1.0, t))
+            d = math.hypot(px - a.x() - t * dx, py - a.y() - t * dy)
+            if d < near:
+                best, near = i, d
+        return best
+
+    def _guide_press(self, event) -> None:
+        from raw_upright import MAX_GUIDES
+
+        pos = event.position().toPoint()
+        if event.button() == Qt.MouseButton.RightButton:
+            i = self._guide_near(pos)
+            if i is not None:
+                del self._guides[i]
+                self._redraw_guides()
+                self.guidesChanged.emit(len(self._guides))
+        elif (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._view_pos_on_image(pos)
+            and len(self._guides) < MAX_GUIDES
+        ):
+            self._guide_drag = (*self._guide_share(pos), *self._guide_share(pos))
+
+    def _guide_release(self) -> None:
+        from raw_upright import MIN_GUIDE_SHARE
+
+        x0, y0, x1, y1 = self._guide_drag
+        self._guide_drag = None
+        length = math.hypot((x1 - x0) * self._img_w, (y1 - y0) * self._img_h)
+        if length >= MIN_GUIDE_SHARE * min(self._img_w, self._img_h):
+            self._guides.append((x0, y0, x1, y1))
+        self._redraw_guides()
+        self.guidesChanged.emit(len(self._guides))
+
+    def _refresh_inspection(self) -> None:
+        self._redraw_guides()  # the frame may have a new pixel size
+        render = getattr(self, "_inspection_render", None)
+        if render is None or not self._has_pixmap:
+            if self._inspection_item is not None:
+                self._inspection_item.hide()
+                self._inspection_item.setPixmap(QPixmap())
+            return
+        import numpy as np
+
+        w, h = self._img_w, self._img_h
+        gray = self._extract_current_bw_background(h, w)
+        if gray is None:
+            self._inspection_item.hide()
+            return
+        out = np.ascontiguousarray(render(gray), dtype=np.uint8)
+        oh, ow = out.shape
+        self._inspection_item.setPixmap(QPixmap.fromImage(
+            QImage(out.data, ow, oh, ow, QImage.Format.Format_Grayscale8).copy()
+        ))
+        self._inspection_item.setTransform(QTransform().scale(w / ow, h / oh))
+        self._inspection_item.show()
+
     def clear_clipping_overlay(self) -> None:
         if self._clipping_item is not None:
             self._clipping_item.hide()
@@ -1812,6 +1960,7 @@ class GpuImageView(QGraphicsView):
             self.clear_clipping_overlay()
             self.set_compare_mode(False)
             self._grid_item.set_grid(0, 0, self._grid_mode)
+            self._refresh_inspection()
             self._update_placeholder()
             return
 
@@ -1856,6 +2005,8 @@ class GpuImageView(QGraphicsView):
         if (new_w, new_h) != (old_w, old_h):
             self._refresh_dodge_burn_mask_overlay_size()
         self._update_placeholder()
+        self._photo_serial += 1
+        self._refresh_inspection()
         if self._compare_active and (new_w, new_h) != (old_w, old_h):
             # The compare-with-original crop/divider are computed from _img_w/_img_h
             # (see _update_compare_overlay); resync them whenever the displayed edited
@@ -1964,9 +2115,13 @@ class GpuImageView(QGraphicsView):
             self._img_w, self._img_h = new_w, new_h
             self._has_pixmap = True
             self._grid_item.set_grid(new_w, new_h, self._grid_mode)
+            if self.is_crop_mode():
+                self._crop_item.set_image_size(new_w, new_h)
             if (new_w, new_h) != (old_w, old_h):
                 self._refresh_dodge_burn_mask_overlay_size()
             self._update_placeholder()
+            self._photo_serial += 1
+            self._refresh_inspection()
             if self._compare_active and (new_w, new_h) != (old_w, old_h):
                 self._update_compare_overlay()
 
@@ -2053,9 +2208,13 @@ class GpuImageView(QGraphicsView):
             self._img_w, self._img_h = new_w, new_h
             self._has_pixmap = True
             self._grid_item.set_grid(new_w, new_h, self._grid_mode)
+            if self.is_crop_mode():
+                self._crop_item.set_image_size(new_w, new_h)
             if (new_w, new_h) != (old_w, old_h):
                 self._refresh_dodge_burn_mask_overlay_size()
             self._update_placeholder()
+            self._photo_serial += 1
+            self._refresh_inspection()
             if self._compare_active and (new_w, new_h) != (old_w, old_h):
                 self._update_compare_overlay()
 
@@ -3107,6 +3266,12 @@ class GpuImageView(QGraphicsView):
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
+        if self.is_guide_tool() and event.button() in (
+            Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+        ):
+            self._guide_press(event)
+            event.accept()
+            return
         # A placed gradient's handle: only while no tool is armed, and only
         # when the press lands on a handle -- anywhere else keeps its usual
         # meaning (pan, compare divider, drag-out).
@@ -3208,6 +3373,13 @@ class GpuImageView(QGraphicsView):
     def mouseMoveEvent(self, event) -> None:
         if getattr(self, "_crop_dragging", False):
             super().mouseMoveEvent(event)
+            return
+        if getattr(self, "_guide_drag", None) is not None:
+            self._guide_drag = (
+                *self._guide_drag[:2], *self._guide_share(event.position().toPoint())
+            )
+            self._redraw_guides()
+            event.accept()
             return
         drag = getattr(self, "_gh_drag", None)
         if drag is not None and (event.buttons() & Qt.MouseButton.LeftButton):
@@ -3379,6 +3551,14 @@ class GpuImageView(QGraphicsView):
         if getattr(self, "_crop_dragging", False) and event.button() == Qt.MouseButton.LeftButton:
             self._crop_dragging = False
             super().mouseReleaseEvent(event)
+            return
+        if self.is_guide_tool() and not getattr(self, "_space_pan_held", False):
+            if (
+                event.button() == Qt.MouseButton.LeftButton
+                and getattr(self, "_guide_drag", None) is not None
+            ):
+                self._guide_release()
+            event.accept()
             return
         drag = getattr(self, "_gh_drag", None)
         if drag is not None and event.button() == Qt.MouseButton.LeftButton:
@@ -3712,6 +3892,9 @@ class GpuImageView(QGraphicsView):
         super().wheelEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
+        if self.is_guide_tool():
+            self.mousePressEvent(event)  # a quick second line, not a zoom
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             if self._has_pixmap:
                 scene_pt = self.mapToScene(event.position().toPoint())

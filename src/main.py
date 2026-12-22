@@ -108,6 +108,9 @@ def _park_lingering_thread(thread) -> None:
         pass
 
 
+logger = logging.getLogger(__name__)
+
+
 def _branded_icon_resource_path() -> str | None:
     """Bundled app icon for window chrome (platform format preferred)."""
     if platform.system() == "Windows":
@@ -2649,6 +2652,41 @@ class _AdjustPreviewWorker(QRunnable):
             out = None
         try:
             self.signals.finished.emit(self.generation, self.file_path, out)
+        except RuntimeError:
+            pass
+
+
+def _dust_geometry_key(adj: dict) -> tuple:
+    from raw_transform import TRANSFORM_KEYS
+
+    return tuple(round(float(adj.get(k, 0.0) or 0.0), 5) for k in TRANSFORM_KEYS)
+
+
+class _DustSignals(QObject):
+    finished = pyqtSignal(str, object, object)  # path, geometry key, spots|None
+
+
+class _DustWorker(QRunnable):
+    """Find sensor dust in the photo as framed on screen."""
+
+    def __init__(self, path, base, geo_adj, sensitivity, signals):
+        super().__init__()
+        self.path, self.base, self.geo = path, base, dict(geo_adj)
+        self.sensitivity, self.signals = sensitivity, signals
+
+    def run(self) -> None:
+        spots = None
+        try:
+            from raw_dust import find_dust
+            from raw_transform import apply_geometry
+
+            spots = find_dust(apply_geometry(self.base, self.geo), self.sensitivity)
+        except Exception:
+            import logging
+
+            logging.getLogger(__name__).warning("[DUST] search failed", exc_info=True)
+        try:
+            self.signals.finished.emit(self.path, _dust_geometry_key(self.geo), spots)
         except RuntimeError:
             pass
 
@@ -10813,6 +10851,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.auto_straighten_requested.connect(
                 self._on_auto_straighten_requested
             )
+            for signal, slot in (
+                ("upright_toggled", self._on_upright_toggled),
+                ("upright_apply_requested", self._on_upright_apply),
+                ("upright_clear_requested", self._on_upright_clear),
+                ("version_save_requested", self._on_version_save),
+                ("version_apply_requested", self._on_version_apply),
+                ("version_update_requested", self._on_version_update),
+                ("version_rename_requested", self._on_version_rename),
+                ("version_delete_requested", self._on_version_delete),
+            ):
+                getattr(self.single_image_adjust_panel, signal).connect(slot)
             self.single_image_adjust_panel.export_requested.connect(
                 self._on_adjust_panel_export_requested
             )
@@ -10821,6 +10870,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             self.single_image_adjust_panel.wb_picker_toggled.connect(
                 self._on_adjust_wb_picker_toggled
+            )
+            self.single_image_adjust_panel.mask_edge_changed.connect(
+                self._sync_mask_layer_overlay
+            )
+            self.single_image_adjust_panel.inspection_requested.connect(
+                self._on_inspection_requested
+            )
+            self.single_image_adjust_panel.point_color_picker_toggled.connect(
+                self._on_point_color_picker_toggled
             )
             self.single_image_adjust_panel.compare_toggled.connect(
                 self._on_adjust_compare_toggled
@@ -10836,6 +10894,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             self.single_image_adjust_panel.dodge_burn_clear_requested.connect(
                 self._on_dodge_burn_clear_requested
+            )
+            self.single_image_adjust_panel.dust_find_requested.connect(
+                self._on_dust_find_requested
             )
             self.single_image_adjust_panel.spot_heal_clear_requested.connect(
                 self._on_spot_heal_clear_requested
@@ -11059,6 +11120,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 if editing_features_enabled():
                     self.gpu_view.colorPickRequested.connect(self._on_wb_color_picked)
                     self.gpu_view.dodgeBurnStroke.connect(self._on_dodge_burn_stroke)
+                    self.gpu_view.guidesChanged.connect(self._on_guides_changed)
                     if hasattr(self.gpu_view, "gradientMaskDragged"):
                         self.gpu_view.gradientMaskDragged.connect(
                             self._on_mask_gradient_dragged
@@ -25284,6 +25346,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
             if hasattr(panel, "set_mask_layer_stack"):
                 panel.set_mask_layer_stack(self._mask_layer_stack)
+            self._show_versions(path)
             self._notify_mask_stack_truncated(self._mask_layer_stack)
             self._notify_depth_blur_behavior_change(self._mask_layer_stack, path)
             # Always clear the PREVIOUS file's mask objects synchronously,
@@ -26316,6 +26379,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 blend="add",
                 kind=layer.kind,
                 source=layer.source,
+                feather=layer.feather,
+                grow=layer.grow,
             )
 
         previous_name = target.name or ""
@@ -26327,6 +26392,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # Promote the target in place: its own coverage becomes the first
             # component, its adjustments stay on the group.
             target.components = [_as_component(target)]
+            target.feather = target.grow = 0.0
 
         if source.is_group:
             # Merging two groups flattens the source's components in rather
@@ -26413,6 +26479,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             blend="add",
             kind=comp.kind,
             source=comp.source,
+            feather=comp.feather,
+            grow=comp.grow,
         )
         group.touch()
 
@@ -26537,6 +26605,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             invert=src.invert,
             blend=src.blend,
             amount=float(getattr(src, "amount", 1.0)),
+            feather=src.feather,
+            grow=src.grow,
             gradient_params=dict(src.gradient_params) if getattr(src, "gradient_params", None) else None,
         )
         # kind/source and components still matter on a duplicate: kind keeps
@@ -26561,6 +26631,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             for dst_c, src_c in zip(copy.components, src.components):
                 dst_c.kind = src_c.kind
                 dst_c.source = src_c.source
+                dst_c.feather, dst_c.grow = src_c.feather, src_c.grow
                 dst_c.touch()
         copy.touch()
         stack.layers.insert(index + 1, copy)
@@ -26596,6 +26667,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             invert=not bool(src.invert),
             blend=src.blend,
             amount=float(getattr(src, "amount", 1.0)),
+            feather=src.feather,
+            grow=src.grow,
             gradient_params=dict(src.gradient_params) if getattr(src, "gradient_params", None) else None,
         )
         copy.kind = src.kind
@@ -26615,6 +26688,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             for dst_c, src_c in zip(copy.components, src.components):
                 dst_c.kind = src_c.kind
                 dst_c.source = src_c.source
+                dst_c.feather, dst_c.grow = src_c.feather, src_c.grow
                 dst_c.touch()
         copy.touch()
         stack.layers.insert(index + 1, copy)
@@ -26765,6 +26839,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
         dup.kind = src.kind
         dup.source = src.source
+        dup.feather, dup.grow = src.feather, src.grow
         dup.touch()
         grp.components.insert(comp_index + 1, dup)
         grp.touch()
@@ -26845,7 +26920,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
                 orig.kind = dst.kind
                 orig.source = dst.source
-                orig.touch()
+                orig.take_edge_from(dst)
                 dst.components = [orig]
                 dst.invert = False
             comp = MaskLayer(
@@ -27450,7 +27525,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             orig.kind = dst.kind
             orig.source = dst.source
-            orig.touch()
+            orig.take_edge_from(dst)
             dst.components = [orig, comp]
             dst.invert = False
         else:
@@ -28118,7 +28193,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     )
                     orig.kind = dst.kind
                     orig.source = dst.source
-                    orig.touch()
+                    orig.take_edge_from(dst)
                     dst.components = [orig]
                     dst.invert = False
                 comp = MaskLayer(
@@ -30288,6 +30363,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if getattr(self, "_adjust_preview_dirty", False):
                 self._apply_adjust_panel_preview(full_quality=dirty_full_quality)
             return
+        if array is not None and self._upright_active() and int(generation) == getattr(
+            self, "_upright_gen", None
+        ):
+            # The frame the lines are measured in is on screen from here on.
+            QTimer.singleShot(0, self._arm_guide_tool)
         if array is not None:
             try:
                 pixmap = self._numpy_to_qpixmap(array)
@@ -30524,6 +30604,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             or _norm_path(path) != getattr(self, "_adjust_edit_base_path", None)
             or getattr(self, "_geometry_overlay_preview", False)
             or getattr(self, "_adjust_mask_load_pending", False)
+            or self._upright_active()
             or (gv is not None and (gv.is_compare_mode() or gv.is_crop_mode()))
         ):
             return
@@ -30605,11 +30686,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             adj = getattr(self, "_pending_adjust_preview", None)
         if adj is None:
             return
+        # Guided Upright draws on the frame as it was before any straighten,
+        # keystone or crop. Masks are placed in the frame after them, so they
+        # are left out while it is on.
+        upright = hover is None and self._upright_active()
+        if upright:
+            adj = self._crop_keys_zeroed(adj)
+            for key in ("CropAngle", "PerspectiveVertical", "PerspectiveHorizontal"):
+                adj[key] = 0.0
         try:
             # Drag/lite path: prefix-cache inactive mask layers. Settle clears
             # the hint so the full composite cache is authoritative.
             self._mask_layers_use_active_index = not full_quality
-            if hover is None or hover["keep_masks"]:
+            if not upright and (hover is None or hover["keep_masks"]):
                 adj = self._dodge_burn_overlay_adj(adj)
         except Exception:
             pass
@@ -30619,7 +30708,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._sync_geometry_overlay_with_adj(adj)
         if getattr(self, "_crop_preview_uncropped", False):
             adj = self._crop_keys_zeroed(adj)
-        if hover is None:
+        if hover is None and not upright:
             self._pending_adjust_preview = dict(adj)
         norm = _norm_path(path)
         base_full = getattr(self, "_adjust_preview_base_rgb", None)
@@ -30660,7 +30749,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         submitted = getattr(self, "_adjust_preview_submitted_adj", None)
         if submitted is None:
             submitted = self._adjust_preview_submitted_adj = {}
-        submitted[gen] = dict(adj)
+        if upright:
+            # Not the photo's own look: never the base for instant previews
+            # or for what the gallery shows.
+            self._upright_gen = gen
+        else:
+            submitted[gen] = dict(adj)
         for stale in [g for g in submitted if g < gen - 4]:
             del submitted[stale]
         lite_map = getattr(self, "_adjust_preview_submitted_lite", None)
@@ -32069,6 +32163,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         gv = getattr(self, "gpu_view", None)
         if panel is None or gv is None:
             return
+        self._point_color_picking = False
+        if hasattr(panel, "set_point_color_picker_active"):
+            panel.set_point_color_picker_active(False)
         if not checked:
             gv.set_color_pick_mode(False)
             return
@@ -32105,10 +32202,151 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         gv = getattr(self, "gpu_view", None)
         if gv is not None:
             gv.set_color_pick_mode(False)
+        self._point_color_picking = False
         if panel is not None:
             panel.set_wb_picker_active(False)
+            if hasattr(panel, "set_point_color_picker_active"):
+                panel.set_point_color_picker_active(False)
         if hasattr(self, "status_bar"):
             self.status_bar.clearMessage()
+
+    def _on_inspection_requested(self, kind: str) -> None:
+        gv = getattr(self, "gpu_view", None)
+        if gv is None:
+            return
+        if kind == "spots":
+            from raw_dust import render_spot_view
+
+            level = self.single_image_adjust_panel.dust_sensitivity()
+            gv.set_inspection(lambda gray: render_spot_view(gray, level))
+        else:
+            gv.set_inspection((lambda gray: gray) if kind == "luma" else None)
+
+    def _on_dust_find_requested(self, sensitivity: int) -> None:
+        """Look for dust in the background; _on_dust_found heals it."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        base = getattr(self, "_adjust_preview_base_rgb", None)
+        path = getattr(self, "current_file_path", None)
+        if panel is None or base is None or not path or self._dodge_burn_mask_shape() is None:
+            self._show_status("The photo is still loading — try again in a moment", 3000)
+            return
+        geo = panel.get_adjustments()
+        if getattr(self, "_crop_preview_uncropped", False):
+            geo = self._crop_keys_zeroed(geo)
+        panel.set_dust_busy(True)
+        self._show_status("Looking for dust…", 0)
+        signals = _DustSignals()
+        signals.finished.connect(self._on_dust_found)
+        self._dust_signals = signals  # the worker outlives this call
+        _get_bg_thread_pool().start(
+            _DustWorker(path, base, geo, float(sensitivity), signals)
+        )
+
+    def _on_dust_found(self, path: str, geo_key: object, spots) -> None:
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if panel is None:
+            return
+        panel.set_dust_busy(False)
+        if _norm_path(path) != _norm_path(getattr(self, "current_file_path", "") or ""):
+            self._show_status("", 1)
+            return
+        shape = self._dodge_burn_mask_shape()
+        now = panel.get_adjustments()
+        if getattr(self, "_crop_preview_uncropped", False):
+            now = self._crop_keys_zeroed(now)
+        if spots is None or shape is None or geo_key != _dust_geometry_key(now):
+            # Cropped or straightened meanwhile: the spots no longer line up.
+            self._show_status("Could not look for dust — try again", 3500)
+            return
+        from raw_dust import add_spots
+        from raw_spot_heal import HealMask
+
+        mask = getattr(self, "_spot_heal_mask", None)
+        if mask is not None and mask.data.shape != tuple(shape):
+            mask = self._resize_local_mask_data(mask, *shape)
+        if mask is None:
+            mask = HealMask.empty(*shape)
+        added = add_spots(mask, spots)
+        if not added:
+            self._show_status("No dust found. Raise Sensitivity to look for fainter spots.", 4000)
+            return
+        self._spot_heal_mask = mask
+        panel.set_spot_heal_mask_present(True)
+        # Heal armed: its marks are what the overlay shows, ready to correct.
+        panel.set_dodge_burn_mode("heal", toggle=False)
+        panel.force_mask_overlay_visible()
+        self._sync_dodge_burn_mask_overlay()
+        self._on_adjust_panel_editing_finished(panel.get_adjustments())
+        self._show_status(
+            f"Dust spots healed: {added}. Undo removes them all; Erase Strokes (X) removes one.",
+            6000,
+        )
+
+    def _on_point_color_picker_toggled(self, checked: bool) -> None:
+        """Arm/cancel the Point Color dropper. Shares the pick mode of the WB one."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        gv = getattr(self, "gpu_view", None)
+        if panel is None or gv is None:
+            return
+        if not checked:
+            self._cancel_wb_picker()
+            return
+        panel.set_wb_picker_active(False)
+        if getattr(self, "_adjust_preview_base_rgb", None) is None:
+            panel.set_point_color_picker_active(False)
+            if hasattr(self, "status_bar"):
+                self.status_bar.showMessage(
+                    "The photo is still loading — try again in a moment", 3500
+                )
+            return
+        self._point_color_picking = True
+        self._apply_adjust_panel_preview(full_quality=True)
+        if getattr(self, "_adjust_hires_render", None) is not None:
+            self._restore_adjust_hires_before_zoom()
+        gv.set_color_pick_mode(True)
+        if hasattr(self, "status_bar"):
+            self.status_bar.showMessage(
+                "Click a color in the photo to adjust it — Esc to cancel", 0
+            )
+
+    def _point_color_stage_buffer(self):
+        """The photo as Point Color receives it: everything before that step."""
+        panel = self.single_image_adjust_panel
+        base = getattr(self, "_adjust_preview_base_rgb", None)
+        path = getattr(self, "current_file_path", None)
+        if base is None or not path:
+            return None
+        from camera_match import with_camera_match
+        from raw_adjustments import DEFAULT_ADJUSTMENTS
+        from raw_color_grade import GRADE_DEFAULTS, POINT_DEFAULTS
+        from raw_edit_pipeline import _apply_display_stage, process_linear_edit_buffer
+
+        adj = self._dodge_burn_overlay_adj(panel.get_adjustments())
+        if getattr(self, "_crop_preview_uncropped", False):
+            adj = self._crop_keys_zeroed(adj)
+        for key in (*GRADE_DEFAULTS, *POINT_DEFAULTS, "Sharpness", "Texture",
+                    "Clarity2012", "Defringe", "GrainAmount"):
+            adj[key] = DEFAULT_ADJUSTMENTS[key]
+        adj = with_camera_match(adj, path)
+        lin = process_linear_edit_buffer(_make_fast_preview_base(base), adj, preview=True)
+        return _apply_display_stage(lin, {**DEFAULT_ADJUSTMENTS, **adj})
+
+    def _on_point_color_picked(self, scene_pt) -> None:
+        self._cancel_wb_picker()
+        panel = getattr(self, "single_image_adjust_panel", None)
+        buf = self._point_color_stage_buffer() if panel is not None else None
+        if buf is None:
+            return
+        h, w = buf.shape[:2]
+        mx, my = self._map_adjust_display_point_to_buffer(scene_pt, w, h)
+        cx, cy = int(mx), int(my)
+        if not (0 <= cx < w and 0 <= cy < h):
+            return
+        from raw_color_grade import sample_to_slot
+
+        patch = buf[max(0, cy - 1):cy + 2, max(0, cx - 1):cx + 2].reshape(-1, 3)
+        panel.add_point_color_sample(sample_to_slot(patch.mean(axis=0)))
+        QTimer.singleShot(0, self._restore_keyboard_focus)
 
     def _reset_adjust_compare_state(self) -> None:
         """Drop the cached compare-with-original render and exit split view.
@@ -32251,6 +32489,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         with display→buffer scale mapping so lite/settle size mismatches and
         crop insets do not pick the wrong pixel.
         """
+        if getattr(self, "_point_color_picking", False):
+            self._on_point_color_picked(scene_pt)
+            return
         panel = getattr(self, "single_image_adjust_panel", None)
         if panel is not None:
             panel.set_wb_picker_active(False)
@@ -32446,6 +32687,207 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 f"Auto tone applied (Exposure {ev:+.2f}) — refine or Ctrl+Z to undo",
                 3000,
             )
+
+    # -- Guided Upright ----------------------------------------------------
+    def _upright_active(self) -> bool:
+        panel = getattr(self, "single_image_adjust_panel", None)
+        return bool(panel is not None and panel.is_upright_active())
+
+    def _cancel_upright(self) -> bool:
+        """Put the tool away; False when it was not in use."""
+        if not self._upright_active():
+            return False
+        self.single_image_adjust_panel.cancel_upright()
+        return True
+
+    def _on_upright_toggled(self, on: bool) -> None:
+        panel = self.single_image_adjust_panel
+        gv = getattr(self, "gpu_view", None)
+        if gv is None:
+            return
+        ready = getattr(self, "_adjust_preview_base_rgb", None) is not None and _norm_path(
+            getattr(self, "current_file_path", "") or ""
+        ) == getattr(self, "_adjust_edit_base_path", None)
+        if on:
+            if not ready:
+                panel.cancel_upright()
+                if hasattr(self, "status_bar"):
+                    self.status_bar.showMessage(
+                        "The photo is still loading — try again in a moment", 3500
+                    )
+                return
+            self._cancel_wb_picker()
+            if panel.is_crop_mode():
+                self._on_crop_cancel_requested()
+            if gv.is_compare_mode():
+                panel.set_compare_active(False)
+                gv.set_compare_mode(False)
+            if hasattr(self, "status_bar"):
+                self.status_bar.showMessage(
+                    "Draw up to 4 lines along edges that should be vertical or "
+                    "horizontal, then Apply — right-click removes a line",
+                    0,
+                )
+        else:
+            gv.set_guide_tool(False)
+            if hasattr(self, "status_bar"):
+                self.status_bar.clearMessage()
+        if ready and self._adjust_panel_active():
+            self._apply_adjust_panel_preview(full_quality=True)
+
+    def _arm_guide_tool(self) -> None:
+        gv = getattr(self, "gpu_view", None)
+        if gv is not None and self._upright_active():
+            gv.set_guide_tool(True)
+
+    def _on_guides_changed(self, count: int) -> None:
+        self.single_image_adjust_panel.set_upright_guide_count(count)
+
+    def _on_upright_clear(self) -> None:
+        self.gpu_view.clear_guides()
+
+    def _on_upright_apply(self) -> None:
+        from raw_upright import solve_guides
+
+        panel = self.single_image_adjust_panel
+        base = getattr(self, "_adjust_preview_base_rgb", None)
+        guides = self.gpu_view.guides()
+        if base is None or not guides:
+            return
+        found = solve_guides(guides, base.shape[1], base.shape[0])
+        if found is None:
+            return
+        off = found.pop("error")
+        adj = panel.get_adjustments()
+        adj.update(found)
+        with panel.gliding():
+            panel.set_adjustments(adj)  # also puts the tool away
+        panel._emit_preview_and_save()
+        if hasattr(self, "status_bar"):
+            msg = "Guided Upright: Straighten {:+.1f}°, Vertical {:+.0f}, Horizontal {:+.0f}".format(
+                found["CropAngle"], found["PerspectiveVertical"], found["PerspectiveHorizontal"]
+            )
+            if off > 0.5:
+                msg += f" — a line is still {off:.1f}° off"
+            self.status_bar.showMessage(msg, 6000)
+
+    # -- named versions ----------------------------------------------------
+    def _show_versions(self, path: str) -> None:
+        """List ``path``'s versions; saving is off if they cannot be read."""
+        from raw_versions import VersionsUnreadable, load_versions
+
+        panel = self.single_image_adjust_panel
+        try:
+            versions, readable = load_versions(path), True
+        except VersionsUnreadable:
+            logging.getLogger(__name__).warning("Versions of %s could not be read; left as they are", path)
+            versions, readable = [], False
+        panel.set_versions(versions)
+        panel.set_versions_enabled(readable)
+
+    def _write_versions(self, versions: list) -> bool:
+        from raw_versions import save_versions
+
+        path = self.current_file_path
+        try:
+            save_versions(path, versions)
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Could not save versions of %s", path, exc_info=True
+            )
+            if hasattr(self, "status_bar"):
+                self.status_bar.showMessage(f"Could not save versions: {exc}", 5000)
+            return False
+        self._mark_self_xmp_write(path)
+        self.single_image_adjust_panel.set_versions(versions)
+        return True
+
+    def _current_edit_as_version(self, name: str) -> dict | None:
+        """The edit on screen, saved first so that disk and version agree."""
+        from raw_adjustments import load_adjustments_for_file
+        from raw_versions import make_version
+
+        path = getattr(self, "current_file_path", None)
+        if not path or getattr(self, "_adjust_mask_load_pending", False):
+            if hasattr(self, "status_bar"):
+                self.status_bar.showMessage(
+                    "The photo is still loading — try again in a moment", 3500
+                )
+            return None
+        self.single_image_adjust_panel._emit_preview_and_save()
+        return make_version(name, load_adjustments_for_file(path))
+
+    def _on_version_save(self, name: str) -> None:
+        version = self._current_edit_as_version(name)
+        if version is None:
+            return
+        versions = [*self.single_image_adjust_panel.versions(), version]
+        if self._write_versions(versions) and hasattr(self, "status_bar"):
+            self.status_bar.showMessage(f"Saved version “{name}”", 3000)
+
+    def _on_version_apply(self, version_id: str) -> None:
+        from raw_adjustments import load_adjustments_for_file
+        from raw_versions import version_adjustments
+
+        panel = self.single_image_adjust_panel
+        path = getattr(self, "current_file_path", None)
+        version = panel.version(version_id)
+        if version is None or not path or getattr(self, "_adjust_mask_load_pending", False):
+            return
+        if panel.is_crop_mode():
+            self._on_crop_cancel_requested()
+        adj = version_adjustments(version, load_adjustments_for_file(path))
+        with panel.gliding():
+            panel.set_adjustments(adj)
+        self._apply_dodge_burn_mask_from_adj(adj)
+        self._apply_spot_heal_mask_from_adj(adj)
+        self._apply_mask_layers_from_adj(adj)
+        self._on_adjust_panel_editing_finished(adj)
+        if hasattr(self, "status_bar"):
+            self.status_bar.showMessage(f"Applied version “{version['name']}”", 3000)
+
+    def _on_version_update(self, version_id: str) -> None:
+        panel = self.single_image_adjust_panel
+        old = panel.version(version_id)
+        new = self._current_edit_as_version(old["name"]) if old else None
+        if new is None:
+            return
+        new["id"] = version_id
+        versions = [new if v["id"] == version_id else v for v in panel.versions()]
+        if self._write_versions(versions) and hasattr(self, "status_bar"):
+            self.status_bar.showMessage(f"Updated version “{new['name']}”", 3000)
+
+    def _on_version_rename(self, version_id: str) -> None:
+        panel = self.single_image_adjust_panel
+        old = panel.version(version_id)
+        if old is None:
+            return
+        path = self.current_file_path
+        name, ok = QInputDialog.getText(
+            self, "Rename Version", "Version name", text=old["name"]
+        )
+        name = name.strip()[:80]
+        if not ok or not name or path != self.current_file_path:
+            return
+        self._write_versions(
+            [{**v, "name": name} if v["id"] == version_id else v for v in panel.versions()]
+        )
+
+    def _on_version_delete(self, version_id: str) -> None:
+        panel = self.single_image_adjust_panel
+        old = panel.version(version_id)
+        if old is None:
+            return
+        path = self.current_file_path
+        ans = QMessageBox.question(
+            self,
+            "Delete Version",
+            f"Delete version “{old['name']}”? This cannot be undone.\n"
+            "The photo's current edit stays as it is.",
+        )
+        if ans != QMessageBox.StandardButton.Yes or path != self.current_file_path:
+            return
+        self._write_versions([v for v in panel.versions() if v["id"] != version_id])
 
     def _on_auto_straighten_requested(self) -> None:
         """Auto straighten: Hough / gradient estimate → CropAngle slider."""
@@ -40422,6 +40864,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if gv is not None and hasattr(gv, "is_color_pick_mode") and gv.is_color_pick_mode():
                 self._cancel_wb_picker()
                 return
+            if self._cancel_upright():
+                return
             if getattr(self, "_adjust_overlay_visible", False):
                 # Esc first puts an armed brush away so the user is not forced
                 # to close the whole editor just to stop painting.
@@ -40751,6 +41195,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             gv = getattr(self, "gpu_view", None)
             if gv is not None and gv.is_color_pick_mode():
                 self._cancel_wb_picker()
+                return True
+            if self._cancel_upright():
                 return True
 
         if key in (Qt.Key.Key_H, Qt.Key.Key_P, Qt.Key.Key_M):

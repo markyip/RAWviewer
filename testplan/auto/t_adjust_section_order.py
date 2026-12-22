@@ -73,15 +73,17 @@ def main() -> int:
         check("None falls back to canonical", _sanitize_section_order(None) == canon)
         check(
             "an unknown key is dropped",
-            _sanitize_section_order(["detail", "no_such_section", "light"])[:2]
-            == ["detail", "light"],
+            "no_such_section" not in _sanitize_section_order(["detail", "no_such_section", "light"]),
         )
         # The forward-compat case: a saved order written by an older version
         # that predates a section. The new section must still appear.
         partial = _sanitize_section_order(["detail", "light"])
-        check("a section missing from a saved order is appended", sorted(partial) == sorted(canon),
+        check("a section missing from a saved order still appears", sorted(partial) == sorted(canon),
               f"got {partial}")
-        check("appending keeps the user's leading choices", partial[:2] == ["detail", "light"])
+        check("the user's own order is kept", partial.index("detail") < partial.index("light"))
+        older = [k for k in reversed(canon) if k != "grade"]
+        check("a new section goes next to its usual neighbour",
+              _sanitize_section_order(older).index("grade") == older.index("point_color") + 1)
         check(
             "no duplicates survive sanitizing",
             len(_sanitize_section_order(["light", "light", "detail"])) == len(canon),

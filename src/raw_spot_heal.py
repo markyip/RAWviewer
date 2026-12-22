@@ -153,6 +153,40 @@ def resize_mask_to(mask: HealMask, h: int, w: int) -> np.ndarray:
     )
 
 
+_MAX_REGIONS = 400
+
+
+def _heal_plan(area: int, radius: int) -> tuple:
+    """(radius, method) for a hole of ``area`` pixels.
+
+    Dust stays small-radius Telea; larger strokes need more context or they
+    leave a soft blotch.
+    """
+    if area >= _INPAINT_NS_AREA:
+        return max(radius, min(24, int(round(np.sqrt(area) * 0.35)))), "ns+telea"
+    return radius, "telea"
+
+
+def _heal_regions(bin_mask: np.ndarray, radius: int) -> list:
+    """Separate holes as (area, radius, method, bounds), each healed for its
+    own size: a dozen dust spots are not one large hole."""
+    import cv2
+
+    near = cv2.dilate(bin_mask, np.ones((9, 9), np.uint8))  # near ones go together
+    n, labels, stats, _c = cv2.connectedComponentsWithStats(near, connectivity=8)
+    if n - 1 > _MAX_REGIONS:
+        return []
+    out = []
+    for i in range(1, n):
+        x, y, bw, bh = (int(v) for v in stats[i][:4])
+        own = (labels[y : y + bh, x : x + bw] == i) & (bin_mask[y : y + bh, x : x + bw] > 0)
+        ys, xs = np.nonzero(own)
+        if len(ys):
+            out.append((len(ys), *_heal_plan(len(ys), radius), (
+                y + int(ys.min()), y + int(ys.max()), x + int(xs.min()), x + int(xs.max()))))
+    return out
+
+
 def apply_spot_heal(
     img: np.ndarray,
     mask: Optional[HealMask],
@@ -209,7 +243,7 @@ def apply_spot_heal(
     coverage = None
     bin_mask = None
     if geom is not None and geom[0] == geom_key:
-        _, area, adaptive_radius, method_key, bounds = geom
+        _, area, adaptive_radius, method_key, bounds, regions = geom
     else:
         coverage_full = resize_mask_to(mask, fh, w)
         if ro != 0 or fh != h:
@@ -218,20 +252,17 @@ def apply_spot_heal(
             coverage = coverage_full
         bin_mask = ((coverage > 0.08).astype(np.uint8)) * 255
         if not np.any(bin_mask):
-            mask._geom_cache = (geom_key, 0, radius, "telea", None)
+            mask._geom_cache = (geom_key, 0, radius, "telea", None, [])
             return img
 
         ys, xs = np.where(bin_mask > 0)
         area = int(ys.size)
-        # Scale the FMM neighborhood with the hole: dust stays small-radius
-        # Telea; larger strokes need more context or they leave a soft blotch.
-        adaptive_radius = radius
-        method_key = "telea"
-        if area >= _INPAINT_NS_AREA:
-            adaptive_radius = max(radius, min(24, int(round(np.sqrt(area) * 0.35))))
-            method_key = "ns+telea"
+        adaptive_radius, method_key = _heal_plan(area, radius)
+        regions = _heal_regions(bin_mask, radius)
         bounds = (int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max()))
-        mask._geom_cache = (geom_key, area, adaptive_radius, method_key, bounds)
+        if not regions:
+            regions = [(area, adaptive_radius, method_key, bounds)]
+        mask._geom_cache = (geom_key, area, adaptive_radius, method_key, bounds, regions)
 
     if not area or bounds is None:
         return img
@@ -251,6 +282,25 @@ def apply_spot_heal(
         )
         bin_mask = ((coverage > 0.08).astype(np.uint8)) * 255
 
+    out = np.array(img, dtype=np.float32, copy=True)
+    for region in regions:
+        _heal_region(img, out, coverage, bin_mask, radius, *region)
+    try:
+        mask._inpaint_cache = (cache_key, out, _weakref.ref(img))
+    except TypeError:
+        # Not weak-referenceable (a view or a non-array): skip the cache
+        # rather than store an entry that cannot be validated.
+        mask._inpaint_cache = None
+    return out
+
+
+def _heal_region(
+    img, out, coverage, bin_mask, radius, area, adaptive_radius, method_key, bounds
+) -> None:
+    """Inpaint one hole of ``img`` into ``out``."""
+    import cv2
+
+    h, w = img.shape[:2]
     ys_min, ys_max, xs_min, xs_max = bounds
     pad = max(adaptive_radius * 3, 12)
     y0 = max(0, ys_min - pad)
@@ -258,7 +308,7 @@ def apply_spot_heal(
     x0 = max(0, xs_min - pad)
     x1 = min(w, xs_max + pad + 1)
     if y1 <= y0 or x1 <= x0:
-        return img
+        return
 
     roi = img[y0:y1, x0:x1]
     cov_roi = coverage[y0:y1, x0:x1]
@@ -296,16 +346,11 @@ def apply_spot_heal(
     # Soft coverage only feathers the rim (Flow grows how much is covered).
     alpha = np.where(alpha > 0.08, np.clip(0.35 + 0.65 * alpha, 0.0, 1.0), alpha)
     alpha = alpha[..., np.newaxis]
-    patched = roi * (1.0 - alpha) + healed * alpha
-    out = np.array(img, dtype=np.float32, copy=True)
-    out[y0:y1, x0:x1] = patched
-    try:
-        mask._inpaint_cache = (cache_key, out, _weakref.ref(img))
-    except TypeError:
-        # Not weak-referenceable (a view or a non-array): skip the cache
-        # rather than store an entry that cannot be validated.
-        mask._inpaint_cache = None
-    return out
+    # The padding may hold part of another hole: write this one's pixels only.
+    ty, tx = slice(ys_min, ys_max + 1), slice(xs_min, xs_max + 1)
+    sy, sx = slice(ys_min - y0, ys_max + 1 - y0), slice(xs_min - x0, xs_max + 1 - x0)
+    a = alpha[sy, sx]
+    out[ty, tx] = roi[sy, sx] * (1.0 - a) + healed[sy, sx] * a
 
 
 def serialize_mask(mask: Optional[HealMask]) -> str:

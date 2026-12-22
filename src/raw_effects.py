@@ -7,12 +7,16 @@ and before HSL/detail so they sit with other perceptual display adjustments.
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 VIGNETTE_KEY = "PostCropVignetteAmount"
 VIGNETTE_MIDPOINT_KEY = "PostCropVignetteMidpoint"
 DEHAZE_KEY = "Dehaze"
 EFFECT_KEYS = (VIGNETTE_KEY, VIGNETTE_MIDPOINT_KEY, DEHAZE_KEY)
+GRAIN_KEYS = ("GrainAmount", "GrainSize", "GrainFrequency")
+GRAIN_DEFAULTS = {"GrainAmount": 0.0, "GrainSize": 25.0, "GrainFrequency": 50.0}
 VIGNETTE_MIDPOINT_DEFAULT = 50.0
 
 
@@ -187,3 +191,78 @@ def apply_dehaze(
         out = out * boost[..., np.newaxis]
 
     return np.clip(out, 0.0, None).astype(np.float32)
+
+
+# Grain is drawn for a picture this many pixels long and scaled to the one at
+# hand, so a fitted preview, a gallery tile and the export show the same grain.
+_GRAIN_REF_LONG = 6000
+_GRAIN_TILE = 1024
+_grain_tiles: dict = {}
+_grain_lock = threading.Lock()
+
+
+def _grain_tile(size: float, rough: float, scale: float) -> np.ndarray:
+    """Repeating noise tile, unit strength at full size. Deterministic."""
+    key = (round(size), round(rough), round(scale, 3))
+    with _grain_lock:
+        tile = _grain_tiles.get(key)
+        if tile is not None:
+            return tile
+    import cv2
+
+    rng = np.random.default_rng(0x6EA1)
+
+    def layer(sigma: float) -> np.ndarray:
+        n = rng.standard_normal((_GRAIN_TILE, _GRAIN_TILE), dtype=np.float32)
+        pad = int(4 * sigma) + 2  # blur across the seam so the tile repeats
+        n = cv2.GaussianBlur(np.pad(n, pad, mode="wrap"), (0, 0), sigma)
+        n = n[pad:-pad, pad:-pad]
+        return n / max(1e-6, float(n.std()))
+
+    sigma = 0.6 + size / 100.0 * 3.4
+    r = rough / 100.0
+    tile = layer(sigma) + r * 0.9 * layer(sigma * 3.0)  # roughness: uneven clumps
+    tile /= max(1e-6, float(tile.std()))
+    n = max(16, int(round(_GRAIN_TILE * scale)))
+    if n != _GRAIN_TILE:
+        # Averaging down also weakens fine grain, as viewing it smaller does.
+        tile = cv2.resize(
+            tile, (n, n), interpolation=cv2.INTER_AREA if n < _GRAIN_TILE else cv2.INTER_CUBIC
+        )
+    with _grain_lock:
+        while len(_grain_tiles) >= 6:
+            _grain_tiles.pop(next(iter(_grain_tiles)))
+        _grain_tiles[key] = tile
+    return tile
+
+
+def apply_grain(
+    img: np.ndarray,
+    amount: float,
+    size: float = 25.0,
+    roughness: float = 50.0,
+    *,
+    y_range: tuple[int, int] | None = None,
+    total_h: int | None = None,
+) -> np.ndarray:
+    """Film grain on brightness only, strongest in the midtones."""
+    a = float(amount)
+    if a < 1e-3 or img is None or img.ndim != 3:
+        return img
+    h, w = img.shape[:2]
+    row0 = y_range[0] if y_range is not None else 0
+    long_edge = max(int(total_h or h), w)
+    tile = _grain_tile(
+        float(np.clip(size, 0, 100)),
+        float(np.clip(roughness, 0, 100)),
+        long_edge / _GRAIN_REF_LONG,
+    )
+    n = tile.shape[0]
+    noise = np.tile(tile, (1, -(-w // n)))[np.arange(row0, row0 + h) % n, :w]
+    src = np.clip(img, 0.0, None).astype(np.float32, copy=False)
+    lum = 0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]
+    np.clip(lum, 0.0, 1.0, out=lum)
+    # Display-space steps turned into linear light (slope of a 2.2 curve),
+    # fading out towards white.
+    delta = noise * (a / 100.0 * 0.11 * 2.2) * lum**0.545 * (1.0 - 0.75 * lum)
+    return np.clip(src + delta[..., None], 0.0, None)

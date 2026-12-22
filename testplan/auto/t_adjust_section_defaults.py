@@ -70,7 +70,9 @@ def test_defaults_constant_matches_behaviour():
     """
     keys = set(_SECTION_DEFAULT_EXPANDED)
     assert {"histogram", "light"} <= keys, sorted(keys)
-    assert {k for k in keys if not k.startswith("mask_")} == {"histogram", "light"}, (
+    # Versions sits on the Looks page, open like everything else there.
+    global_keys = {k for k in keys if not k.startswith("mask_")} - {"versions"}
+    assert global_keys == {"histogram", "light"}, (
         f"a Global section was added to the defaults: {sorted(keys)}"
     )
     assert {k for k in keys if k.startswith("mask_")} == {
