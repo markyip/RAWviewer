@@ -1692,6 +1692,7 @@ def main():
         "--hidden-import", "burst_sharpness",
         "--hidden-import", "card_ingest",
         "--hidden-import", "photo_files",
+        "--hidden-import", "photo_shapes",
         "--hidden-import", "flashraw_unpack",
         "--hidden-import", "nikon_check",
 

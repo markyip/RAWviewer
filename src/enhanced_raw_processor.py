@@ -16,7 +16,7 @@ from rawpy_gil import rawpy_imread_warm
 import exifread
 import sys
 from typing import Optional, Dict, Any, Tuple, Union
-from PyQt6.QtCore import QThread, pyqtSignal, QObject, QSize, QLoggingCategory
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QObject, QSize, QLoggingCategory
 from PyQt6.QtGui import QPixmap, QImage, QImageReader
 from PIL import Image
 import io
@@ -710,6 +710,26 @@ def _extract_embedded_jpeg_by_scan_impl(file_path: str, max_size: int) -> Option
     except Exception:
         return None
 
+def _jpeg_file_thumbnail(file_path: str, max_size: int) -> Optional[np.ndarray]:
+    """Upright RGB thumbnail of a JPEG file, or None to use another reader.
+
+    Decodes at 1/2, 1/4 or 1/8 size where that still covers ``max_size``,
+    about three times faster than Qt's reader on phone and exported photos,
+    and without holding the GIL.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(file_path) as im:
+            if im.format not in ("JPEG", "MPO") or im.mode not in ("RGB", "L"):
+                return None
+            im.draft(im.mode, (max_size, max_size))
+            im.thumbnail((max_size, max_size), Image.Resampling.HAMMING)
+            return np.array(ImageOps.exif_transpose(im).convert("RGB"))
+    except Exception:
+        return None
+
+
 class ThumbnailExtractor(QObject):
     """Fast thumbnail extractor for immediate display."""
 
@@ -923,6 +943,10 @@ class ThumbnailExtractor(QObject):
     def extract_thumbnail_from_image(self, file_path: str, max_size: int = 1024,
                                      target_size: Optional[QSize] = None) -> Optional[Union[np.ndarray, QImage]]:
         """Extract thumbnail from regular image file. Returns QImage (preferred) or np.ndarray."""
+        if target_size is None and file_path.lower().endswith((".jpg", ".jpeg")):
+            thumb = _jpeg_file_thumbnail(file_path, max_size)
+            if thumb is not None:
+                return thumb
         try:
             reader = QImageReader(file_path)
             reader.setAutoTransform(True)

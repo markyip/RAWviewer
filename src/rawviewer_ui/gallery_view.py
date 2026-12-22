@@ -14,6 +14,7 @@ from PyQt6.QtCore import (
     QSize,
     QEasingCurve,
     QPropertyAnimation,
+    pyqtSignal,
 )
 from PyQt6.QtGui import QPixmap, QImage, QFont, QTransform
 
@@ -25,6 +26,7 @@ from rawviewer_ui.widgets import ThumbnailLabel
 from image_cache import LRUCache
 from image_load_manager import get_image_load_manager, Priority
 from common_image_loader import is_raw_file
+from photo_shapes import forget as forget_shape, known_shape, read_folder
 
 logger = logging.getLogger(__name__)
 
@@ -451,6 +453,8 @@ class JustifiedGallery(QWidget):
     Optimized for large directories using binary search and widget pooling.
     """
 
+    _shapes_ready = pyqtSignal(int)  # gallery generation; sent from a reader thread
+
     TARGET_ROW_HEIGHT = 220
     HEIGHT_TOLERANCE = 0.25
     MIN_SPACING = 6
@@ -489,6 +493,7 @@ class JustifiedGallery(QWidget):
         # State Management
         self._building = False
         self._gallery_generation = 0
+        self._shapes_ready.connect(self._on_shapes_ready)
         self._active_tasks = {}  # path -> (started_ts, Priority)
         self._thumb_fail_counts: Dict[str, int] = {}
         # Negative memo for the synchronous global-cache base fetch. A cold
@@ -1881,6 +1886,8 @@ class JustifiedGallery(QWidget):
                 self.update()
                 return
 
+            self._read_photo_shapes()
+
             # Rebuild on next event loop tick (avoid doing heavy UI work inside caller)
             build_gen = self._gallery_generation
             need_force = force_rebuild or not same_order
@@ -2482,7 +2489,36 @@ class JustifiedGallery(QWidget):
         meta_ar = self._metadata_display_aspect(file_path)
         if meta_ar is not None:
             return meta_ar
+        shape = known_shape(file_path)
+        if shape:
+            return self._display_aspect(file_path, shape)
         return 1.5
+
+    def _read_photo_shapes(self) -> None:
+        """Learn the shape of every photo in the background, then lay out once."""
+        generation = self._gallery_generation
+        read_folder(
+            list(self.images),
+            done=lambda: self._shapes_ready.emit(generation),
+            cancelled=lambda: self._gallery_generation != generation,
+        )
+
+    def _on_shapes_ready(self, generation: int) -> None:
+        if generation != self._gallery_generation or not self._gallery_layout_items:
+            return
+        if self._building or self._is_actively_scrolling():
+            QTimer.singleShot(150, lambda: self._on_shapes_ready(generation))
+            return
+        for item in self._gallery_layout_items:
+            path = item.get("file_path")
+            if not path:
+                continue
+            aspect = self._layout_aspect_for_path(path)
+            if self._layout_aspect_needs_rebuild(item.get("aspect", 1.5), aspect):
+                self._add_metadata_changed_path(path)
+                self._orientation_flip_paths.add(path)
+        if self._metadata_changed_paths:
+            self._metadata_rebuild_timer.start(0)
 
     @staticmethod
     def _layout_aspect_needs_rebuild(old_aspect: float, new_aspect: float) -> bool:
@@ -2584,6 +2620,7 @@ class JustifiedGallery(QWidget):
             pass
         # Drop the remembered aspect so a re-decode (e.g. after on-disk rotation) re-measures.
         self._measured_raw_aspects.pop(file_path, None)
+        forget_shape(file_path)
         self._base_fetch_miss_ts.pop(file_path, None)
         # Clearing the cache alone doesn't repaint an already-visible tile --
         # it's still showing the old QPixmap set the last time this widget
@@ -3296,6 +3333,9 @@ class JustifiedGallery(QWidget):
                 except Exception:
                     pass
 
+        jumped = self._last_scroll_y >= 0 and abs(value - self._last_scroll_y) >= max(
+            1, self._scroll_viewport_height()
+        )
         if self._last_scroll_y >= 0:
             last_time = getattr(self, "_last_scroll_time", 0)
             dt = now - last_time
@@ -3341,7 +3381,10 @@ class JustifiedGallery(QWidget):
         interval = 50 if not self._is_scrolling_fast else 150
         if self._is_actively_scrolling() and not self._active_tasks:
             interval = max(interval, 120)
-        if self._load_timer is not None and not self._load_timer.isActive():
+        if jumped and self._load_timer is not None:
+            # A whole new screen: nothing to wait for, all of it is blank.
+            self._load_timer.start(0)
+        elif self._load_timer is not None and not self._load_timer.isActive():
             self._load_timer.start(interval)
 
         # Debounce: after scrolling stops, force a final load near thumb position.
@@ -3357,6 +3400,10 @@ class JustifiedGallery(QWidget):
             if self._scroll_settle_timer.isActive():
                 self._scroll_settle_timer.stop()
             self._scroll_settle_timer.start(120)
+
+    def _scroll_viewport_height(self) -> int:
+        scroll = self._scroll_area_widget()
+        return scroll.viewport().height() if scroll is not None else 0
 
     _REAIM_MIN_INTERVAL_S = 0.10
     # Rows past the viewport beyond which queued (not running) work is dropped.
@@ -3400,9 +3447,9 @@ class JustifiedGallery(QWidget):
                 if vp is not None and vp.height() > 0:
                     y0 = int(sa.verticalScrollBar().value())
                     vrect = QRect(0, y0, max(1, vp.width()), vp.height())
-                    s_idx, e_idx = self._get_visible_range(vrect)
-                    if e_idx > s_idx:
-                        return s_idx, e_idx - 1
+                    items = self._get_visible_range(vrect)
+                    if items:
+                        return items[0][0], items[-1][0]
             except Exception:
                 pass
         visible = getattr(self, "_visible_widgets", None)
@@ -3892,7 +3939,14 @@ class JustifiedGallery(QWidget):
         buffer_top = max(0, scroll_y - buffer_px)
         buffer_h = v_h + (2 * buffer_px)
         buffer_rect = QRect(0, buffer_top, v_port.width(), buffer_h)
-        visible_indices_items = self._get_visible_range(buffer_rect)
+        # What is on screen comes first: a pass that runs out of its time budget
+        # must not have spent it on the rows above the screen.
+        view_top, view_bottom = scroll_y, scroll_y + v_h
+        visible_indices_items = sorted(
+            self._get_visible_range(buffer_rect),
+            key=lambda entry: entry[1]["rect"].bottom() < view_top
+            or entry[1]["rect"].top() > view_bottom,
+        )
         if _focus_gallery_switch_logs():
             logger.debug(
                 "[MODESWITCH] gallery.load_visible_images visible=%d cached_tasks=%d",
@@ -4352,10 +4406,14 @@ class JustifiedGallery(QWidget):
 
         _sp_t_prep = time.perf_counter() if _sp_debug else 0.0
         # Visible CURRENT tiles always beat PRELOAD_NEXT; within the same priority,
-        # closest to prefetch center first (bidirectional up/down), then non-RAW.
+        # what is on screen first, then closest to it, then non-RAW.
+        row_distance = {
+            path: self._viewport_row_distance(path) for path, *_ in load_tasks
+        }
         load_tasks.sort(
             key=lambda item: (
                 item[1].value,
+                row_distance[item[0]],
                 self._path_layout_distance(item[0], center_idx),
                 1 if is_raw_file(item[0]) else 0,
             )
@@ -4431,6 +4489,7 @@ class JustifiedGallery(QWidget):
                 stages=stages,
                 gallery_thumbnail=True,
                 thumbnail_target_size=None,
+                viewport_distance=row_distance[path],
             )
             if _sp_debug:
                 _li_ms = (time.perf_counter() - _li_t0) * 1000.0

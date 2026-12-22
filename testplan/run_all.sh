@@ -170,6 +170,7 @@ run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_m
 run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py
 run "build refuses a missing or outdated Rust core" testplan/auto/t_build_rust_core.py
 run "damaged lossless NEFs are noticed" testplan/auto/t_nikon_check.py
+run "photo shapes and JPEG tiles" testplan/auto/t_photo_shapes.py
 run "FlashRaw gives LibRaw's pictures" testplan/auto/t_flashraw_unpack.py
 run "showing a RAW picture does not loop through fit" testplan/auto/t_rgb_buffer_fit_loop.py
 run "Gallery and single-image browsing" testplan/auto/t_browse_nav_gallery_perf.py

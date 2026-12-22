@@ -1594,8 +1594,10 @@ class UnifiedImageProcessor:
             )
         else:
             thumbnail = self.thumbnail_extractor.extract_thumbnail_from_image(
-                file_path, 
-                max_size=MAX_THUMB_DIM,
+                file_path,
+                # A gallery tile is stored at the grid size; reading more than
+                # that only to shrink it again was most of the cost.
+                max_size=MAX_THUMB_DIM if single_view_preview else disk_preview_max_edge(),
                 target_size=target_size
             )
         

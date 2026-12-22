@@ -45767,6 +45767,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.current_folder = folder_path
             self._sync_burst_rejected_for_current_folder()
             self.image_files = image_files
+            # Ready before the gallery opens, so its first layout is the final one.
+            from photo_shapes import read_folder
+
+            read_folder(
+                image_files,
+                cancelled=lambda: token != getattr(self, "_folder_load_generation", None),
+            )
             self._reconcile_burst_rejected_paths_with_folder()
             self._reconcile_gallery_bookmarks_with_folder()
             self._semantic_search_corpus_files = list(image_files)

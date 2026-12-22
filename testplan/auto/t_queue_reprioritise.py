@@ -76,8 +76,7 @@ def main() -> int:
     n = ilm.ImageLoadManager.reprioritise(m, lambda p: distances[p])
     check("every queued task is re-scored", n == 6, str(n))
     order = drain(m)
-    # 4 and 5 are both distance 0; their order relative to each other is a
-    # heap tie and not something worth pinning.
+    # 4 and 5 are both distance 0; see the tie check below.
     check(
         "what is on screen comes out first",
         set(order[:2]) == {"/f/4.ARW", "/f/5.ARW"},
@@ -145,6 +144,36 @@ def main() -> int:
 
     ilm.ImageLoadManager.reprioritise(m, boom)
     check("a failing distance function keeps every task", m._work_queue.qsize() == 3)
+
+    # --- equal tasks keep the order they were asked for ---
+    m = _manager()
+    asked = [f"/f/{i}.ARW" for i in range(40)]
+    for path in asked:
+        m._work_queue.put(task(path, Priority.CURRENT))
+    check("equal tasks run in the order asked for", drain(m) == asked)
+
+    # --- the gallery's idea of "on screen" excludes its read-ahead rows ---
+    from types import SimpleNamespace
+
+    from PyQt6.QtCore import QRect
+    from rawviewer_ui.gallery_view import JustifiedGallery
+
+    items = [{"rect": QRect(0, 200 * i, 300, 190), "file_path": f"/g/{i}"} for i in range(30)]
+    scroll = SimpleNamespace(
+        viewport=lambda: SimpleNamespace(width=lambda: 300, height=lambda: 600),
+        verticalScrollBar=lambda: SimpleNamespace(value=lambda: 2000),
+    )
+    stub = SimpleNamespace(
+        _scroll_area=scroll,
+        _gallery_layout_items=items,
+        _scroll_area_widget=lambda: scroll,
+        _visible_widgets={i: None for i in range(5, 20)},
+        _get_visible_range=lambda r: [
+            (i, it) for i, it in enumerate(items) if it["rect"].intersects(r)
+        ],
+    )
+    got = JustifiedGallery._visible_index_range(stub)
+    check("on screen means the viewport, not the read-ahead", got == (10, 12), str(got))
 
     print(f"\n{len(FAILURES)} failure(s)")
     return 1 if FAILURES else 0

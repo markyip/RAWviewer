@@ -5,6 +5,7 @@
 來管理所有圖像加載任務，避免頻繁創建/銷毀線程的開銷。
 """
 
+import itertools
 import os
 import threading
 import queue
@@ -195,6 +196,9 @@ class Priority(Enum):
     BACKGROUND = 3  # 背景任務（最低優先級）
 
 
+_task_sequence = itertools.count()
+
+
 class ImageLoadTask:
     """圖像加載任務"""
     
@@ -216,6 +220,9 @@ class ImageLoadTask:
         # kept the urgency it had when requested, so after a scroll or a jump
         # the queue was ordered by where the user USED to be. 0 = on screen.
         self.viewport_distance = 0
+        # Equal tasks run in the order they were asked for; a heap alone
+        # returns them in any order.
+        self._sequence = next(_task_sequence)
         # If provided, the thumbnail will be scaled/cropped in worker thread to this size.
         # This keeps UI thread light for smooth pixel-level scrolling.
         self.thumbnail_target_size = thumbnail_target_size
@@ -245,7 +252,10 @@ class ImageLoadTask:
         # less than the full decode of what is on screen right now.
         if self.viewport_distance != other.viewport_distance:
             return self.viewport_distance < other.viewport_distance
-        return _task_queue_weight(self) < _task_queue_weight(other)
+        weights = _task_queue_weight(self), _task_queue_weight(other)
+        if weights[0] != weights[1]:
+            return weights[0] < weights[1]
+        return self._sequence < other._sequence
 
 
 def _task_queue_weight(task: ImageLoadTask) -> int:
@@ -1447,7 +1457,8 @@ class ImageLoadManager(QObject):
                    thumbnail_target_size: Optional[QSize] = None,
                    thumbnail_fit: str = "crop",
                    bypass_cache: bool = False,
-                   gallery_thumbnail: bool = False):
+                   gallery_thumbnail: bool = False,
+                   viewport_distance: int = 0):
         """請求加載圖像"""
         # Don't accept new tasks if stopped
         if self._stopped:
@@ -1527,6 +1538,7 @@ class ImageLoadManager(QObject):
             gallery_thumbnail=gallery_thumbnail,
         )
         task.task_key = task_key
+        task.viewport_distance = int(viewport_distance)
         task._enqueue_ts = time.time()
         with self._queue_lock:
             existing = self._active_tasks.get(task_key)
