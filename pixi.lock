@@ -4,13 +4,13 @@ platforms:
   subdir: osx-64
   virtual-packages:
   - __osx=15.0
-  - __unix=0
+  - __unix=0=0
   - __archspec=0=x86_64
 - name: osx-arm64-macos-15-0
   subdir: osx-arm64
   virtual-packages:
   - __osx=15.0
-  - __unix=0
+  - __unix=0=0
   - __archspec=0=m1
 - name: win-64
   virtual-packages:
@@ -165,6 +165,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/ec/5e/92e4f253cdc5a3c5ff1ddddef8342294480e75d7fd36cf3b0329ee21fa67/protobuf-7.37.1-cp310-abi3-macosx_10_9_universal2.whl
       - pypi: https://files.pythonhosted.org/packages/ec/bc/be583006efe6a5bd50d64d3bbbea90d2bd42a5541868eda4d13359e17d18/httpx2-2.18.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ef/82/7a9d0550484a62c6da82858ee9419f3dd1ccc9aa1c26a1e43da3ecd20b0d/natsort-8.4.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/ff/b2/d66ee8b8609945fd344b7f8a8471e2081a2a02a474c3f5e40159f8901f61/flashraw-0.7.0-cp39-abi3-macosx_11_0_arm64.whl
       win-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.6.17-h4c7d964_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/packaging-26.2-pyhc364b38_0.conda
@@ -2586,3 +2587,13 @@ packages:
   requires_dist:
   - colorama ; sys_platform == 'win32'
   requires_python: '>=3.10'
+- pypi: https://files.pythonhosted.org/packages/ff/b2/d66ee8b8609945fd344b7f8a8471e2081a2a02a474c3f5e40159f8901f61/flashraw-0.7.0-cp39-abi3-macosx_11_0_arm64.whl
+  name: flashraw
+  version: 0.7.0
+  sha256: e4b478e0b03f3540fc1478b5f563c616f345c14b819193976b93fa1c82b29ede
+  requires_dist:
+  - numpy>=1.19
+  - pillow>=8 ; extra == 'pil'
+  - pytest>=7 ; extra == 'test'
+  - pillow>=8 ; extra == 'test'
+  requires_python: '>=3.9'

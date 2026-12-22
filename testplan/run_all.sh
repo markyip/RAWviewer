@@ -169,6 +169,8 @@ run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_
 run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
 run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py
 run "build refuses a missing or outdated Rust core" testplan/auto/t_build_rust_core.py
+run "damaged lossless NEFs are noticed" testplan/auto/t_nikon_check.py
+run "FlashRaw gives LibRaw's pictures" testplan/auto/t_flashraw_unpack.py
 run "showing a RAW picture does not loop through fit" testplan/auto/t_rgb_buffer_fit_loop.py
 run "Gallery and single-image browsing" testplan/auto/t_browse_nav_gallery_perf.py
 run "Smart Object refine" testplan/auto/t_smart_object_refine.py

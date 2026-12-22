@@ -10,6 +10,7 @@ use std::thread;
 mod edit_pixels;
 mod effect_kernels;
 mod mask_kernels;
+mod nikon_check;
 
 const CORE_ABI_VERSION: u32 = 1;
 

@@ -1692,6 +1692,11 @@ def main():
         "--hidden-import", "burst_sharpness",
         "--hidden-import", "card_ingest",
         "--hidden-import", "photo_files",
+        "--hidden-import", "flashraw_unpack",
+        "--hidden-import", "nikon_check",
+
+        # Still being tried out (RAWVIEWER_FLASHRAW), so not shipped yet: 13 MB.
+        "--exclude-module", "flashraw",
         "--hidden-import", "macos_share",
         "--hidden-import", "share_payload",
         "--hidden-import", "natsort",

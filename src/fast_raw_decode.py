@@ -850,23 +850,32 @@ def _unpack_raw_impl(
             with rawpy.imread(file_path) as raw:
                 if getattr(raw, "num_colors", 0) != 3:
                     return None
-                pattern = _visible_pattern(raw)
+                # Optional faster decoder; None (the default) means LibRaw.
+                from flashraw_unpack import read_sensor
+
+                fast = read_sensor(file_path, raw)
+                pattern = fast.pattern if fast else _visible_pattern(raw)
                 if pattern is None:
                     return None
                 pat_str = _pattern_string(pattern)
                 if pat_str is None:
                     return None
-                mosaic = raw.raw_image_visible
-                if mosaic is None or mosaic.ndim != 2 or mosaic.dtype != np.uint16:
-                    return None  # linear/float DNG, monochrome, sRAW, NEFX, JXL DNG
-                # Copy while the rawpy handle is open (visible view borrows its
-                # buffer). Chunked like the gathers below to bound GIL holds.
-                mosaic = _chunked_copy(mosaic)
-                black = np.asarray(raw.black_level_per_channel, dtype=np.float64)
-                black = _resolve_black(raw, black)
-                white = float(raw.white_level)
-                cam_mul = np.asarray(raw.camera_whitebalance, dtype=np.float64).copy()
-                rgb_cam = _rgb_cam_from_cam_xyz(raw.rgb_xyz_matrix)
+                if fast:
+                    mosaic, black, white = fast.mosaic, fast.black, fast.white
+                    cam_mul = fast.camera_wb
+                    rgb_cam = _rgb_cam_from_cam_xyz(fast.xyz_to_cam)
+                else:
+                    mosaic = raw.raw_image_visible
+                    if mosaic is None or mosaic.ndim != 2 or mosaic.dtype != np.uint16:
+                        return None  # linear/float DNG, monochrome, sRAW, NEFX, JXL DNG
+                    # Copy while the rawpy handle is open (visible view borrows its
+                    # buffer). Chunked like the gathers below to bound GIL holds.
+                    mosaic = _chunked_copy(mosaic)
+                    black = np.asarray(raw.black_level_per_channel, dtype=np.float64)
+                    black = _resolve_black(raw, black)
+                    white = float(raw.white_level)
+                    cam_mul = np.asarray(raw.camera_whitebalance, dtype=np.float64).copy()
+                    rgb_cam = _rgb_cam_from_cam_xyz(raw.rgb_xyz_matrix)
                 # WB sanity needs the embedded JPEG; extract while the handle is
                 # open, but only on this file's first unpack this session, and
                 # only when the camera model isn't already verified clean (the

@@ -109,6 +109,9 @@ start = { cmd = "python src/main.py", depends-on = ["ensure-libraw"] }
 
 [target.osx-arm64.pypi-dependencies]
 pyexiv2 = ">=2.15.4"
+# Optional RAW decoder, off unless RAWVIEWER_FLASHRAW is set (src/flashraw_unpack.py).
+# Exact pin: its output is only checked against LibRaw's for this version.
+flashraw = "==0.7.0"
 pyobjc-framework-Cocoa = "*"
 pyobjc-framework-Quartz = "*"
 pyobjc-framework-CoreML = "*"
