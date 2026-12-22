@@ -5006,6 +5006,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _upgrade_display_quality_on_fit_if_needed(self) -> None:
         """After zoom-out to fit, replace a soft buffer with cached or queued sensor full."""
+        if getattr(self, "_placing_rgb_buffer", False):
+            # Placing a buffer fits it, which lands here before that buffer is
+            # recorded as displayed. Asking for a better one now would show the
+            # same picture again, and again. See _place_rgb_buffer.
+            self._fit_upgrade_pending = True
+            return
         if self._raw_recovery_preview_active():
             return
         if getattr(self, "view_mode", "single") != "single":
@@ -23917,6 +23923,24 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         QTimer.singleShot(delay_ms, _tick)
 
+    def _place_rgb_buffer(self, place) -> bool:
+        """Run ``place()`` with quality upgrades on fit held back until
+        :meth:`_finish_rgb_buffer`."""
+        self._fit_upgrade_pending = False
+        self._placing_rgb_buffer = True
+        try:
+            return bool(place())
+        finally:
+            self._placing_rgb_buffer = False
+
+    def _finish_rgb_buffer(self, *, is_half_size: bool) -> None:
+        """The buffer is recorded as displayed: run the upgrade fit asked for,
+        unless this buffer already is the full resolution."""
+        pending = getattr(self, "_fit_upgrade_pending", False)
+        self._fit_upgrade_pending = False
+        if pending and is_half_size:
+            self._upgrade_display_quality_on_fit_if_needed()
+
     def _try_display_rgb_via_gl_tex(
         self,
         rgb_image,
@@ -23953,7 +23977,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 or not self._single_view_is_fit_mode()
             )
             gv.set_file_path(cur_path)
-            if not gv.set_rgb_numpy(arr, preserve_view=preserve if preserve else None):
+            if not self._place_rgb_buffer(
+                lambda: gv.set_rgb_numpy(arr, preserve_view=preserve if preserve else None)
+            ):
                 return False
 
             # Bookkeeping mirrors display_pixmap without building a QPixmap first.
@@ -24012,6 +24038,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 bits,
                 gl_bits if gl_bits is not None else "?",
             )
+            self._finish_rgb_buffer(is_half_size=is_half_size)
             return True
         except Exception:
             return False
@@ -24046,8 +24073,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 or not self._single_view_is_fit_mode()
             )
             gv.set_file_path(cur_path)
-            if not gv.set_device_rgb(
-                device_rgb, preserve_view=preserve if preserve else None
+            if not self._place_rgb_buffer(
+                lambda: gv.set_device_rgb(
+                    device_rgb, preserve_view=preserve if preserve else None
+                )
             ):
                 return False
 
@@ -24087,6 +24116,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 width,
                 height,
             )
+            self._finish_rgb_buffer(is_half_size=is_half_size)
             return True
         except Exception:
             return False

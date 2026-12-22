@@ -394,15 +394,39 @@ def run_nav_autotest(viewer, *, safe_print, image_covers_sensor_resolution):
             flush=True,
             force=True,
         )
+        # Already painted while the workflow switch settled: nothing to time.
+        path, w, h = state.get("last_paint") or (None, 0, 0)
+        if path is not None and path == cur:
+            try:
+                exif = viewer.image_cache.get_exif(cur)
+            except Exception:
+                exif = None
+            if image_covers_sensor_resolution(w, h, exif):
+                state["waiting"] = False
+                timeout_timer.stop()
+                QTimer.singleShot(50, _navigate_after_full_res)
 
     orig_display_pixmap = viewer.display_pixmap
 
     def _wrapped_display_pixmap(pixmap):
         orig_display_pixmap(pixmap)
-        if not state["waiting"] or pixmap is None or pixmap.isNull():
+        if pixmap is not None and not pixmap.isNull():
+            _on_paint(pixmap.width(), pixmap.height())
+
+    # 16-bit buffers (RAW workflow) are painted here, without display_pixmap.
+    orig_display_rgb = viewer._try_display_rgb_via_gl_tex
+
+    def _wrapped_display_rgb(rgb_image, **kw):
+        shown = orig_display_rgb(rgb_image, **kw)
+        if shown:
+            _on_paint(kw["width"], kw["height"])
+        return shown
+
+    def _on_paint(w, h):
+        if not state["waiting"]:
+            state["last_paint"] = (getattr(viewer, "current_file_path", None), w, h)
             return
         try:
-            w, h = pixmap.width(), pixmap.height()
             elapsed = time.time() - state["nav_start"]
             state["paints_this_nav"].append((w, h, elapsed))
             cur_path = getattr(viewer, "current_file_path", None)
@@ -441,6 +465,7 @@ def run_nav_autotest(viewer, *, safe_print, image_covers_sensor_resolution):
             safe_print(f"[AUTOTEST] probe error: {e}", flush=True, force=True)
 
     viewer.display_pixmap = _wrapped_display_pixmap
+    viewer._try_display_rgb_via_gl_tex = _wrapped_display_rgb
 
     def _on_timeout():
         if state["waiting"]:
@@ -577,6 +602,7 @@ def run_nav_autotest(viewer, *, safe_print, image_covers_sensor_resolution):
         settle_timer,
         heartbeat_timer,
         orig_display_pixmap,
+        orig_display_rgb,
         advance,
         _navigate_after_full_res,
         _arm_wait_current,
