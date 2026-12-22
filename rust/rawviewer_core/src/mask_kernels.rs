@@ -10,7 +10,7 @@ use super::{dispatch, resolve_threads};
 use std::{slice, thread};
 
 /// Split `out` (rows of `w` elements) into row chunks across threads.
-fn rows<T: Send>(out: &mut [T], w: usize, threads: u32, run: impl Fn(usize, &mut [T]) + Sync) {
+pub(super) fn rows<T: Send>(out: &mut [T], w: usize, threads: u32, run: impl Fn(usize, &mut [T]) + Sync) {
     let h = if w == 0 { 0 } else { out.len() / w };
     // Under ~64k elements a thread costs more than it saves.
     let count = resolve_threads(threads, (out.len() / 65536).max(1)).min(h.max(1));
@@ -33,7 +33,7 @@ fn flat<T: Send>(out: &mut [T], threads: u32, run: impl Fn(usize, &mut [T]) + Sy
 }
 
 /// `h * w` only when the product fits in a slice length Python could allocate.
-fn plane_len(h: usize, w: usize) -> Option<usize> {
+pub(super) fn plane_len(h: usize, w: usize) -> Option<usize> {
     let n = h.checked_mul(w)?;
     if n == 0 || n > isize::MAX as usize / std::mem::size_of::<f32>() {
         None
@@ -43,7 +43,7 @@ fn plane_len(h: usize, w: usize) -> Option<usize> {
 }
 
 #[inline]
-fn clip01(x: f32) -> f32 {
+pub(super) fn clip01(x: f32) -> f32 {
     // np.clip == minimum(maximum(x, lo), hi); NaN propagates the same way.
     if x.is_nan() {
         return x;

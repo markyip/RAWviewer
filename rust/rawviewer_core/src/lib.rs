@@ -8,6 +8,7 @@ use std::slice;
 use std::thread;
 
 mod edit_pixels;
+mod effect_kernels;
 mod mask_kernels;
 
 const CORE_ABI_VERSION: u32 = 1;
@@ -837,7 +838,8 @@ fn hsv_to_rgb_f32(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
     let q = v * (1.0 - s * f);
     let t = v * (1.0 - s * (1.0 - f));
     match sector {
-        0 => (v, t, p),
+        // A hue a hair below 0 wraps to exactly 360 (sector 6): still red.
+        0 | 6 => (v, t, p),
         1 => (q, v, p),
         2 => (p, v, t),
         3 => (p, q, v),

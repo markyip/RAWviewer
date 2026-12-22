@@ -108,6 +108,14 @@ def apply_color_grade(img: np.ndarray, adj: dict) -> np.ndarray:
     if img is None or not adj or not grade_is_active(adj):
         return img
     gain, offset = _grade_tables(adj)
+    try:
+        from rust_mask_kernels import color_grade
+
+        done = color_grade(img, gain, offset)
+        if done is not None:
+            return done
+    except Exception:
+        pass
     src = np.clip(img, 0.0, None).astype(np.float32, copy=False)
     lum = 0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]
     np.clip(lum, 0.0, 1.0, out=lum)
@@ -136,20 +144,36 @@ def active_points(adj: dict) -> list[int]:
     ]
 
 
-def point_weight(h, s, v, adj: dict, slot: int) -> np.ndarray:
-    """How strongly each HSV pixel belongs to the slot's colour, 0..1."""
-    from raw_hsl import _hue_distance
-
-    reach = np.clip(_f(adj, point_key(slot, "Range")) / 100.0, 0.0, 1.0)
+def _point_shape(adj: dict, slot: int) -> tuple[float, ...]:
+    """Hue, sat, val, hue importance, then how far hue, sat and val reach."""
+    reach = min(1.0, max(0.0, _f(adj, point_key(slot, "Range")) / 100.0))
     cs = _f(adj, point_key(slot, "Sat")) / 100.0
     cv = _f(adj, point_key(slot, "Val")) / 100.0
     # A nearly grey pixel has no meaningful hue: fade it out, unless the
     # sampled colour is itself nearly grey, where hue must not decide.
-    colourful = min(1.0, cs / 0.15)
-    d_hue = _hue_distance(h, _f(adj, point_key(slot, "Hue"))) / (8.0 + 52.0 * reach)
-    d2 = (d_hue * colourful) ** 2
-    d2 = d2 + ((s - cs) / (0.10 + 0.65 * reach)) ** 2
-    d2 = d2 + ((v - cv) / (0.12 + 0.75 * reach)) ** 2
+    return (
+        _f(adj, point_key(slot, "Hue")), cs, cv, min(1.0, cs / 0.15),
+        8.0 + 52.0 * reach, 0.10 + 0.65 * reach, 0.12 + 0.75 * reach,
+    )
+
+
+def _point_shifts(adj: dict, slot: int) -> tuple[float, float, float]:
+    """Hue in degrees, saturation and luminance as fractions."""
+    return (
+        _f(adj, point_key(slot, "HueShift")) / 100.0 * 45.0,
+        _f(adj, point_key(slot, "SatShift")) / 100.0,
+        _f(adj, point_key(slot, "LumShift")) / 100.0,
+    )
+
+
+def point_weight(h, s, v, adj: dict, slot: int) -> np.ndarray:
+    """How strongly each HSV pixel belongs to the slot's colour, 0..1."""
+    from raw_hsl import _hue_distance
+
+    hue, cs, cv, colourful, r_hue, r_sat, r_val = _point_shape(adj, slot)
+    d2 = (_hue_distance(h, hue) / r_hue * colourful) ** 2
+    d2 = d2 + ((s - cs) / r_sat) ** 2
+    d2 = d2 + ((v - cv) / r_val) ** 2
     t = np.clip(1.0 - np.sqrt(d2), 0.0, 1.0)
     return (t * t * (3.0 - 2.0 * t)).astype(np.float32)
 
@@ -158,6 +182,14 @@ def apply_point_colors(img: np.ndarray, adj: dict) -> np.ndarray:
     slots = active_points(adj) if adj else []
     if img is None or not slots:
         return img
+    try:
+        from rust_mask_kernels import point_colors
+
+        done = point_colors(img, [_point_shape(adj, i) + _point_shifts(adj, i) for i in slots])
+        if done is not None:
+            return done
+    except Exception:
+        pass
     from raw_hsl import _hsv_to_rgb, _rgb_to_hsv
 
     h, s, v = _rgb_to_hsv(img)
@@ -168,9 +200,10 @@ def apply_point_colors(img: np.ndarray, adj: dict) -> np.ndarray:
     for i in slots:
         w = point_weight(h, s, v, adj, i)
         touched |= w > 0.0
-        dh += w * _f(adj, point_key(i, "HueShift")) / 100.0 * 45.0
-        ds += w * _f(adj, point_key(i, "SatShift")) / 100.0
-        dv += w * _f(adj, point_key(i, "LumShift")) / 100.0
+        shift = _point_shifts(adj, i)
+        dh += w * shift[0]
+        ds += w * shift[1]
+        dv += w * shift[2]
     rgb = _hsv_to_rgb((h + dh) % 360.0, s * (1.0 + ds), v)
     # Brightness as a gain (up to a stop and a half), like the other sliders.
     rgb = rgb * (2.0 ** (dv * 1.5))[..., None]

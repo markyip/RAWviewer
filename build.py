@@ -9,6 +9,8 @@ VERSION = "3.2.0"
 import os
 import subprocess
 import platform
+import re
+import ctypes
 import shutil
 import time
 import sys
@@ -1295,6 +1297,44 @@ def _prune_built_app(exe_path: Path, profile: str) -> None:
             shutil.rmtree(info, ignore_errors=True)
 
 
+def rust_core_lib_name() -> str:
+    return {
+        "Darwin": "librawviewer_core.dylib",
+        "Windows": "rawviewer_core.dll",
+    }.get(platform.system(), "librawviewer_core.so")
+
+
+def rust_core_problem(root: Path = REPO_ROOT) -> str | None:
+    """Why the Rust library in src/_native can't be packaged, or None if it can.
+
+    Without it the app silently runs its slower Python code, so a build must
+    not go out with the library missing, older than its source or unloadable.
+    """
+    lib = root / "src" / "_native" / rust_core_lib_name()
+    crate = root / "rust" / "rawviewer_core"
+    if not lib.is_file():
+        return f"{lib} is missing"
+    rs_files = sorted((crate / "src").rglob("*.rs"))
+    sources = rs_files + [crate / "Cargo.toml", crate / "Cargo.lock"]
+    built = lib.stat().st_mtime
+    newer = [f.name for f in sources if f.is_file() and f.stat().st_mtime > built]
+    if newer:
+        return f"{lib} is older than its source ({', '.join(newer)})"
+    try:
+        core = ctypes.CDLL(str(lib))
+    except OSError as exc:
+        return f"{lib} does not load: {exc}"
+    wanted = [
+        name
+        for f in rs_files
+        for name in re.findall(r'extern "C" fn (rv_\w+)', f.read_text(encoding="utf-8"))
+    ]
+    absent = [name for name in wanted if not hasattr(core, name)]
+    if absent:
+        return f"{lib} lacks {', '.join(absent)}"
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build RAWviewer executable")
     parser.add_argument(
@@ -1348,6 +1388,14 @@ def main():
         os.environ["RAWVIEWER_BUILD_INCREMENTAL"] = "1"
 
     ensure_project_venv_and_reexec()
+
+    # Before anything is installed or an earlier build is deleted.
+    problem = rust_core_problem()
+    if problem:
+        print(f"[ERROR] Rust core: {problem}.")
+        print("  Build it, then run this again:  bash scripts/build_rust_core.sh")
+        print("  (Needs Rust, https://rustup.rs. On Windows use Git Bash.)")
+        sys.exit(1)
 
     sync_version_artifacts()
     write_build_profile(args.profile)
@@ -1667,16 +1715,11 @@ def main():
         "--hidden-import", "tifffile",
         "--name", app_bundle_name
     ]
-    # Bundle compiled Rust hybrid compute core (src/_native/librawviewer_core.*) if present.
-    _rust_lib_name = (
-        "librawviewer_core.dylib"
-        if platform.system() == "Darwin"
-        else ("rawviewer_core.dll" if platform.system() == "Windows" else "librawviewer_core.so")
-    )
-    _rust_lib_path = os.path.join(src_path, "_native", _rust_lib_name)
-    if os.path.isfile(_rust_lib_path):
-        cmd_base.extend(["--add-binary", f"{_rust_lib_path}{add_data_sep}_native"])
-        print(f"[INFO] PyInstaller: bundling Rust native core {_rust_lib_path}")
+    # Bundle compiled Rust hybrid compute core (src/_native/librawviewer_core.*).
+    # main() has already refused to build without an up-to-date one.
+    _rust_lib_path = os.path.join(src_path, "_native", rust_core_lib_name())
+    cmd_base.extend(["--add-binary", f"{_rust_lib_path}{add_data_sep}_native"])
+    print(f"[INFO] PyInstaller: bundling Rust native core {_rust_lib_path}")
     try:
         import pyexiv2  # noqa: F401
 

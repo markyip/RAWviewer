@@ -78,6 +78,26 @@ Wall clock, 2048×1365, ~30 sliders (no LUT, masks, dodge/burn or depth blur), m
 
 Not ported, and why: Qt painting, SQLite, LibRaw and ONNX Runtime are native libraries already; OpenCV box, bilateral, guided, morphology and resize filters are already SIMD and threaded (they are 58 ms of the remaining 101 ms in Edge Snap); spot heal uses OpenCV inpaint; `apply_mask_layers` and the integer channel-curve path already used Rust; BLAS-backed colour matrices are already native. The brush's edge-assist gate (2.1 ms a stamp) is a flood fill split across OpenCV resize, blur and two percentile calls of 0.1–0.6 ms each, so a Rust rewrite would save under 1 ms a stamp. SCUNet denoise and face analysis are ONNX-inference work with only a pad and a weighted tile add in NumPy around it; not measured. Windows behaviour of the new kernels is written but unverified.
 
+### Fourth Rust migration: Color Grading, Point Color, Grain and Texture
+
+`rust/rawviewer_core/src/effect_kernels.rs` adds four optional C entry points, loaded by `src/rust_mask_kernels.py`; the NumPy versions stay as the fallback. `testplan/auto/t_rust_effect_kernels.py` compares both on odd sizes, values outside [0, 1], NaN, greys, every hue and row bands.
+
+Preview redraw with the effect on, 2560×1708, Apple M1, one Canon CR3, medians alternating the old and new path. Each frame nudges Exposure, so the whole chain runs:
+
+| Effect | NumPy | Rust |
+|---|---:|---:|
+| Point Color, 1 colour | 188 ms | 38 ms |
+| Point Color, 4 colours | 273 ms | 52 ms |
+| Color Grading | 92 ms | 35 ms |
+| Grain | 88 ms | 37 ms |
+| Texture | 66 ms | 44 ms |
+| Typical edit plus all four | 408 ms | 126 ms |
+| Same, 24 MP export render (no decode or file write) | 2321 ms | 1634 ms |
+
+The largest difference in the encoded picture was 0.02 of one 8-bit level (Point Color). One fix came with it: Texture measured brightness with a kernel that stops at 1.0, unlike its fallback, which matters for pixels Color Grading has pushed above white. The shared Rust HSV helper also gained a guard for a hue that rounds up to exactly 360; the Color Mixer was not affected, since it wraps the hue twice. Not tested on Windows.
+
+A trial of the remaining guided-filter, edge and chroma steps cut a typical settled redraw from 291 to 243 ms and did nothing for dragging. Not done.
+
 ## Original review (before implementation)
 
 **Fix duplicate grouping before making scans faster.** Then use NumPy's native population count (20× faster for the isolated 8,000-hash comparison). For RAW navigation, prioritize avoiding repeated unpack work. For Rust, prototype the full-quality chroma blend first; it will not speed up slider drag, which skips that stage.

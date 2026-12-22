@@ -20,6 +20,21 @@ def _luma(img: np.ndarray) -> np.ndarray:
     return _luminance(img)
 
 
+def _luma_unclipped(img: np.ndarray) -> np.ndarray:
+    """Like ``_luma``, whose Rust version stops at 1.0, for values above white."""
+    from raw_tone_recovery import _luminance
+
+    try:
+        from rust_mask_kernels import luma3
+
+        y = luma3(img, 0.2126, 0.7152, 0.0722)
+        if y is not None:
+            return y
+    except Exception:
+        pass
+    return _luminance(img)
+
+
 def _gaussian_blur_luma(y: np.ndarray, sigma: float) -> np.ndarray:
     y = np.ascontiguousarray(y.astype(np.float32))
     try:
@@ -121,16 +136,25 @@ def apply_texture(
     if abs(val) < 1e-4:
         return display_linear
     img = np.clip(display_linear.astype(np.float32, copy=False), 0.0, None)
-    y = _luma(img)
+    y = _luma_unclipped(img)
     long_edge = int(long_edge or max(img.shape[:2]))
     sigma = float(np.clip(long_edge / 1500.0, 0.8, 8.0))
     base = _gaussian_blur_luma(y, sigma)
+    boost = 1.8 if val > 0 else 1.0
+    try:
+        from rust_mask_kernels import texture_inplace
+
+        # ``img`` is this function's own clipped copy.
+        if texture_inplace(img, y, base, val / 100.0, boost):
+            return img
+    except Exception:
+        pass
     ratio = y / np.maximum(base, 1e-4)
     d = np.clip(ratio - 1.0, -0.9, 4.0)
     d = d / (1.0 + np.abs(d) * 5.0)
     # Deep shadows hold mostly noise.
     d *= y / (y + 0.004)
-    factor = np.clip(1.0 + d * (val / 100.0) * (1.8 if val > 0 else 1.0), 0.2, 3.0)
+    factor = np.clip(1.0 + d * (val / 100.0) * boost, 0.2, 3.0)
     return _multiply_by_2d_factor(img, factor.astype(np.float32, copy=False))
 
 

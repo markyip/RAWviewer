@@ -257,12 +257,21 @@ def apply_grain(
         float(np.clip(roughness, 0, 100)),
         long_edge / _GRAIN_REF_LONG,
     )
+    # Display-space steps turned into linear light (slope of a 2.2 curve).
+    strength = a / 100.0 * 0.11 * 2.2
+    try:
+        from rust_mask_kernels import grain
+
+        done = grain(img, tile, row0, strength)
+        if done is not None:
+            return done
+    except Exception:
+        pass
     n = tile.shape[0]
     noise = np.tile(tile, (1, -(-w // n)))[np.arange(row0, row0 + h) % n, :w]
     src = np.clip(img, 0.0, None).astype(np.float32, copy=False)
     lum = 0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]
     np.clip(lum, 0.0, 1.0, out=lum)
-    # Display-space steps turned into linear light (slope of a 2.2 curve),
-    # fading out towards white.
-    delta = noise * (a / 100.0 * 0.11 * 2.2) * lum**0.545 * (1.0 - 0.75 * lum)
+    # Fades out towards white.
+    delta = noise * strength * lum**0.545 * (1.0 - 0.75 * lum)
     return np.clip(src + delta[..., None], 0.0, None)

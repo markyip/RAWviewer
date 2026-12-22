@@ -394,7 +394,7 @@ Build scripts, environment variables, memory tuning, and architecture notes: **[
 | **macOS Plus** | `./scripts/Launch/macos/build_macos_full.sh` | `dist/RAWviewer.app` + release zip |
 | **macOS Standard** | `./scripts/Launch/macos/build_macos_lite.sh` | `dist/RAWviewer_Lite.app` + release zip |
 
-Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run start` (the Rust hybrid core is optional — Python/OpenCV fallback works automatically if skipped), or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
+Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run start` (running from source works without the Rust hybrid core, only slower; `build.py` requires an up-to-date one), or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
 
 **Plus (CUDA)** installs `cupy-cuda12x` for GPU demosaic (serialized, typically ~1.25–1.4× vs CPU Fast RAW; no multi-GB PyTorch). **Plus (DirectML)** and **Standard** use CPU Fast RAW. On Windows, AI search uses ONNX DirectML in both Plus editions; macOS Plus uses Core ML.
 

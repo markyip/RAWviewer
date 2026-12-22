@@ -167,6 +167,8 @@ run "Gallery navigation & queue scheduling" testplan/auto/t_gallery_navigation_i
 run "Gallery zoom steps" testplan/auto/t_gallery_zoom_steps.py
 run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_pixels.py
 run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
+run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py
+run "build refuses a missing or outdated Rust core" testplan/auto/t_build_rust_core.py
 run "Gallery and single-image browsing" testplan/auto/t_browse_nav_gallery_perf.py
 run "Smart Object refine" testplan/auto/t_smart_object_refine.py
 run "Linear DNG (noise stack + AI denoise export)" testplan/auto/t_linear_dng.py

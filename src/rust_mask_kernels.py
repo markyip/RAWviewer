@@ -1,4 +1,4 @@
-"""ctypes wrappers for rust/rawviewer_core/src/mask_kernels.rs.
+"""ctypes wrappers for mask_kernels.rs and effect_kernels.rs (rust/rawviewer_core/src).
 
 Kept apart from rawviewer_core_bridge.py so the kernels can be added without
 touching that file. Same contract as the bridge: every function returns
@@ -49,6 +49,10 @@ _SIGS = {
     "rv_luma3_f32": [_F, _c_sz, _c_f, _c_f, _c_f, _F, _c_u],
     "rv_clip_f32": [_F, _F, _c_sz, _c_f, _c_f, _c_u, _c_u],
     "rv_clip_counts_u8": [_U8, _c_sz, ctypes.c_uint8, ctypes.c_uint8, _U64],
+    "rv_color_grade_f32": [_F, _F, _c_sz, _F, _F, _c_sz, _c_u],
+    "rv_point_colors_f32": [_F, _F, _c_sz, _F, _c_sz, _c_u],
+    "rv_grain_f32": [_F, _F, _c_sz, _c_sz, _F, _c_sz, _c_sz, _c_f, _c_u],
+    "rv_texture_f32": [_F, _F, _F, _c_sz, _c_f, _c_f, _c_u],
 }
 
 _lock = threading.Lock()
@@ -207,6 +211,59 @@ def brush_falloff(y0: int, y1: int, x0: int, x1: int, cx: float, cy: float, r: f
     rc = fn(_fp(out), int(y0), int(x0), hh, ww, _f32(cx), _f32(cy), _f32(r), _f32(inner),
             _f32(denom), int(bool(hard)))
     return out if rc == 0 else None
+
+
+# --------------------------------------------------------------- colour effects
+def _rgb(a) -> bool:
+    return _packed(a, np.float32) and a.ndim == 3 and a.shape[2] == 3
+
+
+def color_grade(rgb, gain: np.ndarray, offset: np.ndarray) -> Optional[np.ndarray]:
+    fn = _fn("rv_color_grade_f32")
+    if fn is None or not _rgb(rgb) or not _packed(gain, np.float32) or gain.ndim != 1:
+        return None
+    if not _packed(offset, np.float32, (gain.size, 3)):
+        return None
+    out = np.empty_like(rgb)
+    rc = fn(_fp(rgb), _fp(out), rgb.size // 3, _fp(gain), _fp(offset), gain.size,
+            _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def point_colors(rgb, slots) -> Optional[np.ndarray]:
+    """Rows of hue, sat, val, hue importance, hue/sat/val reach, hue/sat/lum shift."""
+    fn = _fn("rv_point_colors_f32")
+    if fn is None or not _rgb(rgb):
+        return None
+    table = np.ascontiguousarray(slots, dtype=np.float32)
+    if table.ndim != 2 or table.shape[1] != 10 or not len(table):
+        return None
+    out = np.empty_like(rgb)
+    rc = fn(_fp(rgb), _fp(out), rgb.size // 3, _fp(table), len(table), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def grain(rgb, tile: np.ndarray, row0: int, strength: float) -> Optional[np.ndarray]:
+    fn = _fn("rv_grain_f32")
+    if fn is None or not _rgb(rgb) or int(row0) < 0:
+        return None
+    if not _packed(tile, np.float32) or tile.ndim != 2 or tile.shape[0] != tile.shape[1]:
+        return None
+    out = np.empty_like(rgb)
+    rc = fn(_fp(rgb), _fp(out), rgb.shape[0], rgb.shape[1], _fp(tile), tile.shape[0],
+            int(row0), _f32(strength), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def texture_inplace(rgb, y, base, amount: float, boost: float) -> bool:
+    """Scales ``rgb`` where it is; the caller must own the buffer."""
+    fn = _fn("rv_texture_f32")
+    if fn is None or not _rgb(rgb) or not rgb.flags.writeable:
+        return False
+    if not all(_packed(a, np.float32, rgb.shape[:2]) for a in (y, base)):
+        return False
+    return fn(_fp(rgb), _fp(y), _fp(base), y.size, _f32(amount), _f32(boost),
+              _effective_threads(0)) == 0
 
 
 # --------------------------------------------------------------- histogram
