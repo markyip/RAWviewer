@@ -162,6 +162,10 @@ class ThumbnailLabel(QLabel):
         return pm is not None and not pm.isNull()
 
     def setPixmap(self, pixmap) -> None:
+        # The gallery's load pass hands every visible tile its pixmap again;
+        # taking the same one would repaint the tile and redo its badges.
+        if not pixmap.isNull() and pixmap.cacheKey() == self.pixmap().cacheKey():
+            return
         super().setPixmap(pixmap)
         self._update_rating_badge()
         self._update_color_label_badge()
@@ -175,6 +179,7 @@ class ThumbnailLabel(QLabel):
             return
         self._gallery_rating = val
         self._update_rating_badge()
+        self._position_color_label_badge()  # it sits beside the stars
 
     def set_gallery_color_label(self, label: str) -> None:
         val = str(label or "")

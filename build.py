@@ -1668,6 +1668,7 @@ def main():
         "--windowed",
         "--paths", src_path,
         "--hidden-import", "rawviewer_ui.gallery_view",
+        "--hidden-import", "rawviewer_ui.event_filter_pause",
         "--hidden-import", "rawviewer_ui.widgets",
         "--hidden-import", "rawviewer_ui.mobileclip_download_dialog",
         "--hidden-import", "rawviewer_ui.settings_dialog",

@@ -171,6 +171,7 @@ run "Rust color grading, point color, grain and texture parity" testplan/auto/t_
 run "build refuses a missing or outdated Rust core" testplan/auto/t_build_rust_core.py
 run "damaged lossless NEFs are noticed" testplan/auto/t_nikon_check.py
 run "photo shapes and JPEG tiles" testplan/auto/t_photo_shapes.py
+run "gallery scrolling stays cheap" testplan/auto/t_gallery_scroll_cost.py
 run "FlashRaw gives LibRaw's pictures" testplan/auto/t_flashraw_unpack.py
 run "showing a RAW picture does not loop through fit" testplan/auto/t_rgb_buffer_fit_loop.py
 run "Gallery and single-image browsing" testplan/auto/t_browse_nav_gallery_perf.py

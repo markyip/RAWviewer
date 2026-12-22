@@ -12135,6 +12135,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if app is not None and not getattr(self, "_app_key_filter_installed", False):
             app.installEventFilter(self)
             self._app_key_filter_installed = True
+            from rawviewer_ui.event_filter_pause import AppEventFilterPause
+
+            self._app_filter_pause = AppEventFilterPause(self)
 
         self._sync_single_image_histogram()
 
@@ -44750,6 +44753,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         pixmap_size = self.image_label.pixmap().size()
         viewport_size = self.scroll_area.viewport().size()
         return pixmap_size.width() > viewport_size.width() or pixmap_size.height() > viewport_size.height()
+
+    def pause_app_event_filter(self) -> None:
+        """The gallery is scrolling: see AppEventFilterPause."""
+        pause = getattr(self, "_app_filter_pause", None)
+        if pause is not None and not getattr(self, "_resize_edge_active", None):
+            pause.pause()
 
     def eventFilter(self, obj, event):
         et = event.type()

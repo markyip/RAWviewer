@@ -256,6 +256,36 @@ def _darwin_page_size_bytes() -> int:
         return 4096
 
 
+_darwin_host_port: Optional[int] = None
+
+
+def _darwin_available_bytes() -> Optional[int]:
+    """Free + inactive memory from the kernel, the numbers ``vm_stat`` prints.
+
+    Starting ``vm_stat`` itself took about 60 ms on the UI thread every few
+    seconds, a visible hitch while scrolling.
+    """
+    global _darwin_host_port
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None)
+        if _darwin_host_port is None:
+            libc.mach_host_self.restype = ctypes.c_uint32
+            _darwin_host_port = libc.mach_host_self()
+        info = (ctypes.c_uint32 * 64)()  # vm_statistics64: free, active, inactive, ...
+        count = ctypes.c_uint32(38)  # HOST_VM_INFO64_COUNT
+        host_vm_info64 = 4
+        if libc.host_statistics64(
+            ctypes.c_uint32(_darwin_host_port), host_vm_info64, info, ctypes.byref(count)
+        ):
+            return None
+        pages = int(info[0]) + int(info[2])  # free already includes speculative
+        return pages * os.sysconf("SC_PAGE_SIZE") if pages else None
+    except Exception:
+        return None
+
+
 def _parse_vm_stat_page_count(vm_stat_output: str, label: str) -> int:
     prefix = f"{label}:"
     for line in vm_stat_output.splitlines():
@@ -273,7 +303,7 @@ def _darwin_memory_stats_from_vm_stat() -> Optional[Tuple[int, int, float]]:
     """Installed RAM + available bytes. Prefer os_proc_available_memory (jetsam).
 
     Never shells out to the ``memory_pressure`` CLI. ``vm_stat`` is a last
-    resort when jetsam headroom is unavailable.
+    resort when neither jetsam headroom nor the kernel's counts are available.
     """
     if platform.system() != "Darwin":
         return None
@@ -286,6 +316,10 @@ def _darwin_memory_stats_from_vm_stat() -> Optional[Tuple[int, int, float]]:
         used = max(0, int(total) - available)
         percent = min(100.0, max(0.0, (used / float(total)) * 100.0))
         return int(total), available, percent
+    available = _darwin_available_bytes()
+    if available is not None:
+        available = min(int(total), available)
+        return int(total), available, (total - available) / total * 100.0
     try:
         vm_out = subprocess.check_output(["vm_stat"], text=True, timeout=2)
     except Exception:
