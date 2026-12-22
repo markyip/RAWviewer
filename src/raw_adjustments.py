@@ -10,6 +10,7 @@ import math
 import os
 from rawpy_gil import rawpy_imread_warm
 import tempfile
+import time
 import threading
 from contextlib import contextmanager
 import xml.etree.ElementTree as ET
@@ -838,10 +839,7 @@ def _write_xmp_rating_locked(xmp_path: str, rating: int) -> None:
 
     root = None
     if os.path.isfile(xmp_path):
-        try:
-            root = ET.parse(xmp_path).getroot()
-        except Exception:
-            root = None
+        root = _parse_sidecar_for_update(xmp_path)
 
     if root is None:
         if rating == 0:
@@ -853,8 +851,11 @@ def _write_xmp_rating_locked(xmp_path: str, rating: int) -> None:
     else:
         desc = _find_or_create_rdf_description(root)
 
+    for other in _top_descriptions(root):
+        if other is not desc:
+            _set_xmp_rating_on_desc(other, 0)
     _set_xmp_rating_on_desc(desc, rating)
-    if _sidecar_description_is_empty(desc):
+    if _sidecar_is_empty(root):
         if os.path.isfile(xmp_path):
             os.remove(xmp_path)
         return
@@ -933,6 +934,45 @@ def _set_dc_subject_on_desc(desc: ET.Element, keywords: list[str]) -> None:
         li.text = word
 
 
+def _parse_sidecar_for_update(xmp_path: str):
+    """The sidecar's root, or None when there is nothing in it to keep.
+
+    A damaged sidecar (cut short by a sync or a crash) may still hold most of
+    an edit, so it is kept as ``<name>.damaged`` before a new one is written.
+    A file that cannot be read at all raises: it must not be replaced.
+    """
+    for wait in (0.05, 0.1, None):
+        try:
+            return ET.parse(xmp_path).getroot()
+        except (ET.ParseError, LookupError, ValueError) as exc:
+            error = exc
+        if wait is not None:
+            time.sleep(wait)  # another program may be half way through saving it
+    with open(xmp_path, "rb") as f:
+        data = f.read()
+    if not data.strip():
+        return None
+    n = 0
+    while True:
+        kept = f"{xmp_path}.damaged{n or ''}"
+        try:
+            with open(kept, "xb") as f:
+                f.write(data)
+            break
+        except FileExistsError:
+            with open(kept, "rb") as f:
+                if f.read() == data:
+                    break
+            n += 1
+    logger.warning("Sidecar %s is damaged (%s); kept as %s", xmp_path, error, kept)
+    return None
+
+
+def _sidecar_is_empty(root: ET.Element) -> bool:
+    """Whether none of the sidecar's Descriptions holds anything to keep."""
+    return all(_sidecar_description_is_empty(d) for d in _top_descriptions(root))
+
+
 def _sidecar_description_is_empty(desc: ET.Element) -> bool:
     """True when the Description holds nothing worth keeping on disk."""
     rating_attr = f"{{{XMP_NS}}}Rating"
@@ -999,10 +1039,7 @@ def _write_xmp_label_locked(xmp_path: str, label: str) -> None:
 
     root = None
     if os.path.isfile(xmp_path):
-        try:
-            root = ET.parse(xmp_path).getroot()
-        except Exception:
-            root = None
+        root = _parse_sidecar_for_update(xmp_path)
     if root is None:
         if not label:
             return
@@ -1012,8 +1049,11 @@ def _write_xmp_label_locked(xmp_path: str, label: str) -> None:
         desc.set(f"{{{RDF_NS}}}about", "")
     else:
         desc = _find_or_create_rdf_description(root)
+    for other in _top_descriptions(root):
+        if other is not desc:
+            _set_xmp_label_on_desc(other, "")
     _set_xmp_label_on_desc(desc, label)
-    if _sidecar_description_is_empty(desc):
+    if _sidecar_is_empty(root):
         if os.path.isfile(xmp_path):
             os.remove(xmp_path)
         return
@@ -1047,10 +1087,7 @@ def _write_xmp_keywords_locked(xmp_path: str, keywords: list[str]) -> None:
 
     root = None
     if os.path.isfile(xmp_path):
-        try:
-            root = ET.parse(xmp_path).getroot()
-        except Exception:
-            root = None
+        root = _parse_sidecar_for_update(xmp_path)
     if root is None:
         if not keywords:
             return
@@ -1060,8 +1097,11 @@ def _write_xmp_keywords_locked(xmp_path: str, keywords: list[str]) -> None:
         desc.set(f"{{{RDF_NS}}}about", "")
     else:
         desc = _find_or_create_rdf_description(root)
+    for other in _top_descriptions(root):
+        if other is not desc:
+            _set_dc_subject_on_desc(other, [])
     _set_dc_subject_on_desc(desc, keywords)
-    if _sidecar_description_is_empty(desc):
+    if _sidecar_is_empty(root):
         if os.path.isfile(xmp_path):
             os.remove(xmp_path)
         return
@@ -2119,11 +2159,9 @@ def _write_xmp_adjustments_locked(xmp_path: str, adj: Dict[str, float]) -> None:
 
     root = None
     if os.path.isfile(xmp_path):
-        try:
-            root = ET.parse(xmp_path).getroot()
+        root = _parse_sidecar_for_update(xmp_path)
+        if root is not None:
             _normalize_crs_namespace(root)
-        except Exception:
-            root = None
 
     from raw_versions import put_versions, versions_text
 

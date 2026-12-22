@@ -21,6 +21,7 @@ import math
 import platform
 import ctypes
 import time
+import uuid
 import logging
 import traceback
 import threading
@@ -3221,8 +3222,16 @@ class _AdjustExportWorker(QRunnable):
         err = None
         xmp_warning = None
         base = None
+        # Written aside and swapped in at the end: a cancelled or failed export
+        # leaves whatever already has the chosen name untouched.
+        target = os.path.realpath(self.output_path)
+        part = os.path.join(
+            os.path.dirname(target),
+            f".rawviewer-{uuid.uuid4().hex[:8]}{os.path.splitext(target)[1]}",
+        )
         try:
             from raw_adjustments import (
+                _replace_with_retry,
                 load_adjustments_for_file,
                 resolve_xmp_path,
                 write_xmp_adjustments_for_file,
@@ -3387,14 +3396,13 @@ class _AdjustExportWorker(QRunnable):
                     raise ExportCancelled()
                 emit_progress(92, "Writing linear DNG…")
                 write_linear_dng(
-                    self.output_path,
+                    part,
                     np.asarray(den, dtype=np.float32) * k,
                     source_path=self.file_path,
                     description="RAWviewer AI denoise (SCUNet), unedited",
                     copy_metadata=self.copy_metadata,
                     strip_gps=self.strip_gps,
                 )
-                emit_progress(100, "Done")
                 logger.info("[EXPORT] linear DNG written: %s", self.output_path)
             else:
                 # Remaining work (tonemap + encode) is one opaque call, so the bar
@@ -3429,7 +3437,7 @@ class _AdjustExportWorker(QRunnable):
 
                 export_adjusted_image(
                     self.export_format,
-                    output_path=self.output_path,
+                    output_path=part,
                     rgb_linear=base,
                     adj=self.adj,
                     embed_xmp_path=embed_xmp,
@@ -3446,21 +3454,25 @@ class _AdjustExportWorker(QRunnable):
                     source_path=self.file_path,
                     copy_metadata=self.copy_metadata,
                 )
-                emit_progress(100, "Done")
                 logger.info("[EXPORT] export_adjusted_image() completed without raising")
+            if self.cancel_event.is_set():
+                from raw_edit_pipeline import ExportCancelled
+
+                raise ExportCancelled()
+            _replace_with_retry(part, target)
+            emit_progress(100, "Done")
         except Exception as exc:
             err = exc
             if type(exc).__name__ == "ExportCancelled":
                 logger.info("[EXPORT] Worker cancelled by user")
-                # Never leave a partial file behind for a cancelled export.
-                try:
-                    if os.path.isfile(self.output_path):
-                        os.remove(self.output_path)
-                except Exception:
-                    pass
             else:
                 logger.error("[EXPORT] Worker failed", exc_info=True)
         finally:
+            try:
+                if os.path.exists(part):
+                    os.remove(part)
+            except OSError:
+                pass
             base = None
         logger.info(
             "[EXPORT] Worker finished: err=%s xmp_warning=%s — emitting finished signal",
@@ -6094,6 +6106,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             f"Skipped existing: {summary.skipped_existing}\n"
             f"Failed: {summary.failed}"
         )
+        if summary.renamed:
+            msg += (
+                f"\nRenamed: {summary.renamed} "
+                "(a different photo with the same name was already there)"
+            )
         if summary.cancelled:
             msg = "Ingest cancelled.\n\n" + msg
         QMessageBox.information(self, "Card Ingest Complete", msg)
@@ -8596,15 +8613,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not file_to_delete or not os.path.exists(file_to_delete):
             return
         filename = os.path.basename(file_to_delete)
-        normalized_path = os.path.normpath(file_to_delete)
 
         self._cancel_load_and_preload_for_path(file_to_delete)
         from image_cache import get_image_cache
         cache = get_image_cache()
         cache.invalidate_file(file_to_delete)
 
-        from send2trash import send2trash
-        send2trash(normalized_path)
+        from photo_files import trash_photo
+
+        trash_photo(file_to_delete)
 
         self._drop_discarded_from_semantic_corpus(file_to_delete)
         self._remove_file_from_active_image_list(file_to_delete)
@@ -20235,9 +20252,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not self._confirm_bulk_deletion(len(paths), discard=False):
             return
         anchor = self._surviving_anchor_after_removal(paths)
-        from send2trash import send2trash
-
         from image_cache import get_image_cache
+        from photo_files import trash_photo
 
         cache = get_image_cache()
         removed = 0
@@ -20251,7 +20267,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             try:
                 self._cancel_load_and_preload_for_path(file_path)
                 cache.invalidate_file(file_path)
-                send2trash(os.path.normpath(file_path))
+                trash_photo(file_path)
                 self._drop_discarded_from_semantic_corpus(file_path)
                 self._remove_files_from_active_image_list([file_path])
                 removed += 1
@@ -20274,6 +20290,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not self._confirm_bulk_deletion(len(paths), discard=True):
             return
         from image_cache import get_image_cache
+        from photo_files import move_photo_to_discard
 
         cache = get_image_cache()
         anchor = self._surviving_anchor_after_removal(paths)
@@ -20286,21 +20303,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 moved += 1
                 continue
             try:
-                folder_path = os.path.dirname(file_path)
-                discard_folder = os.path.join(folder_path, "Discard")
-                os.makedirs(discard_folder, exist_ok=True)
-                filename = os.path.basename(file_path)
-                target_path = os.path.join(discard_folder, filename)
-                base, ext = os.path.splitext(filename)
-                counter = 1
-                while os.path.exists(target_path):
-                    target_path = os.path.join(
-                        discard_folder, f"{base}_discarded_{counter}{ext}"
-                    )
-                    counter += 1
                 self._cancel_load_and_preload_for_path(file_path)
                 cache.invalidate_file(file_path)
-                os.rename(file_path, target_path)
+                target_path = move_photo_to_discard(file_path)
                 self._migrate_visual_rotation_path(file_path, target_path)
                 self._drop_discarded_from_semantic_corpus(file_path)
                 self._remove_files_from_active_image_list([file_path])
@@ -45043,19 +45048,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not file_to_move or not os.path.exists(file_to_move):
             return
         try:
-            folder_path = os.path.dirname(file_to_move)
-            discard_folder = os.path.join(folder_path, "Discard")
-            os.makedirs(discard_folder, exist_ok=True)
+            from photo_files import move_photo_to_discard
+
             filename = os.path.basename(file_to_move)
-            target_path = os.path.join(discard_folder, filename)
-            # If file with same name exists in Discard, add a suffix
-            base, ext = os.path.splitext(filename)
-            counter = 1
-            while os.path.exists(target_path):
-                target_path = os.path.join(
-                    discard_folder, f"{base}_discarded_{counter}{ext}")
-                counter += 1
-            
             # Before moving, cancel any preload / manager tasks for this file and clear cache
             self._cancel_load_and_preload_for_path(file_to_move)
 
@@ -45064,8 +45059,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             cache = get_image_cache()
             cache.invalidate_file(file_to_move)
 
-            # Now move the file
-            os.rename(file_to_move, target_path)
+            # Now move the file, its sidecars with it
+            target_path = move_photo_to_discard(file_to_move)
             self._migrate_visual_rotation_path(file_to_move, target_path)
 
             self._drop_discarded_from_semantic_corpus(file_to_move)

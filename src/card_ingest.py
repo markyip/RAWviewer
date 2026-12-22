@@ -5,7 +5,8 @@ folder for supported RAW + standard images, copies into dated destination
 subfolders (e.g. ``{date}`` -> ``2026-12-17``), verifies every copied byte
 against the source SHA-256 digest (hardware-accelerated via OpenSSL), removes
 any partial/corrupted target on mismatch or cancellation, and skips already-
-ingested verified files.
+ingested verified files. A different photo of the same name is never replaced:
+the new one gets a ``_1`` style name.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ class IngestCancelled(Exception):
 class IngestSummary:
     total_found: int = 0
     copied: int = 0
+    renamed: int = 0  # copied under another name: a different photo had theirs
     skipped_existing: int = 0
     failed: int = 0
     verified_bytes: int = 0
@@ -292,6 +294,47 @@ def _copy_with_sha256(
         raise
 
 
+def _same_ends(a: str, b: str) -> bool:
+    """Whether two files of equal size start and end alike.
+
+    The start holds the EXIF data and the end picture data, so this tells two
+    photos apart without reading both files whole.
+    """
+    n = 256 * 1024
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        if fa.read(n) != fb.read(n):
+            return False
+        back = max(0, os.path.getsize(a) - n)
+        fa.seek(back)
+        fb.seek(back)
+        return fa.read(n) == fb.read(n)
+
+
+def _same_photo(src: str, dst: str, verify: bool, cancel_check) -> bool:
+    if os.path.getsize(src) != os.path.getsize(dst):
+        return False
+    if not verify:
+        return _same_ends(src, dst)
+    return _sha256_file(src, cancel_check) == _sha256_file(dst, cancel_check)
+
+
+def _free_stem(members: List[str], target_dir: str, same: Callable[[str, str], bool]) -> str:
+    """A name for one shot (RAW + JPEG alike) that no other photo has there."""
+    stem = os.path.splitext(os.path.basename(members[0]))[0]
+    n = 0
+    while True:
+        name = stem if n == 0 else f"{stem}_{n}"
+        taken = False
+        for src in members:
+            dst = os.path.join(target_dir, name + os.path.splitext(src)[1])
+            if os.path.lexists(dst) and not (os.path.isfile(dst) and same(src, dst)):
+                taken = True
+                break
+        if not taken:
+            return name
+        n += 1
+
+
 def _date_folder_for_file(file_path: str) -> str:
     """Resolve YYYY-MM-DD capture date (EXIF probe, else file mtime)."""
     try:
@@ -308,6 +351,12 @@ def _date_folder_for_file(file_path: str) -> str:
         return datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
     except Exception:
         return datetime.date.today().strftime("%Y-%m-%d")
+
+
+def _shot_key(path: str) -> tuple:
+    """RAW and JPEG of one shot share this: same folder, same name."""
+    folder, name = os.path.split(path)
+    return folder, os.path.splitext(name)[0].lower()
 
 
 def ingest_card_folder(
@@ -338,6 +387,16 @@ def ingest_card_folder(
 
     os.makedirs(dst_root, exist_ok=True)
     seen_dirs: set[str] = set()
+    shots: dict[tuple, List[str]] = {}
+    for p in files:
+        shots.setdefault(_shot_key(p), []).append(p)
+    stems: dict[tuple, str] = {}
+    compared: dict[tuple, bool] = {}
+
+    def _same(src: str, dst: str) -> bool:
+        if (src, dst) not in compared:
+            compared[(src, dst)] = _same_photo(src, dst, verify_sha256, cancel_check)
+        return compared[(src, dst)]
 
     for idx, src_path in enumerate(files):
         if cancel_check is not None and cancel_check():
@@ -358,17 +417,16 @@ def ingest_card_folder(
                 seen_dirs.add(target_dir)
                 summary.dest_folders.append(target_dir)
 
-            dst_path = os.path.join(target_dir, base)
+            shot = (_shot_key(src_path), target_dir)
+            if shot not in stems:
+                stems[shot] = _free_stem(shots[shot[0]], target_dir, _same)
+            old_stem, ext = os.path.splitext(base)
+            new_stem = stems[shot]
+            dst_path = os.path.join(target_dir, new_stem + ext)
+            # _free_stem only lets a name through that is free or this very photo.
             if skip_existing and os.path.isfile(dst_path):
-                src_size = os.path.getsize(src_path)
-                dst_size = os.path.getsize(dst_path)
-                if src_size == dst_size:
-                    if not verify_sha256 or (
-                        _sha256_file(src_path, cancel_check)
-                        == _sha256_file(dst_path, cancel_check)
-                    ):
-                        summary.skipped_existing += 1
-                        continue
+                summary.skipped_existing += 1
+                continue
 
             src_digest, nbytes = _copy_with_sha256(src_path, dst_path, cancel_check)
             if verify_sha256:
@@ -383,15 +441,20 @@ def ingest_card_folder(
                         f"(src={src_digest[:12]} dst={dst_digest[:12]})"
                     )
             summary.copied += 1
+            if new_stem.lower() != old_stem.lower():
+                summary.renamed += 1
             summary.verified_bytes += nbytes
 
             # Preserve companion XMP sidecar if present on the card.
             if copy_sidecars:
                 stem_xmp = os.path.splitext(src_path)[0] + ".xmp"
                 full_xmp = src_path + ".xmp"
-                for cand in (stem_xmp, full_xmp):
+                for cand, name in (
+                    (stem_xmp, new_stem + ".xmp"),
+                    (full_xmp, new_stem + ext + ".xmp"),
+                ):
                     if os.path.isfile(cand):
-                        dst_xmp = os.path.join(target_dir, os.path.basename(cand))
+                        dst_xmp = os.path.join(target_dir, name)
                         if not os.path.isfile(dst_xmp):
                             shutil.copy2(cand, dst_xmp)
         except IngestCancelled:

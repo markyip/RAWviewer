@@ -158,6 +158,7 @@ run "noise reduction stack (multi-frame)" testplan/auto/t_noise_stacking.py
 run "merge failure / cancel / timeout" testplan/auto/t_merge_failure_timeout.py
 run "XMP interop with Lightroom/ACR sidecars" testplan/auto/t_xmp_adobe_interop.py
 run "camera match (Adjust starts from camera tone)" testplan/auto/t_camera_match.py
+run "photos and edits survive (import, export, sidecars, delete)" testplan/auto/t_data_safety.py
 run "Card ingest filters (rating, protect, label, type)" testplan/auto/t_card_ingest_filters.py
 run "Duplicate finder (identical, same picture, near)" testplan/auto/t_duplicate_finder.py
 run "Performance followups and native parity" testplan/auto/t_perf_followups.py

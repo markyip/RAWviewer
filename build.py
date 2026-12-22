@@ -1643,6 +1643,7 @@ def main():
         "--hidden-import", "raw_sensor_histogram",
         "--hidden-import", "burst_sharpness",
         "--hidden-import", "card_ingest",
+        "--hidden-import", "photo_files",
         "--hidden-import", "macos_share",
         "--hidden-import", "share_payload",
         "--hidden-import", "natsort",
