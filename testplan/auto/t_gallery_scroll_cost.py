@@ -3,7 +3,7 @@
 - the main window's app-wide event filter steps aside while scrolling, and is
   back before the first key, click or gesture reaches a widget;
 - a tile handed the pixmap it already shows does nothing;
-- the grid is opaque, so the widgets behind it are not painted;
+- the grid is NOT opaque: marked so, its tiles stayed off a real screen;
 - reading free memory does not start a process on macOS.
 """
 import os
@@ -129,16 +129,11 @@ def main() -> int:
         f"{alone} {beside} {tile._color_label_badge.x()}",
     )
 
-    import theme
     from rawviewer_ui.gallery_view import JustifiedGallery
 
     grid = JustifiedGallery([], None)
     grid.resize(60, 60)
-    check("the grid is opaque", grid.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent))
-    check(
-        "and paints its background",
-        grid.grab().toImage().pixelColor(30, 30).name() == QColor(theme.VOID).name(),
-    )
+    check("the grid is not marked opaque", not grid.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent))
 
     if platform.system() == "Darwin":
         import subprocess

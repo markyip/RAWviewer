@@ -16,7 +16,7 @@ from PyQt6.QtCore import (
     QPropertyAnimation,
     pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QPainter, QPixmap, QImage, QFont, QTransform
+from PyQt6.QtGui import QPixmap, QImage, QFont, QTransform
 
 try:
     import rawviewer_ui.theme as theme
@@ -494,9 +494,9 @@ class JustifiedGallery(QWidget):
         self._building = False
         self._gallery_generation = 0
         self._shapes_ready.connect(self._on_shapes_ready)
-        # The grid paints its own solid background (paintEvent), so Qt need not
-        # paint the five widgets stacked behind it on every scroll frame.
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        # Do not mark the grid WA_OpaquePaintEvent to save painting what is behind
+        # it: on a real screen the tiles then never appear when the gallery opens.
+        # QWidget.grab() still shows them, so check with a real screen capture.
         self._active_tasks = {}  # path -> (started_ts, Priority)
         self._thumb_fail_counts: Dict[str, int] = {}
         # Negative memo for the synchronous global-cache base fetch. A cold
@@ -3313,11 +3313,6 @@ class JustifiedGallery(QWidget):
         self._hide_scroll_date_bubble()
         # Immediately load around the new thumb position (no extra debounce)
         self._on_scroll_settled()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.fillRect(event.rect(), QColor(theme.VOID))
-        painter.end()
 
     def _on_scroll(self, value):
         now = time.time()
