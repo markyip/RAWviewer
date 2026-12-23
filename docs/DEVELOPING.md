@@ -135,6 +135,7 @@ Semantic batch/chunk size for AI indexing is **auto-tuned separately** on first 
 | `RAWVIEWER_GPU_VIEW=0` | Force legacy scroll-area single-image view |
 | `RAWVIEWER_GPU_VIEW_NO_GL=1` / `0` | Raster / OpenGL viewport for the single-image view. Default: raster on macOS (an OpenGL widget slows gallery scrolling for the whole window), OpenGL elsewhere |
 | `RAWVIEWER_FAST_RAW_DECODE=1` | **Default.** Shared unpack for half/full Fast RAW; `0` falls back toward rawpy |
+| `RAWVIEWER_FLASHRAW=1` | Off by default. Reads Sony ARW, Canon CR3 and Nikon NEF sensor data with FlashRaw 0.7.0 instead of LibRaw; same values, faster unpack. Source runs on Apple Silicon only: the packaged app leaves it out. Lossless NEFs are re-encoded and compared with the file (`nikon_check.py`); lossy NEFs and anything unusual stay on LibRaw |
 | `RAWVIEWER_SIDECAR_ADJUST=0` | **Default.** Browse shows original pixels; edits render in Adjust. Set `1` to apply saved XMP in browse |
 | `RAWVIEWER_LIBRAW_CONSISTENT_PREVIEW=1` | Same color pipeline for fit vs 100% zoom on RAW (default on) |
 | `RAWVIEWER_EXIF_BACKEND=auto` | `auto`, `pyexiv2`, or `exifread` |
@@ -184,7 +185,7 @@ Not-done / later trains: README [Looking ahead](../README.md#looking-ahead). Cur
 - **ImageLoadManager** — threaded load queue; folder changes cancel in-flight tasks (**v2.5.0**)
 - **UnifiedImageProcessor** — RAW/JPEG/TIFF via one path; **Fast RAW decode** shared unpack half/full (**v3.0.0**)
 - **Star ratings** — 1–5 + XMP; gallery min-rating filter (**v3.0.0**)
-- **Adjust / Develop** — tone, WB, crop, Dodge/Burn, Heal (`cv2.inpaint`), vignette/dehaze, LUT/XMP presets; edits in Adjust by default (**v3.0.0**)
+- **Adjust / Develop** — icon layout or classic list ([details](EDIT_PIPELINE.md#ui-rawviewer_uiadjust_panelpy)); tone, WB, crop, Dodge/Burn, Heal (`cv2.inpaint`), vignette/dehaze, LUT/XMP presets; edits in Adjust by default (**v3.0.0**)
 - **Cache** — memory-first; optional disk cache via env; **RAM-tier defaults** at startup (`rawviewer_profile.py`)
 - **Semantic index** — SQLite + local embeddings (Core ML on macOS, ONNX on Windows; **Full only**); background passes abort when folder scope changes (**v2.5.0**)
 - **Gallery (JustifiedGallery)** — justified grid with zoom slider; capture-time order after EXIF sort (**v2.5.0**+ gallery fill overhaul in **v3.0.0**)

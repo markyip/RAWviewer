@@ -26,7 +26,21 @@ but they store and apply their edits separately.
 2. Press **E** to open the Adjust panel. **E** or **Esc** closes it again.
    Esc first disarms any armed brush (`_disarm_adjust_brushes_if_any`), then
    closes Adjust.
-3. The panel opens on the **Global** page. Click **Masks** to switch pages.
+3. Open **Masks**: click the Masks icon, or the **Masks** tab in the classic list.
+
+This guide uses the page names of the classic list. In the icon layout (the
+default; Settings → General → Adjust panel) the same pages are reached by icon,
+and the keys follow the page:
+
+| Page here | Icon layout |
+|---|---|
+| **Global** | Light, Color / WB, Tone Curve, Color Mixer, Color Grading, Detail, Effects, Transform, Favorites |
+| **Local** (dodge, burn, heal) | Local |
+| **Masks** | Masks. Each mask is a preview on its own card: click one to edit it |
+| **Looks** (also Versions) | Looks |
+
+Clicking the lit icon folds the panel to the icon column. An armed brush stays
+armed, so you can paint with the panel out of the way.
 
 Switching pages is not cosmetic — it changes what several keys mean, and it
 hides the mask overlay (`adjust_panel.py:_on_panel_tab_changed`). Leaving or
@@ -207,12 +221,18 @@ mask.
 With a mask selected, the **Adjust** section drives that mask only. It is
 grouped the way the Global page groups the same controls:
 
-- **Light** — Exposure, Contrast
-- **Color** — Temp (rel), Tint, Saturation, Vibrance
-- **Detail** — Sharpness, Clarity, Dehaze, Defringe
+- **Light** — Exposure, Contrast, Highlights, Shadows
+- **Color** — Temp (rel), Tint, Saturation, Vibrance, Even color
+- **Detail** — Sharpness, Clarity, Dehaze, Fog, Defringe
+- **Blur** — Amount, Focus
+
+**Even color** pulls the colours inside the mask towards their average (made for
+Face Skin). **Fog** lays a pale veil over the mask; on an inverted Depth mask it
+thickens with distance. **Distant fog**, **Light near** and **Light far**,
+under Effects, each set up a Depth mask in one press.
 
 Each group folds, using the same `CollapsibleSection` as the Global page, and
-remembers its state for the rest of the run. All three start open — the Masks
+remembers its state for the rest of the run. They start open — the Masks
 page has nothing else to scroll past, and adjusting the selected mask is the
 reason to be on it.
 
@@ -220,8 +240,8 @@ Click a slider's **value readout** to reset it to 0, as on the Global page.
 
 This is every adjustment the compositor can apply — the panel and
 `SUPPORTED_ADJUSTMENT_KEYS` are held equal by a test. Notably **absent**:
-Highlights, Shadows, Whites and Blacks live in the global PV2012 tone LUT and
-have no per-region implementation; Tone Curve is excluded on cost.
+Whites and Blacks live in the global PV2012 tone LUT and have no per-region
+implementation; Tone Curve is excluded on cost.
 
 Temperature and Tint here are **relative** (±100), unlike the Global page's
 absolute Kelvin slider.

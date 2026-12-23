@@ -26,7 +26,11 @@ Replace **8-bit sRGB / gamma-space** adjust preview with a **scene-linear** pipe
 | Point tone curve UI | Done | `tone_curve_widget.py`; `_SHOW_TONE_CURVE_UI = True` in panel (re-enabled 2026-07-04) |
 | Parametric tone regions | Done | PV Shad / Dark / Light / High (same flag); monotonicity bug fixed before re-enabling (see Performance review #14) |
 | HSL (8 colors) | Done | UI on (`_SHOW_HSL_UI = True`); float32 HSV scale fixed (Performance review #6) |
-| Creative LUT (.cube) | Done | Managed library + amount; display-stage apply (`raw_lut.py`) |
+| Creative LUT (.cube, .3dl, HaldCLUT .png) | Done | Managed library + amount; display-stage apply (`raw_lut.py`). Other formats are converted to `.cube` on import |
+| Color Grading / Point Color / Texture / Grain | Done | `raw_color_grade.py`, `raw_detail_enhance.py`, `raw_effects.py`; Rust kernels with NumPy fallback (`t_rust_effect_kernels.py`) |
+| Film negative | Done | Per-channel density between two measured ends, stored with the photo (`film_negative.py`) |
+| Crop suggestions | Done | Thirds / golden / centre on a face or the most prominent area; no model (`crop_suggest.py`) |
+| Guided Upright, Find Dust, Versions | Done | `raw_upright.py`, `raw_dust.py`, `raw_versions.py` |
 | Detail (Sharpness / Clarity / Defringe) | Done | Display-linear, after tone map |
 | Chroma / Luma NR | Done | Both bilateral filter, no NLM/uint8 quantization; Luma NR is new (see Performance review #11/#12). Chroma NR also gets a downsample/blur/upsample coarse pass for blotchy noise a bilateral kernel can't reach (see Performance review #20) |
 | Recovery baseline | Legacy | UI removed 2026-07; flag still honored if present in adj dict |
@@ -39,7 +43,7 @@ Replace **8-bit sRGB / gamma-space** adjust preview with a **scene-linear** pipe
 | Saturation / Vibrance color fix | Done | Now scales HSV S in gamma-encoded space via a LUT round-trip, not additive chroma in scene-linear space (see Performance review) |
 | Gallery "edited" badge | Done | Lightweight pencil badge on RAW tiles with a saved XMP sidecar |
 | Gallery / browse edited pixels | Partial | On Adjust save, bake editor render into thumb/grid/preview cache (aligned with panel). Default browse still does **not** re-run `SIDECAR_ADJUST` per tile. Companion JPEGs never get RAW XMP. |
-| Creative LUT UI | Done | Drag-drop `.cube` + manage list + amount in Adjust panel |
+| Creative LUT UI | Done | Drag-drop `.cube` / `.3dl` / HaldCLUT `.png` + manage list + amount in Adjust panel |
 | White balance dropper | Done | Small icon-only button inline in Temperature row; click a neutral area to solve Temperature/Tint (GPU single-view only) |
 | Compare with original (split view) | Done | Icon-only toggle in panel header; draggable divider shows original (left) vs live edited (right) over the same `GpuImageView` — see Compare with original section (2026-07-05) |
 | Lens profile correction | Done | `lensfunpy` geometric distortion correction; toggle only shown when a profile matches the file's camera+lens; baked in at decode time, not per-tick (see Lens profile correction section, 2026-07-05) |
@@ -559,7 +563,11 @@ Constants: `RECOVERY_BASELINE_SHADOWS2012`, `RECOVERY_BASELINE_HIGHLIGHTS2012` i
 
 ## UI (`rawviewer_ui/adjust_panel.py`)
 
-- Floating panel (**E**), draggable card. Two regions: a **pinned** block (header, shortcut hint, page tabs, Histogram) in `card_layout` above the `QScrollArea`, and the scrolling sections inside it. The histogram is pinned because it is what you read after every slider move; it keeps its collapse header, and follows the Global page by hand in `_on_panel_tab_changed` since it now sits outside both pages
+- **Three layouts**, `adjust/layout` in QSettings (Settings → General → Adjust panel): `floating` (default) and `rail` show one tool at a time from an icon column; `classic` is the scrolling list with tabs described in the rest of this section
+- **Icon layout** (`rawviewer_ui/adjust_rail.py`, `RailLayoutMixin`): nothing is rebuilt. Sections are shown and hidden in place, and the hidden tab bar still decides which page is open, so shortcuts and `main.py` behave the same in every layout. `TOOLS` maps each icon to a page (0 Global, 1 Masks, 2 Looks, 3 Local) and its Global sections. A new Global section needs an entry there or the icon layout never shows it
+- **Folding:** `set_rail_folded` leaves only the icon column. It does not end a running crop or brush; switching tools does apply the crop and put the droppers away (`_rail_put_away`)
+- **Undo / redo buttons** emit `undo_requested` / `redo_requested`; `main.py:_sync_undo_buttons` lights them. History is per photo, 50 steps, in memory only
+- Classic layout: draggable card (**E**). Two regions: a **pinned** block (header, shortcut hint, page tabs, Histogram) in `card_layout` above the `QScrollArea`, and the scrolling sections inside it. The histogram is pinned because it is what you read after every slider move; it keeps its collapse header, and follows the Global page by hand in `_on_panel_tab_changed` since it now sits outside both pages
 - **Global section order is user-arranged and persisted** — drag the grip on a section header (`_SectionGrip`); right-click offers Reset Order only. The grip is a separate widget that ACCEPTS its own presses rather than a drag gesture on the header, because the header's `mousePressEvent` is already click-to-collapse; `_apply_section_order` calls `layout.activate()` so the live reorder does not decide the next move against stale geometry. Laid out from `_section_order` (never from layout indices; `_camera_profile_row` shares `global_layout`), stored in QSettings under `adjust_panel/global_section_order`. `_sanitize_section_order` drops unknown keys and **appends** known-but-missing ones, so a section added in a later version still appears for a user with an older saved order. Contrast with `_SECTION_EXPANDED_SESSION`: collapse state is deliberately session-scoped, order is deliberately persisted — see the comment above `_GLOBAL_SECTION_ORDER_SETTING`
 - Sliders: immediate value readout in **blue** (`#90CAF9`); **80 ms** throttled preview; XMP on release
 - Click value label → reset single slider; **Reset** → all defaults + as-shot Temp
@@ -703,10 +711,17 @@ Written on slider / curve release and before export:
 | `raw_effects.py` | Post-crop vignette (paint overlay + Midpoint) + dehaze |
 | `raw_dodge_burn.py` | Local dodge/burn mask + `DodgeBurnStrength` |
 | `raw_auto_adjust.py` | Estimators for the single **Auto** button (WB + tone + straighten; colour sliders untouched) |
-| `raw_lut.py` | Creative `.cube` LUT apply |
+| `raw_lut.py` | Creative LUT apply; imports `.cube`, `.3dl`, HaldCLUT `.png` |
+| `raw_color_grade.py` | Color Grading and Point Color |
+| `film_negative.py` | Film negative to positive |
+| `crop_suggest.py` | Crop suggestions |
+| `raw_upright.py` | Guided Upright solver |
+| `raw_dust.py` | Find Dust and the spot view |
+| `raw_versions.py` | Named versions in the sidecar (`rv:Versions`) |
 | `raw_xmp_presets.py` | Managed XMP preset library (import / list / apply / remove) |
 | `display_brightness.py` | Best-effort macOS display brightness bump while Adjust is open |
 | `rawviewer_ui/adjust_panel.py` | Adjust panel UI |
+| `rawviewer_ui/adjust_rail.py` | Icon layout: icon column, floating card, folding, mask previews |
 | `rawviewer_ui/tone_curve_widget.py` | Draggable point curve editor |
 | `unified_image_processor.py` | `decode_raw_edit_base()` (working-base cap; full-res unpack reuse) |
 | `edit_gpu_policy.py` | When full-res linear demosaic may use GPU; live ticks stay CPU |

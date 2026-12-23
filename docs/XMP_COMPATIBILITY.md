@@ -15,6 +15,8 @@ files in Lightroom. A real Lightroom round-trip is the one check still owed.
 | Keywords `dc:subject` | `rdf:Bag`, as Lightroom/Bridge write it. |
 | Basic tone (PV2012 names) | `Exposure2012`, `Contrast2012`, `Highlights2012`, `Shadows2012`, `Whites2012`, `Blacks2012`, `Clarity2012`, `Dehaze`, `Vibrance`, `Saturation` use Adobe's names and units. |
 | HSL | `Hue/Saturation/LuminanceAdjustment{Red…Magenta}`: Adobe names. |
+| Color Grading | `SplitToning*` and `ColorGrade*`: Adobe names. |
+| Texture, grain | `Texture`, `GrainAmount/Size/Frequency`: Adobe names. |
 | Tone curves | `ToneCurvePV2012[Red/Green/Blue]` as `rdf:Seq` of `"x, y"` (0–255): Adobe format. |
 | Vignette, perspective, defringe | `PostCropVignetteAmount/Midpoint`, `PerspectiveVertical/Horizontal`, `DefringePurple/GreenAmount`: Adobe names. |
 | Unknown content | Writes replace only RAWviewer-owned fields; Lightroom masks, looks, grain and history are preserved. |
@@ -99,7 +101,9 @@ non-destructive edits on JPEGs stay RAWviewer-only.
 
 `CameraMatch`, `DodgeBurnStrength`, `DodgeBurnMask`, `SpotHealMask`,
 `RVMaskLayers`, `CreativeLUTName/Amount/WorkingSpace`, `DenoiseMethod`,
-`DenoiseDetail`, `AnamorphicRatio`, `Distortion`, `RVCropFormat`, and
+`DenoiseDetail`, `AnamorphicRatio`, `Distortion`, `RVCropFormat`,
+`RVTemperatureFormat`, `PointColor1…4*`, `FilmNegative` / `FilmNegDense*` /
+`FilmNegClear*`, `Versions` (named edits, as JSON), and
 RAWviewer's own names `LuminanceNoiseReduction` / `LensCorrectionEnabled`
 (their Adobe aliases `LuminanceSmoothing` / `LensProfileEnable` stay in
 `crs:`) are written under `xmlns:rv="https://rawviewer.app/ns/1.0/"`, so they

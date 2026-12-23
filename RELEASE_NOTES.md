@@ -6,6 +6,49 @@
 ## 🚀 Version 3.2.0
 **Status: merged onto `main` (unifying RAWviewer into a single modular edition and combining the full 3.2 train with `3.1.0` + follow-ups).**
 
+### New Adjust panel, editing tools and gallery speed
+
+**Behaviour changes to know first**
+
+- **Temperature now runs in Lightroom's direction** (lower = cooler). Older sidecars and presets are converted once when they are read.
+- **Sidecars now use Adobe's correct address,** so Lightroom and RAWviewer can read each other's edits; it was slightly wrong before, and each app ignored the other. Old files still load and move over on the next save. Checked against Adobe's published format, not yet in Lightroom itself.
+- **Color Mixer:** Luminance no longer cuts noisy shadows to pure black, and the mixer leaves near-grey areas alone. Photos you already edited with it shift slightly.
+- **16-bit TIFFs** no longer open too bright in Adjust.
+
+**Adjust panel**
+
+- **Icon layout:** pick a tool from a column of icons and see only that tool. The panel floats over the photo (default) or sits beside it; **Settings → General → Adjust panel** also brings back the **Classic list**, which is unchanged.
+- **Folding:** click the lit icon to fold the panel to its icons, and any icon to open it. A crop or brush in progress carries on.
+- **Undo and redo buttons** at the foot of the icon column: up to 50 steps per photo, until you quit.
+- **Masks as previews:** each mask is a thumbnail you click to edit; a combined mask lists its parts.
+- **Favorites** collects the sliders you use most. **Versions** keeps several named edits of one photo, masks included.
+- Drag in the docked histogram to change tone; double-click a slider to reset it. Point at a look to preview it, and save the current edit as a preset with only the groups you choose.
+
+**Editing tools**
+
+- **Color Grading, Point Color, Texture and Grain.** Rust runs them: a preview redraw with a typical edit plus all four went from 408 to 126 ms (2560 × 1708, M1).
+- **Film negative** (Light) turns a photographed negative into a positive and removes the orange cast. The measured values can be pasted onto the rest of the roll.
+- **Crop:** suggestions on thirds, golden ratio or centre; more ratios; **X** swaps orientation; hold **Space** to pan.
+- **Guided Upright** straightens a photo from up to four lines you draw. **Find Dust** finds sensor spots, with a high-contrast view to check them.
+- **Masks:** Highlights, Shadows, Vibrance, Sharpness, Clarity, **Fog** and **Even color** sliders; Feather and Grow / Shrink; one-press **Distant fog**, **Light near** and **Light far** (under Effects).
+- **Looks** accept `.3dl` and HaldCLUT `.png` files as well as `.cube`.
+- **Copy and paste edit settings** onto a gallery selection, with undo. Crop and transform are copied only if you ask.
+
+**Gallery and browsing**
+
+- **Faster fill:** after a jump in a 2,113-photo folder, every tile shows in 0.35 s (was 2.2 s).
+- **Smoother scrolling:** stalls in a 12-second scroll of that folder went from 5.6–5.9 s to about 1–3 s.
+- **Closed-eye badge** on gallery thumbnails, once the folder has been scanned (**Tools → Scan Folder for Blinks / Closed Eyes…**).
+- **16-bit display** for RAW browsing and the Adjust preview, for smoother gradients on screens that support it.
+
+**Fixes**
+
+- Data safety: importing a different photo with a name already in use renames it instead of skipping it; a failed export leaves the existing file alone; a damaged sidecar is copied before it is rewritten; clearing edits keeps ratings, labels and keywords; Delete and Discard take the sidecars along.
+- RAW mode no longer freezes for about 30 seconds while showing the same picture again and again.
+- An edited preview no longer swaps itself for the unedited photo, which stalled slider drags.
+- Mac menus show again in Traditional Chinese and Japanese.
+- Purple highlights on Sony water sparkles are neutral, and pins on the map open their photos in the gallery.
+
 ### Follow-ups after the 3.2.0 `main` merge
 
 - **Adjust panel layout:** the panel stays usable at minimum width and in light appearance. The Global header hint is only the close key.

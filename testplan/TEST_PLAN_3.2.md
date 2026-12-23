@@ -58,6 +58,14 @@ A manual walkthrough for testers. The automated suites are in [`TEST_PLAN.md`](T
 | **Expected** | Opening Adjust doesn't visibly shift colour or brightness. Camera Match is close to the camera JPEG (skin, sky, foliage). X-Trans shows no maze or worm artefacts at 100%. Nikon HE files open (not a black or grey frame). **Settings → Camera** (or **Tools → Camera Color Calibration…**) opens ColorChecker. After saving a profile, a later photo from the same body picks it up. Adjust shows the profile banner and **Remove**. |
 | **Fail** | A colour jump when entering Adjust; a magenta or green cast; X-Trans artefacts; an HE file fails to open. ColorChecker controls appear on the Adjust panel. |
 
+### 3a. Adjust panel layouts
+
+| | |
+|---|---|
+| **Steps** | In **Settings → General → Adjust panel**, try all three layouts. In both icon layouts, click through every icon; click the lit icon to fold and another to open; drag the floating panel; switch sides. Start a crop, fold the panel, finish the crop. Paint a mask with the panel folded. Make three edits, then use the undo and redo buttons. Repeat in Traditional Chinese and Japanese. |
+| **Expected** | One tool at a time, with nothing cut off. The photo keeps its place while the panel folds. A crop or brush carries on while folded. Undo and redo grey out when there is nothing left. **Classic list** has every tool too. |
+| **Fail** | A tool missing from a layout; the panel off-screen; a click on the panel reaching the photo; an edited photo flashing back to the unedited one. |
+
 ---
 
 ## 4. Focus-point overlay (F)
