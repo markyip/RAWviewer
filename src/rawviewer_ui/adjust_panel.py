@@ -111,6 +111,7 @@ from raw_dodge_burn import STRENGTH_KEY as DB_STRENGTH_KEY
 from raw_color_grade import GRADE_BALANCE_KEY, GRADE_BLENDING_KEY, GRADE_REGIONS
 from raw_effects import GRAIN_KEYS
 from raw_hsl import HSL_COLOR_NAMES
+from raw_lut import LUT_IMPORT_SUFFIXES
 from rawviewer_ui.motion import GLIDE_MS, Tween, reduced_motion
 from raw_tone_curve import (
     TONE_CURVE_BLUE_KEY,
@@ -524,7 +525,7 @@ class _FileDropFrame(QFrame):
 # Back-compat alias
 class _LutDropFrame(_FileDropFrame):
     def __init__(self, parent=None):
-        super().__init__((".cube",), parent)
+        super().__init__(LUT_IMPORT_SUFFIXES, parent)
 
 
 _LOOKS_NAME_ROLE = int(Qt.ItemDataRole.UserRole) + 1
@@ -2073,6 +2074,9 @@ class ImageAdjustPanelWidget(QWidget):
     crop_mode_changed = pyqtSignal(bool)
     crop_aspect_changed = pyqtSignal(object)  # float|None
     crop_swap_requested = pyqtSignal()
+    crop_suggest_requested = pyqtSignal(str)  # "thirds" | "golden" | "centre"
+    depth_look_requested = pyqtSignal(str)  # "fog" | "light_near" | "light_far"
+    film_negative_toggled = pyqtSignal(bool)
     crop_apply_requested = pyqtSignal()
     crop_cancel_requested = pyqtSignal()
     crop_reset_requested = pyqtSignal()
@@ -2495,7 +2499,7 @@ class ImageAdjustPanelWidget(QWidget):
         # switching toggles visibility. Every section keeps its identity, so
         # per-section collapse persistence and all existing widget references
         # survive the move untouched.
-        # Looks (.cube / .xmp) has its own page: a library of imported looks
+        # Looks (LUT / .xmp) has its own page: a library of imported looks
         # with a list, strength and space is managed, not dialled, and buried
         # among the Global sliders it was the one section you scrolled past
         # on every visit. Local (dodge / burn / heal brushes) has its own page
@@ -2610,7 +2614,7 @@ class ImageAdjustPanelWidget(QWidget):
         if not _SHOW_DODGE_BURN_UI:
             self.sect_masks.hide()
         self.sect_anamorphic = CollapsibleSection("Anamorphic", settings_key="anamorphic")
-        self.sect_lut = CollapsibleSection("Looks (.cube / .xmp)", settings_key="lut")
+        self.sect_lut = CollapsibleSection("Looks (LUT / .xmp)", settings_key="lut")
 
         # Add Collapsible Sections to their tab pages.
         #
@@ -3066,6 +3070,30 @@ class ImageAdjustPanelWidget(QWidget):
         cm_w = QWidget()
         cm_w.setLayout(cm_row)
         self.sect_light.add_widget(cm_w)
+
+        # Film negative (film_negative.py): measured by the host, held here.
+        neg_w = QWidget()
+        neg_row = QHBoxLayout(neg_w)
+        neg_row.setContentsMargins(0, 0, 0, 0)
+        neg_row.setSpacing(6)
+        neg_label = QLabel("Film negative")
+        neg_label.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+        neg_label.setFixedWidth(_ROW_LABEL_W)
+        neg_row.addWidget(neg_label)
+        self._film_negative_btn = QPushButton("Off")
+        self._film_negative_btn.setObjectName("adjust_nr_btn")
+        self._film_negative_btn.setCheckable(True)
+        self._film_negative_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._film_negative_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._film_negative_btn.setToolTip(
+            "Turns a photographed film negative into a positive and removes its "
+            "orange cast.\n\nCopy the settings to the rest of the roll for a "
+            "matching look."
+        )
+        self._film_negative_btn.clicked.connect(self._on_film_negative_clicked)
+        neg_row.addWidget(self._film_negative_btn, 1)
+        self.sect_light.add_widget(neg_w)
+        self._set_film_negative(None)
 
         # Recovery-look button removed (2026-07): the editor's default
         # display transform now matches the browse render exactly (dcraw
@@ -3981,6 +4009,51 @@ class ImageAdjustPanelWidget(QWidget):
         finally:
             self._wb_preset_block = False
 
+    def _build_depth_looks(self) -> None:
+        """One-press Depth masks: fog far away, or light on the near / far half."""
+        wrap = QWidget()
+        row = QHBoxLayout(wrap)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self._depth_look_btns: dict[str, QPushButton] = {}
+        for look, label, tip in (
+            ("fog", "Distant fog",
+             "Adds a Depth mask with Fog that thickens with distance"),
+            ("light_near", "Light near",
+             "Adds a Depth mask that brightens what is close to the camera"),
+            ("light_far", "Light far",
+             "Adds a Depth mask that brightens the background"),
+        ):
+            btn = QPushButton(label)
+            btn.setObjectName("adjust_nr_btn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _=False, k=look: self.depth_look_requested.emit(k))
+            row.addWidget(btn, 1)
+            self._depth_look_btns[look] = btn
+        self.sect_effects.add_widget(wrap)
+
+    def _on_film_negative_clicked(self, checked: bool) -> None:
+        self._set_film_negative(None if not checked else self._film_negative)
+        self.film_negative_toggled.emit(bool(checked))
+
+    def _set_film_negative(self, values: Optional[dict]) -> None:
+        from film_negative import NEGATIVE_DEFAULTS, NEGATIVE_KEYS, is_negative
+
+        values = values or NEGATIVE_DEFAULTS
+        self._film_negative = {k: float(values.get(k, 0.0) or 0.0) for k in NEGATIVE_KEYS}
+        on = is_negative(self._film_negative)
+        btn = getattr(self, "_film_negative_btn", None)
+        if btn is not None:
+            btn.setChecked(on)
+            _set_tr_text(btn, "On" if on else "Off")
+
+    def apply_film_negative(self, values: Optional[dict]) -> None:
+        """Host's answer to ``film_negative_toggled``: the measured settings."""
+        self._set_film_negative(values)
+        self._emit_preview_and_save()
+
     def _build_crop_controls(self, sect: CollapsibleSection) -> None:
         """Crop mode entry + aspect pills + Apply/Cancel/Reset.
 
@@ -4102,6 +4175,30 @@ class ImageAdjustPanelWidget(QWidget):
         self._crop_ratio_wrap.setVisible(False)
         layout.addWidget(self._crop_ratio_wrap)
 
+        self._crop_suggest_wrap = QWidget()
+        suggest_row = QHBoxLayout(self._crop_suggest_wrap)
+        suggest_row.setContentsMargins(0, 0, 0, 0)
+        suggest_row.setSpacing(4)
+        suggest_label = QLabel("Suggest")
+        suggest_label.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
+        suggest_row.addWidget(suggest_label)
+        self._crop_suggest_btns: dict[str, QPushButton] = {}
+        for rule, label, tip in (
+            ("thirds", "Thirds", "Crop so the face or main subject sits on a third"),
+            ("golden", "Golden", "Crop so the face or main subject sits on the golden ratio"),
+            ("centre", "Center", "Crop so the face or main subject sits in the middle"),
+        ):
+            btn = QPushButton(label)
+            btn.setObjectName("adjust_nr_btn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _=False, k=rule: self.crop_suggest_requested.emit(k))
+            suggest_row.addWidget(btn, 1)
+            self._crop_suggest_btns[rule] = btn
+        self._crop_suggest_wrap.setVisible(False)
+        layout.addWidget(self._crop_suggest_wrap)
+
         self._crop_action_wrap = QWidget()
         action_row = QHBoxLayout(self._crop_action_wrap)
         action_row.setContentsMargins(0, 0, 0, 0)
@@ -4132,6 +4229,8 @@ class ImageAdjustPanelWidget(QWidget):
         on = bool(active)
         if hasattr(self, "_crop_ratio_wrap"):
             self._crop_ratio_wrap.setVisible(on)
+        if hasattr(self, "_crop_suggest_wrap"):
+            self._crop_suggest_wrap.setVisible(on)
         if hasattr(self, "_crop_action_wrap"):
             self._crop_action_wrap.setVisible(on)
         if not on:
@@ -4346,16 +4445,16 @@ class ImageAdjustPanelWidget(QWidget):
         self._emit_preview_and_save()
 
     def _build_looks_section(self, sect: CollapsibleSection) -> None:
-        """Shared library for Creative LUT (.cube) and XMP presets (.xmp)."""
+        """Shared library for Creative LUTs and XMP presets (.xmp)."""
         tip = QLabel(
-            "Drop .cube or .xmp files here. Point at a look to preview it, click to apply, click again to clear. "
+            "Drop .cube, .3dl, HaldCLUT .png or .xmp files here. Point at a look to preview it, click to apply, click again to clear. "
             "× removes it from the library."
         )
         tip.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 11px;")
         tip.setWordWrap(True)
         sect.add_widget(tip)
 
-        drop = _FileDropFrame((".cube", ".xmp"))
+        drop = _FileDropFrame(LUT_IMPORT_SUFFIXES + (".xmp",))
         drop.setObjectName("looks_drop_frame")
         drop.setAcceptDrops(True)
         drop.setMinimumHeight(168)
@@ -4659,25 +4758,30 @@ class ImageAdjustPanelWidget(QWidget):
         sample = ", ".join(names[:3])
         extra = f" (+{len(names) - 3} more)" if len(names) > 3 else ""
         self.looks_drop_rejected.emit(
-            f"Only .cube and .xmp files can be added here — ignored: {sample}{extra}"
+            f"Only .cube, .3dl, HaldCLUT .png and .xmp files can be added here — ignored: {sample}{extra}"
         )
 
     def _import_looks_paths(self, paths: list[str]) -> None:
         """Drop / import only adds to the library — click a row to apply."""
-        from raw_lut import import_cube_file
+        from raw_lut import import_lut_file
         from raw_xmp_presets import import_xmp_preset
 
+        failed: list[str] = []
         for p in paths:
             pl = p.lower()
             try:
-                if pl.endswith(".cube"):
-                    import_cube_file(p)
+                if pl.endswith(LUT_IMPORT_SUFFIXES):
+                    import_lut_file(p)
                 elif pl.endswith(".xmp"):
                     import_xmp_preset(p)
                 else:
                     self._on_looks_unsupported_dropped([p])
             except Exception as exc:
                 print(f"[LOOKS] import failed: {p}: {exc}")
+                failed.append(f"{os.path.basename(p)}: {exc}")
+        if failed:
+            extra = f" (+{len(failed) - 1} more)" if len(failed) > 1 else ""
+            self.looks_drop_rejected.emit(failed[0] + extra)
         self._refresh_looks_list(
             select_lut=getattr(self, "_lut_active_name", "") or None
         )
@@ -5485,6 +5589,7 @@ class ImageAdjustPanelWidget(QWidget):
             ratio = float(merged.get("AnamorphicRatio", 1.0) or 1.0)
             self._anamorphic_ratio = ratio
             self._sync_anamorphic_buttons(ratio)
+            self._set_film_negative(merged)
             self._sync_wb_preset_combo(float(merged.get("Temperature", self._as_shot_temperature)))
             # Refresh "As Shot" label with the file's Kelvin when known.
             combo = getattr(self, "_wb_preset_combo", None)
@@ -5936,6 +6041,7 @@ class ImageAdjustPanelWidget(QWidget):
         cm_btn = getattr(self, "_camera_match_btn", None)
         out["CameraMatch"] = 1.0 if cm_btn is None or cm_btn.isChecked() else 0.0
         out["AnamorphicRatio"] = float(getattr(self, "_anamorphic_ratio", 1.0) or 1.0)
+        out.update(self._film_negative)
         if self._tone_curve_row is not None:
             self._channel_curve_cache[self._current_curve_channel] = (
                 self._tone_curve_row.serialized_points()
@@ -6418,6 +6524,7 @@ class ImageAdjustPanelWidget(QWidget):
                 ("Tint", "Tint", -100, 100, 1.0),
                 ("Saturation", "Saturation", -100, 100, 1.0),
                 ("Vibrance", "Vibrance", -100, 100, 1.0),
+                ("SkinEven", "Even color", 0, 100, 1.0),
             ),
         ),
         (
@@ -6426,6 +6533,7 @@ class ImageAdjustPanelWidget(QWidget):
                 ("Sharpness", "Sharpness", 0, 150, 1.0),
                 ("Clarity2012", "Clarity", -100, 100, 1.0),
                 ("Dehaze", "Dehaze", -100, 100, 1.0),
+                ("Fog", "Fog", 0, 100, 1.0),
                 # Already applied per layer by _apply_layer_adjustments and
                 # already padded as a spatial op -- it only ever lacked a
                 # slider. Fringing is a local defect, so a local fix for it
@@ -7249,6 +7357,7 @@ class ImageAdjustPanelWidget(QWidget):
             _apply_tool_icon(self._mask_ai_bokeh_btn, _MASK_CREATE_ICONS.get("bokeh", "bokeh"))
             self._mask_ai_bokeh_btn.setVisible(True)
             self.sect_effects.add_widget(self._mask_ai_bokeh_btn)
+            self._build_depth_looks()
         if not ai_masks_enabled():
             for _btn in (
                 self._mask_ai_subject_btn,
@@ -7545,6 +7654,17 @@ class ImageAdjustPanelWidget(QWidget):
                         "blur grows with distance from Focus.\n"
                         "On other masks it softens coverage (Invert a Smart "
                         "Object to blur the background)."
+                    )
+                elif key == "SkinEven":
+                    slider.setToolTip(
+                        "Even color — pulls the colors inside the mask towards "
+                        "their average and leaves light and shadow alone.\n\n"
+                        "Made for Face Skin masks: evens out redness and blotches."
+                    )
+                elif key == "Fog":
+                    slider.setToolTip(
+                        "Fog — lays a pale veil over the masked area.\n\n"
+                        "On an inverted Depth mask it thickens with distance."
                     )
                 elif key == "BlurFocus":
                     slider.setToolTip(
@@ -8914,7 +9034,7 @@ class ImageAdjustPanelWidget(QWidget):
         div = spec[4]
         v = self._mask_sliders[key].value() / div
         lbl = self._mask_value_labels[key]
-        if key in ("Blur", "BlurFocus", "Sharpness", "Defringe"):
+        if key in ("Blur", "BlurFocus", "Sharpness", "Defringe", "Fog", "SkinEven"):
             lbl.setText(f"{v:.0f}" if div == 1.0 else f"{v:.2f}")
         else:
             lbl.setText(f"{v:+.2f}" if div != 1.0 else f"{v:+.0f}")

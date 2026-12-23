@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import threading
+from film_negative import is_negative
 from collections import OrderedDict
 from typing import Optional
 
@@ -212,7 +213,8 @@ def ensure_curve(path: str, base_linear: np.ndarray) -> Optional[str]:
 
 def with_camera_match(adj: dict, path: str) -> dict:
     """``adj`` plus the cached curve for ``path`` when Camera Match is on."""
-    if not adj or float(adj.get(CAMERA_MATCH_KEY, 1.0) or 0.0) < 0.5:
+    # The camera's JPEG of a film negative is a negative: nothing to match.
+    if not adj or float(adj.get(CAMERA_MATCH_KEY, 1.0) or 0.0) < 0.5 or is_negative(adj):
         return adj
     serial = cached_curve(path)
     if not serial:
@@ -224,7 +226,8 @@ def with_camera_match(adj: dict, path: str) -> dict:
 
 def camera_match_lut(adj: dict) -> Optional[np.ndarray]:
     """LUT (0..1 -> 0..1, 65536 entries) to apply, or None."""
-    if not adj or float(adj.get(CAMERA_MATCH_KEY, 1.0) or 0.0) < 0.5:
+    # The camera's JPEG of a film negative is a negative: nothing to match.
+    if not adj or float(adj.get(CAMERA_MATCH_KEY, 1.0) or 0.0) < 0.5 or is_negative(adj):
         return None
     serial = adj.get(CURVE_KEY)
     if not serial:

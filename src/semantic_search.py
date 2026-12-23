@@ -3063,10 +3063,16 @@ class SemanticImageIndex:
                 face_count INTEGER NOT NULL DEFAULT 0,
                 blink_count INTEGER NOT NULL DEFAULT 0,
                 min_ear REAL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                detector INTEGER NOT NULL DEFAULT 1
             )
             """
         )
+        blink_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(face_blink_status)")}
+        if "detector" not in blink_cols:
+            self._conn.execute(
+                "ALTER TABLE face_blink_status ADD COLUMN detector INTEGER NOT NULL DEFAULT 1"
+            )
         if "gps_lat" not in cols:
             self._conn.execute("ALTER TABLE semantic_index ADD COLUMN gps_lat REAL")
         if "gps_lon" not in cols:
@@ -8047,8 +8053,12 @@ class SemanticImageIndex:
         connection instead of ``self._conn``, which the UI thread also uses. It
         never writes (unlike ``_fetch_rows_for_paths``, which re-keys moved rows).
         """
-        out: Dict[str, Any] = {"places": {}, "labels": {}, "blink_photos": 0}
-        canon = sorted({self._canonical_path(p) for p in (paths or ()) if p})
+        out: Dict[str, Any] = {"places": {}, "labels": {}, "blink_photos": 0, "blinked_paths": []}
+        originals: Dict[str, List[str]] = {}
+        for p in paths or ():
+            if p:
+                originals.setdefault(self._canonical_path(p), []).append(p)
+        canon = sorted(originals)
         if not canon or not self.db_path or not os.path.isfile(self.db_path):
             return out
         places: Dict[str, int] = {}
@@ -8106,6 +8116,7 @@ class SemanticImageIndex:
         out["places"] = places
         out["labels"] = labels
         out["blink_photos"] = len(blink_paths)
+        out["blinked_paths"] = [p for fp in blink_paths for p in originals.get(str(fp), ())]
         return out
 
     def get_custom_predictions_for_paths(
@@ -8162,8 +8173,18 @@ class SemanticImageIndex:
                     out.setdefault(orig, {})[str(mid)] = (s_lbl, float(conf or 0.0))
         return out
 
+    def count_custom_model_labels(self, model_id: str) -> int:
+        """Number of photos, in all folders, that this model has labelled."""
+        self._init_db_if_needed()
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM custom_model_predictions "
+            "WHERE model_id = ? AND TRIM(COALESCE(label, '')) <> ''",
+            (str(model_id),),
+        ).fetchone()
+        return int(row[0] or 0)
+
     def delete_custom_model_predictions(self, model_id: str) -> int:
-        """Delete all cached predictions belonging to a removed custom model."""
+        """Delete all cached predictions of one custom model."""
         self._init_db_if_needed()
         cur = self._conn.execute(
             "DELETE FROM custom_model_predictions WHERE model_id = ?",
@@ -8291,18 +8312,22 @@ class SemanticImageIndex:
         *,
         commit: bool = True,
     ) -> None:
+        from face_analysis import BLINK_DETECTOR_VERSION
+
         self._init_db_if_needed()
         db = conn if conn is not None else self._conn
         canonical = self._canonical_path(file_path)
         db.execute(
             """
-            INSERT INTO face_blink_status (file_path, face_count, blink_count, min_ear, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO face_blink_status
+                (file_path, face_count, blink_count, min_ear, updated_at, detector)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(file_path) DO UPDATE SET
                 face_count = excluded.face_count,
                 blink_count = excluded.blink_count,
                 min_ear = excluded.min_ear,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                detector = excluded.detector
             """,
             (
                 canonical,
@@ -8310,6 +8335,7 @@ class SemanticImageIndex:
                 int(blink_count),
                 float(min_ear) if min_ear is not None else None,
                 float(time.time()),
+                BLINK_DETECTOR_VERSION,
             ),
         )
         if commit:
@@ -8355,12 +8381,25 @@ class SemanticImageIndex:
         progress_callback=None,
     ) -> Dict[str, Any]:
         """Scan ``file_paths`` for faces and closed-eye blinks and persist results."""
-        from face_analysis import analyze_file_faces
+        from face_analysis import BLINK_DETECTOR_VERSION, analyze_file_faces
 
         self._init_db_if_needed()
         conn = sqlite3.connect(self.db_path, timeout=60.0)
         conn.execute("PRAGMA busy_timeout=60000")
         existing = {} if force else self.get_blink_status_for_paths(file_paths)
+        # Blinks an older detector reported may be false alarms: look again.
+        outdated = {
+            str(fp)
+            for (fp,) in conn.execute(
+                "SELECT file_path FROM face_blink_status WHERE blink_count > 0 AND detector < ?",
+                (BLINK_DETECTOR_VERSION,),
+            )
+        }
+        if outdated:
+            existing = {
+                fp: st for fp, st in existing.items()
+                if st[1] <= 0 or self._canonical_path(fp) not in outdated
+            }
         scanned = 0
         skipped = 0
         with_faces = 0

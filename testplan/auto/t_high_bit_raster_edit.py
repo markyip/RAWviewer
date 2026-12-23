@@ -70,9 +70,9 @@ def main() -> int:
             cv2.cvtColor(cv2.imread(tif, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB).astype(
                 np.float32
             )
-            / 255.0
         )
-        new_out = render_adjust_preview_uint8(base.astype(np.float32), adj, PreviewStageCache())
+        old8 = old8.astype(np.uint8)  # what an 8-bit read hands the pipeline
+        new_out = render_adjust_preview_uint8(base, adj, PreviewStageCache())
         old_out = render_adjust_preview_uint8(old8, adj, PreviewStageCache())
         check("the pipeline renders it", new_out is not None and old_out is not None)
 

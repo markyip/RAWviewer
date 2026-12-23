@@ -200,6 +200,132 @@ def test_sqlite_blink_storage_and_search_filters():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_suspected_blinks_need_confirming():
+    """Narrowed eyes outline like shut ones: only the second check tells them apart."""
+    from face_analysis import _confirm_blink
+
+    assert _confirm_blink(0.16, True, False) is False, "narrowed eyes are open"
+    assert _confirm_blink(0.16, True, True) is True
+    assert _confirm_blink(0.16, True, None) is False, "borderline and unconfirmed"
+    assert _confirm_blink(0.05, True, None) is True, "clearly shut"
+    assert _confirm_blink(0.30, False, True) is False
+    print("  OK   suspected blinks need confirming")
+
+
+def test_old_blinks_are_checked_again():
+    """A scan rechecks blinks stored by an older detector, and nothing else."""
+    import sqlite3
+
+    import face_analysis as fa
+    from semantic_search import SemanticImageIndex
+
+    tmp = Path(tempfile.mkdtemp(prefix="rv_blink_old_"))
+    orig = fa.analyze_file_faces
+    try:
+        paths = [str(tmp / n) for n in ("false_alarm.jpg", "open.jpg", "blink.jpg")]
+        for p in paths:
+            Image.fromarray(np.full((32, 32, 3), 120, dtype=np.uint8)).save(p)
+        db = str(tmp / "idx.db")
+        # A database from before results carried a detector version.
+        con = sqlite3.connect(db)
+        con.execute(
+            "CREATE TABLE face_blink_status (file_path TEXT PRIMARY KEY, face_count INTEGER NOT NULL DEFAULT 0,"
+            " blink_count INTEGER NOT NULL DEFAULT 0, min_ear REAL, updated_at REAL NOT NULL)"
+        )
+        con.commit()
+        con.close()
+        idx = SemanticImageIndex(db_path=db)
+        idx._init_db_if_needed()
+        for p, n in zip(paths, (1, 0, 1)):
+            idx.set_blink_status(p, 1, n, 0.16)
+        idx._conn.execute("UPDATE face_blink_status SET detector = 1")
+        idx._conn.commit()
+
+        seen = []
+
+        def _fake(fp, **_k):
+            seen.append(fp)
+            n = int(fp.endswith("blink.jpg"))
+            return fa.PhotoFaceSummary(face_count=1, blink_count=n, min_ear=0.1)
+
+        fa.analyze_file_faces = _fake
+        res = idx.scan_folder_blinks(paths)
+        assert seen == [paths[0], paths[2]], seen
+        assert res["blinked_paths"] == [paths[2]], res
+        seen.clear()
+        idx.scan_folder_blinks(paths)
+        assert seen == [], "current results are kept"
+        assert idx.facet_counts_for_paths(paths)["blinked_paths"] == [paths[2]]
+    finally:
+        fa.analyze_file_faces = orig
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("  OK   blinks from an older detector are checked again")
+
+
+def test_blink_filter_from_a_single_photo_enters_the_gallery():
+    """It used to show the gallery without switching mode, which left it empty."""
+    from types import SimpleNamespace
+
+    import main
+
+    for start in ("single", "compare", "gallery"):
+        v = SimpleNamespace(
+            view_mode=start, image_files=["/a.jpg", "/b.jpg"], _semantic_search_backup_files=None,
+            shown=[], _show_status=lambda *_a: None,
+        )
+        v._show_gallery_view = lambda v=v: v.shown.append(v.view_mode)
+        v._update_gallery_view = lambda v=v: v.shown.append(v.view_mode)
+
+        def _toggle(v=v):
+            v.view_mode = "gallery"
+            v._show_gallery_view()
+
+        v.toggle_view_mode = _toggle
+        main.RAWImageViewer._apply_blink_gallery_filter(v, ["/b.jpg"])
+        assert v.shown == ["gallery"], (start, v.shown)
+        assert v.image_files == ["/b.jpg"]
+    print("  OK   the blink filter opens a working gallery")
+
+
+def test_closed_eyes_badge():
+    from PyQt6.QtGui import QPixmap
+
+    from rawviewer_ui.widgets import ThumbnailLabel
+
+    host = ThumbnailLabel()
+    host.resize(200, 140)
+    host.show()
+    host.set_gallery_blinking(True)
+    assert getattr(host, "_blink_badge", None) is None, "no badge on an empty tile"
+    pm = QPixmap(200, 140)
+    pm.fill()
+    host.setPixmap(pm)
+    badge = host._blink_badge
+    assert badge.isVisible() and badge.geometry().right() < 200
+    # The search bar floats over the top edge of the first row.
+    assert badge.y() > 140 // 2 and badge.geometry().bottom() < 140, "bottom corner"
+    host.set_gallery_edited(True)
+    assert not badge.geometry().intersects(host._edited_badge.geometry())
+    host.resize(160, 110)
+    assert badge.geometry().right() < 160 and badge.geometry().bottom() < 110, "follows a resize"
+    for w in (60, 80, 100, 160):
+        for order in ((5, "Red"), (0, "Red"), (5, "")):
+            host.resize(w, 110)
+            host.set_gallery_rating(order[0])
+            host.set_gallery_color_label(order[1])
+            for name in ("_rating_badge", "_color_label_badge"):
+                other = getattr(host, name, None)
+                if other is not None and other.isVisible():
+                    assert not badge.geometry().intersects(other.geometry()), (w, order, name)
+    host.set_gallery_rating(0)
+    host.set_gallery_color_label("")
+    assert badge.geometry().bottom() > 110 - 8, "back in the corner once there is room"
+    host.set_gallery_blinking(False)
+    assert not badge.isVisible(), "a recycled tile drops it"
+    host.close()
+    print("  OK   closed-eyes badge")
+
+
 def test_face_picker_dialog_and_adjust_panel_button():
     from rawviewer_ui.adjust_panel import ImageAdjustPanelWidget
     from rawviewer_ui.face_mask_dialog import FaceMaskPickerDialog
@@ -277,6 +403,10 @@ if __name__ == "__main__":
     test_all_six_portrait_masks_and_multi_face_selection()
     test_burst_ranking_penalizes_blinks()
     test_sqlite_blink_storage_and_search_filters()
+    test_suspected_blinks_need_confirming()
+    test_old_blinks_are_checked_again()
+    test_blink_filter_from_a_single_photo_enters_the_gallery()
+    test_closed_eyes_badge()
     test_face_picker_dialog_and_adjust_panel_button()
     test_starter_adjustment_keys_are_mask_keys()
     test_burst_ranking_compares_like_with_like()

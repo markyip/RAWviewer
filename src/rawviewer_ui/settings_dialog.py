@@ -140,6 +140,8 @@ class CustomModelEditorDialog(QDialog):
             self.source_edit.setPlaceholderText(
                 "Select .onnx file, SkySpotter model folder, or .zip archive…"
             )
+            self._inspected_path = ""
+            self.source_edit.editingFinished.connect(self._inspect_typed_source)
             src_row.addWidget(self.source_edit, 1)
 
             btn_file = QPushButton("File / Zip…", self)
@@ -222,10 +224,22 @@ class CustomModelEditorDialog(QDialog):
         form.addRow("Status", self.enabled_cb)
 
         self.crop_subject_cb = QCheckBox(
-            "Isolate & crop subject (AF focus biased — recommended for planes / birds)", self
+            "Isolate && crop subject (AF focus biased — recommended for single subjects)", self
         )
         self.crop_subject_cb.setChecked(True)
         form.addRow("Preprocess", self.crop_subject_cb)
+
+        self.min_subject_spin = QSpinBox(self)
+        self.min_subject_spin.setRange(0, 90)
+        self.min_subject_spin.setSingleStep(5)
+        self.min_subject_spin.setSuffix(" % of photo")
+        self.min_subject_spin.setSpecialValueText("Off")
+        self.min_subject_spin.setToolTip(
+            "Give no label when the isolated subject is narrower and shorter than this "
+            "share of the photo."
+        )
+        self.crop_subject_cb.toggled.connect(self.min_subject_spin.setEnabled)
+        form.addRow("Min subject size", self.min_subject_spin)
 
         self.auto_run_cb = QCheckBox(
             "Auto-run during folder indexing (off = manual Tools trigger only)", self
@@ -268,6 +282,7 @@ class CustomModelEditorDialog(QDialog):
             self.conf_spin.setValue(float(existing_spec.confidence_threshold))
             self.enabled_cb.setChecked(bool(existing_spec.enabled))
             self.crop_subject_cb.setChecked(bool(existing_spec.crop_subject))
+            self.min_subject_spin.setValue(round(existing_spec.min_subject_fraction * 100))
             self.auto_run_cb.setChecked(bool(existing_spec.auto_run_on_index))
             self.write_xmp_cb.setChecked(bool(existing_spec.write_xmp_keywords))
 
@@ -301,9 +316,16 @@ class CustomModelEditorDialog(QDialog):
         if path and self.labels_file_edit is not None:
             self.labels_file_edit.setText(path)
 
+    def _inspect_typed_source(self) -> None:
+        """Pasted or typed paths get the same detection as browsed ones, once."""
+        path = self.source_edit.text().strip()
+        if path and path != self._inspected_path:
+            self._inspect_source(path)
+
     def _inspect_source(self, path: str) -> None:
         from custom_models import CustomModelImportError, inspect_model_source
 
+        self._inspected_path = path
         try:
             info = inspect_model_source(path)
         except CustomModelImportError as exc:
@@ -312,11 +334,23 @@ class CustomModelEditorDialog(QDialog):
         if not self.name_edit.text().strip():
             self.name_edit.setText(str(info.get("suggested_name") or ""))
         self.input_size_spin.setValue(int(info.get("input_size") or 384))
+        # Follow the model's own config; without one, back to the defaults.
+        mode = info.get("resize_mode")
+        self.resize_combo.setCurrentIndex(max(0, self.resize_combo.findData(mode)))
+        crop = info.get("crop_subject")
+        self.crop_subject_cb.setChecked(True if crop is None else bool(crop))
+        self.min_subject_spin.setValue(round((info.get("min_subject_fraction") or 0.0) * 100))
+        resize_note = (
+            "Resize mode set from the model's config."
+            if mode
+            else "The model doesn't say how its training images were resized. "
+            "Pick the matching Resize mode, or accuracy may suffer."
+        )
         n_cls = int(info.get("num_classes") or len(info.get("labels") or []))
         if info.get("onnx_found"):
             lbl_note = f"{len(info.get('labels') or [])} labels detected" if info.get("labels") else "no labels.txt/config.json found — pick a Labels file above"
             self.inspect_lbl.setText(
-                f"✓ ONNX ready · input {info.get('input_size')} px · {n_cls} classes ({lbl_note})"
+                f"✓ ONNX ready · input {info.get('input_size')} px · {n_cls} classes ({lbl_note})\n{resize_note}"
             )
         elif info.get("has_safetensors"):
             self.inspect_lbl.setText(
@@ -339,6 +373,7 @@ class CustomModelEditorDialog(QDialog):
                 norm_mode=str(self.norm_combo.currentData() or "auto"),
                 resize_mode=str(self.resize_combo.currentData() or "letterbox"),
                 crop_subject=bool(self.crop_subject_cb.isChecked()),
+                min_subject_fraction=self.min_subject_spin.value() / 100.0,
                 confidence_threshold=round(float(self.conf_spin.value()), 2),
                 enabled=bool(self.enabled_cb.isChecked()),
                 auto_run_on_index=bool(self.auto_run_cb.isChecked()),
@@ -365,6 +400,7 @@ class CustomModelEditorDialog(QDialog):
                 norm_mode=str(self.norm_combo.currentData() or "auto"),
                 resize_mode=str(self.resize_combo.currentData() or "letterbox"),
                 crop_subject=bool(self.crop_subject_cb.isChecked()),
+                min_subject_fraction=self.min_subject_spin.value() / 100.0,
                 confidence_threshold=round(float(self.conf_spin.value()), 2),
                 enabled=bool(self.enabled_cb.isChecked()),
                 auto_run_on_index=bool(self.auto_run_cb.isChecked()),
@@ -385,6 +421,7 @@ class SettingsDialog(QDialog):
     settings_applied = pyqtSignal(dict)
     custom_models_changed = pyqtSignal()
     run_custom_models_requested = pyqtSignal()
+    custom_model_labels_outdated = pyqtSignal(str)  # model id
     camera_profiles_changed = pyqtSignal()
 
     def __init__(
@@ -1310,10 +1347,15 @@ class SettingsDialog(QDialog):
             self.custom_models_changed.emit()
 
     def _on_edit_custom_model(self, spec) -> None:
+        from custom_models import labels_may_differ
+
         dlg = CustomModelEditorDialog(self, existing_spec=spec)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.refresh_custom_models()
             self.custom_models_changed.emit()
+            updated = dlg.result_spec()
+            if updated is not None and labels_may_differ(spec, updated):
+                self.custom_model_labels_outdated.emit(updated.id)
 
     def _on_remove_custom_model(self, model_id: str, name: str) -> None:
         ans = QMessageBox.question(

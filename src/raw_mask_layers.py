@@ -87,6 +87,10 @@ SUPPORTED_ADJUSTMENT_KEYS = (
     "Saturation",
     "Vibrance",
     "Dehaze",
+    # RV-only: a veil of pale haze (with a Depth mask, fog that thickens with
+    # distance), and the mask's own colours pulled towards their average.
+    "Fog",
+    "SkinEven",
     "Sharpness",
     "Clarity2012",
     "Defringe",
@@ -169,6 +173,36 @@ def _all_fingerprint_keys() -> tuple:
 _ADJUSTMENT_DEFAULTS = {
     "BlurFocus": 100.0,
 }
+
+
+# Scene-linear colour of the veil: pale, slightly cool, well short of white. Fixed
+# rather than measured, so a strip, the preview and the export all agree.
+FOG_COLOR = (0.36, 0.38, 0.41)
+# At full strength a little of each pixel's own colour is kept.
+SKIN_EVEN_MAX = 0.85
+
+
+def _apply_fog(img: np.ndarray, amount: float) -> np.ndarray:
+    mix = float(np.clip(amount / 100.0, 0.0, 1.0))
+    return img * (1.0 - mix) + np.array(FOG_COLOR, np.float32) * mix
+
+
+def _apply_skin_even(img: np.ndarray, weight: np.ndarray, amount: float) -> np.ndarray:
+    """Pull colour towards the masked area's average; brightness stays put.
+
+    Shading is what gives a face its shape, so only the ratio between the
+    channels moves: blotches and flushes go, light and shadow do not.
+    """
+    mix = float(np.clip(amount / 100.0, 0.0, 1.0)) * SKIN_EVEN_MAX
+    lum = img @ np.array((0.2126, 0.7152, 0.0722), np.float32)
+    # Near-black and blown pixels have no colour worth averaging.
+    w = weight * ((lum > 0.004) & (img.max(axis=2) < 0.98))
+    total = float((w * lum).sum(dtype=np.float64))
+    if mix <= 0.0 or total <= 1e-3:
+        return img
+    mean = np.einsum("ij,ijk->k", w, img, dtype=np.float64) / total
+    even = lum[..., None] * mean.astype(np.float32)
+    return img * (1.0 - mix) + even * mix
 
 
 def _adj_value(adjustments: dict, key: str) -> float:
@@ -278,6 +312,10 @@ def _apply_layer_adjustments(
     dehaze = float(adjustments.get("Dehaze", 0.0))
     if abs(dehaze) > 1e-4:
         out = apply_dehaze(out, dehaze, preview=preview)
+
+    fog = float(adjustments.get("Fog", 0.0))
+    if fog > 1e-4:
+        out = _apply_fog(out, fog)
 
     if any(abs(float(adjustments.get(k, 0.0))) > 1e-4 for k in _hsl_keys()):
         out = apply_hsl_adjustments(out, adjustments)
@@ -736,6 +774,10 @@ def _composite_one_layer(
     alpha_full = layer.effective_alpha_at(fh, w)
     alpha_region = alpha_full[y0:y1, x0:x1]
     tight_region = img[ly0:ly1, x0:x1]
+
+    even = float(eff_adj.get("SkinEven", 0.0))
+    if even > 1e-4:
+        adjusted_region = _apply_skin_even(adjusted_region, alpha_region, even)
 
     blur_amt = float(eff_adj.get("Blur", 0.0))
     if abs(blur_amt) > 1e-4:

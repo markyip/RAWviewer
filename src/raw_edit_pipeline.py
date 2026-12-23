@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from film_negative import NEGATIVE_KEYS, apply_film_negative
 from typing import Optional
 
 import numpy as np
@@ -353,6 +354,8 @@ def process_linear_edit_buffer(
     ):
         return img
 
+    img = apply_film_negative(img, merged)
+
     # Geometry first: every later stage (dodge/burn coordinates included)
     # works in the transformed frame. No-op unless transform keys are set.
     from raw_transform import apply_geometry
@@ -576,9 +579,9 @@ def _process_linear_edit_buffer_banded(
             if not getattr(_layer, "enabled", True):
                 continue
             _ladj = getattr(_layer, "adjustments", None) or {}
-            if abs(float(_ladj.get("Dehaze", 0.0) or 0.0)) > 1e-3:
-                # Mask Dehaze estimates atmospheric light per call; run unbanded
-                # so A is identical across the entire frame.
+            if any(abs(float(_ladj.get(k, 0.0) or 0.0)) > 1e-3 for k in ("Dehaze", "SkinEven")):
+                # Both measure the picture (atmospheric light, the mask's own
+                # average colour); run unbanded so every row gets one answer.
                 return _process_linear_edit_tail(
                     img,
                     merged,
@@ -719,6 +722,7 @@ class PreviewStageCache:
 from raw_transform import TRANSFORM_KEYS as _TRANSFORM_KEYS  # noqa: E402
 
 _PRE_TONE_KEYS = (
+    *NEGATIVE_KEYS,
     "Temperature",
     "Tint",
     "Exposure2012",
@@ -742,7 +746,7 @@ _PRE_TONE_KEYS = (
 # ticks only re-run apply_geometry + post-geo local masks — see
 # process_linear_edit_buffer_staged. Local masks stay in _PRE_TONE_KEYS_NO_GEO
 # so painting still invalidates the pre_geom fingerprint via geo_key.
-_PRE_GEOM_WB_KEYS = ("Temperature", "Tint", "Exposure2012")
+_PRE_GEOM_WB_KEYS = (*NEGATIVE_KEYS, "Temperature", "Tint", "Exposure2012")
 _LOCAL_MASK_KEYS = (
     _DB_MASK_KEY,
     _MASK_ACTIVE_INDEX_KEY,
@@ -903,7 +907,7 @@ def process_linear_edit_buffer_staged(
                     cache.stage_keys.get("pre_geom") != pre_geo_key
                     or "pre_geom" not in cache.stage_out
                 ):
-                    pre = img
+                    pre = apply_film_negative(img, merged)
                     pre = _apply_wb_tint(pre, merged)
                     exp_val = float(merged.get("Exposure2012", 0.0))
                     if abs(exp_val) > 1e-4:
@@ -949,6 +953,7 @@ def process_linear_edit_buffer_staged(
                     cache.stage_keys["geom"] = mask_key
                 img = cache.stage_out["geom"]
             else:
+                img = apply_film_negative(img, merged)
                 img = apply_geometry(img, merged, preview=False)
                 img = _apply_wb_tint(img, merged)
 

@@ -172,6 +172,7 @@ class ThumbnailLabel(QLabel):
         self._update_burst_stack_badge()
         self._update_raw_jpeg_badge()
         self._update_edited_badge()
+        self._update_blink_badge()
 
     def set_gallery_rating(self, rating: int) -> None:
         val = max(0, min(5, int(rating or 0)))
@@ -218,6 +219,7 @@ class ThumbnailLabel(QLabel):
             self._position_color_label_badge()
         elif badge is not None and badge.isVisible():
             badge.hide()
+        self._position_blink_badge()
 
     def _position_color_label_badge(self) -> None:
         badge = getattr(self, "_color_label_badge", None)
@@ -253,6 +255,7 @@ class ThumbnailLabel(QLabel):
             self._position_color_label_badge()
         elif badge is not None:
             badge.hide()
+        self._position_blink_badge()
 
     def _position_rating_badge(self) -> None:
         badge = getattr(self, "_rating_badge", None)
@@ -387,6 +390,57 @@ class ThumbnailLabel(QLabel):
         badge.move(max(0, self.width() - size - margin), max(0, margin))
         badge.raise_()
 
+    def set_gallery_blinking(self, blinking: bool) -> None:
+        val = bool(blinking)
+        if getattr(self, "_gallery_blinking", False) is val:
+            return
+        self._gallery_blinking = val
+        self._update_blink_badge()
+
+    def _update_blink_badge(self) -> None:
+        badge = getattr(self, "_blink_badge", None)
+        if getattr(self, "_gallery_blinking", False) and self._thumb_pixels_ready():
+            if badge is None:
+                from rawviewer_ui.minimal_icons import _render_pixmap
+
+                # Something found, not a mark or an active state: neutral ink.
+                badge = QLabel(self)
+                badge.setPixmap(_render_pixmap("eye_shut", 14, theme.INK))
+                badge.setFixedSize(20, 16)
+                badge.setStyleSheet(
+                    f"background: rgba({theme.VOID_RGB[0]}, {theme.VOID_RGB[1]}, {theme.VOID_RGB[2]}, 0.72);"
+                    " border-radius: 3px;"
+                )
+                badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                try:
+                    from i18n import set_translated_tooltip
+
+                    set_translated_tooltip(badge, "Eyes closed")
+                except Exception:
+                    badge.setToolTip("Eyes closed")
+                self._blink_badge = badge
+            badge.show()
+            self._position_blink_badge()
+        elif badge is not None:
+            badge.hide()
+
+    def _position_blink_badge(self) -> None:
+        """Bottom right: the search bar covers the top edge of the first row."""
+        badge = getattr(self, "_blink_badge", None)
+        if badge is None or not badge.isVisible():
+            return
+        margin = 4
+        badge.move(
+            max(0, self.width() - badge.width() - margin),
+            max(0, self.height() - badge.height() - margin),
+        )
+        # On a narrow tile the stars and color label reach this corner: sit above them.
+        for name in ("_rating_badge", "_color_label_badge"):
+            other = getattr(self, name, None)
+            if other is not None and other.isVisible() and other.geometry().intersects(badge.geometry()):
+                badge.move(badge.x(), max(0, other.y() - badge.height() - 2))
+        badge.raise_()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._position_burst_stack_badge()
@@ -394,6 +448,7 @@ class ThumbnailLabel(QLabel):
         self._position_edited_badge()
         self._position_rating_badge()
         self._position_color_label_badge()
+        self._position_blink_badge()  # last: it makes room for the two above
 
 
 class ImageLoaded(QObject):

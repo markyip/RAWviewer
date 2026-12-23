@@ -44,6 +44,7 @@ class CropOverlayItem(QGraphicsObject):
         self._drag_start_insets = (0.0, 0.0, 0.0, 0.0)
         self._hover_mode = ""
         self._interactive = True
+        self._guide_line = 1.0 / 3.0  # where the framing guides sit
         self._swap_memo = None  # (insets after the last swap, insets before)
         self.hide()
 
@@ -69,6 +70,11 @@ class CropOverlayItem(QGraphicsObject):
         # guides), so a change to it is a visual change and has to repaint.
         # Without this the item keeps whatever it last drew until something
         # else happens to dirty it.
+        self.update()
+
+    def set_guide_line(self, line: float) -> None:
+        """Guides this far in from each edge: 1/3, the golden ratio, or 0.5."""
+        self._guide_line = float(line)
         self.update()
 
     def is_interactive(self) -> bool:
@@ -182,14 +188,14 @@ class CropOverlayItem(QGraphicsObject):
             # geometry preview is not that.
             return
 
-        # Rule-of-thirds guides inside the crop.
+        # Framing guides inside the crop: thirds, unless a suggestion used others.
         guide = QPen(QColor(*theme.INK_RGB, 90))
         guide.setWidthF(1.0)
         guide.setCosmetic(True)
         painter.setPen(guide)
-        for i in (1, 2):
-            x = crop.left() + crop.width() * i / 3.0
-            y = crop.top() + crop.height() * i / 3.0
+        for f in dict.fromkeys((self._guide_line, 1.0 - self._guide_line)):
+            x = crop.left() + crop.width() * f
+            y = crop.top() + crop.height() * f
             painter.drawLine(QPointF(x, crop.top()), QPointF(x, crop.bottom()))
             painter.drawLine(QPointF(crop.left(), y), QPointF(crop.right(), y))
 

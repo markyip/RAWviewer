@@ -147,13 +147,36 @@ def trim_edit_base_lru(max_items: int = 1) -> int:
         return len(_EDIT_BASE_LRU)
 
 
+_ENCODED16_TO_LINEAR = None
+
+
+def _encoded_uint16_to_linear(img):
+    """16-bit picture (display curve baked in) -> scene-linear float32.
+
+    The exact inverse of the curve Adjust and export encode with, so an
+    untouched photo comes back as the file. The 8-bit counterpart is
+    ``raw_edit_pipeline._bt709_u8_to_linear_lut``. Interpolated, because the
+    curve's steep toe skips codes and every one of them must stay distinct.
+    """
+    global _ENCODED16_TO_LINEAR
+    if _ENCODED16_TO_LINEAR is None:
+        from fast_raw_decode import gamma_curve16
+
+        codes, first = np.unique(gamma_curve16(), return_index=True)
+        last = np.append(first[1:], 65536) - 1
+        lut = np.interp(np.arange(65536), codes, (first + last) * 0.5) / 65535.0
+        lut[0], lut[65535] = 0.0, 1.0
+        _ENCODED16_TO_LINEAR = lut.astype(np.float32)
+    return _ENCODED16_TO_LINEAR[img]
+
+
 _HEIF_EXTS = (".heic", ".heif", ".hif", ".avif")
 
 
 def _decode_heif_edit_base(file_path: str):
     """HEIF/HEIC/AVIF via pillow-heif (OpenCV cannot read them).
 
-    10/12-bit files stay deep (float32 [0, 1]); 8-bit stay uint8, matching the
+    10/12-bit files stay deep (linear float32 [0, 1]); 8-bit stay uint8, matching the
     other raster bases. libheif applies the container's rotation/mirror
     (irot/imir), which is the picture's real orientation in HEIF, so the
     result is already upright.
@@ -174,17 +197,18 @@ def _decode_heif_edit_base(file_path: str):
         return None
     arr = arr[..., :3]
     if arr.dtype == np.uint16:
-        return arr.astype(np.float32) / 65535.0
+        return _encoded_uint16_to_linear(arr)
     return np.ascontiguousarray(arr.astype(np.uint8, copy=False))
 
 
 def _normalise_raster_edit_base(img):
     """Coerce a decoded raster into the edit base contract.
 
-    RGB, and either uint8 (8-bit sources, unchanged) or float32 in [0, 1]
-    (anything deeper). IMREAD_UNCHANGED gives back whatever the file holds --
-    grayscale, BGRA, 16-bit, even float -- so the shapes and depths are
-    reconciled here rather than downstream.
+    RGB, and either uint8 (8-bit sources, unchanged) or scene-linear float32
+    in [0, 1] (anything deeper): the pipeline reads every float as linear.
+    IMREAD_UNCHANGED gives back whatever the file holds -- grayscale, BGRA,
+    16-bit, even float -- so the shapes and depths are reconciled here rather
+    than downstream.
     """
     import cv2
 
@@ -202,7 +226,7 @@ def _normalise_raster_edit_base(img):
     if img.dtype == np.uint8:
         return img
     if img.dtype == np.uint16:
-        return (img.astype(np.float32) / 65535.0)
+        return _encoded_uint16_to_linear(img)
     if img.dtype in (np.float32, np.float64):
         # Already linear-ish float (OpenEXR, float TIFF): clip rather than
         # rescale, since the values are meaningful as they stand.
@@ -909,6 +933,8 @@ class UnifiedImageProcessor:
                     # the RAW branch below returns. So >8-bit sources are
                     # normalised to float32 and travel the same high-precision
                     # path, while 8-bit files stay uint8 and cost nothing.
+                    # Linear like the RAW branch, too: their display curve is
+                    # taken off here, or Adjust would add it a second time.
                     if os.path.splitext(file_path)[1].lower() in _HEIF_EXTS:
                         heif = _decode_heif_edit_base(file_path)
                         # Upright already (libheif applies irot/imir): skip

@@ -449,10 +449,13 @@ def _make_qt_translator(locale: str):
                 return False
 
             def translate(self, context, source_text, disambiguation=None, n=-1):  # noqa: N802
+                # None means "no translation, keep the source text". An empty
+                # string would mean "translated to nothing": Qt then blanked its
+                # own strings, and macOS hid the File and Tools menus.
                 if not source_text:
-                    return ""
+                    return None
                 translated = translate_text(str(source_text), locale=self._loc)
-                return translated if translated != source_text else ""
+                return translated if translated != source_text else None
 
         return CatalogTranslator(locale)
     except Exception:

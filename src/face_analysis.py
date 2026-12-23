@@ -36,6 +36,12 @@ logger = logging.getLogger(__name__)
 # Eye Aspect Ratio (height / width of eye contour).
 # Open human eyes typically measure 0.23 - 0.38; closed/blinking eyes fall below ~0.165.
 DEFAULT_BLINK_EAR_THRESHOLD = 0.168
+# Below this the outline alone is enough, when nothing else can judge the eye.
+CLEARLY_SHUT_EAR = 0.12
+
+# Raise when blink results change: stored blinks from older versions are then
+# checked again by the next folder scan (semantic_search.scan_folder_blinks).
+BLINK_DETECTOR_VERSION = 2
 
 FACE_MASK_PARTS: Tuple[Tuple[str, str, str], ...] = (
     ("face_skin", "Face Skin", "Face area excluding eyes, eyebrows, and lips — ideal for skin tone & softening."),
@@ -283,6 +289,63 @@ def _extract_vision_region_points(
     return pts
 
 
+_EYE_DETECTOR = None
+_EYE_DETECTOR_LOCK = threading.Lock()
+
+
+def _eyes_closed_second_opinion(
+    rgb_u8: np.ndarray, bbox: Tuple[float, float, float, float]
+) -> Optional[bool]:
+    """Core Image's own closed-eye check for one face; None when it can't tell.
+
+    Outline height alone can't separate a shut eye from a narrowed one (a smile,
+    bright light), so a suspected blink is only believed when this agrees. About
+    0.3 s a face, which is why it runs on suspects only.
+    """
+    global _EYE_DETECTOR
+    try:
+        import objc
+        import Quartz
+        from Foundation import NSData
+
+        h, w = rgb_u8.shape[:2]
+        bx, by, bw, bh = bbox
+        pad = 0.35
+        x0, x1 = int(max(0.0, bx - pad * bw) * w), int(math.ceil(min(1.0, bx + bw * (1 + pad)) * w))
+        y0, y1 = int(max(0.0, by - pad * bh) * h), int(math.ceil(min(1.0, by + bh * (1 + pad)) * h))
+        crop = rgb_u8[y0:y1, x0:x1]
+        if min(crop.shape[:2]) < 8:
+            return None
+        scale = 600.0 / max(crop.shape[:2])  # small faces are missed at their own size
+        crop = cv2.resize(crop, None, fx=scale, fy=scale)
+        ok, png = cv2.imencode(".png", cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
+        if not ok:
+            return None
+        data = png.tobytes()
+        with _EYE_DETECTOR_LOCK, objc.autorelease_pool():
+            if _EYE_DETECTOR is None:
+                _EYE_DETECTOR = Quartz.CIDetector.detectorOfType_context_options_(
+                    "CIDetectorTypeFace", None, {"CIDetectorAccuracy": "CIDetectorAccuracyHigh"}
+                )
+            image = Quartz.CIImage.imageWithData_(NSData.dataWithBytes_length_(data, len(data)))
+            found = _EYE_DETECTOR.featuresInImage_options_(image, {"CIDetectorEyeBlink": True})
+            if not found:
+                return None
+            # The crop may catch a neighbour: ours is the biggest.
+            face = max(found, key=lambda f: f.bounds().size.width)
+            return bool(face.leftEyeClosed() or face.rightEyeClosed())
+    except Exception as exc:
+        logger.debug("[FACE] Eye check failed: %s", exc)
+        return None
+
+
+def _confirm_blink(min_ear: Optional[float], suspected: bool, second: Optional[bool]) -> bool:
+    """Final verdict from the outline and the second opinion (None: it found no face)."""
+    if not suspected or second is not None:
+        return bool(suspected and second)
+    return min_ear is not None and min_ear < CLEARLY_SHUT_EAR
+
+
 def _detect_with_apple_vision(
     rgb_u8: np.ndarray,
     *,
@@ -366,6 +429,10 @@ def _detect_with_apple_vision(
                     regions.get("right_eye", ()), float(w), float(h)
                 )
                 min_ear, is_blink = _classify_blink(le_ear, re_ear, blink_threshold)
+                if is_blink:
+                    is_blink = _confirm_blink(
+                        min_ear, True, _eyes_closed_second_opinion(rgb_u8, top_bbox)
+                    )
                 eye_sharp = _score_eyes_sharpness(
                     rgb_u8,
                     regions.get("left_eye", ()),

@@ -45,9 +45,9 @@ NORM_CHOICES = (
 )
 
 RESIZE_CHOICES = (
-    ("letterbox", "Letterbox (preserve aspect, black pad — SkySpotter)"),
-    ("resize", "Direct Resize (square stretch)"),
-    ("center_crop", "Center Crop"),
+    ("letterbox", "Letterbox (keep proportions, black bars)"),
+    ("resize", "Stretch to square (fills the input)"),
+    ("center_crop", "Center crop (cuts off the long sides)"),
 )
 
 SKIP_LABELS = frozenset({"", "unknown", "unidentified", "n/a", "none", "other", "background"})
@@ -69,6 +69,9 @@ class CustomModelSpec:
     norm_std: List[float] = field(default_factory=lambda: [0.5, 0.5, 0.5])
     resize_mode: str = "letterbox"  # "letterbox" | "resize" | "center_crop"
     crop_subject: bool = True
+    # No label when the isolated subject spans less than this share of the photo
+    # in both directions. 0 = off: a small bird is still a normal subject.
+    min_subject_fraction: float = 0.0
     confidence_threshold: float = 0.40
     enabled: bool = True
     auto_run_on_index: bool = False  # Manual trigger by default; per-model toggle
@@ -102,6 +105,7 @@ class CustomModelSpec:
             norm_std=[float(x) for x in (d.get("norm_std") or [0.5, 0.5, 0.5])[:3]],
             resize_mode=str(d.get("resize_mode") or "letterbox").strip().lower(),
             crop_subject=bool(d.get("crop_subject", True)),
+            min_subject_fraction=max(0.0, min(0.9, float(d.get("min_subject_fraction") or 0.0))),
             confidence_threshold=max(0.05, min(0.99, float(d.get("confidence_threshold", 0.40)))),
             enabled=bool(d.get("enabled", True)),
             auto_run_on_index=bool(d.get("auto_run_on_index", False)),
@@ -109,6 +113,22 @@ class CustomModelSpec:
             created_at=float(d.get("created_at") or 0.0),
             source_hint=str(d.get("source_hint") or ""),
         )
+
+
+# Settings that can change which label a photo gets.
+_LABEL_FIELDS = (
+    "input_size",
+    "norm_mode",
+    "resize_mode",
+    "crop_subject",
+    "min_subject_fraction",
+    "confidence_threshold",
+)
+
+
+def labels_may_differ(old: CustomModelSpec, new: CustomModelSpec) -> bool:
+    """True when labels stored under ``old`` may no longer match ``new``."""
+    return any(getattr(old, f) != getattr(new, f) for f in _LABEL_FIELDS)
 
 
 def custom_models_root() -> Path:
@@ -277,13 +297,62 @@ def _parse_labels_from_config_json(path: Path) -> List[str]:
     return []
 
 
+def _resize_mode_from_config(cfg: Dict[str, Any]) -> Optional[str]:
+    """How a Hugging Face preprocessor config fits photos to the input.
+
+    None when the config does not say. A wrong guess costs accuracy silently, so
+    the caller falls back to the default and tells the user instead.
+    """
+    if cfg.get("do_resize") is False:
+        return None
+    if cfg.get("do_center_crop"):
+        return "center_crop"
+    if cfg.get("do_pad"):
+        return "letterbox"
+    size = cfg.get("size")
+    if isinstance(size, dict) and size.get("height") and size.get("width"):
+        return "resize"
+    # Older configs store one number, which means a square stretch, except for
+    # processors with crop_pct (ConvNeXt), where it depends on the size.
+    if isinstance(size, int) and not isinstance(size, bool) and "crop_pct" not in cfg:
+        return "resize"
+    return None
+
+
+def _parse_rawviewer_section(section: Any) -> Dict[str, Any]:
+    """Optional ``"rawviewer"`` block, for what the standard config cannot express."""
+    out: Dict[str, Any] = {}
+    if not isinstance(section, dict):
+        return out
+    mode = section.get("resize_mode")
+    if mode in {code for code, _ in RESIZE_CHOICES}:
+        out["resize_mode"] = mode
+    if isinstance(section.get("crop_subject"), bool):
+        out["crop_subject"] = section["crop_subject"]
+    fraction = section.get("min_subject_fraction")
+    if (
+        isinstance(fraction, (int, float))
+        and not isinstance(fraction, bool)
+        and 0 <= fraction <= 0.9
+    ):
+        out["min_subject_fraction"] = float(fraction)
+    return out
+
+
 def _parse_preprocessor_config(path: Path) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     try:
         cfg = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     except Exception:
         return out
-    size = cfg.get("size")
+    if not isinstance(cfg, dict):
+        return out
+    mode = _resize_mode_from_config(cfg)
+    if mode:
+        out["resize_mode"] = mode
+    out.update(_parse_rawviewer_section(cfg.get("rawviewer")))
+    # With a center crop the model sees crop_size; size is the step before it.
+    size = (cfg.get("crop_size") if cfg.get("do_center_crop") else None) or cfg.get("size")
     if isinstance(size, int) and size > 0:
         out["input_size"] = int(size)
     elif isinstance(size, dict):
@@ -477,6 +546,10 @@ def inspect_model_source(source_path: str | Path) -> Dict[str, Any]:
             "input_size": int(in_size or 384),
             "norm_mean": pre_cfg.get("norm_mean", [0.5, 0.5, 0.5]),
             "norm_std": pre_cfg.get("norm_std", [0.5, 0.5, 0.5]),
+            # None = the model's config does not say
+            "resize_mode": pre_cfg.get("resize_mode"),
+            "crop_subject": pre_cfg.get("crop_subject"),
+            "min_subject_fraction": pre_cfg.get("min_subject_fraction"),
         }
     finally:
         if tmp_dir is not None and tmp_dir.exists():
@@ -491,14 +564,19 @@ def import_custom_model(
     labels_file: Optional[str | Path] = None,
     input_size: Optional[int] = None,
     norm_mode: str = "auto",
-    resize_mode: str = "letterbox",
-    crop_subject: bool = True,
+    resize_mode: Optional[str] = None,
+    crop_subject: Optional[bool] = None,
+    min_subject_fraction: Optional[float] = None,
     confidence_threshold: float = 0.40,
     enabled: bool = True,
     auto_run_on_index: bool = False,
     write_xmp_keywords: bool = False,
 ) -> CustomModelSpec:
-    """Import an .onnx file, folder, or .zip into ~/.rawviewer/custom_models/<id>/."""
+    """Import an .onnx file, folder, or .zip into ~/.rawviewer/custom_models/<id>/.
+
+    Preprocessing arguments left as None come from the model's own config, so
+    that photos are prepared the way the model was trained.
+    """
     src = Path(source_path)
     if not src.exists():
         raise CustomModelImportError(f"Source path not found: {src}")
@@ -597,6 +675,13 @@ def import_custom_model(
                 "or specify a labels file in the Add Model dialog."
             )
 
+        if resize_mode is None:
+            resize_mode = pre_cfg.get("resize_mode")
+        if crop_subject is None:
+            crop_subject = pre_cfg.get("crop_subject", True)
+        if min_subject_fraction is None:
+            min_subject_fraction = pre_cfg.get("min_subject_fraction", 0.0)
+
         spec = CustomModelSpec(
             id=model_id,
             name=clean_name,
@@ -608,6 +693,7 @@ def import_custom_model(
             norm_std=pre_cfg.get("norm_std", [0.5, 0.5, 0.5]),
             resize_mode=resize_mode or "letterbox",
             crop_subject=bool(crop_subject),
+            min_subject_fraction=float(min_subject_fraction),
             confidence_threshold=float(confidence_threshold),
             enabled=bool(enabled),
             auto_run_on_index=bool(auto_run_on_index),
@@ -678,13 +764,45 @@ def _get_onnx_session(spec: CustomModelSpec):
     return entry
 
 
+def _subject_alpha(rgb: np.ndarray) -> Optional[np.ndarray]:
+    """Foreground matte in [0, 1] at the size of ``rgb``, or None if none was found."""
+    hw = rgb.shape[:2]
+    # 1. macOS Apple Vision (instant, 0 MB)
+    try:
+        import apple_vision_masks as avm
+
+        if avm.is_available():
+            alpha = avm.segment_subject_vision(rgb, hw)
+            if alpha is not None:
+                return np.asarray(alpha, dtype=np.float32)
+    except Exception:
+        logger.warning("[CUSTOM_MODEL] Apple Vision subject crop failed", exc_info=True)
+
+    # 2. BiRefNet ONNX, only if already installed. op_is_ready() is not enough:
+    # it is also True for Vision alone, and running the model would download it.
+    try:
+        import raw_ai_masks as ram
+
+        if ram.ai_masks_enabled() and os.path.exists(ram.model_path("subject")):
+            alpha = ram.segment_subject(rgb.astype(np.float32) / 255.0, hw, edge_snap=False)
+            if alpha is not None:
+                return np.asarray(alpha, dtype=np.float32)
+    except Exception:
+        logger.warning("[CUSTOM_MODEL] BiRefNet subject crop failed", exc_info=True)
+    return None
+
+
 def _extract_subject_crop(
-    im: Image.Image, file_path: Optional[str] = None
-) -> Image.Image:
+    im: Image.Image,
+    file_path: Optional[str] = None,
+    *,
+    min_subject_fraction: float = 0.0,
+) -> Optional[Image.Image]:
     """SkySpotter-style subject isolation + AF focus-point blob crop (0-rembg).
 
     Uses Apple Vision on macOS (~25ms, 0 MB) or BiRefNet ONNX when available.
-    Falls back cleanly to the full image if no foreground is isolated.
+    Falls back cleanly to the full image if no foreground is isolated. Returns
+    None when the subject is smaller than ``min_subject_fraction`` allows.
     """
     try:
         import cv2
@@ -696,33 +814,7 @@ def _extract_subject_crop(
     if h < 16 or w < 16:
         return im
 
-    alpha: Optional[np.ndarray] = None
-    # 1. macOS Apple Vision (instant, 0 MB)
-    try:
-        import sys as _sys
-
-        if _sys.platform == "darwin":
-            import apple_vision_masks as avm
-
-            if avm.is_available():
-                res = avm.segment_subject(rgb.astype(np.float32) / 255.0, target_hw=(h, w))
-                if res is not None:
-                    alpha = np.asarray(res, dtype=np.float32)
-    except Exception:
-        alpha = None
-
-    # 2. Fallback to BiRefNet ONNX only if already installed (never block/download)
-    if alpha is None:
-        try:
-            import raw_ai_masks as ram
-
-            if ram.op_is_ready("subject"):
-                res = ram.run_subject(rgb.astype(np.float32) / 255.0, target_hw=(h, w))
-                if res is not None:
-                    alpha = np.asarray(res, dtype=np.float32)
-        except Exception:
-            alpha = None
-
+    alpha = _subject_alpha(rgb)
     if alpha is None or alpha.shape[:2] != (h, w):
         return im
 
@@ -765,8 +857,14 @@ def _extract_subject_crop(
     cw = int(stats[chosen, cv2.CC_STAT_WIDTH])
     ch = int(stats[chosen, cv2.CC_STAT_HEIGHT])
 
+    if min_subject_fraction > 0:
+        # The model asked for no label rather than a guess from the background.
+        if max(cw, ch) < 24 or (
+            cw < min_subject_fraction * w and ch < min_subject_fraction * h
+        ):
+            return None
     # Ignore tiny noise crops (< 2% area or < 24 px)
-    if cw < 24 or ch < 24 or (cw * ch) < 0.02 * (w * h):
+    elif cw < 24 or ch < 24 or (cw * ch) < 0.02 * (w * h):
         return im
 
     crop_rgb = rgb[y0 : y0 + ch, x0 : x0 + cw].astype(np.float32)
@@ -794,7 +892,7 @@ def _preprocess_image(im: Image.Image, spec: CustomModelSpec, *, is_nhwc: bool) 
         top = (nh - target) // 2
         canvas = resized.crop((left, top, left + target, top + target))
     else:
-        # Letterbox (SkySpotter default)
+        # Letterbox
         scale = target / float(max(1, max(w, h)))
         nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
         resized = rgb_im.resize((nw, nh), Image.Resampling.BILINEAR)
@@ -825,7 +923,13 @@ def classify_pil_image(
     """
     if im is None:
         return "", 0.0
-    work = _extract_subject_crop(im, file_path=file_path) if spec.crop_subject else im
+    work: Optional[Image.Image] = im
+    if spec.crop_subject:
+        work = _extract_subject_crop(
+            im, file_path=file_path, min_subject_fraction=spec.min_subject_fraction
+        )
+        if work is None:
+            return "", 0.0
     sess, in_name, is_nhwc = _get_onnx_session(spec)
     tensor = _preprocess_image(work, spec, is_nhwc=is_nhwc)
     raw_out = sess.run(None, {in_name: tensor})[0]

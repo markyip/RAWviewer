@@ -115,6 +115,10 @@ DEFAULT_ADJUSTMENTS: Dict[str, float] = {
     "CreativeLUTAmount": 0.0,
 }
 
+from film_negative import NEGATIVE_DEFAULTS  # noqa: E402
+
+DEFAULT_ADJUSTMENTS.update(NEGATIVE_DEFAULTS)
+
 from raw_hsl import HSL_COLOR_NAMES  # noqa: E402
 
 for _hsl_color in HSL_COLOR_NAMES:
@@ -1962,7 +1966,7 @@ _OUR_CRS_CHILD_LOCALS = frozenset(
 
 
 # Keys with no Adobe equivalent: written under rv:, read from rv: or crs:.
-_RV_ONLY_LOCALS = frozenset(POINT_DEFAULTS) | frozenset(
+_RV_ONLY_LOCALS = frozenset(POINT_DEFAULTS) | frozenset(NEGATIVE_DEFAULTS) | frozenset(
     {
         "AnamorphicRatio",
         "CameraMatch",

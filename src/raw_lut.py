@@ -1,4 +1,8 @@
-"""Creative 3D LUT (.cube) load / apply for the Adjust pipeline.
+"""Creative 3D LUT load / apply for the Adjust pipeline.
+
+``.cube`` is what the library holds. HaldCLUT ``.png`` and ``.3dl`` files are
+converted to it on import, so nothing past ``import_lut_file`` (rendering,
+sidecars, the Android app) knows about any other format.
 
 LUTs are managed as files under the app support ``luts/`` directory. The
 active look is referenced from XMP via ``CreativeLUTName`` (basename),
@@ -79,20 +83,168 @@ def list_managed_luts() -> list[str]:
     return sorted(names, key=str.lower)
 
 
-def import_cube_file(src_path: str) -> str:
-    """Copy a ``.cube`` into the managed folder; return basename."""
+LUT_IMPORT_SUFFIXES = (".cube", ".png", ".3dl")
+
+# Largest grid kept when converting. HaldCLUT collections go up to 144 points
+# a side (a 90 MB .cube); looks are smooth, so 65 shows no difference.
+MAX_CONVERTED_SIZE = 65
+
+
+def import_lut_file(src_path: str) -> str:
+    """Add a LUT to the managed folder as ``.cube``; return its basename."""
     if not src_path or not os.path.isfile(src_path):
         raise FileNotFoundError(src_path)
-    if not src_path.lower().endswith(".cube"):
-        raise ValueError("Only .cube LUT files are supported")
-    # Validate parse before copying.
-    parse_cube_file(src_path)
-    dest_name = os.path.basename(src_path)
-    dest = os.path.join(luts_dir(), dest_name)
-    if os.path.abspath(src_path) != os.path.abspath(dest):
-        shutil.copy2(src_path, dest)
+    stem, ext = os.path.splitext(os.path.basename(src_path))
+    ext = ext.lower()
+    if ext == ".cube":
+        # Validate parse before copying.
+        parse_cube_file(src_path)
+        dest_name = os.path.basename(src_path)
+        dest = os.path.join(luts_dir(), dest_name)
+        if os.path.abspath(src_path) != os.path.abspath(dest):
+            shutil.copy2(src_path, dest)
+        _LUT_CACHE.pop(dest, None)
+        return dest_name
+    if ext == ".png":
+        lut = parse_hald_clut(src_path)
+    elif ext == ".3dl":
+        lut = parse_3dl_file(src_path)
+    else:
+        raise ValueError("Only .cube, .3dl and HaldCLUT .png LUT files are supported")
+    text = cube_text(lut)
+    # The name is ours, not the user's: never replace another look with it.
+    n = 1
+    while True:
+        dest_name = f"{stem}.cube" if n == 1 else f"{stem} ({n}).cube"
+        dest = os.path.join(luts_dir(), dest_name)
+        if not os.path.exists(dest):
+            break
+        with open(dest, "r", encoding="utf-8", errors="replace") as f:
+            if f.read() == text:
+                return dest_name  # the same file imported again
+        n += 1
+    with open(dest, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
     _LUT_CACHE.pop(dest, None)
     return dest_name
+
+
+def cube_text(lut: CubeLUT) -> str:
+    title = lut.title.replace('"', "'")
+    row = "%.6f %.6f %.6f\n"
+    values = lut.data.reshape(-1).tolist()
+    return f'TITLE "{title}"\nLUT_3D_SIZE {lut.size}\n' + row * (len(values) // 3) % tuple(values)
+
+
+def _capped(grid: np.ndarray) -> np.ndarray:
+    """``grid`` [b,g,r,3] resampled (linearly) to at most MAX_CONVERTED_SIZE a side."""
+    n = grid.shape[0]
+    m = min(n, MAX_CONVERTED_SIZE)
+    if m == n:
+        return grid
+    at = np.arange(m, dtype=np.float64) * (n - 1) / (m - 1)
+    lo = np.minimum(at.astype(np.int64), n - 2)
+    f = (at - lo).astype(np.float32)
+    for axis in range(3):
+        w = f.reshape([-1 if a == axis else 1 for a in range(4)])
+        grid = np.take(grid, lo, axis) * (1 - w) + np.take(grid, lo + 1, axis) * w
+    return grid
+
+
+def parse_hald_clut(path: str) -> CubeLUT:
+    """HaldCLUT: a square picture holding every grid colour once, red fastest.
+
+    Level L is L^3 pixels a side and L^2 grid points per channel.
+    """
+    import cv2
+
+    not_hald = "This picture isn't a HaldCLUT"
+    img = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise ValueError(f"Couldn't read {os.path.basename(path)}")
+    side = img.shape[0]
+    level = round(side ** (1 / 3))
+    if img.ndim < 3 or img.shape[2] < 3 or side != img.shape[1] or level < 2 or level**3 != side:
+        raise ValueError(not_hald)
+    n = level * level
+    data = img[..., 2::-1].astype(np.float32) / np.float32(np.iinfo(img.dtype).max)
+    grid = data.reshape(n, n, n, 3)
+    if not _follows_hald_grid(grid, level):
+        raise ValueError(not_hald)
+    return _lut_of(path, _capped(grid))
+
+
+HALD_MIN_CORRELATION = 0.45
+
+
+def _follows_hald_grid(grid: np.ndarray, level: int) -> bool:
+    """Any 512 x 512 photo has the right shape: tell a look from a picture.
+
+    In a look some output colour follows the grid's red or green, which repeat
+    every few pixels as no photo does. Blue is left out: it only runs down the
+    picture, like a sky. LUTs drawn as square tiles share the shape and the red
+    steps, but their green runs down each tile.
+    """
+    n = grid.shape[0]
+    axis = np.linspace(-1.0, 1.0, n, dtype=np.float32)
+    red = np.broadcast_to(axis[None, None, :], (n, n, n)).ravel()
+    green = np.broadcast_to(axis[None, :, None], (n, n, n)).ravel()
+    tile_green = np.repeat(np.tile(axis, level), n * level)
+    size = float(red @ red)
+    best = best_green = best_tile = 0.0
+    for c in range(3):
+        v = grid[..., c].ravel() - grid[..., c].mean()
+        spread = float(np.sqrt(v @ v))
+        if spread < 1e-3 * np.sqrt(v.size):
+            continue
+        r, g, t = (abs(float(v @ x)) / (spread * np.sqrt(size)) for x in (red, green, tile_green))
+        best, best_green, best_tile = max(best, np.hypot(r, g)), max(best_green, g), max(best_tile, t)
+    return best >= HALD_MIN_CORRELATION and best_tile < best_green + 0.3
+
+
+def parse_3dl_file(path: str) -> CubeLUT:
+    """Autodesk/Lustre ``.3dl``: integer rows, blue fastest (.cube: red fastest)."""
+    rows: list[list[float]] = []
+    shaper: list[float] = []
+    out_bits = 0
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            parts = raw.split("#")[0].split()
+            if len(parts) == 3 and parts[0].lower() == "mesh":
+                out_bits = int(parts[2])  # "Mesh <grid bits> <output bits>"
+                continue
+            try:
+                values = [float(v) for v in parts]
+            except ValueError:
+                continue  # 3DMESH, LUT8, gamma...
+            if len(values) == 3:
+                rows.append(values)
+            elif len(values) > 3 and not rows and not shaper:
+                shaper = values
+    n = round(len(rows) ** (1 / 3))
+    if n < 2 or n**3 != len(rows) or (shaper and len(shaper) != n):
+        raise ValueError(f"{os.path.basename(path)} isn't a complete .3dl LUT")
+    if shaper:
+        # The first line places the grid points. Uneven ones are rare, and
+        # programs disagree about what they mean: refuse rather than guess.
+        even = np.linspace(shaper[0], shaper[-1], n)
+        if shaper[0] != 0 or np.abs(np.asarray(shaper) - even).max() > max(1.0, shaper[-1] / 500):
+            raise ValueError(".3dl files with uneven grid spacing are not supported")
+    data = np.asarray(rows, dtype=np.float32)
+    peak = float(data.max())
+    if not out_bits and peak > 1.5:
+        # Not stated: the smallest usual depth that holds the values. Looks
+        # may overshoot white, hence the factor of two.
+        out_bits = next((b for b in (8, 10, 12, 14) if peak < 2 ** (b + 1)), 16)
+    if out_bits:
+        data = data / np.float32(2**out_bits - 1)
+    grid = np.ascontiguousarray(data.reshape(n, n, n, 3).transpose(2, 1, 0, 3))
+    return _lut_of(path, _capped(grid))
+
+
+def _lut_of(path: str, grid: np.ndarray) -> CubeLUT:
+    title = os.path.splitext(os.path.basename(path))[0]
+    return CubeLUT(title, grid.shape[0], grid, np.zeros(3, np.float32), np.ones(3, np.float32))
 
 
 def remove_managed_lut(name: str) -> None:

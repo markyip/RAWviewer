@@ -9,6 +9,7 @@ No Qt here: the merge runs on a worker thread.
 
 from __future__ import annotations
 
+from film_negative import NEGATIVE_KEYS
 from typing import Dict, Iterable, Tuple
 
 from raw_adjustments import (
@@ -95,6 +96,7 @@ SETTING_GROUPS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
     ("look", "Look (LUT) & Camera Match",
      (LUT_NAME_KEY, LUT_AMOUNT_KEY, LUT_SPACE_KEY, "CameraMatch")),
     ("lens", "Lens Corrections", ("LensCorrectionEnabled", "Defringe")),
+    ("negative", "Film Negative", NEGATIVE_KEYS),
     (
         GEOMETRY_GROUP,
         "Crop & Transform",

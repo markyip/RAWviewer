@@ -50,6 +50,16 @@ def _draw_glyph(p: QPainter, name: str, color: QColor) -> None:
         path.cubicTo(8.2, 5.2, 9.4, 3.9, 10.8, 3.2)
         p.drawPath(path)
 
+    elif name == "eye_shut":
+        # Closed lid with three lashes
+        path = QPainterPath()
+        path.moveTo(1.8, 6.4)
+        path.quadTo(8.0, 12.6, 14.2, 6.4)
+        p.drawPath(path)
+        p.drawLine(QPointF(8.0, 9.6), QPointF(8.0, 12.4))
+        p.drawLine(QPointF(4.3, 8.4), QPointF(2.9, 10.8))
+        p.drawLine(QPointF(11.7, 8.4), QPointF(13.1, 10.8))
+
     elif name == "erase":
         # Minimalist angled eraser block + baseline
         path = QPainterPath()

@@ -196,3 +196,33 @@ Not-done / later trains: README [Looking ahead](../README.md#looking-ahead). Cur
 ## Headless MCP
 
 AI agents can develop photos without the GUI. All paths are rooted (`--root` / `RAWVIEWER_MCP_ROOT`). See **[MCP.md](MCP.md)**.
+
+## Custom model preprocessing
+
+A classifier is only accurate if photos are prepared the way its training images
+were, so these settings belong to each model. On import they are read from the
+`preprocessor_config.json` next to the `.onnx` file, and they can be changed in
+**Settings → AI & Models**. Without that file, RAWviewer letterboxes and says so.
+
+An ONNX export often leaves the file behind (SkySpotter's does): copy it from the
+checkpoint folder.
+
+The standard format covers input size, normalization and resizing. Model authors
+can add an optional section for the rest:
+
+```json
+{
+  "size": {"height": 384, "width": 384},
+  "rawviewer": {
+    "resize_mode": "resize",
+    "crop_subject": true,
+    "min_subject_fraction": 0.2
+  }
+}
+```
+
+- `resize_mode`: `resize` (stretch to square), `letterbox` or `center_crop`.
+- `crop_subject`: cut the subject out and put it on white. Use `false` if the
+  model was trained on whole photos.
+- `min_subject_fraction`: give no label if the subject spans less than this share
+  of the photo in both directions. Default 0 (off).

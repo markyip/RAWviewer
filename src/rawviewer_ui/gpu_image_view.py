@@ -3075,6 +3075,14 @@ class GpuImageView(QGraphicsView):
         if getattr(self, "_crop_item", None) is not None:
             self._crop_item.set_aspect_ratio(aspect)
 
+    def crop_aspect_ratio(self) -> float | None:
+        item = getattr(self, "_crop_item", None)
+        return None if item is None else item._aspect
+
+    def set_crop_guide_line(self, line: float) -> None:
+        if getattr(self, "_crop_item", None) is not None:
+            self._crop_item.set_guide_line(line)
+
     def swap_crop_orientation(self) -> None:
         if getattr(self, "_crop_item", None) is not None:
             self._crop_item.swap_orientation()

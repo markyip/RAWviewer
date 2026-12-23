@@ -469,7 +469,7 @@ def main() -> int:
           == ["Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012"], str(by_group["Light"]))
     check(
         "Color holds WB and saturation",
-        by_group["Color"] == ["Temperature", "Tint", "Saturation", "Vibrance"],
+        by_group["Color"] == ["Temperature", "Tint", "Saturation", "Vibrance", "SkinEven"],
         str(by_group["Color"]),
     )
     check("Defringe is exposed", "Defringe" in by_group["Detail"], str(by_group["Detail"]))

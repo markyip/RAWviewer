@@ -4340,6 +4340,9 @@ class JustifiedGallery(QWidget):
                 if pv is not None and hasattr(pv, "_is_gallery_path_edited"):
                     if hasattr(w, "set_gallery_edited"):
                         w.set_gallery_edited(pv._is_gallery_path_edited(path))
+                if pv is not None and hasattr(pv, "_is_gallery_path_blinking"):
+                    if hasattr(w, "set_gallery_blinking"):
+                        w.set_gallery_blinking(pv._is_gallery_path_blinking(path))
                 if pv is not None and hasattr(pv, "_gallery_path_rating"):
                     if hasattr(w, "set_gallery_rating"):
                         w.set_gallery_rating(pv._gallery_path_rating(path))
@@ -5649,6 +5652,16 @@ class JustifiedGallery(QWidget):
             path = getattr(w, "file_path", None)
             if path and hasattr(w, "set_gallery_edited"):
                 w.set_gallery_edited(pv._is_gallery_path_edited(path))
+
+    def refresh_gallery_blink_visuals(self) -> None:
+        """Sync the closed-eyes badge on visible pooled thumbnails."""
+        pv = self.parent_viewer
+        if pv is None or not hasattr(pv, "_is_gallery_path_blinking"):
+            return
+        for w in self._visible_widgets.values():
+            path = getattr(w, "file_path", None)
+            if path and hasattr(w, "set_gallery_blinking"):
+                w.set_gallery_blinking(pv._is_gallery_path_blinking(path))
 
     def refresh_gallery_rating_visuals(self) -> None:
         """Sync star rating badge on visible pooled thumbnails."""

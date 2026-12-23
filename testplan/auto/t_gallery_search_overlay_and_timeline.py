@@ -265,8 +265,10 @@ def test_facet_counts_for_paths_private_connection():
     out = idx.facet_counts_for_paths([a, b, c])
     assert out["places"] == {"Paris": 1, "France": 1}, out["places"]
     assert out["labels"] == {"Raptor": 2}, out["labels"]
-    assert out["blink_photos"] == 1, out
-    assert idx.facet_counts_for_paths([]) == {"places": {}, "labels": {}, "blink_photos": 0}
+    assert out["blink_photos"] == 1 and out["blinked_paths"] == [b], out
+    assert idx.facet_counts_for_paths([]) == {
+        "places": {}, "labels": {}, "blink_photos": 0, "blinked_paths": [],
+    }
     print("  OK   facet_counts_for_paths (places, labels, blinks)")
 
 

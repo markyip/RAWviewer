@@ -1541,9 +1541,9 @@
       "ref": ""
     },
     "adjust.sect.looks_files": {
-      "en": "Looks (.cube / .xmp)",
-      "zh_TW": "外觀（.cube／.xmp）",
-      "ja": "ルック（.cube / .xmp）",
+      "en": "Looks (LUT / .xmp)",
+      "zh_TW": "外觀（LUT／.xmp）",
+      "ja": "ルック（LUT / .xmp）",
       "ref": ""
     },
     "settings.ok": {
@@ -2129,9 +2129,9 @@
       "ref": ""
     },
     "adjust.looks_hint": {
-      "en": "Drop .cube or .xmp files here. Point at a look to preview it, click to apply, click again to clear. × removes it from the library.",
-      "zh_TW": "將 .cube 或 .xmp 檔拖到這裡。指向外觀即可預覽，點一下套用，再點一下清除。× 會從資料庫移除。",
-      "ja": ".cube または .xmp をここにドロップ。ルックにポインターを合わせるとプレビュー、クリックで適用、再クリックで解除。× でライブラリから削除。",
+      "en": "Drop .cube, .3dl, HaldCLUT .png or .xmp files here. Point at a look to preview it, click to apply, click again to clear. × removes it from the library.",
+      "zh_TW": "將 .cube、.3dl、HaldCLUT .png 或 .xmp 檔拖到這裡。指向外觀即可預覽，點一下套用，再點一下清除。× 會從資料庫移除。",
+      "ja": ".cube、.3dl、HaldCLUT .png、.xmp をここにドロップ。ルックにポインターを合わせるとプレビュー、クリックで適用、再クリックで解除。× でライブラリから削除。",
       "ref": ""
     },
     "adjust.none": {
@@ -4749,6 +4749,180 @@
       "zh_TW": "照片仍在載入 — 請稍後再試",
       "ja": "写真を読み込み中です — 少し待ってからお試しください",
       "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "mask.even_color": {
+      "en": "Even color",
+      "zh_TW": "均勻膚色",
+      "ja": "色ムラ補正",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "mask.fog": {
+      "en": "Fog",
+      "zh_TW": "霧",
+      "ja": "霧",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "mask.even_color_tip": {
+      "en": "Even color — pulls the colors inside the mask towards their average and leaves light and shadow alone.\n\nMade for Face Skin masks: evens out redness and blotches.",
+      "zh_TW": "均勻膚色 — 將遮罩內的顏色拉近平均值，不影響明暗。\n\n為臉部膚色遮罩而設：減少泛紅與色斑。",
+      "ja": "色ムラ補正 — マスク内の色を平均に近づけます。明暗は変わりません。\n\n顔の肌マスク向け：赤みや色ムラを整えます。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "mask.fog_tip": {
+      "en": "Fog — lays a pale veil over the masked area.\n\nOn an inverted Depth mask it thickens with distance.",
+      "zh_TW": "霧 — 在遮罩範圍加上一層淡霧。\n\n配合反轉的景深遮罩，越遠霧越濃。",
+      "ja": "霧 — マスク範囲に淡いもやをかけます。\n\n反転した被写界深度マスクでは、遠くほど濃くなります。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "depth.fog": {
+      "en": "Distant fog",
+      "zh_TW": "遠景霧",
+      "ja": "遠景の霧",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "depth.light_near": {
+      "en": "Light near",
+      "zh_TW": "近景打光",
+      "ja": "手前を明るく",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "depth.light_far": {
+      "en": "Light far",
+      "zh_TW": "遠景打光",
+      "ja": "奥を明るく",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "depth.fog_tip": {
+      "en": "Adds a Depth mask with Fog that thickens with distance",
+      "zh_TW": "加入景深遮罩，霧隨距離變濃",
+      "ja": "距離とともに濃くなる霧の被写界深度マスクを追加",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "depth.light_near_tip": {
+      "en": "Adds a Depth mask that brightens what is close to the camera",
+      "zh_TW": "加入景深遮罩，提亮靠近相機的部分",
+      "ja": "カメラに近い部分を明るくする被写界深度マスクを追加",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "depth.light_far_tip": {
+      "en": "Adds a Depth mask that brightens the background",
+      "zh_TW": "加入景深遮罩，提亮背景",
+      "ja": "背景を明るくする被写界深度マスクを追加",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "film.negative": {
+      "en": "Film negative",
+      "zh_TW": "底片負片",
+      "ja": "ネガフィルム",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "film.negative_tip": {
+      "en": "Turns a photographed film negative into a positive and removes its orange cast.\n\nCopy the settings to the rest of the roll for a matching look.",
+      "zh_TW": "將翻拍的負片轉為正片並去除橙色偏色。\n\n把設定複製到整卷底片，色調便會一致。",
+      "ja": "撮影したネガをポジに変換し、オレンジの色かぶりを取り除きます。\n\n設定を同じロールの他のコマにコピーすると、色調がそろいます。",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "film.group": {
+      "en": "Film Negative",
+      "zh_TW": "底片負片",
+      "ja": "ネガフィルム",
+      "ref": "src/edit_settings.py"
+    },
+    "film.too_flat": {
+      "en": "This photo is too flat to convert as a negative",
+      "zh_TW": "這張照片反差太低，無法作負片轉換",
+      "ja": "コントラストが低すぎるため、ネガとして変換できません",
+      "ref": "src/main.py"
+    },
+    "crop.suggest": {
+      "en": "Suggest",
+      "zh_TW": "建議",
+      "ja": "提案",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "crop.suggest_thirds": {
+      "en": "Thirds",
+      "zh_TW": "三分法",
+      "ja": "三分割",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "crop.suggest_golden": {
+      "en": "Golden",
+      "zh_TW": "黃金比例",
+      "ja": "黄金比",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "crop.suggest_center": {
+      "en": "Center",
+      "zh_TW": "置中",
+      "ja": "中央",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "crop.suggest_thirds_tip": {
+      "en": "Crop so the face or main subject sits on a third",
+      "zh_TW": "裁切至臉部或主體落在三分線上",
+      "ja": "顔や主役が三分割線上に来るよう切り抜きます",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "crop.suggest_golden_tip": {
+      "en": "Crop so the face or main subject sits on the golden ratio",
+      "zh_TW": "裁切至臉部或主體落在黃金比例線上",
+      "ja": "顔や主役が黄金比の線上に来るよう切り抜きます",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "crop.suggest_center_tip": {
+      "en": "Crop so the face or main subject sits in the middle",
+      "zh_TW": "裁切至臉部或主體置中",
+      "ja": "顔や主役が中央に来るよう切り抜きます",
+      "ref": "src/rawviewer_ui/adjust_panel.py"
+    },
+    "crop.suggest_none": {
+      "en": "Nothing stands out clearly enough to suggest this crop",
+      "zh_TW": "沒有足夠突出的主體，無法建議此裁切",
+      "ja": "はっきりした主役が見つからないため、この切り抜きを提案できません",
+      "ref": "src/main.py"
+    },
+    "gallery.eyes_closed": {
+      "en": "Eyes closed",
+      "zh_TW": "閉眼",
+      "ja": "目を閉じています",
+      "ref": "src/rawviewer_ui/widgets.py"
+    },
+    "tools.scan_blinks": {
+      "en": "Scan Folder for Blinks / Closed Eyes…",
+      "zh_TW": "掃描資料夾中的閉眼照片…",
+      "ja": "フォルダ内の目を閉じた写真を検出…",
+      "ref": "src/main.py"
+    },
+    "tools.scan_blinks_tip": {
+      "en": "Detect closed-eye blinks across portraits in the current folder for fast culling",
+      "zh_TW": "偵測目前資料夾中人像的閉眼，方便快速挑片",
+      "ja": "現在のフォルダの人物写真から目を閉じたものを検出し、選別しやすくします",
+      "ref": "src/main.py"
+    },
+    "blink.done_title": {
+      "en": "Blink Scan Complete",
+      "zh_TW": "閉眼掃描完成",
+      "ja": "目閉じ検出が完了しました",
+      "ref": "src/main.py"
+    },
+    "blink.done": {
+      "en": "Blink scan complete: {faces} photo(s) with faces, {blinks} with detected blink(s).",
+      "zh_TW": "閉眼掃描完成：{faces} 張有人臉，其中 {blinks} 張偵測到閉眼。",
+      "ja": "目閉じ検出が完了しました：顔のある写真 {faces} 枚、うち目を閉じた写真 {blinks} 枚。",
+      "ref": "src/main.py"
+    },
+    "blink.filter_now": {
+      "en": "Filter the gallery now to show photos with detected blinks (you can also search 'has:blink' or 'no:blink' anytime)?",
+      "zh_TW": "要立即篩選圖庫，只顯示偵測到閉眼的照片嗎？（也可隨時搜尋「has:blink」或「no:blink」）",
+      "ja": "今すぐギャラリーを絞り込み、目を閉じた写真だけを表示しますか？（いつでも「has:blink」「no:blink」で検索できます）",
+      "ref": "src/main.py"
+    },
+    "blink.none": {
+      "en": "All detected portraits appear to have open eyes.",
+      "zh_TW": "偵測到的人像看來都睜著眼睛。",
+      "ja": "検出された人物は全員目を開けているようです。",
+      "ref": "src/main.py"
     }
   }
 }

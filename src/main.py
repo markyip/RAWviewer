@@ -2180,6 +2180,7 @@ class _GalleryFacetWorker(QRunnable):
                 out["places"] = counts.get("places") or {}
                 out["labels"] = counts.get("labels") or {}
                 out["blink_photos"] = int(counts.get("blink_photos") or 0)
+                out["blinked_paths"] = frozenset(counts.get("blinked_paths") or ())
             except Exception as exc:
                 logging.getLogger(__name__).debug("[FACETS] index counts failed: %s", exc)
         try:
@@ -2878,6 +2879,12 @@ def _mask_group_auto_name(layer) -> str:
 
 # Layer names match the buttons that make them -- a row called "AI Subject"
 # under a button called "Smart Object" is a puzzle the user has to solve.
+# One-press Depth masks: name, inverted (= far away), adjustments.
+_DEPTH_LOOKS = {
+    "fog": ("Distant fog", True, {"Fog": 45.0}),
+    "light_near": ("Light near", False, {"Exposure2012": 0.8}),
+    "light_far": ("Light far", True, {"Exposure2012": 0.8}),
+}
 _AI_MASK_LAYER_NAMES = {
     "subject": "Subject",
     "sky": "Sky",
@@ -11047,6 +11054,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.crop_swap_requested.connect(
                 self._on_crop_swap_requested
             )
+            self.single_image_adjust_panel.crop_suggest_requested.connect(
+                self._on_crop_suggest_requested
+            )
+            self.single_image_adjust_panel.depth_look_requested.connect(
+                self._on_depth_look_requested
+            )
+            self.single_image_adjust_panel.film_negative_toggled.connect(
+                self._on_film_negative_toggled
+            )
             self.single_image_adjust_panel.crop_aspect_changed.connect(
                 self._on_crop_aspect_changed
             )
@@ -12562,6 +12578,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         dlg.settings_applied.connect(self._apply_user_settings)
         dlg.custom_models_changed.connect(self._sync_magic_wand_visibility)
         dlg.run_custom_models_requested.connect(self._run_custom_models_on_current_folder)
+        dlg.custom_model_labels_outdated.connect(self._offer_custom_model_relabel)
         dlg.camera_profiles_changed.connect(self._reload_current_camera_profile_view)
         dlg.exec()
 
@@ -12596,6 +12613,63 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             pass
         self._sync_magic_wand_visibility()
 
+    def _offer_custom_model_relabel(self, model_id: str) -> None:
+        """After a settings change, offer to replace the labels made with the old ones.
+
+        A run skips photos that already have a label, so without this the new
+        settings would never reach them.
+        """
+        from custom_models import get_custom_model
+
+        spec = get_custom_model(model_id)
+        if spec is None:
+            return
+        try:
+            index = self._get_semantic_index()
+            count = index.count_custom_model_labels(model_id)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "[CUSTOM_MODEL] Could not read stored labels", exc_info=True
+            )
+            return
+        if count == 0:
+            return
+        parent = QApplication.activeModalWidget() or self
+        if getattr(self, "_custom_models_busy", False):
+            QMessageBox.information(
+                parent,
+                "Labels Not Updated",
+                "A classification run is still in progress, so existing labels were kept. "
+                "When it finishes, edit the model again to relabel.",
+            )
+            return
+        has_photos = bool(
+            getattr(self, "_semantic_search_corpus_files", None)
+            or getattr(self, "image_files", None)
+        )
+        run_now = spec.enabled and has_photos
+        photos = "1 photo" if count == 1 else f"{count} photos"
+        reply = QMessageBox.question(
+            parent,
+            "Relabel Photos?",
+            f"{photos} already labeled by “{spec.name}” used the old settings.\n\n"
+            "Clear those labels, in every folder"
+            + (", and relabel the open folder now?" if run_now else "?")
+            + "\n\nOther folders are relabeled the next time you run the model there. "
+            "Photos are not moved, and keywords already written to XMP stay.",
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            index.delete_custom_model_predictions(model_id)
+        except Exception as exc:
+            QMessageBox.warning(parent, "Labels Not Updated", str(exc))
+            return
+        if run_now:
+            self._run_custom_models_on_current_folder(model_ids=[model_id])
+        elif getattr(self, "view_mode", "") == "gallery":
+            self._refresh_gallery_search_facets_and_timeline(facets_only=True)
+
     def _on_magic_wand_clicked(self) -> None:
         btn = getattr(self, "magic_wand_button", None)
         menu = QMenu(self)
@@ -12611,14 +12685,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         else:
             menu.exec(QCursor.pos())
 
-    def _run_custom_models_on_current_folder(self) -> None:
-        """Manually run enabled custom classifiers on the active folder in background."""
+    def _run_custom_models_on_current_folder(self, *, model_ids=None) -> None:
+        """Run enabled custom classifiers (or just ``model_ids``) on the active folder."""
         if getattr(self, "_custom_models_busy", False):
             self._show_status("Custom model classification is already running…", 2500)
             return
         from custom_models import enabled_custom_models
 
         models = enabled_custom_models(auto_only=False)
+        if model_ids is not None:
+            models = [m for m in models if m.id in model_ids]
         if not models:
             reply = QMessageBox.question(
                 self,
@@ -12688,6 +12764,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     idx = self._index  # opened on the UI thread
                     res = idx.run_custom_models_on_paths(
                         self._paths,
+                        model_ids=model_ids,
                         auto_only=False,
                         force=False,
                         progress_callback=lambda d, t, m: self._sigs.progress.emit(d, t, m),
@@ -19908,6 +19985,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if gj is not None and hasattr(gj, "refresh_gallery_edited_visuals"):
             gj.refresh_gallery_edited_visuals()
 
+    def _is_gallery_path_blinking(self, file_path: str) -> bool:
+        """Someone's eyes are closed, for the gallery badge. In memory only: asked per tile."""
+        return file_path in (getattr(self, "_gallery_blink_paths", None) or ())
+
+    def _set_gallery_blink_paths(self, paths) -> None:
+        """Photos with closed eyes, from the stored scan results of the open folder."""
+        paths = frozenset(paths or ())
+        if paths == getattr(self, "_gallery_blink_paths", None):
+            return
+        self._gallery_blink_paths = paths
+        gj = getattr(self, "gallery_justified", None)
+        if gj is not None and hasattr(gj, "refresh_gallery_blink_visuals"):
+            gj.refresh_gallery_blink_visuals()
+
     def _is_gallery_path_edited(self, file_path: str) -> bool:
         """Cheap "has saved RAW adjustments" signal for the gallery badge.
 
@@ -25748,6 +25839,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         base = getattr(self, "_adjust_preview_base_rgb", None)
         if base is None or not hasattr(base, "shape"):
             return None
+        from film_negative import NEGATIVE_KEYS, apply_film_negative
         from raw_edit_pipeline import _linear_float_from_buffer
         from raw_transform import TRANSFORM_KEYS, apply_geometry
 
@@ -25761,12 +25853,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             id(base),
             getattr(base, "shape", None),
             uncropped,
-            tuple((k, geo.get(k)) for k in TRANSFORM_KEYS),
+            tuple((k, geo.get(k)) for k in (*TRANSFORM_KEYS, *NEGATIVE_KEYS)),
         )
         cached = getattr(self, "_wb_linear_geom_cache", None)
         if cached is not None and cached[0] == cache_key:
             return cached[1]
-        img = _linear_float_from_buffer(base)
+        img = apply_film_negative(_linear_float_from_buffer(base), geo)
         out = apply_geometry(img, geo)
         self._wb_linear_geom_cache = (cache_key, out)
         return out
@@ -27150,29 +27242,33 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             n_faces = int(stats.get("with_faces", 0))
             n_blinks = int(stats.get("blink_photos", 0))
             blink_paths = list(stats.get("blinked_paths") or [])
-            msg = (
-                f"Blink scan complete: {n_faces} photo(s) with faces, "
-                f"{n_blinks} with detected blink(s)."
-            )
+            tr = self._ui_tr
+            msg = tr(
+                "Blink scan complete: {faces} photo(s) with faces, "
+                "{blinks} with detected blink(s)."
+            ).format(faces=n_faces, blinks=n_blinks)
             self._show_status(msg, 5000)
-            ov = getattr(self, "gallery_search_overlay", None)
-            if ov is not None:
-                ov.set_blink_count(n_blinks)
+            # The folder may have changed while scanning; stored results cover both.
+            if getattr(self, "view_mode", "") == "gallery":
+                self._refresh_gallery_search_facets_and_timeline()
             if n_blinks > 0:
                 reply = QMessageBox.question(
                     self,
-                    "Blink Scan Complete",
+                    tr("Blink Scan Complete"),
                     f"{msg}\n\n"
-                    "Filter the gallery now to show photos with detected blinks "
-                    "(you can also search 'has:blink' or 'no:blink' anytime)?",
+                    + tr(
+                        "Filter the gallery now to show photos with detected blinks "
+                        "(you can also search 'has:blink' or 'no:blink' anytime)?"
+                    ),
                 )
                 if reply == QMessageBox.StandardButton.Yes:
                     self._apply_blink_gallery_filter(blink_paths)
             else:
                 QMessageBox.information(
                     self,
-                    "Blink Scan Complete",
-                    f"{msg}\n\nAll detected portraits appear to have open eyes.",
+                    tr("Blink Scan Complete"),
+                    f"{msg}\n\n"
+                    + tr("All detected portraits appear to have open eyes."),
                 )
 
         sigs.progress.connect(_on_prog)
@@ -27224,7 +27320,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         filtered = [p for p in base_files if os.path.normcase(os.path.abspath(p)) in wanted]
         self._last_semantic_query = "has:blink"
         self.image_files = filtered
-        if getattr(self, "view_mode", "single") != "gallery":
+        mode = getattr(self, "view_mode", "single")
+        if mode == "single":
+            self.toggle_view_mode()
+        elif mode != "gallery":
+            self.view_mode = "gallery"  # tiles stay empty in any other mode
             self._show_gallery_view()
         else:
             self._update_gallery_view()
@@ -27665,7 +27765,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._smart_refine_rgb_cache = (cache_key, display)
         return display
 
-    def _on_mask_ai_requested(self, kind: str) -> None:
+    def _on_depth_look_requested(self, look: str) -> None:
+        """A Depth mask that already does something (see _DEPTH_LOOKS)."""
+        if look not in _DEPTH_LOOKS or getattr(self, "_ai_mask_busy", False):
+            return
+        # Not "+ Add to this mask": a look is a mask of its own.
+        self._pending_mask_component_target = None
+        self._on_mask_ai_requested("depth", look=look)
+
+    def _on_mask_ai_requested(self, kind: str, *, look: str = "") -> None:
         """One-shot AI mask (Subject / Sky / Depth / Blur background)."""
         panel = getattr(self, "single_image_adjust_panel", None)
         mask_shape = self._dodge_burn_mask_shape()
@@ -27707,6 +27815,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
 
         self._ai_mask_busy = True
+        self._ai_mask_look = look
         self._set_ai_mask_buttons_enabled(False)
         self._show_status(_AI_MASK_BUSY_TEXT.get(kind, f"Finding {kind}..."), 0)
         self._begin_ai_mask_busy(
@@ -27966,6 +28075,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # away exactly the mask the user wanted.
         if kind != "depth" and coverage < _AI_MASK_MIN_COVERAGE:
             self._show_status(_ai_mask_nothing_found_text(kind, no_layer=True), 4000)
+            return
+
+        look = _DEPTH_LOOKS.get(getattr(self, "_ai_mask_look", "")) if kind == "depth" else None
+        self._ai_mask_look = ""
+        if look is not None:
+            import numpy as _np
+
+            name, invert, adjustments = look
+            self._smart_depth_cache = (
+                file_path, _np.ascontiguousarray(result, dtype=_np.float32)
+            )
+            self._add_mask_layer_from_alpha(
+                result, name=name, source="depth", invert=invert,
+                adjustments=dict(adjustments),
+            )
+            self._show_status(f"{name} added as a mask — adjust it under Masks", 3500)
             return
 
         # Pressing Smart Object twice does not find "the next" object: the
@@ -29529,7 +29654,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _on_looks_drop_rejected(self, message: str) -> None:
         msg = (message or "").strip() or (
-            "Only .cube and .xmp files can be added to Looks"
+            "Only .cube, .3dl, HaldCLUT .png and .xmp files can be added to Looks"
         )
         self._show_auto_dismiss_notice(
             "Unsupported file",
@@ -29652,6 +29777,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             insets = panel.get_crop_insets()
             self._crop_working_insets = insets
             gv.set_crop_mode(True, insets=insets, aspect=None, interactive=True)
+            gv.set_crop_guide_line(1.0 / 3.0)
             self._crop_preview_uncropped = True
             self._apply_adjust_panel_preview(full_quality=True)
             if hasattr(self, "status_bar"):
@@ -29689,6 +29815,79 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         gv.swap_crop_orientation()
         self._crop_working_insets = gv.crop_insets()
+
+    def _on_crop_suggest_requested(self, rule: str) -> None:
+        """Frame the face, or whatever stands out, on the rule's lines."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        gv = getattr(self, "gpu_view", None)
+        base = getattr(self, "_adjust_preview_base_rgb", None)
+        if panel is None or gv is None or not gv.is_crop_mode():
+            return
+        if base is None or not hasattr(base, "shape"):
+            self._show_status("The photo is still loading — try again in a moment", 3000)
+            return
+        import cv2
+
+        import crop_suggest
+        from raw_edit_pipeline import linear_to_display_uint8, process_linear_edit_buffer
+
+        # The whole frame as straightened, without masks: they move nothing.
+        adj = self._crop_keys_zeroed(panel.get_adjustments())
+        k = min(1.0, 1024.0 / max(base.shape[:2]))
+        small = cv2.resize(base, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else base
+        rgb = linear_to_display_uint8(process_linear_edit_buffer(small, adj, preview=True), adj)
+        interest = None
+        try:
+            from face_analysis import analyze_faces_and_blinks
+
+            interest = crop_suggest.face_interest(analyze_faces_and_blinks(rgb).faces)
+        except Exception:
+            logging.getLogger(__name__).debug("crop suggestion: no face search", exc_info=True)
+        if interest is None:
+            j = 384.0 / max(rgb.shape[:2])
+            thumb = cv2.resize(rgb, None, fx=j, fy=j, interpolation=cv2.INTER_AREA)
+            interest = crop_suggest.find_interest(crop_suggest.interest_map(thumb))
+        h, w = rgb.shape[:2]
+        aspect = gv.crop_aspect_ratio()
+        ratio = aspect * h / w if aspect else 1.0
+        insets = crop_suggest.suggest_crop(interest, rule, ratio) if interest else None
+        if insets is None:
+            self._show_status("Nothing stands out clearly enough to suggest this crop", 3500)
+            return
+        gv.set_crop_guide_line(crop_suggest.CROP_RULES[rule])
+        gv.set_crop_insets(*insets)
+        self._crop_working_insets = gv.crop_insets()
+
+    def _on_film_negative_toggled(self, on: bool) -> None:
+        """Measure the scan's film range once and store it with the photo."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if panel is None:
+            return
+        values = None
+        if on:
+            base = getattr(self, "_adjust_preview_base_rgb", None)
+            if base is None or not hasattr(base, "shape"):
+                self._show_status("The photo is still loading — try again in a moment", 3000)
+            else:
+                from film_negative import measure_negative
+                from raw_edit_pipeline import _linear_float_from_buffer
+                from raw_transform import apply_geometry
+
+                # Inside the crop, so a holder around the frame is not measured.
+                fast = _linear_float_from_buffer(_make_fast_preview_base(base))
+                values = measure_negative(apply_geometry(fast, panel.get_adjustments()))
+                if values is None:
+                    self._show_status("This photo is too flat to convert as a negative", 3500)
+        panel.apply_film_negative(values)
+
+    def _adjust_scene_linear(self, base):
+        """``base`` as scene light: what the auto tools and droppers measure."""
+        from film_negative import apply_film_negative
+        from raw_edit_pipeline import _linear_float_from_buffer
+
+        panel = getattr(self, "single_image_adjust_panel", None)
+        adj = panel.get_adjustments() if panel is not None else None
+        return apply_film_negative(_linear_float_from_buffer(base), adj)
 
     def _on_crop_insets_live(
         self, left: float, right: float, top: float, bottom: float
@@ -32590,10 +32789,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         from raw_adjustments import solve_white_balance_from_sample, wb_reference_temperature
         from raw_auto_adjust import estimate_auto_tone, estimate_neutral_rgb, estimate_straighten_angle
-        from raw_edit_pipeline import _linear_float_from_buffer, linear_to_display_uint8
+        from raw_edit_pipeline import linear_to_display_uint8
 
         fast = _make_fast_preview_base(base)
-        lin = _linear_float_from_buffer(fast)
+        lin = self._adjust_scene_linear(fast)
         updates: dict[str, float] = {}
         parts: list[str] = []
         skipped: list[str] = []
@@ -32674,9 +32873,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         from raw_adjustments import solve_white_balance_from_sample, wb_reference_temperature
         from raw_auto_adjust import estimate_neutral_rgb
-        from raw_edit_pipeline import _linear_float_from_buffer
 
-        est = estimate_neutral_rgb(_linear_float_from_buffer(base))
+        est = estimate_neutral_rgb(self._adjust_scene_linear(base))
         if est is None:
             if hasattr(self, "status_bar"):
                 self.status_bar.showMessage("Auto WB: no reliable neutral estimate in this image", 3000)
@@ -32704,13 +32902,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
             return
         from raw_auto_adjust import estimate_auto_tone
-        from raw_edit_pipeline import _linear_float_from_buffer
 
         # Subsample before the float conversion: converting a 12 MP half-res
         # base on the UI thread hitching low-end machines. The estimator
         # itself only needs ~150k pixels.
         values = estimate_auto_tone(
-            _linear_float_from_buffer(_make_fast_preview_base(base))
+            self._adjust_scene_linear(_make_fast_preview_base(base))
         )
         if values is None:
             if hasattr(self, "status_bar"):
@@ -43056,6 +43253,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         if facet_gen != int(getattr(self, "_gallery_facet_gen", 0)):
             return
+        if "blinked_paths" in payload:
+            self._set_gallery_blink_paths(payload["blinked_paths"])
         ov = getattr(self, "gallery_search_overlay", None)
         if ov is None:
             return
