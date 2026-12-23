@@ -4923,6 +4923,90 @@
       "zh_TW": "偵測到的人像看來都睜著眼睛。",
       "ja": "検出された人物は全員目を開けているようです。",
       "ref": "src/main.py"
+    },
+    "adjust.rail.mixer": {
+      "en": "Color Mixer",
+      "zh_TW": "色彩混合",
+      "ja": "カラーミキサー",
+      "ref": ""
+    },
+    "adjust.rail.new_mask": {
+      "en": "New mask",
+      "zh_TW": "新增遮罩",
+      "ja": "新規マスク",
+      "ref": ""
+    },
+    "adjust.rail.name": {
+      "en": "Name",
+      "zh_TW": "名稱",
+      "ja": "名前",
+      "ref": ""
+    },
+    "adjust.rail.paint": {
+      "en": "Paint",
+      "zh_TW": "塗繪",
+      "ja": "ペイント",
+      "ref": ""
+    },
+    "adjust.rail.overlay": {
+      "en": "Overlay",
+      "zh_TW": "疊圖",
+      "ja": "オーバーレイ",
+      "ref": ""
+    },
+    "adjust.rail.float": {
+      "en": "Float the panel over the photo",
+      "zh_TW": "讓面板浮在相片上",
+      "ja": "パネルを写真の上に浮かせる",
+      "ref": ""
+    },
+    "adjust.rail.beside": {
+      "en": "Put the panel beside the photo",
+      "zh_TW": "將面板放在相片旁",
+      "ja": "パネルを写真の横に置く",
+      "ref": ""
+    },
+    "settings.adjust_layout.floating": {
+      "en": "Icons, floating over the photo",
+      "zh_TW": "圖示，浮在相片上",
+      "ja": "アイコン（写真の上に浮かせる）",
+      "ref": ""
+    },
+    "settings.adjust_layout.rail": {
+      "en": "Icons, beside the photo",
+      "zh_TW": "圖示，在相片旁",
+      "ja": "アイコン（写真の横）",
+      "ref": ""
+    },
+    "settings.adjust_layout.classic": {
+      "en": "Classic list",
+      "zh_TW": "傳統清單",
+      "ja": "従来のリスト",
+      "ref": ""
+    },
+    "adjust.rail.undo_mac": {
+      "en": "Undo (⌘Z)",
+      "zh_TW": "還原 (⌘Z)",
+      "ja": "取り消す (⌘Z)",
+      "ref": ""
+    },
+    "adjust.rail.redo_mac": {
+      "en": "Redo (⇧⌘Z)",
+      "zh_TW": "重做 (⇧⌘Z)",
+      "ja": "やり直す (⇧⌘Z)",
+      "ref": ""
+    },
+    "adjust.rail.undo_pc": {
+      "en": "Undo (Ctrl+Z)",
+      "zh_TW": "還原 (Ctrl+Z)",
+      "ja": "取り消す (Ctrl+Z)",
+      "ref": ""
+    },
+    "adjust.rail.redo_pc": {
+      "en": "Redo (Ctrl+Y)",
+      "zh_TW": "重做 (Ctrl+Y)",
+      "ja": "やり直す (Ctrl+Y)",
+      "ref": ""
     }
   }
 }

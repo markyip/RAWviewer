@@ -5019,6 +5019,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # same picture again, and again. See _place_rgb_buffer.
             self._fit_upgrade_pending = True
             return
+        if getattr(self, "_adjust_preview_painting", False):
+            # An edited preview is being placed. The sharper picture on hand is
+            # the photo without these edits: showing it costs a fifth of a
+            # second and the preview draws straight over it again.
+            return
         if self._raw_recovery_preview_active():
             return
         if getattr(self, "view_mode", "single") != "single":
@@ -11081,6 +11086,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.dock_side_requested.connect(
                 self._on_adjust_panel_dock_requested
             )
+            self.single_image_adjust_panel.layout_requested.connect(
+                self._on_adjust_layout_requested
+            )
+            self.single_image_adjust_panel.floating_moved.connect(
+                lambda: self.single_view_container.mark_adjust_user_moved()
+            )
+            self.single_image_adjust_panel.rail_folded_changed.connect(
+                lambda _on: self._apply_adjust_panel_dock(self._adjust_panel_dock_side())
+            )
+            self.single_image_adjust_panel.undo_requested.connect(self._shortcut_activate_undo)
+            self.single_image_adjust_panel.redo_requested.connect(self._shortcut_activate_redo)
             self._adjust_edit_base_signals = _AdjustEditBaseSignals()
             self._adjust_edit_base_signals.finished.connect(self._on_adjust_edit_base_ready)
             self._adjust_mask_load_signals = _AdjustMaskLoadSignals()
@@ -11211,8 +11227,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # Give most space to the image viewer, but allow the panel to expand/shrink within its limits.
         self.single_view_splitter.setStretchFactor(0, 1)
         self.single_view_splitter.setStretchFactor(1, 0)
-        self._apply_adjust_panel_dock(self._adjust_panel_dock_side())
-        
+        self._apply_adjust_layout()
+
         main_layout.addWidget(self.single_view_splitter)
         self._init_compare_view(main_layout)
         QTimer.singleShot(800, self._show_edr_startup_status)
@@ -13004,6 +13020,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     self._sync_composition_grid_display()
                 except Exception:
                     pass
+
+        if saved.get("adjust_layout") != prev.get("adjust_layout"):
+            self._apply_adjust_layout()
 
         # 4) MCP Live-Reload flag
         self._mcp_live_reload_enabled = bool(saved.get("mcp_live_reload", True))
@@ -25058,7 +25077,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             from rawviewer_ui.adjust_panel import apply_adjust_splitter_dock
         except Exception:
             return
-        applied = apply_adjust_splitter_dock(splitter, container, panel, side)
+        if panel.is_floating():
+            applied = side  # over the photo: the splitter has nothing to share
+        else:
+            applied = apply_adjust_splitter_dock(splitter, container, panel, side)
         if hasattr(panel, "set_dock_side"):
             panel.set_dock_side(applied)
         # A 400px image-label minimum plus the 468px panel cannot both fit
@@ -25082,6 +25104,35 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         except Exception:
             pass
         self._apply_adjust_panel_dock(side)
+        self.single_view_container.snap_adjust()
+
+    def _on_adjust_layout_requested(self, mode: str) -> None:
+        from app_settings import ADJUST_LAYOUT_SETTINGS_KEY, normalize_adjust_layout
+
+        self.get_settings().setValue(ADJUST_LAYOUT_SETTINGS_KEY, normalize_adjust_layout(mode))
+        self._apply_adjust_layout()
+
+    def _apply_adjust_layout(self) -> None:
+        """Lay the Adjust panel out as chosen in Settings, now or while open."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        splitter = getattr(self, "single_view_splitter", None)
+        container = getattr(self, "single_view_container", None)
+        if panel is None or splitter is None or container is None:
+            return
+        from app_settings import ADJUST_LAYOUT_SETTINGS_KEY, normalize_adjust_layout
+
+        panel.apply_layout(
+            normalize_adjust_layout(self.get_settings().value(ADJUST_LAYOUT_SETTINGS_KEY, ""))
+        )
+        if panel.is_floating():
+            container.set_adjust_widget(panel)
+        else:
+            container.set_adjust_widget(None)
+            if splitter.indexOf(panel) < 0:
+                shown = not panel.isHidden()
+                splitter.addWidget(panel)
+                panel.setVisible(shown)
+        self._apply_adjust_panel_dock(self._adjust_panel_dock_side())
 
     def _adjust_maximize_brightness_enabled(self) -> bool:
         """Default on; disable with settings or RAWVIEWER_ADJUST_MAX_BRIGHTNESS=0."""
@@ -25420,6 +25471,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         path = getattr(self, "current_file_path", None)
         if panel is None or not path:
             return
+        RAWImageViewer._sync_undo_buttons(self)
         norm = _norm_path(path)
         if not force and norm == getattr(self, "_adjust_panel_loaded_norm", None):
             return
@@ -25913,8 +25965,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             ):
                 return False
             preserve = not self._single_view_is_fit_mode()
-            if not gv.set_rgb_numpy(arr, preserve_view=preserve, exact_framing=True):
-                return False
+            self._adjust_preview_painting = True  # no upgrade on fit
+            try:
+                if not gv.set_rgb_numpy(arr, preserve_view=preserve, exact_framing=True):
+                    return False
+            finally:
+                self._adjust_preview_painting = False
             proxy = gv.pixmap()
             self._adjust_preview_painting = True
             try:
@@ -31334,7 +31390,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     continue
                 if no_lut and k.startswith("CreativeLUT"):
                     continue
-                if isinstance(v, float):
+                if k.endswith("Temperature") and isinstance(v, (int, float)):
+                    # The panel holds whole kelvins; the sidecar's converted
+                    # value comes back as 5934.998 for 5935.
+                    out[k] = round(v)
+                elif isinstance(v, float):
                     out[k] = round(v, 6)
                 else:
                     out[k] = v
@@ -41131,6 +41191,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         redo_map = getattr(self, "_redo_stack", None)
         if isinstance(redo_map, dict):
             redo_map.pop(path, None)
+        RAWImageViewer._sync_undo_buttons(self)
+
+    def _sync_undo_buttons(self) -> None:
+        """Light the panel's undo / redo for the photo on screen."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        if panel is None or not hasattr(panel, "set_undo_state"):
+            return
+        path = getattr(self, "current_file_path", None)
+        panel.set_undo_state(
+            bool((getattr(self, "_undo_stack", None) or {}).get(path)),
+            bool((getattr(self, "_redo_stack", None) or {}).get(path)),
+        )
 
     def _shortcut_activate_undo(self) -> None:
         if self._shortcut_blocked_by_text_input():
@@ -41181,6 +41253,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         if hasattr(self, "status_bar"):
             self.status_bar.showMessage("Undo applied", 2500)
+        RAWImageViewer._sync_undo_buttons(self)
 
     def _shortcut_activate_redo(self) -> None:
         if self._shortcut_blocked_by_text_input():
@@ -41227,6 +41300,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         if hasattr(self, "status_bar"):
             self.status_bar.showMessage("Redo applied", 2500)
+        RAWImageViewer._sync_undo_buttons(self)
 
     def _shortcut_activate_compare(self) -> None:
         if self._shortcut_blocked_by_text_input():

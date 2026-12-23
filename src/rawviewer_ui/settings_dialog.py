@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app_settings import (
+    ADJUST_LAYOUTS,
     COMPOSITION_GRIDS,
     DEFAULT_APP_SETTINGS,
     GPU_DECODE_MODES,
@@ -600,6 +601,11 @@ class SettingsDialog(QDialog):
         )
         form.addRow("Display", self.max_brightness_cb)
 
+        self.adjust_layout_combo = QComboBox(page)
+        for code, label in ADJUST_LAYOUTS:
+            self.adjust_layout_combo.addItem(label, code)
+        form.addRow("Adjust panel", self.adjust_layout_combo)
+
         self.auto_updates_cb = QCheckBox("Automatically check for new releases on launch", page)
         form.addRow("Updates", self.auto_updates_cb)
 
@@ -1107,6 +1113,7 @@ class SettingsDialog(QDialog):
 
         self._set_combo_data(self.language_combo, str(p["ui_language"]))
         self._set_combo_data(self.workflow_combo, bool(p["use_embedded_jpeg_workflow"]))
+        self._set_combo_data(self.adjust_layout_combo, str(p["adjust_layout"]))
         self._set_combo_data(self.grid_combo, str(p["composition_grid_mode"]))
         self.restore_session_cb.setChecked(bool(p["restore_session"]))
         self.max_brightness_cb.setChecked(bool(p["adjust_maximize_brightness"]))
@@ -1139,6 +1146,7 @@ class SettingsDialog(QDialog):
             "restore_session": bool(self.restore_session_cb.isChecked()),
             "use_embedded_jpeg_workflow": bool(self.workflow_combo.currentData()),
             "adjust_maximize_brightness": bool(self.max_brightness_cb.isChecked()),
+            "adjust_layout": str(self.adjust_layout_combo.currentData()),
             "composition_grid_mode": str(self.grid_combo.currentData() or "off"),
             "auto_check_updates": bool(self.auto_updates_cb.isChecked()),
             "burst_gap_seconds": round(float(self.burst_gap_spin.value()), 2),
@@ -1165,6 +1173,7 @@ class SettingsDialog(QDialog):
             self.language_combo,
             self.workflow_combo,
             self.grid_combo,
+            self.adjust_layout_combo,
             self.map_style_combo,
             self.memory_mode_combo,
             self.gpu_decode_combo,

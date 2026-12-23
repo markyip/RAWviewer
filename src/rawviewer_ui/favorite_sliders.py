@@ -12,6 +12,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 import theme
+from rawviewer_ui.adjust_rail import SliderRow
 
 
 class FavoriteSliders(QWidget):
@@ -41,7 +42,7 @@ class FavoriteSliders(QWidget):
         if spec.key in self._rows:
             return
         holder = QWidget()
-        row = QHBoxLayout(holder)
+        row = SliderRow(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         name = QLabel(spec.label)

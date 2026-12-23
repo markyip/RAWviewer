@@ -10,6 +10,7 @@ from typing import Callable, Dict, Sequence
 from PyQt6.QtCore import (
     QEvent,
     QObject,
+    QPoint,
     QRectF,
     QRunnable,
     QSettings,
@@ -112,6 +113,7 @@ from raw_color_grade import GRADE_BALANCE_KEY, GRADE_BLENDING_KEY, GRADE_REGIONS
 from raw_effects import GRAIN_KEYS
 from raw_hsl import HSL_COLOR_NAMES
 from raw_lut import LUT_IMPORT_SUFFIXES
+from rawviewer_ui.adjust_rail import RailLayoutMixin, SliderRow
 from rawviewer_ui.motion import GLIDE_MS, Tween, reduced_motion
 from raw_tone_curve import (
     TONE_CURVE_BLUE_KEY,
@@ -652,6 +654,7 @@ class _LooksNameEdit(QLineEdit):
         self._original = name
         self.setReadOnly(True)
         self.setFrame(False)
+        self.setCursorPosition(0)  # a long name shows its start
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setStyleSheet(
             f"QLineEdit {{ color: {theme.INK}; font-size: 12px; "
@@ -735,8 +738,11 @@ class _LooksRowWidget(QWidget):
             f" border: 1px solid rgb{rgb}; color: {theme.INK_FAINT}; font-size: 11px;"
         )
 
-    def __init__(self, name: str, kind: str, parent=None):
+    def __init__(
+        self, name: str, kind: str, parent=None, *, tile=(_LOOKS_TILE_W, _LOOKS_TILE_H)
+    ):
         super().__init__(parent)
+        self._tile = QSize(*tile)
         self._suppress_item_click = False
         self._kind = kind
         self._ring = Tween(self, self._on_ring)
@@ -749,7 +755,7 @@ class _LooksRowWidget(QWidget):
         # table) it shows a quiet placeholder rather than collapsing, so the
         # grid never jumps.
         self._preview = QLabel()
-        self._preview.setFixedSize(_LOOKS_TILE_W, _LOOKS_TILE_H)
+        self._preview.setFixedSize(self._tile)
         self._preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._preview.setStyleSheet(
             f"background: {theme.VOID}; border-radius: 4px; border: 1px solid {theme.LINE};"
@@ -800,7 +806,7 @@ class _LooksRowWidget(QWidget):
             rem.clicked.connect(self._on_remove_clicked)
             cap.addWidget(rem)
         col.addLayout(cap)
-        self.setFixedSize(_LOOKS_TILE_W, _LOOKS_TILE_H + _LOOKS_CAPTION_H)
+        self.setFixedSize(self._tile + QSize(0, _LOOKS_CAPTION_H))
         self._show_placeholder()
 
     def _show_placeholder(self) -> None:
@@ -823,7 +829,7 @@ class _LooksRowWidget(QWidget):
         except Exception:
             pass
         # Fill the tile (crop the overflow) so every tile is the same shape.
-        target = QSize(int(_LOOKS_TILE_W * dpr), int(_LOOKS_TILE_H * dpr))
+        target = QSize(int(self._tile.width() * dpr), int(self._tile.height() * dpr))
         scaled = pixmap.scaled(
             target,
             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
@@ -958,6 +964,8 @@ class MaskTreeWidget(QTreeWidget):
         self.invert_state_getter = None
         # Panel-provided: True when mask settings have been copied.
         self.settings_clipboard_getter = None
+        # Set by the panel when rows may be out of sight: renames this item.
+        self.rename_handler = None
         header = self.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -1054,8 +1062,16 @@ class MaskTreeWidget(QTreeWidget):
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         item = self.itemAt(event.pos())
-        if item is None:
-            return
+        if item is not None:
+            self.open_row_menu(item, event.globalPos())
+
+    def _rename(self, item) -> None:
+        if callable(self.rename_handler):
+            self.rename_handler(item)
+        else:
+            self.editItem(item, 0)
+
+    def open_row_menu(self, item, global_pos) -> None:
         self.setCurrentItem(item)
         menu = QMenu(self)
         parent = item.parent()
@@ -1083,7 +1099,7 @@ class MaskTreeWidget(QTreeWidget):
             menu.addSeparator()
             menu.addAction(
                 _ui_tr("Rename"),
-                lambda _c=False, it=item: self.editItem(it, 0),
+                lambda _c=False, it=item: self._rename(it),
             )
             menu.addSeparator()
             menu.addAction(
@@ -1105,7 +1121,7 @@ class MaskTreeWidget(QTreeWidget):
                 return
             menu.addAction(
                 _ui_tr("Rename"),
-                lambda _c=False, it=item: self.editItem(it, 0),
+                lambda _c=False, it=item: self._rename(it),
             )
             if self.topLevelItemCount() > 1:
                 group_menu = menu.addMenu(_ui_tr("Group with"))
@@ -1160,7 +1176,7 @@ class MaskTreeWidget(QTreeWidget):
                 _ui_tr("Delete Mask"),
                 lambda _c=False, i=idx: self.row_delete_requested.emit(i),
             )
-        menu.exec(event.globalPos())
+        menu.exec(global_pos)
 
 
 class PanelTabBar(QWidget):
@@ -1191,6 +1207,7 @@ class PanelTabBar(QWidget):
     """
 
     changed = pyqtSignal(int)
+    badge_changed = pyqtSignal(int, str, bool)  # index, text, alert
 
     def __init__(
         self,
@@ -1211,6 +1228,7 @@ class PanelTabBar(QWidget):
         row.setSpacing(24)
         self._badges: list[QLabel] = []
         self._badge_alerts: dict[int, bool] = {}
+        self._badge_texts: dict[int, str] = {}
 
         self._labels = [label.upper() for label in labels]
         for index, label in enumerate(labels):
@@ -1289,6 +1307,8 @@ class PanelTabBar(QWidget):
             return
         self._badge_alerts[index] = bool(alert)
         badge = self._badges[index]
+        self._badge_texts[index] = text or ""
+        self.badge_changed.emit(index, text or "", bool(alert))
         if not text:
             badge.hide()
             self._buttons[index].setText(self._tab_label(index))
@@ -1311,6 +1331,10 @@ class PanelTabBar(QWidget):
             return ""
         badge = self._badges[index]
         return badge.text() if badge.isVisible() else ""
+
+    def badge_state(self, index: int) -> tuple[str, bool]:
+        """(text, alert) as last set, whether or not the tab is on screen."""
+        return self._badge_texts.get(index, ""), self._badge_alerts.get(index, False)
 
     def _badge_style(self, index: int) -> None:
         active = index == self._current
@@ -1511,6 +1535,7 @@ class CollapsibleSection(QWidget):
         super().__init__(parent)
         self._settings_key = settings_key
         self._expanded = self._load_expanded_default()
+        self._pinned_open = False
         self._unroll_tween: Tween | None = None
 
         main_layout = QVBoxLayout()
@@ -1605,7 +1630,7 @@ class CollapsibleSection(QWidget):
         return self._settings_key in _SECTION_DEFAULT_EXPANDED
 
     def _on_header_pressed(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and not self._pinned_open:
             self.set_expanded(not self._expanded)
             if self._expanded and self.isVisible():
                 self._unroll()
@@ -1628,10 +1653,32 @@ class CollapsibleSection(QWidget):
         self._expanded = bool(expanded)
         if self._unroll_tween is not None and self._unroll_tween.running():
             self._unroll_tween.jump(0.0)  # finished: lifts the height limit
-        self.content.setVisible(self._expanded)
+        self.content.setVisible(self._expanded or self._pinned_open)
         self.arrow.setText("▼" if self._expanded else "▶")
         if self._settings_key:
             _SECTION_EXPANDED_SESSION[self._settings_key] = self._expanded
+
+    def set_pinned_open(self, on: bool, *, header: bool = True) -> None:
+        """Icon layout: always open, its header a plain title or gone.
+
+        Leaves the remembered open / closed state alone, so the classic
+        layout comes back exactly as it was arranged.
+        """
+        self._pinned_open = bool(on)
+        self.content.setVisible(self._expanded or self._pinned_open)
+        self.header.setVisible(header or not on)
+        self.arrow.setVisible(not on)
+        if self.grip is not None:
+            self.grip.setVisible(not on)
+        self.header.setCursor(QCursor(
+            Qt.CursorShape.ArrowCursor if on else Qt.CursorShape.PointingHandCursor
+        ))
+
+    def set_compact(self, on: bool) -> None:
+        """Drop the side margins; the narrow panel has none to spare."""
+        side = 0 if on else 12
+        self._header_layout.setContentsMargins(side, 8, side, 8)
+        self.content_layout.setContentsMargins(side, 8, side, 8)
 
     def enable_reorder_grip(self) -> "_SectionGrip":
         """Give this section a drag handle, once."""
@@ -1946,7 +1993,7 @@ def apply_adjust_splitter_dock(splitter: QSplitter, image_widget, panel, side: s
     return side
 
 
-class ImageAdjustPanelWidget(QWidget):
+class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
     """Floating adjustment card; drag anywhere except sliders / Reset.
 
   Slider tracking (UI vs preview):
@@ -1971,6 +2018,12 @@ class ImageAdjustPanelWidget(QWidget):
     compare_toggled = pyqtSignal(bool)  # True: show compare-with-original split view
     # Host should dock the panel: "left" or "right" (QSplitter, not a window).
     dock_side_requested = pyqtSignal(str)
+    # Host should switch layout: "classic", "rail" or "floating" (adjust_rail).
+    layout_requested = pyqtSignal(str)
+    floating_moved = pyqtSignal()  # the user dragged the floating panel
+    rail_folded_changed = pyqtSignal(bool)
+    undo_requested = pyqtSignal()
+    redo_requested = pyqtSignal()
     # True/False: re-decode the edit base with/without lens-profile correction
     # baked in (see main.py._on_adjust_lens_correction_toggled) -- unlike other
     # toggles, this needs a full re-decode, not just a preview-pipeline rerun.
@@ -2282,6 +2335,7 @@ class ImageAdjustPanelWidget(QWidget):
         # QSS's sub-page/add-page can only fill from one edge. See its
         # docstring / docs/EDIT_PIPELINE.md "Slider visual language".
         outer.addWidget(card)
+        self._card = card
 
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(0, 0, 0, 0)
@@ -2383,7 +2437,9 @@ class ImageAdjustPanelWidget(QWidget):
         self._scrollbar_gutter = _ScrollbarGutter(scroll.verticalScrollBar(), layout, self)
 
         header = QHBoxLayout()
+        self._header_row, self._header_spacing = header, header.spacing()
         title = QLabel("Adjust")
+        self._title_lbl = title
         title.setObjectName("adjust_panel_title")
         header.addWidget(title)
         self._saved_lbl = QLabel("")
@@ -2439,6 +2495,7 @@ class ImageAdjustPanelWidget(QWidget):
         )
         reset_btn.clicked.connect(self._on_reset_clicked)
         header.addWidget(reset_btn)
+        self._reset_btn = reset_btn
         pinned_layout.addLayout(header)
 
         # Set per page below: Global only needs the close key. Masks lists
@@ -2529,6 +2586,7 @@ class ImageAdjustPanelWidget(QWidget):
         tabs_wrap_layout.setSpacing(0)
         tabs_wrap_layout.addWidget(self._panel_tabs)
         pinned_layout.addWidget(tabs_wrap)
+        self._tabs_wrap = tabs_wrap
 
         self._tab_page_global = QWidget()
         global_layout = QVBoxLayout(self._tab_page_global)
@@ -2597,10 +2655,12 @@ class ImageAdjustPanelWidget(QWidget):
         self.sect_curve = CollapsibleSection("Tone Curve", settings_key="curve")
         if not _SHOW_TONE_CURVE_UI:
             self.sect_curve.hide()
+            self.sect_curve.setProperty("feature_off", True)
 
         self.sect_hsl = CollapsibleSection("HSL / Color Mixer", settings_key="hsl")
         if not _SHOW_HSL_UI:
             self.sect_hsl.hide()
+            self.sect_hsl.setProperty("feature_off", True)
 
         self.sect_point_color = CollapsibleSection("Point Color", settings_key="point_color")
         self.sect_grade = CollapsibleSection("Color Grading", settings_key="grade")
@@ -2895,7 +2955,7 @@ class ImageAdjustPanelWidget(QWidget):
             if target_sect is None and target_layout is None:
                 continue
 
-            row = QHBoxLayout()
+            row = SliderRow()
             row.setSpacing(6)
             name_lbl = QLabel(spec.label)
             name_lbl.setProperty("class", "adjust_slider_label")
@@ -2978,7 +3038,7 @@ class ImageAdjustPanelWidget(QWidget):
         method_row.addWidget(self._denoise_method_combo, 1)
         self.sect_noise.add_layout(method_row)
 
-        chroma_amt_row = QHBoxLayout()
+        chroma_amt_row = SliderRow()
         chroma_amt_row.setSpacing(6)
         chroma_amt_lbl = QLabel("Chroma Amount")
         chroma_amt_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -3113,7 +3173,7 @@ class ImageAdjustPanelWidget(QWidget):
         db_container_layout.setContentsMargins(0, 0, 0, 0)
         db_container_layout.setSpacing(6)
 
-        db_row = QHBoxLayout()
+        db_row = SliderRow()
         db_row.setSpacing(6)
         db_mode_lbl = QLabel("Brush")
         db_mode_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -3185,7 +3245,7 @@ class ImageAdjustPanelWidget(QWidget):
         db_container_layout.addLayout(db_row)
 
         # "Remove": the stroke eraser, then the two clear-alls under it.
-        remove_row = QHBoxLayout()
+        remove_row = SliderRow()
         remove_row.setSpacing(6)
         remove_lbl = QLabel("Remove")
         remove_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -3220,12 +3280,15 @@ class ImageAdjustPanelWidget(QWidget):
         db_container_layout.addLayout(remove_row)
         self._build_dust_rows(db_container_layout)
 
-        db_actions_row = QHBoxLayout()
+        db_actions_row = SliderRow()
         db_actions_row.setSpacing(6)
         db_actions_lbl = QLabel("Options")
         db_actions_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
         db_actions_lbl.setFixedWidth(_ROW_LABEL_W)
         db_actions_row.addWidget(db_actions_lbl)
+        db_actions_btns = QHBoxLayout()
+        db_actions_btns.setSpacing(6)
+        db_actions_row.addLayout(db_actions_btns, 1)
 
         self._db_show_mask_btn = QPushButton("Mask (M)")
         self._db_show_mask_btn.setObjectName("adjust_db_show_mask_btn")
@@ -3239,7 +3302,7 @@ class ImageAdjustPanelWidget(QWidget):
         )
         _apply_tool_icon(self._db_show_mask_btn, "eye")
         self._db_show_mask_btn.toggled.connect(self._on_mask_btn_toggled)
-        db_actions_row.addWidget(self._db_show_mask_btn, 1)
+        db_actions_btns.addWidget(self._db_show_mask_btn, 1)
 
         self._db_edge_btn = QPushButton("Edge Assist")
         self._db_edge_btn.setObjectName("adjust_db_show_mask_btn")
@@ -3255,10 +3318,10 @@ class ImageAdjustPanelWidget(QWidget):
             "(either brush system)."
         )
         _apply_tool_icon(self._db_edge_btn, "edge_assist")
-        db_actions_row.addWidget(self._db_edge_btn, 1)
+        db_actions_btns.addWidget(self._db_edge_btn, 1)
         db_container_layout.addLayout(db_actions_row)
 
-        db_size_row = QHBoxLayout()
+        db_size_row = SliderRow()
         db_size_row.setSpacing(6)
         db_size_lbl = QLabel("Brush Size")
         db_size_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -3286,7 +3349,7 @@ class ImageAdjustPanelWidget(QWidget):
         db_size_row.addSpacing(54)
         db_container_layout.addLayout(db_size_row)
 
-        db_strength_row = QHBoxLayout()
+        db_strength_row = SliderRow()
         db_strength_row.setSpacing(6)
         db_strength_lbl = QLabel("Brush Flow")
         db_strength_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -3319,7 +3382,7 @@ class ImageAdjustPanelWidget(QWidget):
         # Brush Feather. Session tool state like Size and Flow -- it describes
         # the brush, not the photo, so it is not an adjustment key and is not
         # written to the sidecar (Lightroom treats brush feather the same way).
-        db_feather_row = QHBoxLayout()
+        db_feather_row = SliderRow()
         db_feather_row.setSpacing(6)
         db_feather_lbl = QLabel("Brush Feather")
         db_feather_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -3354,7 +3417,7 @@ class ImageAdjustPanelWidget(QWidget):
         # Brush Flow, which only controls per-stroke accumulation while painting.
         # Heal mode disables this row — inpaint always runs at full strength.
         self._db_mask_strength_row = QWidget()
-        db_mask_str_row = QHBoxLayout(self._db_mask_strength_row)
+        db_mask_str_row = SliderRow(self._db_mask_strength_row)
         db_mask_str_row.setContentsMargins(0, 0, 0, 0)
         db_mask_str_row.setSpacing(6)
         db_mask_str_lbl = QLabel("Effect Strength")
@@ -3538,6 +3601,8 @@ class ImageAdjustPanelWidget(QWidget):
         _apply_tool_icon(btn, icon_name, color=theme.INK_MUTED, size=14)
         if btn.icon().isNull():
             btn.setText(fallback)
+        self._rail_margins()
+        self._sync_rail_tips()
 
     def _on_dock_button_clicked(self) -> None:
         target = "left" if self.dock_side() == "right" else "right"
@@ -3553,7 +3618,7 @@ class ImageAdjustPanelWidget(QWidget):
         if note:
             lbl.setText(note)
         else:
-            lbl.setText("Cleared" if cleared else "Saved")
+            lbl.setText(_ui_tr("Cleared") if cleared else _ui_tr("Saved"))
         lbl.setVisible(True)
         self._saved_fade.to(1.0, GLIDE_MS)
         timer = getattr(self, "_saved_flash_timer", None)
@@ -3705,6 +3770,7 @@ class ImageAdjustPanelWidget(QWidget):
         spec = next((s for s in SLIDER_SPECS if s.key == key), None)
         if spec is not None and key in self._sliders:
             self._favorites.add(spec, self._sliders[key])
+            self._rail_rows(self.is_rail())
 
     def set_favorite(self, key: str, on: bool) -> None:
         import json
@@ -4556,7 +4622,7 @@ class ImageAdjustPanelWidget(QWidget):
         self._preset_note.setVisible(False)
         sect.add_widget(self._preset_note)
 
-        amt_row = QHBoxLayout()
+        amt_row = SliderRow()
         amt_row.setSpacing(6)
         self._lut_amount_name_lbl = QLabel("LUT Amount")
         self._lut_amount_name_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -4661,16 +4727,20 @@ class ImageAdjustPanelWidget(QWidget):
             entries.sort(key=lambda t: t[0].lower())
             select_item = None
 
+            tile_w, tile_h = self._looks_tile()
+            lw.setGridSize(QSize(
+                tile_w + _LOOKS_GRID_GAP, tile_h + _LOOKS_CAPTION_H + _LOOKS_GRID_GAP
+            ))
             none_item = QListWidgetItem()
             none_item.setData(Qt.ItemDataRole.UserRole, _LOOKS_NONE_KIND)
             none_item.setData(_LOOKS_NAME_ROLE, "")
             none_item.setText("None")
             _set_tr_tip(none_item, "No Creative LUT — click to clear")
-            none_row = _LooksRowWidget("None", _LOOKS_NONE_KIND)
+            none_row = _LooksRowWidget("None", _LOOKS_NONE_KIND, tile=(tile_w, tile_h))
             none_row.hover_changed.connect(
                 lambda on: self._on_look_hover(_LOOKS_NONE_KIND, "", on)
             )
-            none_item.setSizeHint(QSize(_LOOKS_TILE_W, _LOOKS_TILE_H + _LOOKS_CAPTION_H))
+            none_item.setSizeHint(QSize(tile_w, tile_h + _LOOKS_CAPTION_H))
             lw.addItem(none_item)
             lw.setItemWidget(none_item, none_row)
             self._lut_thumb_rows[""] = none_row
@@ -4688,7 +4758,7 @@ class ImageAdjustPanelWidget(QWidget):
                     if kind == "cube"
                     else "XMP preset — click to paste onto this image; click again to deselect",
                 )
-                row = _LooksRowWidget(name, kind)
+                row = _LooksRowWidget(name, kind, tile=(tile_w, tile_h))
                 row.hover_changed.connect(
                     lambda on, n=name, k=kind: self._on_look_hover(k, n, on)
                 )
@@ -4698,7 +4768,7 @@ class ImageAdjustPanelWidget(QWidget):
                 row.rename_requested.connect(
                     lambda new, n=name, k=kind: self._rename_look(n, k, new)
                 )
-                item.setSizeHint(QSize(_LOOKS_TILE_W, _LOOKS_TILE_H + _LOOKS_CAPTION_H))
+                item.setSizeHint(QSize(tile_w, tile_h + _LOOKS_CAPTION_H))
                 lw.addItem(item)
                 lw.setItemWidget(item, row)
                 if kind == "cube":
@@ -4725,6 +4795,10 @@ class ImageAdjustPanelWidget(QWidget):
         if not self._apply_cached_lut_thumbs() and getattr(self, "_lut_thumb_display_u8", None) is not None:
             self._schedule_lut_thumbs()
 
+    def _looks_tile(self) -> tuple[int, int]:
+        """Preview size: two across in either panel width."""
+        return (118, 79) if self.is_rail() else (_LOOKS_TILE_W, _LOOKS_TILE_H)
+
     def _fit_looks_grid_height(self) -> None:
         """Size the grid to its rows; the panel's own scroll area scrolls it.
 
@@ -4734,8 +4808,9 @@ class ImageAdjustPanelWidget(QWidget):
         lw = getattr(self, "_looks_list", None)
         if lw is None:
             return
-        cell_w = _LOOKS_TILE_W + _LOOKS_GRID_GAP
-        cell_h = _LOOKS_TILE_H + _LOOKS_CAPTION_H + _LOOKS_GRID_GAP
+        tile_w, tile_h = self._looks_tile()
+        cell_w = tile_w + _LOOKS_GRID_GAP
+        cell_h = tile_h + _LOOKS_CAPTION_H + _LOOKS_GRID_GAP
         width = max(cell_w, lw.viewport().width() or lw.width() or cell_w * 2)
         per_row = max(1, width // cell_w)
         rows = max(1, -(-lw.count() // per_row))
@@ -4964,7 +5039,7 @@ class ImageAdjustPanelWidget(QWidget):
 
     def _build_dust_rows(self, col: QVBoxLayout) -> None:
         """Find dust spots, or show them so they can be healed by hand."""
-        row = QHBoxLayout()
+        row = SliderRow()
         row.setSpacing(6)
         lbl = QLabel("Dust")
         lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -4985,14 +5060,17 @@ class ImageAdjustPanelWidget(QWidget):
             "Heal (H) works while this is on."
         )
         self._dust_show_btn.toggled.connect(lambda _on: self._sync_inspection())
+        btns = QHBoxLayout()
+        btns.setSpacing(6)
         for btn in (self._dust_find_btn, self._dust_show_btn):
             btn.setObjectName("adjust_db_btn")
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            row.addWidget(btn, 1)
+            btns.addWidget(btn, 1)
+        row.addLayout(btns, 1)
         col.addLayout(row)
 
-        row = QHBoxLayout()
+        row = SliderRow()
         row.setSpacing(6)
         lbl = QLabel("Sensitivity")
         lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -5397,7 +5475,7 @@ class ImageAdjustPanelWidget(QWidget):
         self._hsl_sliders: Dict[str, QSlider] = {}
         self._hsl_value_labels: Dict[str, QLabel] = {}
         for channel, label in (("Hue", "Hue"), ("Saturation", "Sat"), ("Luminance", "Lum")):
-            row = QHBoxLayout()
+            row = SliderRow()
             row.setSpacing(6)
             name_lbl = QLabel(label)
             name_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -6680,6 +6758,7 @@ class ImageAdjustPanelWidget(QWidget):
         col = QVBoxLayout(container)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(6)
+        self._mask_page_layout = col
 
         self._mask_list = MaskTreeWidget()
         self._mask_list.setMaximumHeight(160)
@@ -7398,6 +7477,7 @@ class ImageAdjustPanelWidget(QWidget):
         # whether it applies (Effect), then duplicate / delete.
         tools_row_2 = QHBoxLayout()
         tools_row_2.setSpacing(5)
+        self._mask_state_row = tools_row_2
         tools_row_2.addWidget(self._mask_show_overlay_btn, 1)
         tools_row_2.addWidget(self._mask_invert_btn, 1)
         tools_row_2.addWidget(self._mask_effect_btn, 1)
@@ -7494,7 +7574,7 @@ class ImageAdjustPanelWidget(QWidget):
             source = getattr(self, source_attr, None)
             if source is None:
                 continue
-            row = QHBoxLayout()
+            row = SliderRow()
             row.setSpacing(6)
             lbl = QLabel(label)
             lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -7636,7 +7716,7 @@ class ImageAdjustPanelWidget(QWidget):
             self._mask_group_labels.append(section)
 
             for key, label, lo, hi, div in specs:
-                row = QHBoxLayout()
+                row = SliderRow()
                 row.setSpacing(6)
                 lbl = QLabel(label)
                 lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
@@ -7790,6 +7870,14 @@ class ImageAdjustPanelWidget(QWidget):
                 rows += item.childCount()
         rows = max(1, rows)
         row_h = lst.sizeHintForRow(0) if lst.topLevelItemCount() else 0
+        current = lst.topLevelItem(self.active_mask_index() or 0)
+        if self.is_rail() and current is not None:
+            # Only the picked mask's rows are listed; each has its own height.
+            items = [current, *(current.child(i) for i in range(current.childCount()))]
+            lst.setFixedHeight(4 + sum(
+                max(lst.visualItemRect(it).height(), self._MASK_ICON_BOX) for it in items[:9]
+            ))
+            return
         if row_h <= 0:
             row_h = self._MASK_ICON_BOX + 8
         shown = min(rows, 8)
@@ -8005,7 +8093,7 @@ class ImageAdjustPanelWidget(QWidget):
                 parent.setExpanded(True)
                 self._mask_list.setCurrentItem(parent.child(comp_index))
 
-    def _open_create_new_mask_menu(self) -> None:
+    def _open_create_new_mask_menu(self, pos=None) -> None:
         """Lightroom-style '+ New Mask' popover menu shown when >=1 mask already exists."""
         from raw_ai_masks import ai_masks_enabled
 
@@ -8056,7 +8144,9 @@ class ImageAdjustPanelWidget(QWidget):
             if kind in buttons:
                 _add_item(kind, label)
 
-        menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        if not isinstance(pos, QPoint):
+            pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
+        menu.exec(pos)
 
     def _open_mask_component_menu(self, blend: str, anchor: QPushButton) -> None:
         idx = self.active_mask_index()
@@ -8424,7 +8514,7 @@ class ImageAdjustPanelWidget(QWidget):
                 self._mask_block = False
         self.mask_coverage_changed.emit()
 
-    def _mask_row_icon(self, layer):
+    def _mask_row_icon(self, layer, box: int | None = None):
         """The mask's actual shape, white on black, for its row.
 
         A row that says "Mask 3" tells you nothing about which region it
@@ -8446,7 +8536,7 @@ class ImageAdjustPanelWidget(QWidget):
         try:
             import numpy as np
 
-            box = self._MASK_ICON_BOX
+            box = box or self._MASK_ICON_BOX
             h, w = layer.alpha.shape[:2]
             if h < 1 or w < 1:
                 return None
@@ -8475,7 +8565,7 @@ class ImageAdjustPanelWidget(QWidget):
 
             # Bounded: a long session editing many photos would otherwise keep
             # every mask thumbnail it has ever drawn.
-            if len(cache) > 64:
+            if len(cache) > 128:
                 cache.clear()
             cache[key] = icon
             return icon
@@ -8926,6 +9016,7 @@ class ImageAdjustPanelWidget(QWidget):
             amt_sl.setEnabled(has_layer)
         for slider in (*self._mask_sliders.values(), *self._mask_edge_sliders.values()):
             slider.setEnabled(has_layer)
+        self._sync_mask_strip()
         # A paint or erase brush with no mask has nothing to act on. AI
         # Selection does: it creates its own mask from the click. Disarming it
         # here meant that a click which found nothing -- which adds no layer --
@@ -9174,6 +9265,7 @@ class ImageAdjustPanelWidget(QWidget):
             item.setIcon(0, icon)
         finally:
             self._mask_block = False
+        self._sync_mask_strip()
 
     def _on_mask_invert_toggled(self, checked: bool) -> None:
         if self._mask_block:
@@ -9199,6 +9291,7 @@ class ImageAdjustPanelWidget(QWidget):
                     item.setIcon(0, icon)
             finally:
                 self._mask_block = False
+        self._sync_mask_strip()
         self._emit_preview_and_save()
         # Invert changes coverage, not just the render, so the overlay has to
         # be rebuilt too -- _emit_preview_and_save only re-renders the photo.
@@ -9213,6 +9306,7 @@ class ImageAdjustPanelWidget(QWidget):
             return
         layer.enabled = bool(checked)
         layer.touch()
+        self._sync_mask_strip()
         self._emit_preview_and_save()
 
     def _mask_row_is_inverted(self, index: int) -> bool:
@@ -9265,7 +9359,7 @@ class ImageAdjustPanelWidget(QWidget):
         self._mask_edge_sliders: Dict[str, QSlider] = {}
         self._mask_edge_labels: Dict[str, QLabel] = {}
         for field, label, lo, hi, tip in self._MASK_EDGE_SPECS:
-            row = QHBoxLayout()
+            row = SliderRow()
             row.setSpacing(6)
             name = QLabel(label)
             name.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")

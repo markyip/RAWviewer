@@ -18,6 +18,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+# How the Adjust panel is laid out (rawviewer_ui.adjust_rail). The key sits next
+# to "adjust/dock", the side of the photo, which every layout shares.
+ADJUST_LAYOUT_SETTINGS_KEY = "adjust/layout"
+ADJUST_LAYOUT_CLASSIC = "classic"
+ADJUST_LAYOUT_RAIL = "rail"
+ADJUST_LAYOUT_FLOATING = "floating"
+ADJUST_LAYOUT_DEFAULT = ADJUST_LAYOUT_FLOATING
+ADJUST_LAYOUTS = (
+    (ADJUST_LAYOUT_FLOATING, "Icons, floating over the photo"),
+    (ADJUST_LAYOUT_RAIL, "Icons, beside the photo"),
+    (ADJUST_LAYOUT_CLASSIC, "Classic list"),
+)
+
+
+def normalize_adjust_layout(value: Any) -> str:
+    mode = str(value or "").strip().lower()
+    return mode if mode in {k for k, _ in ADJUST_LAYOUTS} else ADJUST_LAYOUT_DEFAULT
+
+
 # Default preference values (single source of truth).
 DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     # General
@@ -25,6 +44,7 @@ DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     "restore_session": True,
     "use_embedded_jpeg_workflow": True,
     "adjust_maximize_brightness": True,
+    "adjust_layout": ADJUST_LAYOUT_DEFAULT,
     "composition_grid_mode": "off",
     "auto_check_updates": True,
     # Gallery & Workflow
@@ -146,6 +166,7 @@ def load_app_settings(settings) -> Dict[str, Any]:
     out["adjust_maximize_brightness"] = _to_bool(
         _get("adjust_maximize_brightness", True), True
     )
+    out["adjust_layout"] = normalize_adjust_layout(_get(ADJUST_LAYOUT_SETTINGS_KEY, ""))
     grid = str(_get("composition_grid_mode", "off") or "off").strip().lower()
     if grid == "golden_spiral":
         grid = "golden"
@@ -207,6 +228,7 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
     merged["adjust_maximize_brightness"] = _to_bool(
         merged["adjust_maximize_brightness"], True
     )
+    merged["adjust_layout"] = normalize_adjust_layout(merged["adjust_layout"])
     merged["auto_check_updates"] = _to_bool(merged["auto_check_updates"], True)
     merged["burst_gap_seconds"] = _to_float(
         merged["burst_gap_seconds"], 1.0, lo=0.1, hi=15.0
@@ -254,6 +276,7 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
         settings.setValue(
             "adjust_maximize_brightness", merged["adjust_maximize_brightness"]
         )
+        settings.setValue(ADJUST_LAYOUT_SETTINGS_KEY, merged["adjust_layout"])
         settings.setValue("composition_grid_mode", merged["composition_grid_mode"])
         settings.setValue("prefs/auto_check_updates", merged["auto_check_updates"])
         if merged["auto_check_updates"]:

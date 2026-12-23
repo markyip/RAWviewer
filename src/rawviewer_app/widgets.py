@@ -1797,9 +1797,12 @@ class SingleImageViewOverlay(QWidget):
         if panel is None or not panel.isVisible():
             return
         pw, ph = self.width(), self.height()
-        aw, ah = panel.width(), panel.height()
         if pw < 1 or ph < 1:
             return
+        if hasattr(panel, "floating_size"):
+            gap = 2 * self._HIST_MARGIN
+            panel.resize(panel.floating_size(pw - gap, ph - gap))
+        aw, ah = panel.width(), panel.height()
         if not self._adj_user_placed:
             dock = "right"
             viewer = getattr(self, "_viewer", None)
@@ -1821,6 +1824,19 @@ class SingleImageViewOverlay(QWidget):
             y = min(max(0, panel.y()), max(0, ph - ah))
             panel.move(x, y)
         panel.raise_()
+
+    def set_adjust_widget(self, panel) -> None:
+        """Take the Adjust panel in as a floating card, or let it go (None)."""
+        self._adj = panel
+        if panel is not None and panel.parentWidget() is not self:
+            shown = not panel.isHidden()
+            panel.setParent(self)  # hides it
+            panel.setVisible(shown)
+
+    def snap_adjust(self) -> None:
+        """Back to its place at the docked side."""
+        self._adj_user_placed = False
+        self._layout_adjust()
 
     def mark_adjust_user_moved(self):
         self._adj_user_placed = True

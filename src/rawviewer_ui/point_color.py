@@ -13,6 +13,7 @@ from raw_color_grade import (
     slot_swatch_rgb,
 )
 import theme
+from rawviewer_ui.adjust_rail import SliderRow
 
 _ROWS = (
     ("HueShift", "Hue", -100, 100, 0),
@@ -88,7 +89,7 @@ class PointColorWidget(QWidget):
         rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(6)
         for field, label, lo, hi, default in _ROWS:
-            line = QHBoxLayout()
+            line = SliderRow()
             line.setSpacing(6)
             name = QLabel(label)
             name.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")

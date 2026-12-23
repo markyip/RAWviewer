@@ -346,6 +346,110 @@ def _draw_glyph(p: QPainter, name: str, color: QColor) -> None:
         p.drawRoundedRect(QRectF(3.8, 4.2, 8.4, 9.2), 1.4, 1.4)
         p.drawRoundedRect(QRectF(6.0, 2.6, 4.0, 2.2), 0.8, 0.8)
 
+    elif name == "tool_light":
+        p.drawEllipse(QPointF(8.0, 8.0), 2.7, 2.7)
+        for i in range(8):
+            a = i * math.pi / 4
+            c, sn = math.cos(a), math.sin(a)
+            p.drawLine(QPointF(8 + 4.7 * c, 8 + 4.7 * sn), QPointF(8 + 6.1 * c, 8 + 6.1 * sn))
+
+    elif name == "tool_color":
+        # Thermometer: white balance
+        p.drawRoundedRect(QRectF(5.6, 1.9, 3.2, 8.6), 1.6, 1.6)
+        p.setBrush(QBrush(color))
+        p.drawEllipse(QPointF(7.2, 11.6), 2.1, 2.1)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for y in (3.8, 6.2, 8.6):
+            p.drawLine(QPointF(11.0, y), QPointF(12.8, y))
+
+    elif name == "tool_curve":
+        p.drawRoundedRect(QRectF(2.2, 2.2, 11.6, 11.6), 1.6, 1.6)
+        path = QPainterPath(QPointF(4.4, 11.6))
+        path.cubicTo(QPointF(7.4, 11.4), QPointF(8.4, 4.8), QPointF(11.6, 4.4))
+        p.drawPath(path)
+
+    elif name == "tool_mixer":
+        # Three faders at different heights
+        for x, y in ((3.8, 9.8), (8.0, 5.4), (12.2, 8.6)):
+            p.drawLine(QPointF(x, 2.6), QPointF(x, y - 1.6))
+            p.drawLine(QPointF(x, y + 1.6), QPointF(x, 13.4))
+            p.drawEllipse(QPointF(x, y), 1.5, 1.5)
+
+    elif name == "tool_grade":
+        # Three overlapping wheels: shadows, midtones, highlights
+        p.drawEllipse(QPointF(8.0, 5.7), 3.3, 3.3)
+        p.drawEllipse(QPointF(5.7, 9.9), 3.3, 3.3)
+        p.drawEllipse(QPointF(10.3, 9.9), 3.3, 3.3)
+
+    elif name == "tool_detail":
+        path = QPainterPath(QPointF(8.0, 2.8))
+        path.lineTo(13.8, 13.0)
+        path.lineTo(2.2, 13.0)
+        path.closeSubpath()
+        p.drawPath(path)
+
+    elif name == "tool_effects":
+        for cx, cy, r in ((6.4, 8.8, 4.4), (12.2, 4.0, 2.1)):
+            path = QPainterPath(QPointF(cx, cy - r))
+            path.quadTo(QPointF(cx, cy), QPointF(cx + r, cy))
+            path.quadTo(QPointF(cx, cy), QPointF(cx, cy + r))
+            path.quadTo(QPointF(cx, cy), QPointF(cx - r, cy))
+            path.quadTo(QPointF(cx, cy), QPointF(cx, cy - r))
+            p.drawPath(path)
+
+    elif name == "tool_crop":
+        p.drawLine(QPointF(4.6, 1.8), QPointF(4.6, 11.4))
+        p.drawLine(QPointF(4.6, 11.4), QPointF(14.2, 11.4))
+        p.drawLine(QPointF(1.8, 4.6), QPointF(11.4, 4.6))
+        p.drawLine(QPointF(11.4, 4.6), QPointF(11.4, 14.2))
+
+    elif name == "tool_local":
+        _draw_glyph(p, "brush", color)
+
+    elif name == "tool_masks":
+        pen.setDashPattern([1.6, 2.0])
+        p.setPen(pen)
+        p.drawEllipse(QPointF(8.0, 8.0), 5.8, 5.8)
+
+    elif name == "tool_looks":
+        # A stack of prints
+        p.drawRoundedRect(QRectF(2.2, 5.0, 8.8, 8.8), 1.4, 1.4)
+        path = QPainterPath(QPointF(5.0, 2.4))
+        path.lineTo(12.0, 2.4)
+        path.quadTo(QPointF(13.8, 2.4), QPointF(13.8, 4.2))
+        path.lineTo(13.8, 11.0)
+        p.drawPath(path)
+
+    elif name == "tool_favorites":
+        path = QPainterPath()
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5
+            r = 6.2 if i % 2 == 0 else 2.7
+            pt = QPointF(8 + r * math.cos(a), 8.5 + r * math.sin(a))
+            path.moveTo(pt) if i == 0 else path.lineTo(pt)
+        path.closeSubpath()
+        p.drawPath(path)
+
+    elif name in ("undo", "redo"):
+        # An arrow that turns back (or on)
+        if name == "redo":
+            p.translate(16.0, 0.0)
+            p.scale(-1.0, 1.0)
+        path = QPainterPath(QPointF(3.0, 6.2))
+        path.lineTo(QPointF(9.4, 6.2))
+        path.cubicTo(QPointF(14.0, 6.2), QPointF(14.0, 12.8), QPointF(9.4, 12.8))
+        path.lineTo(QPointF(6.0, 12.8))
+        p.drawPath(path)
+        p.drawLine(QPointF(3.0, 6.2), QPointF(5.8, 3.4))
+        p.drawLine(QPointF(3.0, 6.2), QPointF(5.8, 9.0))
+
+    elif name == "float":
+        # A card lifted off its frame
+        p.drawRoundedRect(QRectF(2.2, 2.8, 11.6, 10.4), 1.6, 1.6)
+        p.setBrush(QBrush(color))
+        p.drawRoundedRect(QRectF(8.6, 5.0, 3.0, 6.0), 0.6, 0.6)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
     else:
         # Clean neutral dot fallback
         p.drawEllipse(QPointF(8.0, 8.0), 3.6, 3.6)
