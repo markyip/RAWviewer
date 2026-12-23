@@ -183,10 +183,10 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
             ],
             ctypes.c_int32,
         ),
-        "rv_hsl_adjust_f32": (
+        "rv_color_mixer_f32": (
             [
                 c_f32_p, c_f32_p, ctypes.c_size_t,
-                c_f32_p, ctypes.c_size_t, ctypes.c_uint32,
+                c_f32_p, ctypes.c_size_t, ctypes.c_float, ctypes.c_uint32,
             ],
             ctypes.c_int32,
         ),
@@ -773,19 +773,20 @@ def rust_vignette_f32(
     return out if rc == 0 else None
 
 
-def rust_hsl_adjust_f32(
+def rust_color_mixer_f32(
     rgb: np.ndarray,
     bands: np.ndarray,
+    grey_sat: float,
     *,
     n_threads: int = 0,
 ) -> Optional[np.ndarray]:
     lib = get_rust_core()
-    fn = getattr(lib, "rv_hsl_adjust_f32", None) if lib is not None else None
+    fn = getattr(lib, "rv_color_mixer_f32", None) if lib is not None else None
     if fn is None or rgb.ndim != 3 or rgb.shape[2] != 3:
         return None
     src = np.ascontiguousarray(rgb, dtype=np.float32)
     b = np.ascontiguousarray(bands, dtype=np.float32)
-    if b.ndim != 2 or b.shape[1] != 5 or b.shape[0] == 0:
+    if b.ndim != 2 or b.shape[1] != 6 or b.shape[0] == 0:
         return None
     out = np.empty_like(src)
     rc = fn(
@@ -794,6 +795,7 @@ def rust_hsl_adjust_f32(
         int(src.shape[0] * src.shape[1]),
         b.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
         int(b.shape[0]),
+        float(grey_sat),
         _effective_threads(n_threads),
     )
     return out if rc == 0 else None

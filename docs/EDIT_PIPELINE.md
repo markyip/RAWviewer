@@ -480,6 +480,15 @@ UI: color dropdown + three sliders; per-color values cached when switching color
 `_SHOW_HSL_UI = True`. Float32 HSV scale bug (Performance review #6) is **fixed** —
 H is degrees [0,360], S/V are [0,1]; sliders behave proportionally.
 
+How a band acts (`raw_hsl.py`; Rust `rv_color_mixer_f32`; Android `applyMixer` and its shader,
+which must stay the same):
+
+- Full strength at its own hue, faded out at the neighbouring bands' hues. The eight weights add
+  up to 1 at every hue.
+- Fades in with saturation up to 0.15. A near-grey pixel's hue is mostly noise.
+- Luminance is a gain of up to ±1.5 stops, and brightening rolls off towards white. It used to add
+  or take away a fixed amount, which cut noisy shadows into pure black patches.
+
 ### Creative LUT
 
 | Control | XMP key | Notes |

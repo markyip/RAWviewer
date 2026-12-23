@@ -1166,15 +1166,17 @@ pub unsafe extern "C" fn rv_vignette_f32(
     0
 }
 
-/// Fused RGB -> HSV -> exact active-band HSL adjustments -> RGB in a single pass.
-/// `bands_ptr` is `n_bands * 5` floats: `[center_deg, inv_width, dh_deg, ds_scale, dv_offset]` per active band.
+/// Color Mixer: RGB -> HSV -> weighted band shifts -> RGB in a single pass (raw_hsl.py).
+/// `bands_ptr` is `n_bands * 6` floats per active band: center in degrees, 1/reach below,
+/// 1/reach above, hue shift in degrees, saturation fraction, luminance stops.
 #[no_mangle]
-pub unsafe extern "C" fn rv_hsl_adjust_f32(
+pub unsafe extern "C" fn rv_color_mixer_f32(
     src_ptr: *const f32,
     dst_ptr: *mut f32,
     n_pixels: usize,
     bands_ptr: *const f32,
     n_bands: usize,
+    grey_sat: f32,
     n_threads: u32,
 ) -> i32 {
     if src_ptr.is_null() || dst_ptr.is_null() || bands_ptr.is_null() || n_pixels == 0 || n_bands == 0 {
@@ -1182,19 +1184,8 @@ pub unsafe extern "C" fn rv_hsl_adjust_f32(
     }
     let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
     let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
-    let bands_flat = slice::from_raw_parts(bands_ptr, n_bands * 5);
-    let mut bands = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 16];
-    let nb = n_bands.min(16);
-    for i in 0..nb {
-        let o = i * 5;
-        bands[i] = (
-            bands_flat[o],
-            bands_flat[o + 1],
-            bands_flat[o + 2],
-            bands_flat[o + 3],
-            bands_flat[o + 4],
-        );
-    }
+    let bands_flat = slice::from_raw_parts(bands_ptr, n_bands * 6);
+    let inv_grey = 1.0 / grey_sat.max(1e-6);
 
     let threads = resolve_threads(n_threads, (n_pixels / 16384).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
@@ -1214,27 +1205,25 @@ pub unsafe extern "C" fn rv_hsl_adjust_f32(
                     let (h, sv, v) = rgb_to_hsv_f32(r, g, bl);
                     let mut dh = 0.0f32;
                     let mut ds = 0.0f32;
-                    let mut dv = 0.0f32;
-                    let mut w_sum = 0.0f32;
-
-                    for bi in 0..nb {
-                        let (center, inv_w, bh, bs, bv) = bands[bi];
-                        let d_raw = (h - center).abs();
-                        let d = d_raw.min(360.0 - d_raw);
-                        let t = (1.0 - d * inv_w).clamp(0.0, 1.0);
+                    let mut dl = 0.0f32;
+                    for band in bands_flat.chunks_exact(6) {
+                        let d = (h - band[0] + 180.0).rem_euclid(360.0) - 180.0;
+                        let inv = if d < 0.0 { band[1] } else { band[2] };
+                        let t = 1.0 - d.abs() * inv;
                         if t > 0.0 {
                             let w = t * t * (3.0 - 2.0 * t);
-                            w_sum += w;
-                            dh += w * bh;
-                            ds += w * bs;
-                            dv += w * bv;
+                            dh += w * band[3];
+                            ds += w * band[4];
+                            dl += w * band[5];
                         }
                     }
 
-                    let denom = w_sum.max(1e-6);
-                    let h2 = (h + dh / denom).rem_euclid(360.0);
-                    let s2 = (sv * (1.0 + ds / denom)).clamp(0.0, 1.0);
-                    let v2 = (v + dv / denom).clamp(0.0, 1.0);
+                    let t = (sv * inv_grey).clamp(0.0, 1.0);
+                    let colourful = t * t * (3.0 - 2.0 * t);
+                    let h2 = (h + dh * colourful).rem_euclid(360.0);
+                    let s2 = (sv * (1.0 + ds * colourful)).clamp(0.0, 1.0);
+                    let gain = if dl == 0.0 { 1.0 } else { (dl * colourful).exp2() };
+                    let v2 = v * gain / (1.0 + v * (gain - 1.0).max(0.0));
                     let (ro, go, bo) = hsv_to_rgb_f32(h2, s2, v2);
                     unsafe {
                         *dchunk.get_unchecked_mut(b) = ro.clamp(0.0, 1.0);

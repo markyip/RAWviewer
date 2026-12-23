@@ -20,17 +20,16 @@ HSL_COLOR_NAMES: tuple[str, ...] = (
     "Magenta",
 )
 
-# Hue centers (degrees) and falloff width for smooth bands.
-_HSL_BANDS: tuple[tuple[str, float, float], ...] = (
-    ("Red", 0.0, 42.0),
-    ("Orange", 30.0, 38.0),
-    ("Yellow", 55.0, 40.0),
-    ("Green", 120.0, 50.0),
-    ("Aqua", 175.0, 40.0),
-    ("Blue", 220.0, 45.0),
-    ("Purple", 275.0, 40.0),
-    ("Magenta", 315.0, 45.0),
-)
+# Hue centers (degrees). A band is at full strength at its own center and has faded out
+# at its neighbors' centers; everywhere the eight weights add up to 1.
+_HSL_CENTERS: tuple[float, ...] = (0.0, 30.0, 55.0, 120.0, 175.0, 220.0, 275.0, 315.0)
+
+# A near-grey pixel has no dependable hue: noise alone can make it "blue". The mixer
+# fades in up to this saturation, or it would cut hard-edged patches into shadows.
+_HSL_GREY_SAT = 0.15
+# Luminance +-100, in stops. A proportional change keeps shadows from being cut to black,
+# which taking away a fixed amount of light did.
+_HSL_LUM_STOPS = 1.5
 
 
 _HSV_PACKING_PROBE = None
@@ -110,9 +109,29 @@ def _hue_distance(h: np.ndarray, center: float) -> np.ndarray:
     return np.minimum(d, 360.0 - d)
 
 
-def _band_weight(h: np.ndarray, center: float, width: float) -> np.ndarray:
-    d = _hue_distance(h, center)
-    t = np.clip(1.0 - d / max(width, 1e-3), 0.0, 1.0)
+def _active_bands(adj: dict[str, float]) -> np.ndarray:
+    """Per band in use: center, 1/reach below, 1/reach above, hue degrees, saturation
+    fraction, luminance stops."""
+    n = len(_HSL_CENTERS)
+    bands = []
+    for i, color in enumerate(HSL_COLOR_NAMES):
+        hv, sv, lv = (
+            float(adj.get(f"{kind}Adjustment{color}", 0.0) or 0.0)
+            for kind in ("Hue", "Saturation", "Luminance")
+        )
+        if max(abs(hv), abs(sv), abs(lv)) < 1e-4:
+            continue
+        c = _HSL_CENTERS[i]
+        below = (c - _HSL_CENTERS[i - 1]) % 360.0
+        above = (_HSL_CENTERS[(i + 1) % n] - c) % 360.0
+        bands.append(
+            (c, 1.0 / below, 1.0 / above, hv / 100.0 * 35.0, sv / 100.0, lv / 100.0 * _HSL_LUM_STOPS)
+        )
+    return np.asarray(bands, dtype=np.float32).reshape(-1, 6)
+
+
+def _smooth01(t: np.ndarray) -> np.ndarray:
+    t = np.clip(t, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -120,38 +139,18 @@ def apply_hsl_adjustments(display_linear: np.ndarray, adj: dict[str, float]) -> 
     """Per-color hue / saturation / luminance (Lightroom HSL panel)."""
     if display_linear is None:
         return display_linear
-    active = False
-    for color in HSL_COLOR_NAMES:
-        if any(
-            abs(float(adj.get(f"{kind}Adjustment{color}", 0.0))) > 1e-4
-            for kind in ("Hue", "Saturation", "Luminance")
-        ):
-            active = True
-            break
-    if not active:
+    bands = _active_bands(adj)
+    if not len(bands):
         return display_linear
 
-    # Fast fused Rust path: evaluate exact active bands in registers during a
-    # single multi-threaded RGB -> HSV -> HSL -> RGB pass (zero full-frame temps).
+    # Fused Rust pass (no full-frame temporaries); the NumPy code below is the reference.
     if display_linear.ndim == 3 and display_linear.shape[2] == 3:
         try:
-            from rawviewer_core_bridge import rust_hsl_adjust_f32
+            from rawviewer_core_bridge import rust_color_mixer_f32
 
-            active_bands = []
-            for color, center, width in _HSL_BANDS:
-                hv = float(adj.get(f"HueAdjustment{color}", 0.0))
-                sv = float(adj.get(f"SaturationAdjustment{color}", 0.0))
-                lv = float(adj.get(f"LuminanceAdjustment{color}", 0.0))
-                if abs(hv) < 1e-4 and abs(sv) < 1e-4 and abs(lv) < 1e-4:
-                    continue
-                active_bands.append(
-                    (center, 1.0 / max(width, 1e-3), (hv / 100.0) * 35.0, sv / 100.0, (lv / 100.0) * 0.35)
-                )
-            if active_bands:
-                bands_arr = np.asarray(active_bands, dtype=np.float32)
-                rust_out = rust_hsl_adjust_f32(display_linear, bands_arr)
-                if rust_out is not None:
-                    return rust_out
+            rust_out = rust_color_mixer_f32(display_linear, bands, _HSL_GREY_SAT)
+            if rust_out is not None:
+                return rust_out
         except Exception:
             pass
 
@@ -159,30 +158,18 @@ def apply_hsl_adjustments(display_linear: np.ndarray, adj: dict[str, float]) -> 
     h, s, v = _rgb_to_hsv(rgb)
     dh = np.zeros_like(h)
     ds = np.zeros_like(s)
-    dv = np.zeros_like(v)
-    w_sum = np.zeros_like(h)
+    dl = np.zeros_like(v)
+    for center, inv_below, inv_above, bh, bs, bl in bands:
+        d = (h - center + 180.0) % 360.0 - 180.0
+        w = _smooth01(1.0 - np.abs(d) * np.where(d < 0.0, inv_below, inv_above))
+        dh += w * bh
+        ds += w * bs
+        dl += w * bl
 
-    for color, center, width in _HSL_BANDS:
-        hue_k = f"HueAdjustment{color}"
-        sat_k = f"SaturationAdjustment{color}"
-        lum_k = f"LuminanceAdjustment{color}"
-        hv = float(adj.get(hue_k, 0.0))
-        sv = float(adj.get(sat_k, 0.0))
-        lv = float(adj.get(lum_k, 0.0))
-        if abs(hv) < 1e-4 and abs(sv) < 1e-4 and abs(lv) < 1e-4:
-            continue
-        w = _band_weight(h, center, width)
-        w_sum += w
-        dh += w * (hv / 100.0) * 35.0
-        ds += w * (sv / 100.0)
-        dv += w * (lv / 100.0) * 0.35
-
-    w_sum = np.maximum(w_sum, 1e-6)
-    dh = dh / w_sum
-    ds = ds / w_sum
-    dv = dv / w_sum
-
-    h = (h + dh) % 360.0
-    s = np.clip(s * (1.0 + ds), 0.0, 1.0)
-    v = np.clip(v + dv, 0.0, 1.0)
+    colourful = _smooth01(s / _HSL_GREY_SAT)
+    h = (h + dh * colourful) % 360.0
+    s = np.clip(s * (1.0 + ds * colourful), 0.0, 1.0)
+    gain = np.exp2(dl * colourful)
+    # Brightening rolls off towards white, so bright areas keep their detail.
+    v = v * gain / (1.0 + v * np.maximum(gain - 1.0, 0.0))
     return _hsv_to_rgb(h, s, v)
