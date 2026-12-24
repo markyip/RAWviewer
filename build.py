@@ -34,6 +34,11 @@ def _build_log(step: str) -> None:
     print(f"[BUILD][{_build_elapsed():.1f}s] {step}")
 
 
+# Python of the installed Windows app. The bundled rawpy wheel is compiled for
+# it, so it must match $AppPython in scripts/libraw/build_libraw_windows.ps1.
+WINDOWS_APP_PYTHON = "3.12"
+
+
 def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -337,17 +342,33 @@ def update_macos_plist(app_path, profile: str = "full"):
         return False
 
 
-def ensure_packaged_libraw() -> bool:
-    """Swap an ARW6-capable LibRaw into the build env's rawpy (Windows).
+def packaged_rawpy_wheel() -> Path | None:
+    """The rawpy wheel built against the pinned LibRaw, or None if not built."""
+    pin_file = REPO_ROOT / "scripts" / "libraw" / "PIN.txt"
+    m = re.search(r"^LibRaw=([0-9a-fA-F]+)", pin_file.read_text(encoding="utf-8"), re.M)
+    if not m:
+        return None
+    tag = "cp" + WINDOWS_APP_PYTHON.replace(".", "")
+    wheel_dir = REPO_ROOT / ".cache" / "libraw_master" / "windows" / "wheels"
+    found = sorted(
+        wheel_dir.glob(f"rawpy-*+rawviewer.{m.group(1)}-{tag}-{tag}-win_amd64.whl"),
+        key=lambda p: p.stat().st_mtime,
+    )
+    return found[-1] if found else None
 
-    Stock rawpy 0.27 wheels ship LibRaw 0.22.1, which cannot open some newer
-    Sony ARWs (e.g. ILCE-7M5). Official packaging builds LibRaw from
-    ``third_party/LibRaw`` and replaces ``raw_r.dll``. macOS uses
+
+def ensure_packaged_libraw() -> bool:
+    """Build the rawpy wheel the Windows installer ships.
+
+    Stock rawpy wheels ship LibRaw 0.22, which cannot open some newer Sony
+    ARWs (e.g. ILCE-7M5) or Nikon HE/HE*. Setup.exe does not contain rawpy: the
+    installed app gets it through pixi, so the wheel is bundled and the
+    installer's pixi manifests point at it. macOS uses
     ``scripts/libraw/build_libraw_openmp.sh`` via ``build_macos.sh`` instead.
-    Skip with ``RAWVIEWER_LIBRAW_SKIP=1``.
+    Skip with ``RAWVIEWER_LIBRAW_SKIP=1`` (installs the stock PyPI wheel).
     """
     if _env_flag("RAWVIEWER_LIBRAW_SKIP"):
-        print("[INFO] RAWVIEWER_LIBRAW_SKIP=1 — using stock rawpy LibRaw.")
+        print("[WARN] RAWVIEWER_LIBRAW_SKIP=1 — installs will get stock rawpy and its older LibRaw.")
         return True
     if platform.system() != "Windows":
         return True
@@ -362,7 +383,7 @@ def ensure_packaged_libraw() -> bool:
         print("  Run: git submodule update --init --recursive")
         return False
 
-    _build_log("Installing packaged LibRaw (ARW6) into rawpy...")
+    _build_log("Building the rawpy wheel with the pinned LibRaw...")
     cmd = [
         "powershell",
         "-NoProfile",
@@ -370,8 +391,6 @@ def ensure_packaged_libraw() -> bool:
         "Bypass",
         "-File",
         str(script),
-        "-PythonExe",
-        sys.executable,
     ]
     # Reuse a previously bootstrapped vcpkg under .cache when present.
     print(f"[INFO] {' '.join(cmd)}")
@@ -384,7 +403,11 @@ def ensure_packaged_libraw() -> bool:
         print(f"[ERROR] LibRaw packaging failed (exit {completed.returncode}).")
         print("  See scripts/libraw/README.md")
         return False
-    _build_log("Packaged LibRaw installed.")
+    wheel = packaged_rawpy_wheel()
+    if wheel is None:
+        print("[ERROR] LibRaw build finished but left no rawpy wheel.")
+        return False
+    _build_log(f"Packaged rawpy ready: {wheel.name}")
     return True
 
 
@@ -513,7 +536,25 @@ def _darwin_preflight_pyexiv2_import() -> None:
         sys.exit(1)
 
 
-def _prepare_windows_pixi_manifest(accel: str, *, profile: str = "full") -> Path:
+def _use_bundled_rawpy(manifest: str, wheel_name: str) -> str:
+    """Point a Windows pixi manifest at the rawpy wheel shipped in ``wheels/``.
+
+    Goes in the win-64 tables, which override the general ones: pixi solves
+    every platform in the manifest, and the wheel fits only Windows.
+    """
+    header = "[target.win-64.pypi-dependencies]\n"
+    if manifest.count(header) != 1:
+        raise ValueError(f"pixi.toml needs exactly one {header.strip()} table")
+    return manifest.replace(
+        header,
+        f'[target.win-64.dependencies]\npython = "{WINDOWS_APP_PYTHON}.*"\n\n'
+        f'{header}rawpy = {{ path = "wheels/{wheel_name}" }}\n',
+    )
+
+
+def _prepare_windows_pixi_manifest(
+    accel: str, *, profile: str = "full", rawpy_wheel: Path | None = None
+) -> Path:
     """
     Create a backend-specific pixi.toml copy for Windows installer payload.
     The bundled bootstrap always copies this file as `pixi.toml`.
@@ -525,6 +566,8 @@ def _prepare_windows_pixi_manifest(accel: str, *, profile: str = "full") -> Path
     """
     src = REPO_ROOT / "pixi.toml"
     raw = src.read_text(encoding="utf-8")
+    if rawpy_wheel is not None:
+        raw = _use_bundled_rawpy(raw, rawpy_wheel.name)
     lite = profile.strip().lower() == "lite"
     if lite:
         kept_lines = []
@@ -1421,10 +1464,9 @@ def main():
         print("[ERROR] Dependency installation failed.")
         sys.exit(1)
 
-    # After rawpy is present (pip or pixi), swap in the packaging LibRaw.
-    # Runs even when RAWVIEWER_BUILD_SKIP_DEPS=1 so incremental builds keep ARW6.
+    # Runs even when RAWVIEWER_BUILD_SKIP_DEPS=1; reuses the cached wheel.
     if not ensure_packaged_libraw():
-        print("[ERROR] Packaged LibRaw install failed.")
+        print("[ERROR] Packaged LibRaw build failed.")
         sys.exit(1)
 
     if platform.system() == "Darwin":
@@ -1638,9 +1680,14 @@ def main():
         build_windows_share_helper()
         
         # Prepare installer pixi.toml variants (CUDA+CuPy, DirectML, Lite).
-        cuda_manifest = _prepare_windows_pixi_manifest("cuda", profile="full")
-        dml_manifest = _prepare_windows_pixi_manifest("directml", profile="full")
-        lite_manifest = _prepare_windows_pixi_manifest("directml", profile="lite")
+        wheel = None if _env_flag("RAWVIEWER_LIBRAW_SKIP") else packaged_rawpy_wheel()
+        if wheel is not None:
+            wheel_str = str(wheel).replace("\\", "/")
+            add_data_args.append(f'--add-data "{wheel_str};wheels"')
+            print(f"[INFO] Bundling rawpy with the pinned LibRaw: {wheel.name}")
+        cuda_manifest = _prepare_windows_pixi_manifest("cuda", profile="full", rawpy_wheel=wheel)
+        dml_manifest = _prepare_windows_pixi_manifest("directml", profile="full", rawpy_wheel=wheel)
+        lite_manifest = _prepare_windows_pixi_manifest("directml", profile="lite", rawpy_wheel=wheel)
         
         cuda_str = str(cuda_manifest).replace("\\", "/")
         dml_str = str(dml_manifest).replace("\\", "/")

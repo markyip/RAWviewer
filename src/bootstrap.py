@@ -693,6 +693,13 @@ class InstallWorker(QObject):
                 manifest_source = os.path.join(BUNDLE_DIR, "pixi.toml")
             shutil.copy2(manifest_source, os.path.join(target_dir, "pixi.toml"))
 
+            # rawpy built with the pinned LibRaw; pixi.toml refers to it by path.
+            wheels_dir = os.path.join(target_dir, "wheels")
+            if os.path.isdir(wheels_dir):
+                shutil.rmtree(wheels_dir)
+            if os.path.isdir(os.path.join(BUNDLE_DIR, "wheels")):
+                shutil.copytree(os.path.join(BUNDLE_DIR, "wheels"), wheels_dir)
+
             # Always clear a previous Pixi env on reinstall: leftover torch+cu124
             # (~2.4 GB+) or a mismatched CuPy/DirectML stack must not linger.
             pixi_env_root = os.path.join(target_dir, ".pixi")

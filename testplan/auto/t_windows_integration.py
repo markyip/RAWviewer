@@ -14,6 +14,7 @@
 
 import os
 import sys
+from pathlib import Path
 import types
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -222,6 +223,31 @@ def main() -> int:
     except ImportError:
         check("Windows CI workflow present", os.path.isfile(wf))
     del app
+    # Installer ships rawpy built with the pinned LibRaw, in every edition.
+    import tomllib
+
+    fake = Path("rawpy-0.28.0+rawviewer.abc123-cp312-cp312-win_amd64.whl")
+    for accel, profile in (("cuda", "full"), ("directml", "full"), ("directml", "lite")):
+        manifest = tomllib.loads(
+            B._prepare_windows_pixi_manifest(accel, profile=profile, rawpy_wheel=fake).read_text(encoding="utf-8")
+        )
+        win = manifest["target"]["win-64"]
+        check(
+            f"{accel}/{profile} manifest installs the bundled rawpy",
+            win["pypi-dependencies"].get("rawpy") == {"path": f"wheels/{fake.name}"},
+            str(win["pypi-dependencies"].get("rawpy")),
+        )
+        check(
+            f"{accel}/{profile} manifest pins the wheel's Python",
+            win["dependencies"]["python"] == f"{B.WINDOWS_APP_PYTHON}.*",
+        )
+    ps1 = open(os.path.join(ROOT, "scripts", "libraw", "build_libraw_windows.ps1"), encoding="utf-8").read()
+    check("wheel script targets the same Python", f'$AppPython = "{B.WINDOWS_APP_PYTHON}"' in ps1)
+    check(
+        "setup copies wheels/ before pixi install",
+        0 < bs.find('os.path.join(BUNDLE_DIR, "wheels"), wheels_dir)') < bs.find('[pixi_exe, "install", "-v"]'),
+    )
+
     print(f"\n{len(FAILURES)} failure(s)")
     return 1 if FAILURES else 0
 
