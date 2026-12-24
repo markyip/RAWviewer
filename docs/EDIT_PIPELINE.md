@@ -1,15 +1,11 @@
-# Edit Pipeline — Adjust Panel, Metadata & Roadmap
+# Edit Pipeline — Adjust Panel and Metadata
 
-**Status:** Implemented (v2.5+ dev branch)  
-**Toggle:** **E** in single-image view (RAW/DNG)  
-**Tests:** `PYTHONPATH=src python3 scripts/test/phase_develop_adjust_linear.py`
+**Toggle:** **E** in single-image view (RAW, DNG, JPEG, HEIC, TIFF)  
+**Tests:** `PYTHONPATH=src pixi run python scripts/test/phase_develop_adjust_linear.py` and `testplan/run_all.sh`
 
-> Renamed from `ADJUST_LINEAR_PIPELINE.md` (2026-07-04) — the scene-linear
-> tone/color pipeline below is still the core of this doc, but it now also
-> tracks feasibility investigations for adjacent editor features (rating/XMP
-> compatibility, geometry/perspective tools, local/masked adjustments) that
-> don't belong in the pipeline itself. See the **Roadmap investigations**
-> section near the end for those.
+The pipeline itself, the panel, export and the sidecar. Masks have their own guide,
+[instruction.md](instruction.md); the Rust parts and their timings are in
+[RUST_MIGRATION_AND_PERF_REVIEW.md](RUST_MIGRATION_AND_PERF_REVIEW.md).
 
 ## Goal
 
@@ -21,11 +17,11 @@ Replace **8-bit sRGB / gamma-space** adjust preview with a **scene-linear** pipe
 
 | Area | Status | Notes |
 |------|--------|-------|
-| Scene-linear decode (fast EA / AHD fallback, 16-bit) | Done | Half-res working preview (RAM-tier long-edge cap on ≤16 GB); full-res export; `user_wb` stays on fast path (see Performance review #25). Full-res may reuse the browse unpack + Plus CUDA demosaic (`edit_gpu_policy.py`) |
+| Scene-linear decode (fast EA / AHD fallback, 16-bit) | Done | Half-res working preview (RAM-tier long-edge cap on ≤16 GB); full-res export; `user_wb` stays on fast path (see Performance review #25). Full-res may reuse the browse unpack + CuPy demosaic (`edit_gpu_policy.py`) |
 | PV2012 tone (ProcessVersion 11.0) | Done | Contrast / Whites / Blacks + curves in perceptual space; live Highlights/Shadows are scene-linear regional gain; live-drag uses `preview_lite` (#26) |
 | Point tone curve UI | Done | `tone_curve_widget.py`; `_SHOW_TONE_CURVE_UI = True` in panel (re-enabled 2026-07-04) |
 | Parametric tone regions | Done | PV Shad / Dark / Light / High (same flag); monotonicity bug fixed before re-enabling (see Performance review #14) |
-| HSL (8 colors) | Done | UI on (`_SHOW_HSL_UI = True`); float32 HSV scale fixed (Performance review #6) |
+| Color Mixer (HSL, 8 colors) | Done | `raw_hsl.py`; see [HSL / Color Mixer](#hsl--color-mixer) |
 | Creative LUT (.cube, .3dl, HaldCLUT .png) | Done | Managed library + amount; display-stage apply (`raw_lut.py`). Other formats are converted to `.cube` on import |
 | Color Grading / Point Color / Texture / Grain | Done | `raw_color_grade.py`, `raw_detail_enhance.py`, `raw_effects.py`; Rust kernels with NumPy fallback (`t_rust_effect_kernels.py`) |
 | Film negative | Done | Per-channel density between two measured ends, stored with the photo (`film_negative.py`) |
@@ -36,13 +32,13 @@ Replace **8-bit sRGB / gamma-space** adjust preview with a **scene-linear** pipe
 | Recovery baseline | Legacy | UI removed 2026-07; flag still honored if present in adj dict |
 | Recovery ↔ Adjust UX | Done | P blocked while Adjust open |
 | Recovery slider hints | Done | Shadows +40 / Highlights −35 when recovery flag on |
-| Multi-format export | Done | TIFF16 / JPEG / WebP baked only — DNG options removed (see Export formats) |
+| Multi-format export | Done | TIFF16 / JPEG / WebP with the edit baked in; linear DNG for AI-denoised RAW (see Export formats) |
 | XMP sidecar I/O | Done | Basic + tone curve + HSL; as-shot Temp |
 | Background preview worker | Done | 80 ms throttle; generation merge; uint8 encode guard |
 | sRGB encode LUT | Done | `_encode_srgb8`/`_encode_srgb16` use a precomputed LUT instead of per-pixel `np.power`; ~2.7× faster (see Performance review) |
 | Saturation / Vibrance color fix | Done | Now scales HSV S in gamma-encoded space via a LUT round-trip, not additive chroma in scene-linear space (see Performance review) |
 | Gallery "edited" badge | Done | Lightweight pencil badge on RAW tiles with a saved XMP sidecar |
-| Gallery / browse edited pixels | Partial | On Adjust save, bake editor render into thumb/grid/preview cache (aligned with panel). Default browse still does **not** re-run `SIDECAR_ADJUST` per tile. Companion JPEGs never get RAW XMP. |
+| Gallery / browse edited pixels | Done | Saving in Adjust bakes the editor's own render into the thumbnail, grid and preview caches; edited photos this Mac or PC has not opened in Adjust are baked in the background (`cold_edited_tile_regen.py`). Companion JPEGs never get the RAW's XMP |
 | Creative LUT UI | Done | Drag-drop `.cube` / `.3dl` / HaldCLUT `.png` + manage list + amount in Adjust panel |
 | White balance dropper | Done | Small icon-only button inline in Temperature row; click a neutral area to solve Temperature/Tint (GPU single-view only) |
 | Compare with original (split view) | Done | Icon-only toggle in panel header; draggable divider shows original (left) vs live edited (right) over the same `GpuImageView` — see Compare with original section (2026-07-05) |
@@ -54,10 +50,10 @@ Replace **8-bit sRGB / gamma-space** adjust preview with a **scene-linear** pipe
 | Dodge/Burn Effect Strength | Done | `DodgeBurnStrength` stops separate from Brush Flow |
 | XMP presets | Done | Managed `.xmp` library (import/apply/remove), same chrome as Creative LUT (`raw_xmp_presets.py`) |
 | Adjust zoom vs lite preview | Done | Zoomed-in view keeps settle buffer; Fit uses the adaptive fast-preview edge (ceiling 1600, floor 1024; RAM-tier may shrink that edge) — see Performance review #27 / #29 |
-| GPU vs CPU for Adjust ticks | Done | Live preview / settle stay host OpenCV. GPU is the OpenGL viewport plus Plus CUDA **full-res** demosaic (browse + export base). See GPU vs CPU below |
+| GPU vs CPU for Adjust ticks | Done | Live preview / settle stay host OpenCV. GPU is the OpenGL viewport plus CuPy **full-res** demosaic on NVIDIA PCs (browse + export base). See GPU vs CPU below |
 | Identity tone-curve = default | Done | `tone_curve_serial_is_active()` so Reset / `is_default` treat `"0,0;255,255"` as unset |
 
-**Not supported:** Lightroom-style radial/gradient/brush masks (beyond dodge/burn), layers. Per-channel RGB tone curves **are** supported (`ToneCurvePV2012Red/Green/Blue`, applied post-encode like LR Standard mode).
+**Masks** (brush, gradients, ranges, AI, face) are applied by `raw_mask_layers.py`; see [instruction.md](instruction.md). **Not supported:** pixel layers, and generative fill ([FEATURE_FEASIBILITY.md](FEATURE_FEASIBILITY.md#content-aware-ai-removal-and-generative-fill)).
 
 ---
 
@@ -71,7 +67,7 @@ RAW file
       • no exp_shift / exp_preserve (those are P-key only)
       • linearize_reconstruct_edit_base: WB max/min gain so midtones match browse
       • half_size=True for live preview (optional RAWVIEWER_EDIT_BASE_MAX_EDGE cap)
-      • full-res for export (peek browse unpack; Plus CUDA demosaic when enabled)
+      • full-res for export (peek browse unpack; CuPy demosaic on NVIDIA PCs)
   → float32 scene-linear (÷ 65535)
   → WB (Temperature / Tint vs as-shot reference)
   → Exposure2012 (linear multiply)
@@ -481,8 +477,7 @@ Eight colors: **Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta**.
 | Luminance | `LuminanceAdjustment{Color}` | −100 … +100 |
 
 UI: color dropdown + three sliders; per-color values cached when switching colors.
-`_SHOW_HSL_UI = True`. Float32 HSV scale bug (Performance review #6) is **fixed** —
-H is degrees [0,360], S/V are [0,1]; sliders behave proportionally.
+H is degrees [0,360], S/V are [0,1].
 
 How a band acts (`raw_hsl.py`; Rust `rv_color_mixer_f32`; Android `applyMixer` and its shader,
 which must stay the same):
@@ -651,19 +646,10 @@ Double-click / Space while Adjust is open **do not** queue
 | 16-bit TIFF (baked) | Full-res AHD + pipeline + optional embedded XMP | Archival / print |
 | JPEG (baked) | 8-bit sRGB, Q=92 | Sharing |
 | WebP (baked) | 8-bit sRGB, Q=88 | Sharing |
+| Linear DNG (AI Denoise menu, RAW only) | Denoised, unedited, scene-linear (`linear_dng.py`) | Editing on in another RAW editor |
 
-**Removed (2026-07-04):** "DNG — copy RAW + XMP settings" and "DNG — baked
-16-bit RGB" were both removed from the export menu — a user reported the
-baked-RGB DNG file could not be opened at all. The RGB-container-DNG approach
-(a plain RGB TIFF with `DNGVersion`/`UniqueCameraModel` tags bolted on, no
-real sensor mosaic/CFA data) was never a real DNG as far as most DNG readers
-are concerned; fixing the Pillow crash that blocked it (Performance review
-#13) made it *write* successfully but did not make the result *openable*.
-Rather than ship a format that produces unopenable files, both DNG options
-were dropped. `export_adjusted_dng_rgb`, `export_raw_with_xmp_settings`,
-`EXPORT_FORMAT_DNG_RGB`, and `EXPORT_FORMAT_DNG_SETTINGS` no longer exist in
-`raw_edit_pipeline.py`. If DNG output is revisited later, it needs a real DNG
-writer (e.g. a proper CFA/mosaic + DNG tag set), not this shortcut.
+**No baked-edit DNG.** An RGB picture in a DNG container was tried and removed in July 2026: other apps
+could not open it.
 
 16-bit TIFF writes via **`tifffile`** (`_write_16bit_rgb_tiff` in
 `raw_edit_pipeline.py`), not Pillow — Pillow's `"RGB"` mode is defined as
@@ -691,7 +677,7 @@ Written on slider / curve release and before export:
 - `crs:ToneCurvePV2012` point list when curve is non-linear
 - `DefringePurpleAmount` / `DefringeGreenAmount` when Defringe > 0
 
-**Important:** `write_xmp_adjustments()` **rewrites** the sidecar with supported global fields only. Lightroom **masks / local adjustments** are lost — back up `.xmp` before saving from RAWviewer.
+`write_xmp_adjustments()` replaces only the fields RAWviewer owns. Lightroom masks, looks, grain and other unknown content stay in the file; see [XMP_COMPATIBILITY.md](XMP_COMPATIBILITY.md).
 
 ---
 
@@ -747,30 +733,16 @@ Written on slider / curve release and before export:
 pipeline already computed on the CPU. It is not a shader rewrite of PV2012,
 masks, bilateral NR, depth blur, or geometry `remap`.
 
-Plus CUDA already GPU-demosaics **full-resolution** RAW (CuPy; optional
-PyTorch CUDA). `finish_linear_edit_base_from_unpacked()` reuses a browse
+On NVIDIA PCs, **full-resolution** RAW is demosaiced on the GPU with CuPy. `finish_linear_edit_base_from_unpacked()` reuses a browse
 unpack so export does not LibRaw-unpack a second time, then calls that same
 `finish_full_decode(prefer_gpu=…)` path. Half-size working bases stay CPU
 2×2 binning — they are unpack-bound; uploading the mosaic for a 2×2 bin
 loses the transfer.
 
 Live Adjust ticks stay on host OpenCV (`adjust_preview_gpu_compute_enabled()`
-returns False): settle must not drift from export, Standard has no torch /
+returns False): settle must not drift from export, the app ships no
 `cv2.cuda`, and the 640 px lite path is already cheaper than a GPU round-trip
 on machines without a discrete CUDA device. Tests: `t_edit_gpu_policy.py`.
-
----
-
-## Recent fixes (dev branch)
-
-| Issue | Fix |
-|-------|-----|
-| Recovery look + P preview conflict | Adjust open disables P; P blocked while Adjust visible |
-| Recovery tone resolution | Tone map at 2048 edge, upsample to edit-base size |
-| Sharpness → black preview | `float32` bases use linear path; float pixmap encode via `_encode_srgb8` |
-| Unsharp halos / blow-out | Detail stage clips display-linear to [0, 1] |
-| Shortcut focus stolen by panel | `NoFocus` on widgets; `GpuImageView` routes shortcuts |
-| Value numbers invisible on dark card | Default readout color `#90CAF9` |
 
 ---
 
@@ -787,7 +759,7 @@ on machines without a discrete CUDA device. Tests: `t_edit_gpu_policy.py`.
    area — Temperature/Tint update and the area turns neutral; Esc cancels an armed
    pick without sampling
 9. Save an edit, switch to gallery — the edited file's tile shows the pencil badge
-   (top-right corner); tile pixels stay the unedited thumbnail (see Gallery integration)
+   (top-right corner) and shows the edited picture (see Gallery integration)
 10. **Defringe** on a purple/green fringed edge (e.g. a backlit branch) — halo shrinks;
     a solid purple/green subject elsewhere in frame (flower, foliage) is not desaturated
 11. **Blacks** right (+) lifts/lightens shadows, left (−) crushes them; **Whites** right (+)
@@ -807,153 +779,66 @@ on machines without a discrete CUDA device. Tests: `t_edit_gpu_policy.py`.
 17. **Tone curve** — drag a point on the graph, and PV Shad/Dark/Light/High
     past ~50 in either direction — no banding/reversed local contrast anywhere
     on the curve
-18. `PYTHONPATH=src python3 scripts/test/phase_develop_adjust_linear.py`
-19. **Compare** toggle (panel header, split-view icon) — split view appears with
+18. **Compare** toggle (panel header, split-view icon) — split view appears with
     original on the left, edited on the right; drag the divider anywhere across
     the image and it tracks the cursor; adjust a slider while comparing — only
     the edited (right) side updates; toggle off — split view disappears cleanly
-20. **Lens correction** toggle — hidden on a file with no matching lens profile
+19. **Lens correction** toggle — hidden on a file with no matching lens profile
     (check with an unusual/manual lens); shown on a file with a recognized
     camera+lens; toggling on visibly corrects barrel/pincushion distortion and
     re-decodes (brief status message); exported file reflects the same toggle
     state as the preview
-21. `PYTHONPATH=src pixi run python3 scripts/test/phase_develop_adjust_linear.py`
+20. `PYTHONPATH=src pixi run python3 scripts/test/phase_develop_adjust_linear.py`
     (run via pixi specifically — the lens-correction tests need `lensfunpy`)
-22. Drag a bipolar slider (e.g. **Exposure**) both directions — fill grows
+21. Drag a bipolar slider (e.g. **Exposure**) both directions — fill grows
     from the center, not the left edge; at exactly the default value, no
     fill shows at all. Drag a unipolar slider (**Sharpness**) — fill grows
     from the left edge as usual. Drag **Temp** — background shows a dim
     blue→orange gradient, fill starts from the as-shot value (not the
     slider's numeric midpoint), and the reference point moves if you switch
     to a file with a different as-shot temperature
-23. **WB dropper button** — click it while the panel is scrolled to any
+22. **WB dropper button** — click it while the panel is scrolled to any
     position; it should toggle (icon highlights, status bar shows the
     "click a neutral area" message, cursor becomes a crosshair) every time,
     not just when the button happens to be positioned somewhere specific
-24. Drag **Contrast** (or **Highlights**/**Shadows**/**Whites**/**Blacks**/the
+23. Drag **Contrast** (or **Highlights**/**Shadows**/**Whites**/**Blacks**/the
     tone curve) on a large RAW file — the preview should visibly track the
     cursor smoothly while dragging (briefly softer detail is expected), then
     snap to full sharpness within roughly a second of releasing
 
-HSL UI is on (`_SHOW_HSL_UI = True`); treat results as experimental until any
-remaining colorspace-scale issues are closed (see Performance review #6).
+---
+
+## Known limitations
+
+- Channel tone curves (R/G/B tabs) follow Lightroom's keys, but were not compared with Lightroom's pictures.
+- Recovery baseline is preview-session state, not persisted in XMP.
+- Lens correction covers distortion only. Lensfun also has vignetting and colour-fringe data, which is not used.
+  Its lens database is CC BY-SA 3.0 and the library LGPLv3.
+- Browse shows original pixels by default (`RAWVIEWER_SIDECAR_ADJUST=0`); saved edits show in Adjust, in the
+  gallery and in the filmstrip. `RAWVIEWER_SIDECAR_ADJUST=1` applies them in browse too (Performance review #25).
+- Undo history is per photo, 50 steps, and is not kept after the app closes. Named versions are.
 
 ---
 
-## Known limitations / future work
+## Gallery / cache integration
 
-See also the ranked table in [`RELEASE_NOTES.md`](../RELEASE_NOTES.md) (v3.0).
+**The edited badge.** A pencil on the tile (`set_gallery_edited()` in `rawviewer_ui/widgets.py`) means the photo
+has saved adjustments. `_is_gallery_path_edited` in `main.py` answers that cheaply, without resolving the as-shot
+temperature for every visible tile.
 
-- HSL UI is visible; treat results as experimental until any remaining
-  colorspace-scale issues are closed (Performance review #6)
-- Channel tone curves (R/G/B tabs) exist in UI; treat parity with Lightroom as ongoing
-- Dodge/burn + interactive crop ship; broader masks (gradient / radial / ML subject)
-  remain future work
-- Recovery baseline is preview-session UI state, not persisted in XMP
-- No DNG export (removed 2026-07-04; see Export formats) — no non-destructive
-  RAW+XMP round-trip or RGB-DNG output until a real DNG writer is built
-- Browse / gallery **default** to original pixels (`RAWVIEWER_SIDECAR_ADJUST=0`);
-  saved XMP edits render in the Adjust panel. Opt in with
-  `RAWVIEWER_SIDECAR_ADJUST=1` (progressive full apply — see Performance review #25).
-  Gallery tiles still show an edited **badge**, not regenerated edited pixels, by default.
+**Edited pictures on the tiles.** On save, `_persist_editor_aligned_browse_caches` puts the frame the editor just
+rendered into the thumbnail, grid and preview caches. That costs a resize and a JPEG encode (about 5–30 ms).
+Photos edited elsewhere, or before this existed, are baked in the background by `cold_edited_tile_regen.py`
+(`RAWVIEWER_COLD_EDITED_TILES=0` turns it off).
 
----
+**Any render outside the Adjust panel must go through `with_camera_match(adj, path)`,** as the tile bake and the MCP
+previews do. Without the photo's Camera Match curve, a RAW comes out about half as bright as the app shows it.
 
-## Gallery / cache integration (2026-07-03)
+**Rules that must hold:**
 
-**Background (updated 2026-07-16):** browse surfaces default to **original**
-pixels (`sidecar_adjustments_enabled()` is off unless
-`RAWVIEWER_SIDECAR_ADJUST=1`). When sidecar apply is opted in, CURRENT full-tier
-loads use `apply_sidecar_progressive()` (preview-sized interim, then full
-memoized apply); PRELOAD/BACKGROUND still skip sidecar so neighbors cannot
-monopolize the worker pool. The gallery grid still does not re-render tile
-pixels through the adjust pipeline by default — see the badge section below.
-
-### Implemented now: lightweight "edited" badge (no pixel re-render)
-
-A small pencil badge (top-right corner of the tile, mirroring the existing
-bottom-right bookmark star / top-left burst-count badges) shows on any gallery
-tile whose file has a saved XMP sidecar — the thumbnail pixels themselves are
-**not** re-rendered through the adjust pipeline.
-
-- `rawviewer_ui/widgets.py` (`ThumbnailLabel`): `_gallery_edited` flag,
-  `set_gallery_edited()`, `_update_edited_badge()` / `_position_edited_badge()` —
-  copied from the existing `_bookmark_badge` trio, same mechanism (child `QLabel`,
-  absolute-positioned, shown/hidden, repositioned in `resizeEvent`).
-- `rawviewer_ui/gallery_view.py` (`JustifiedGallery`): `refresh_gallery_edited_visuals()`
-  mirrors `refresh_gallery_bookmark_visuals()`; also set at tile-build time
-  alongside the existing bookmark/burst badge calls.
-- `main.py`: `_is_gallery_path_edited(file_path)` — the state lookup backing the
-  badge. Deliberately **not** a full `load_adjustments_for_file()` +
-  `is_default_adjustments()` parse (that does EXIF/rawpy calls to resolve
-  as-shot temperature — too heavy to run per visible tile). Instead it checks
-  whether the `.xmp` sidecar file exists at all
-  (`raw_adjustments.resolve_xmp_path` + `os.path.isfile`), which is an exact,
-  filesystem-cheap proxy: `write_xmp_adjustments()` already **deletes** the
-  sidecar when settings return to default (`raw_adjustments.py`), so existence
-  alone means "non-default adjustments saved" — no parsing needed for a hint-only
-  badge. `_on_adjust_panel_editing_finished` calls
-  `_refresh_gallery_bookmark_visuals()` (now also refreshes the edited badge)
-  right after the XMP write, so the badge updates immediately without needing a
-  folder reload.
-- Caveat: a foreign, non-RAWviewer XMP sidecar with no `crs:` adjustment keys
-  (e.g. keywords-only XMP from another tool) would also light the badge — a rare
-  false positive acceptable for a hint-only indicator.
-
-### Deferred for future reference: regenerating the actual edited thumbnail pixels
-
-**Shipped path (2026-07, preferred):** on Adjust save
-(`_on_adjust_panel_editing_finished`), after cache invalidate, bake the
-just-rendered editor frame (`_adjust_last_render`) into thumbnail / grid /
-preview tiers via `_persist_editor_aligned_browse_caches`. Cost is resize +
-JPEG encode only (~5–30ms) — **not** part of Export, and **not** a full
-linear-pipeline re-bake of the embedded JPEG (which diverged from Adjust).
-
-**Hard rules:**
-- RAW-only (`resolve_xmp_path` / badge / bake all gate on `is_raw_file`) so a
-  companion JPEG sharing the RAW basename never receives the RAW's XMP look.
-- Keep `RAWVIEWER_SIDECAR_ADJUST=0` / `RAWVIEWER_EDITED_PREVIEWS=0` as default
-  so cold gallery scroll does not pay per-tile pipeline cost.
-
-**Still open if wanted later:** cold folders that never visited Adjust still
-show embedded JPEG until the next save (or until an optional
-`SIDECAR_ADJUST`/edited-preview opt-in path regenerates tiles). The older
-sketch below remains valid for that opt-in:
-
-1. **Invalidate, don't restructure.** On XMP save
-   (`_on_adjust_panel_editing_finished`, `main.py`, and the export worker's
-   `write_xmp_adjustments_for_file` call) call `image_cache.invalidate_file()`
-   for the `thumbnail`/`grid`/`preview` tiers only — leave the `full_image` tier
-   alone, since `process_full_image()` already re-applies the sidecar on every
-   read of that tier regardless of caching.
-2. **Make thumbnail generation sidecar-aware, but only pay for it when needed.**
-   `UnifiedImageProcessor.process_thumbnail()`
-   (`unified_image_processor.py`) currently never calls
-   `_apply_sidecar_if_needed()`. Add the same call `process_full_image()` already
-   makes, gated by the existing `is_default_adjustments()` early-exit inside
-   `_apply_sidecar_if_needed()` — so files with no saved adjustments (the
-   overwhelming majority) take exactly the same code path as today, and only
-   files with a non-default XMP sidecar pay the extra cost of running the linear
-   pipeline during thumbnail extraction.
-3. **Trigger a refresh, not a rebuild.** After step 1's invalidation, call
-   something like `gallery_justified.request_thumbnail_refresh(file_path)` (new,
-   or reuse the existing `thumbnail_ready` signal path via
-   `image_load_manager`) so only the affected tile re-requests its thumbnail —
-   the pooled/visible-widget model already used for
-   `refresh_gallery_*_visuals()` means this does not require rebuilding the grid.
-4. **Cost/risk to flag before building this:** thumbnail generation for edited
-   files becomes measurably slower (full linear pipeline vs. a JPEG/half-size
-   decode) — acceptable since it is one-time-until-next-edit and scoped to a
-   small subset of files, but should be verified against a folder with many
-   edited RAWs before shipping, to make sure regenerating dozens of edited
-   thumbnails at once (e.g. after a batch XMP edit) doesn't stall the gallery
-   thread pool. The editor-bake path above avoids this cost on the common
-   save-from-Adjust workflow.
-5. **Filmstrip/preload** (`_PRELOAD_NEXT_COUNT`/`_PRELOAD_PREV_COUNT`,
-   `main.py`) only prefetches `{"thumbnail","exif"}` for normal navigation
-   (sidecar-unaware) and `{"exif","full"}` (sidecar-aware) only once zoomed to
-   100% — would need the same treatment as step 2 if this is built, or the
-   filmstrip will show stale previews even after the gallery grid is fixed.
+- RAW only for the badge and the background bake: both check `is_raw_file`, so a companion JPEG with the same name
+  never gets the RAW's look. A JPEG edited by an AI assistant is baked when its sidecar changes.
+- Scrolling the gallery never runs the edit pipeline.
 
 ---
 
@@ -977,487 +862,27 @@ recompute.
 | 8 | `apply_defringe` (`raw_detail_enhance.py`) had no edge/locality gate at all — any pixel whose hue leaned purple/green relative to its own chroma got desaturated, including uniform, unfringed regions, because `fringe / span` is scale-invariant along the purple/green hue axis rather than proportional to cast strength. A uniform purple patch (e.g. a flower petal, no edge anywhere) lost **90% saturation at Defringe=100** with nothing to correct. Separately, `green = g - 0.5*(r+b)` had half the gain of `purple = r+b-2*g` for the same absolute color imbalance — green fringing was flagged as half as severe as equally-strong purple fringing | Uniform purple patch: **90% saturation loss** at Defringe=100 with zero edges present; purple-vs-green raw mask ratio confirmed **exactly 2.00×** at every tested magnitude (d=0.02/0.05/0.10) | **Fixed** — `green` now uses `2*g - r - b` (exact negation of `purple`, so `fringe == \|r + b - 2*g\|`); added `edge_weight` gated on local luminance contrast (same Gaussian-blur trick as clarity/sharpness, sigma=1.5, soft-knee `edge/(edge+0.04)`) so the mask only engages near a real luminance transition. Uniform purple/green patches now measure **0% saturation loss** at Defringe=100; a genuine fringe pixel at a dark/bright edge still loses ~57-75%. 3 new smoke tests added (`test_defringe_*`) |
 | 9 | `raw_pv2012._apply_whites_blacks` had Whites/Blacks **sign-inverted**: `white_pt = 1.0 + w*0.12` / `black_pt = b*0.12` made Blacks+100 *crush* shadows and Whites+100 *darken* highlights — backwards from every reference tool and from this app's own legacy gamma-space implementation of the same named controls, which get the direction right. Affects 100% of PV2012 Whites/Blacks usage, not an edge case | End-to-end test on a shadow/highlight ramp: `Blacks=+100` darkened 0.02→0.01 (should lighten); `Blacks=-100` lightened 0.02→0.060 (should darken); `Whites=+100` darkened 0.9→0.804 (should brighten); legacy path's own Blacks/Whites confirmed correct-direction on the identical test | **Fixed** — signs flipped: `white_pt = 1.0 - w*0.12`, `black_pt = -b*0.12`. Re-verified same ramp now moves in the expected direction both ways |
 | 10 | `raw_pv2012._apply_highlights_shadows`'s shadow-lift branch (`Shadows2012 > 0`) used coefficient 0.42, but the shadow-region weight's slope reaches ~5.85 at y≈0.11 — any coefficient above ~0.17 makes the combined tone curve **locally decreasing** (a real, visible banding/contrast-reversal defect, not just theoretical). First appeared between Shadows=40 and 50. The Recovery-baseline preset hint (`Shadows=+40`) happened to sit just under the threshold; any user manually pushing Shadows past ~45 hit it. `raw_adjustments.py`'s legacy gamma-space duplicate (`_apply_highlights_shadows`/`_apply_masked_luminance_adjust`, still reachable for non-RAW/uint8 images) had the same class of bug and broke even earlier — Shadows=15 already showed violations — because its coefficient (0.55) is shared across three different region-weight shapes (shadow/black/highlight) of very different steepness (worst slopes -12.36 / -29.57 / -1.0 respectively) | PV2012: 50/1999 backward steps at Shadows=100, worst -0.0069, monotonicity break confirmed to start ~Shadows 40-50 (matches the derivative-based safe-coefficient calc `0.17/0.42×100≈40` exactly). Legacy: up to 596/3999 backward steps at Shadows=100, breaking as early as Shadows=15 (7 bad steps) | **Fixed** — PV2012 coefficient reduced 0.42→0.15 (safe margin under the computed 0.17 ceiling); re-verified monotonic at Shadows=100 and at all-sliders-maxed combos. Legacy: `_apply_masked_luminance_adjust` gained a `lift_up_strength` parameter (previously one hardcoded 0.55 shared by all three masks) so Shadow (0.07), Black (0.03), and Highlight/White (default 0.55, already safe) each get a coefficient sized to their own region-weight steepness rather than one value forced down to the strictest case. Re-verified monotonic for both Shadows and Blacks up to their extremes. 4 new smoke tests added (`test_pv2012_shadows_lift_stays_monotonic`, `test_pv2012_whites_blacks_sign_direction`, `test_legacy_gamma_highlights_shadows_stays_monotonic`, `test_legacy_gamma_blacks_stays_monotonic`) |
-
 | 11 | `raw_chroma_denoise.apply_chroma_nlm` (superseded by `apply_chroma_denoise`, see #12) converted Cb/Cr from float to uint8 via a bare `.astype(np.uint8)`, which **truncates toward zero** rather than rounding. Cb/Cr fractional parts are effectively uniformly distributed, so truncation biases both channels ~-0.5 LSB (≈-0.00196 in [0,1]) low on average -- not randomly, systematically, every pixel, every call. The YCbCr→RGB inverse (`R = Y + 1.5748·Cr0`, `G = Y - 0.1873·Cb0 - 0.4681·Cr0`, `B = Y + 1.8556·Cb0`) turns a uniform negative bias in *both* Cb and Cr into less R, less B, and **more G** — a systematic green cast on every image that goes through Chroma NR, reported by a user as "casts a green shade" | Reproduced the bias in isolation (quantize/dequantize Cb+Cr with **zero** actual NLM denoising applied): mean RGB delta on a neutral-gray test image = `[-0.00308, +0.00128, -0.00363]`, reproducible to 4 decimal places across 15 random-noise seeds (not noise-dependent). Matches the predicted truncation bias (`-0.5/255 = -0.00196`) driven through the same inverse-transform coefficients almost exactly | **Fixed** (then superseded) — added `+ 0.5` before both `.astype(np.uint8)` casts (round-to-nearest, matching the pattern already used in the sRGB encode LUTs from finding #1). Re-verified: residual mean RGB delta dropped to ~1e-5–2e-4. Superseded by #12, which removes the uint8 round-trip entirely |
 | 12 | Follow-up to a "is there a better NR than chroma NR" question: (a) chroma NR used NLM (`cv2.fastNlMeansDenoising`), one of the more expensive denoise algorithms, on a full preview/export buffer; (b) there was no luminance noise reduction at all — only Cb/Cr were ever touched, so grainy high-ISO detail noise went untreated | Benchmarked NLM vs. bilateral filter (`cv2.bilateralFilter`, applied directly on float32, no uint8 step) at realistic sizes: **19-22× faster** (1200×1800: 232ms→12ms; 2500×3750: 1105ms→50ms per channel). Bilateral also verified edge-preserving: a hard color-edge transition stays 0px wide even at max strength, while a flat noisy region's std-dev drops 71-81% depending on sigmaColor | **Implemented** — `apply_chroma_nlm` replaced with `apply_chroma_denoise` (bilateral, sigmaColor 0.03-0.15, no uint8 round-trip — also eliminates the whole bug class from #11 structurally, not just patched). Added `apply_luma_denoise` (bilateral on Y only, gentler sigmaColor 0.015-0.065 since luminance carries real detail unlike chroma) with a new **Luma NR** slider (`LuminanceNoiseReduction`, 0-100, `adjust_panel.py`/XMP) sitting above the existing Chroma NR toggle under a new "Noise" section. 6 new smoke tests added covering noise reduction, edge preservation, and pipeline wiring for both filters |
-
 | 13 | Both 16-bit TIFF and baked-DNG-RGB export crashed outright: `Image.fromarray(out, mode="RGB")` with a uint16 3-channel array has no valid entry in Pillow's `fromarray` type-lookup table, because Pillow's `"RGB"` mode is *defined* as 8-bit-per-channel -- there is no Pillow mode for 16-bit 3-channel data at all, on any version. `pixi.toml` pinned `Pillow = ">=10.0.0"` with no upper bound, so whichever Pillow version an environment resolves determines whether this crashes (newer Pillow, confirmed on 12.2.0) or "succeeds" while silently discarding the low byte on every channel (older Pillow / any raw-mode workaround) -- reported by a user as "export failed" | Reproduced with `export_adjusted_tiff16`/`export_adjusted_dng_rgb` on synthetic data: `TypeError: Cannot handle this data type: (1, 1, 3), <u2` (that shape is Pillow's internal lookup-key shorthand, not the actual array shape -- verified the real array was a normal `(200, 300, 3)` right up to the failing call by tracing into Pillow's own `fromarray` source). Separately, JPEG export crashed too: `subsampling=0` + `optimize=True` together triggered a libjpeg "Suspension not allowed here" encoder error, reproduced with a plain synthetic uint8 array and zero RAWViewer-specific code -- either flag alone works | **Fixed, then DNG-RGB removed entirely (2026-07-04)** -- 16-bit TIFF now writes via `tifffile` (`_write_16bit_rgb_tiff`), bypassing Pillow's Image model entirely; `tifffile` added as a project dependency (`pixi.toml`/`pixi.lock`). Compression is `deflate`, not LZW (LZW needs the separate `imagecodecs` package, not a project dependency). XMP (tag 700) moves to `extratags`. Verified true 16-bit output (values >255 present, not silently 8-bit). JPEG export drops `optimize=True` (pure file-size optimization, no visible quality loss) and keeps `subsampling=0` (matters for color fidelity). Baked-DNG-RGB got the same tifffile fix and stopped crashing, but a user then reported the resulting file couldn't be opened at all -- the RGB-container-DNG approach (plain RGB TIFF + `DNGVersion`/`UniqueCameraModel` tags, no real CFA/mosaic data) was never a real DNG to begin with, fixing the crash didn't fix that. Both DNG export options ("copy RAW + XMP settings" and "baked 16-bit RGB") were removed rather than shipping an unopenable format -- see Export formats. 4 new smoke tests added for the surviving formats |
-
 | 14 | Re-enabling the hidden tone curve UI surfaced a monotonicity bug in `apply_parametric_tone_curve` (`raw_tone_curve.py`) before it ever shipped visibly: `ParametricShadows` +100 and `ParametricHighlights` -100 both made the combined curve locally decreasing (banding), for the identical reason as the `raw_pv2012.py` shadow-lift bug fixed earlier in this doc -- the shadows/highlights region masks use the same `_smooth_weight`/`_SPLIT_SHADOWS=0.25` shape, so the same steep-slope-at-the-domain-boundary problem applies, just in a different function that happened to also use an unsafe coefficient (0.35) | Confirmed via the same derivative analysis as the earlier PV2012 fix: shadows-lift and highlights-darken brackets both reach worst slope ~5.89-5.90, requiring coefficient ≤~0.17; 0.35 produced real backward steps (worst -0.000052 at 20k-sample resolution, confirmed non-float32-noise via a 400k-sample float64 re-check showing `d(out)/dy` actually goes to -1.06 at the worst point) | **Fixed** -- coefficient reduced 0.35→0.15 (same value used for the analogous `raw_pv2012.py` fix), matching the identical safety margin. Re-verified monotonic for all 4 regions × both directions × combinations, standalone and composed with the rest of the PV2012 pipeline (Contrast/Highlights/Shadows/Whites/Blacks all maxed simultaneously). `_SHOW_TONE_CURVE_UI` then flipped to `True`. 1 new smoke test added (`test_parametric_tone_curve_stays_monotonic`) |
-
 | 15 | User-reported "the tone curve is unresponsive" right after re-enabling it. Traced the whole chain (widget mouse events -> `get_adjustments()` -> XMP -> pipeline) and every step worked correctly in isolation -- the actual bug was a math error in `apply_pv2012_tone_rgb` (`raw_pv2012.py`): `y0` (meant to be the true pre-curve baseline) got reassigned to the curve-adjusted value (`y0 = apply_tone_curve_perceptual(y0, adj)`), and the final hue-preserving ratio then divided by that *same already-curved* value (`ratio = y1 / y0`). With no PV2012 sliders active, `y1` and the reassigned `y0` end up numerically identical, so `ratio` is exactly 1.0 regardless of what the point curve or PV parametric sliders (Shad/Dark/Light/High) do -- the curve was fully wired end-to-end but its effect was mathematically cancelled out of the image. Note this bug could only manifest once the tone curve UI was reachable (today), and doesn't affect the main Shadows2012/Highlights2012/Whites2012/Blacks2012 sliders, which don't go through `apply_tone_curve_perceptual` at all | Confirmed step by step: `apply_tone_curve_perceptual` alone responded correctly to a test curve; `apply_pv2012_tone_rgb` (the real entry point) called with the identical curve produced byte-identical output to the default curve, both with `ParametricShadows` and with the point-curve serial | **Fixed** -- kept the true baseline in `y0`, moved the curve-adjusted value to a new `y_curve` variable used only to feed `_apply_pv2012_perceptual` and the shadow-lift chroma-damp region test; the ratio's denominator now correctly stays `y0`. Re-verified: point curve and `ParametricShadows` now visibly change `apply_pv2012_tone_rgb` output; existing Shadows2012 behavior unaffected (no regression, as expected since this path never touched it); monotonicity re-confirmed with a curve active, standalone and combined with maxed sliders. 1 new smoke test added (`test_tone_curve_affects_pv2012_tone_rgb_output`) exercising the real entry point, closing the gap that let this ship silently broken |
-
 | 16 | Follow-up user report after the tone curve fix: "shadow/black/white/highlight performance is still questionable... when lifting the black/shadow, the light part also be affected... cannot recover as much highlight/shadow [as] other editing application[s]." Root cause was much bigger than any single slider: `apply_pv2012_tone_rgb`'s `ratio = y1 / np.maximum(y0, _PERCEPTUAL_LUM_FLOOR)` floored *only the denominator*. With every slider at default, `y1 == y0` exactly, so this should be a pure identity operation -- but for any pixel with true perceptual luminance below the 0.03 floor (real deep-shadow/black detail), the floored denominator no longer equals the numerator, silently darkening that pixel up to 50% with **zero user adjustment**, before any slider was ever touched. The same floor then fought against genuine Shadows2012/Blacks2012 recovery attempts in that exact tonal range (the floor doesn't move when a slider tries to lift the pixel out of it, capping how much recovery could show through), and made Highlights2012 incorrectly touch the deepest shadows too (any ratio computed through this formula for a sub-floor pixel was wrong, regardless of which slider produced `y1`) | Confirmed the baseline-identity violation directly: with all 5 PV2012 sliders at default, `scene-linear=0.005` (well within real shadow detail) produced ratio=0.5 (max darkening) and `scene-linear=0.01` produced ratio=0.88 -- not 1.0, despite zero user adjustment. `Highlights2012=-100` also produced ratio=0.5 at `scene-linear=0.005` before the fix, confirming the region leak; after the fix, ratio=1.0 there (correctly untouched) | **Fixed** -- floored both numerator and denominator (`np.maximum(y1, floor) / np.maximum(y0, floor)`), so the floor still prevents a near-zero-denominator blowup but no longer breaks the identity case. Re-verified: baseline is now exact identity (ratio=1.0) at every tested luminance from 0.0001 to 4.0; `Highlights2012=-100` no longer touches deep shadows; `Shadows2012`/`Blacks2012` recovery is now visibly stronger and reaches the full `_MIN_TONE_RATIO`/`_MAX_TONE_RATIO` range in deep shadows instead of being capped short by the floor mismatch; monotonicity re-confirmed for all sliders and combinations. 2 new smoke tests added (`test_pv2012_default_adjustments_are_true_identity`, `test_pv2012_highlights_slider_does_not_touch_deep_shadows`) |
-
 | 17 | Follow-up to the #16 fix: with the baseline-identity bug gone, the user asked whether Whites/Blacks range could be strengthened further -- `_apply_whites_blacks`'s `white_pt = 1.0 - w*0.12` / `black_pt = -b*0.12` meant even `Whites=+100`/`Blacks=-100` (the sliders' hard extremes) only moved the white/black point by 12%, nowhere near enough to visibly clip highlights or crush shadows the way the equivalent controls do in other editing tools | Tested candidate coefficients (0.12/0.2/0.25/0.3/0.35) via the real `apply_pv2012_tone_rgb` entry point; 0.25 gives a worst-case combined span (`Whites=+100` and `Blacks=-100` together) of 0.5 -- still comfortably clear of a degenerate near-zero span -- while producing a clearly stronger, visibly-clipping effect at the extremes | **Fixed** -- coefficient increased 0.12→0.25 in both `white_pt`/`black_pt`. Re-verified: still a pure affine remap + clip, so monotonicity holds unconditionally (confirmed via full derivative sweep at `Whites=+100`, `Blacks=-100`, and the combined worst case, all `bad_steps=0`); through the real pipeline entry point, `Whites=+100` now boosts a bright pixel's ratio to ~1.33× (was ~1.03×) and `Blacks=-100` drops a dark pixel's ratio to the `_MIN_TONE_RATIO` floor (0.5×, was ~0.85×). 1 new smoke test added (`test_pv2012_whites_blacks_strength`) asserting the strengthened magnitude, guarding against silent regression back toward the old weak coefficient |
-
 | 18 | Follow-up to the user's "sluggish/laggy while dragging" report (see #16's investigation): finding #2 above, still open at that point -- every preview tick reran the entire WB -> exposure -> denoise -> PV2012 tone -> tonemap -> sat/vibrance -> HSL -> detail chain from scratch, even when dragging a single late-stage slider (e.g. Sharpness) with everything upstream unchanged | Benchmarked at the documented 2000x3000 preview size: dragging **Sharpness** (last stage) with Exposure/Shadows/Saturation already set, uncached **933ms/tick** vs staged **170ms/tick** (**5.5x**). Dragging an upstream slider (Shadows2012 or Exposure2012, which invalidate everything downstream anyway) showed **0.99-1.00x** -- i.e. no caching overhead penalty when caching can't help | **Implemented** -- `PreviewStageCache` (`raw_edit_pipeline.py`) memoizes 4 checkpoints: pre-tone (WB/Tint/Exposure/denoise), PV2012 tone, tonemap-for-display, and color (sat/vibrance/HSL), with detail (sharpen/clarity/defringe) computed last from the cached color output. Each stage's cache key is `(upstream_stage_key, this_stage's_own_adjustment_keys)` -- chaining to the upstream key is what makes a change to, say, Exposure2012 correctly invalidate every stage after it even though Exposure2012 isn't one of that stage's own keys. Only wired into the live preview path (`_AdjustPreviewWorker` in `main.py`, via `render_adjust_preview_uint8`) -- export always calls the plain uncached functions directly, so a cache bug here could never corrupt a baked export. Cache lives on the main window (`self._adjust_preview_stage_cache`) and self-invalidates on file navigation via base-image identity (`cache.base_ref is not rgb_image`), needing no explicit reset wiring at each of the existing `_adjust_preview_base_rgb = None` call sites. Guarded by a `threading.Lock` since the cache is mutated from the `QThreadPool` worker thread. Two real bugs were caught by property tests before shipping: (1) the tone stage's key initially included only its own PV2012/curve keys, not the upstream pre-tone key, so changing Exposure2012 alone (no PV2012 slider touched) incorrectly reused a tone-stage output computed from the *old* pre-tone buffer; (2) the "adjustments are all default" fast path (which bypasses pre-tone/tone entirely and returns the raw linear buffer) never stamped a tone-stage cache key, so transitioning into or out of all-default state left a stale key in place and the downstream tonemap stage wrongly reused output computed from different pixel data. Both fixed and re-verified. 2 new smoke tests added: `test_preview_stage_cache_matches_full_recompute` (staged output byte-identical to the uncached reference across a 20-step sequence covering single-key drags, multi-key combinations, recovery-baseline toggling, HSL, a fully-loaded combination, repeated returns to default, and a mid-sequence base-image swap) and `test_preview_stage_cache_skips_upstream_recompute` (instruments `apply_pv2012_tone_rgb` with a call counter to directly confirm the tone stage is skipped when only Sharpness changes, and does recompute when Shadows2012 changes) |
-
 | 19 | User asked "should [the point tone curve] be a curve?" — it wasn't: both the widget's rendering and `build_point_curve_lut`'s actual pixel math connected knots with straight line segments (`np.interp`), so the point curve looked and behaved like a polyline rather than the smooth spline every reference tool (Lightroom, Capture One) shows for the same control | N/A (visual/design gap, not a numeric bug) | **Fixed** — switched to `scipy.interpolate.PchipInterpolator` (monotonic piecewise cubic Hermite), not a plain/natural cubic spline: PCHIP is shape-preserving and provably cannot overshoot past the local trend of the input knots, so it can't introduce the ringing/banding artifact a natural spline risks on a steep-then-flat knot layout — the same overshoot failure mode this doc's earlier tone-curve/PV2012 coefficient fixes (#10, #14) were about, just from a different cause (spline math instead of an unsafe linear coefficient). `raw_tone_curve.py` gained `_fit_point_curve` (shared PCHIP fit, deduplicating near-identical x knots since PCHIP requires strictly increasing x) used by both `build_point_curve_lut` (the real 65536-entry LUT) and a new `sample_point_curve_for_display` (a cheap ~96-point sample of the *same* fit, used only for drawing) — so the widget's rendered curve is guaranteed to match what's actually applied to the image, not a separate approximation of it. `tone_curve_widget.py`'s `paintEvent` now draws the sampled spline instead of straight segments between control points. Verified via a headless-Qt screenshot (curve now visibly smooth through the control points) and 2 new smoke tests: `test_point_curve_pchip_no_overshoot` (a steep-rise-then-plateau knot layout stays within `[min(y_i, y_{i+1}), max(y_i, y_{i+1})]` on every segment, catching the exact overshoot a natural spline would produce there) and `test_point_curve_display_matches_applied_lut` (widget-drawn samples match the real LUT to within 0.5/255 at the same x) |
-
 | 20 | User report: "the color noise cannot be removed" — the bilateral filter added in #12 (5-7px kernel diameter) only ever sees noise narrower than itself. Real high-ISO sensor color noise is typically **blotchy**: spatially correlated over several pixels from Bayer demosaic interpolation and sensor readout patterns, not pixel-independent. Confirmed by synthesizing noise with increasing spatial correlation length and measuring the existing bilateral filter's std-dev reduction on each | Pixel-independent noise: 77.4% reduction (bilateral doing its job). Noise blurred with a Gaussian sigma=4 (a representative "blotch" correlation length): only **6.6%** reduction. Sigma=8 (larger blotches): only **1.7%** — the kernel essentially can't see it at all | **Implemented** — added a second, coarser pass in `apply_chroma_denoise`: downsample Cb/Cr (factor 3, 2 in preview), Gaussian-blur at the reduced resolution, upsample back (same principle as JPEG/video 4:2:0 chroma subsampling — human vision resolves color at far lower spatial resolution than luminance, so a softer chroma channel isn't perceptible the way a softer luma channel would be). Blended back with the bilateral (fine) result in proportion to a luma-Sobel-gradient edge mask (`_luma_edge_weight`), so real color edges stay protected while flat/blotchy regions get the much stronger coarse pass. Re-measured with the actual tuned parameters at the strongest reachable slider setting (`strength=1.25`, `ColorNoiseReduction=100`): sigma=4 blotchy noise reduction improved 6.6%→10.9%, sigma=8 improved 1.7%→3.7%, sigma=1.5 (milder, more common) improved 29.5%→37.1%, pixel-independent improved 77.4%→82.9%. Tradeoff: the coarse pass isn't edge-aware on its own, so there is now measurable bleed very close to a hard color edge, bounded by construction (tuned against a synthetic red\|blue edge test) to **~0.04 max channel error at 4px, ~0.004 at 6px, ~0 at 8px+** even at max strength — no user-visible halo beyond a few pixels. Added cost: ~3.7x over the bilateral-only pass at the documented 2000×3000 preview size (63ms → 233ms), but this only matters for slider drags that actually touch `ColorNoiseReduction`/`Temperature`/`Tint`/`Exposure2012` — the `PreviewStageCache` from #18 already skips this stage entirely for any other slider drag (Sharpness, Saturation, PV2012 tone, etc.), and it's still far cheaper than the NLM approach it replaced in #12 (~1100ms+ at a similar size). 2 new smoke tests added: `test_chroma_denoise_removes_blotchy_correlated_noise` (reduction on sigma=4 correlated noise must exceed 8%, guarding against this regressing back toward the ~7% pre-fix baseline) and `test_chroma_denoise_edge_bleed_bounded_near_hard_edge` (bleed at 4/6/8px from a hard edge stays under 0.08/0.03/0.01 respectively at max strength) |
-
 | 21 | User asked to audit and minimize installer size growth since v2.5 (commit `b61fc86`). Diffing `pixi.toml`/`pixi.lock` against that commit showed exactly 4 new top-level packages, no removals: `tifffile` (2.1MB, #13's 16-bit TIFF fix), `pillow-heif` (11MB, unrelated HEIC support added between v2.5 and this work), `lensfunpy` (7.3MB, #F's lens correction), and **`scipy` (77MB)** — by far the largest of the four, and nearly 4x the other three combined. Traced every `scipy` import in the codebase (6 call sites, 5 files) before assuming it was load-bearing everywhere | 4 of the 6 call sites **already had a working non-scipy fallback that was just never exercised**: `raw_tone_recovery.py`'s `_cap_max_edge_linear`/`apply_local_shadow_highlight_recovery_display` had `except ImportError` branches (PIL, or a "skip the feature" warning) that only existed because scipy was never guaranteed present in some earlier era of this codebase; `raw_detail_enhance.py`'s `_gaussian_blur_luma` already tried `cv2.GaussianBlur` *first*, falling back to `scipy.ndimage.gaussian_filter` only on an exception that never fires (cv2 is unconditionally available) -- the scipy branch was already dead code. `semantic_search.py`'s reverse-geocoder had a real, working brute-force fallback for when `scipy.spatial.cKDTree` isn't available, just implemented as a slow Python `for` loop. Only `raw_tone_curve.py`'s `scipy.interpolate.PchipInterpolator` (added in #19, this session) had no existing alternative | **Fixed — scipy dependency removed entirely.** (1) `raw_tone_recovery.py` (`_cap_max_edge_linear`, `apply_local_shadow_highlight_recovery_display`) and `raw_edit_pipeline.py` (`_tone_map_recovery_display`): `scipy.ndimage.zoom`/`gaussian_filter` replaced with `cv2.resize`/`cv2.GaussianBlur` as the sole path, no fallback branch needed since cv2 is a hard dependency already. Verified numerically against real scipy on synthetic data: `gaussian_filter` vs `cv2.GaussianBlur` differ by ~1e-7 in the interior (border-handling-only difference, confirmed by masking out a 10px edge); **`zoom` vs `cv2.resize` uncovered a real latent bug** in the old code -- `scipy.ndimage.zoom` with a non-integer scale factor zero-bled the last row/column of the upsampled recovery-preview image (confirmed: `zoom(...)[-1,-1]` returned `[0,0,0]` where the source's actual last-pixel value was `[0.327, 0.254, 0.399]`), while `cv2.resize` reproduces the true edge pixel exactly -- so this swap is a correctness fix, not just a dependency removal, for large images going through the recovery-tone-map downsample/upsample path. (2) `raw_detail_enhance.py`: deleted the unreachable scipy fallback branch, cv2 stays the only path (no behavior change, it was dead code). (3) `semantic_search.py`: replaced `cKDTree`-or-Python-loop with a single vectorized numpy nearest-neighbor (`(coords[:,0]-lat)**2 + (coords[:,1]-lon)**2` + `argmin`) -- measured **0.54ms** for a 200k-row synthetic city dataset, no hot loop, so the tree structure was solving a problem numpy already handles fast enough for a once-per-GPS-photo lookup. (4) `raw_tone_curve.py`: **`scipy.interpolate.PchipInterpolator` replaced with a from-scratch pure-numpy monotone cubic Hermite fit** (`_monotone_cubic_fit`, Fritsch-Carlson method) -- the one case with no existing alternative to fall back on. Verified against real scipy across 500+ random knot configurations plus this doc's own steep-then-plateau overshoot test case: max deviation **~1e-15** (float64 noise floor) once the endpoint tangent formula was corrected from a naive secant slope to scipy's actual one-sided 3-point estimator (caught during verification: the naive version diverged from scipy by up to 0.21 on some configurations -- confirmed the *interior* tangents already matched exactly, isolating the bug to the endpoint formula specifically). `pixi install` after removing `scipy` from `pixi.toml` resolves cleanly with no other package requiring it as a transitive dependency. **Net result**: site-packages dropped 635MB → 558MB (**-77MB**), and total growth since v2.5 across all 4 new packages is now ~20.4MB (tifffile 2.1 + pillow-heif 11 + lensfunpy 7.3) instead of ~97.4MB -- an ~79% reduction in this work's net contribution to installer size. 2 new/updated smoke tests: `test_monotone_cubic_fit_matches_scipy_pchip_reference_values` (hand-verified reference values and tangents locked in, since scipy is no longer present in this suite's environment to compare against directly) and the existing point-curve tests (unchanged, now exercising `_monotone_cubic_fit` transparently through `_fit_point_curve`) all still pass |
-
 | 22 | Follow-up: "how about the lite version?" -- checking whether the Lite build profile (`build.py --profile lite`, no AI/semantic search) was affected the same way surfaced a much more serious, currently-shipping bug, found by actually inspecting the built `.app` bundles rather than trusting `pixi.toml`: `dist/RAWviewer.app` and `dist/RAWviewer_Lite.app` (built before this fix) contained **zero cv2 files**. `build.py`'s PyInstaller command line has `--exclude-module cv2` for every macOS build (Full and Lite, unconditional -- not gated by profile), added in a pre-v2.5 commit (`4826883`, "remove unused pyqtgraph and exclude unused modules") when cv2 genuinely was unused. The scene-linear Adjust panel added after v2.5 (`raw_edit_pipeline.py`, `raw_chroma_denoise.py`, `raw_detail_enhance.py`, `raw_hsl.py`, `raw_lens_correction.py`) imports cv2 unconditionally, but nobody updated this exclude when that landed. Separately, Windows Lite's bundled pixi manifest (`_WINDOWS_LITE_PIXI_SKIP`) explicitly stripped `opencv-python-headless` from the Lite install, for the same stale reason (correct when cv2 was AI-search-only, wrong now that it's core). On top of that, `build.py`'s `install_dependencies()` (which populates `rawviewer_env` before a macOS PyInstaller run) never listed `opencv-python-headless`, `tifffile`, or `lensfunpy` at all in its base package list -- confirmed by checking the actual `rawviewer_env` on this machine, which was missing both `tifffile` and `lensfunpy` | Direct, load-bearing evidence, not inference: `find dist/RAWviewer.app -iname "cv2*"` and the Lite equivalent both returned nothing before the fix. This means **opening the Adjust panel in any macOS build (Full or Lite), or using it after a Windows Lite install, would crash with `ModuleNotFoundError: No module named 'cv2'`** the instant any control that touches cv2 runs -- Saturation/Vibrance, Chroma/Luma NR, Sharpness/Clarity, Defringe, HSL, and the new lens correction all qualify, so in practice nearly every Adjust panel action. Entirely invisible from this session's dev-mode testing (`pixi run python3 ...` / plain `python3 ...`), since it's a PyInstaller-packaging-only defect | **Fixed and verified with two real, from-scratch PyInstaller builds** (not just a code review): removed `--exclude-module cv2` from the macOS build command, removed `opencv-python-headless` from `_WINDOWS_LITE_PIXI_SKIP`, and added `opencv-python-headless`/`tifffile`/`lensfunpy` to `install_dependencies()`'s base package list (also removing the now-redundant Windows-only `opencv-python-headless` append, folded into the base list). Ran `python3 build.py --profile lite` and `--profile full` end-to-end on this machine: both completed, both bundles were confirmed to actually contain `cv2.abi3.so`, `lensfunpy` (including its full `db_files/` lens-profile database -- checked specifically, since a missing database would make `has_lens_profile()` always return `False` and silently disable the feature) and `tifffile` (verified via `pyi-archive_viewer` since pure-Python modules live inside the compressed `PYZ` archive, not as loose files), and correctly did **not** contain scipy. Both `.app` bundles were then actually launched (`Contents/MacOS/RAWviewer[_Lite]`, backgrounded, killed after 6s) and stayed up through full startup logging with no import crash. Final verified sizes: **`RAWviewer_Lite.app` 242MB, `RAWviewer.app` 250MB** (both up from a stale, incorrectly-built ~157-166MB baseline that was silently missing cv2 the whole time -- not a valid comparison point). Size breakdown of the Lite build's `Frameworks/` shows **cv2 alone is 116MB, by far the single largest component** (more than 2.5x PyQt6's 40MB) -- this is a real, necessary, unavoidable cost of correctly bundling a dependency the app has needed since just after v2.5, not new bloat to trim; `opencv-python-headless` (already the slimmer no-GUI variant) doesn't have a meaningfully smaller equivalent for the cv2 API surface this app actually uses (bilateral/Gaussian filtering, resize/remap, HSV conversion, Sobel, warp). No smoke tests apply here (this is a packaging/build-script fix, not pixel math); verification was the two real builds themselves, which is a stronger check for this class of bug than a unit test would be |
-
 | 23 | User report: "the tone curve update is slow." Benchmarked at the documented 2000x3000 preview size and found the tone curve isn't uniquely slow -- dragging **Contrast2012 alone, no curve at all**, already costs ~567ms/tick through the real `PreviewStageCache` path; the curve only adds ~120ms on top of that. This is the same pre-existing limitation as #18/#3: `PreviewStageCache` can only skip stages that *didn't* change, it can't make the stage that *did* change (WB/denoise/PV2012-tone, for any "upstream" control: Contrast, Highlights, Shadows, Whites, Blacks, tone curve, recovery baseline) cheaper -- that compute is genuinely necessary, not a caching gap. At ~550-700ms/tick, every one of those controls sits far past the 80ms throttle, so the displayed preview visibly lags behind the cursor while dragging | Direct comparison at 2000x3000 via `render_adjust_preview_uint8` + `PreviewStageCache`: Contrast2012 alone ~567ms/tick, Contrast2012+tone-curve ~691ms/tick. Downsampling the same tick's input to a ~1000px-longest-edge copy (`cv2.resize`, `INTER_AREA`) dropped it to ~56ms/tick -- comfortably inside the throttle window, a ~10x reduction | **Implemented** -- a second, independent "fast" edit base + `PreviewStageCache` (`_adjust_preview_base_rgb_fast`, `_adjust_preview_stage_cache_fast`, `_make_fast_preview_base()` in `main.py`), built once per file alongside the existing full-res base (same reset points, no extra invalidation logic needed). `_apply_adjust_panel_preview()` gained a `full_quality` parameter: the one caller that represents continuous/throttled live dragging (`_on_adjust_panel_preview_changed`) stays at the default `full_quality=False` (uses the fast base+cache); every other caller -- initial file load, the "Use recovery look" button, and a new call added to `_on_adjust_panel_editing_finished` that fires once the drag/click gesture settles -- explicitly passes `full_quality=True` (full base+cache), so the displayed image snaps back to full detail the moment the user stops adjusting. The busy/dirty request-coalescing logic already used for throttling (`_adjust_preview_busy`/`_adjust_preview_dirty`) gained a paired `_adjust_preview_dirty_full_quality` flag, OR-combined across queued requests, so a full-quality settle request arriving while a fast tick is still in flight can't get silently downgraded back to fast quality when the queue drains. Verified end-to-end with a tracking stand-in for `_AdjustPreviewWorker`: a live-drag tick is confirmed to use the fast base+cache, a settle request queued behind a busy fast tick is confirmed to still resolve to the full base+cache once that tick finishes, and the real `_make_fast_preview_base` produces a 667x1000 uint16 array from a 2000x3000 uint16 input (dtype preserved, so it flows through the identical `render_adjust_preview_uint8` code path as the full-res base -- no special-casing needed) while leaving already-small images untouched. Re-ran the same 2000x3000 benchmark through the actual production function and confirmed ~55ms/tick for the fast path. Full existing smoke suite re-verified passing (this change touches only `main.py`'s preview-request plumbing, not pipeline math, so `scripts/test/phase_develop_adjust_linear.py` itself needed no new tests) |
-
 | 24 | User report: toggling Compare on, then moving the tone curve, makes the *original* (left) side of the split view appear to "zoom in". Root cause was a direct regression from #23's fast-preview path, found the same day: `GpuImageView.set_pixmap()` updates `self._img_w`/`_img_h` from whatever pixmap it's just been given, and `_update_compare_overlay()` crops the *original* comparison pixmap using coordinates computed from those same `_img_w`/`_img_h`. While dragging with Compare on, #23's fast/downsampled preview pixmap (e.g. 667x1000) would arrive and shrink `_img_w`/`_img_h` to match it -- but the stored *original* pixmap was still full-resolution (e.g. 2000x3000), so the crop then took only the small fraction of the full-res original that the shrunk coordinates pointed at, stretching that corner across the divider -- exactly the "zoomed in" symptom | Reproduced the mechanism by inspection (not just theory): with a 2000x3000 original and a 667x1000 live pixmap arriving, `split_x = split_frac * _img_w` computes a pixel count sized for the *small* frame (e.g. 333 at a 0.5 split), then `src.copy(0, 0, 333, ...)` crops only the leftmost 333 of the original's 2000 columns -- 16.6% of its true width -- and displays that as if it were half the comparison, i.e. zoomed in | **Fixed** -- `_on_adjust_panel_preview_changed` now checks `gv.is_compare_mode()` and forces `full_quality=True` whenever Compare is active, so the live-drag pixmap is always full-resolution while comparing and `_img_w`/`_img_h` can never diverge from the stored original's actual size. Trades away the #23 speedup specifically for the Compare-mode combination (accepted: Compare is a deliberate "check my work" mode, not continuous editing, and showing a resolution-mismatched comparison would be actively misleading, worse than being temporarily slower). Verified with a tracking stand-in for `_AdjustPreviewWorker`: the same live-drag call now resolves to the full base+cache when `is_compare_mode()` is true and the fast base+cache when it's false, confirming the two states are correctly distinguished |
-
 | 25 | Load / edit-base latency after Fast RAW: (a) `edit_base_decode_params` injects `use_camera_wb=False` + `user_wb` when JPEG-sanity WB correction exists, but `params_supported` rejected that combo → every corrected body fell through to slow rawpy AHD; (b) unpack stash was a single slot so A↔B revisit re-paid LibRaw unpack; (c) edit-base was not reused across reopen Adjust; (d) when `RAWVIEWER_SIDECAR_ADJUST=1`, CURRENT full apply blocked emit for ~1.8–2.1s @45MP with no interim | Code review + synthetic tests (`t_params_supported_user_wb`, `t_unpack_stash_lru`, `t_sidecar_progressive`) | **Implemented (2026-07-16, Mac+Windows)** — (a) `params_supported` accepts valid `user_wb` (unpack already bakes the same correction into `scale_mul`); (b) unpack stash is an LRU (`RAWVIEWER_UNPACK_STASH_SLOTS`, default 3); (c) half-size edit-base LRU (2 slots, mtime/size keyed); (d) `apply_sidecar_progressive`: decode unadjusted → emit preview-capped edited interim → full apply → emit; PRELOAD still skips sidecar. `full_image_cache` remains unadjusted-only. |
-
 | 26 | Follow-up to #23: upstream PV2012 ticks (Contrast/Shadows/Highlights/curve) still lag on the ~1000px fast base once guided-filter y0 smooth + shadow chroma damp run | Same architecture as #23; drag path only | **Implemented (2026-07-16)** — `_ADJUST_FAST_PREVIEW_MAX_EDGE` **1000→640**; live-drag passes `preview_lite=True` into `apply_pv2012_tone_rgb` (skip y0 guided filter + shadow chroma damp). Settle / Compare / export keep the full tone path. Separate fast/full `PreviewStageCache` instances plus `preview_lite` in the tone cache key prevent lite buffers from poisoning settle. Tests: `t_pv2012_preview_lite.py`. |
-
 | 27 | Adjust open: Fit settle (~3514px) → drag sliders paints 640px lite → double-click 100% zooms the soft buffer (`640x427 - 100%` in status). Separately, double-click still queued browse `_queue_sensor_full_decode` while Space already gated it off under Adjust | Last-run `rawviewer_dev.log` on DSC01416.ARW: settle `3514x2344`, then lite spam `640x427`, then `640x427 - 100%` after zoom-in | **Fixed (2026-07-17)** — (1) gate double-click / zoom-to-point browse sensor decode when `_adjust_panel_active()` (match Space); (2) `_should_defer_adjust_preview_paint` skips lite paints while zoomed; (3) `_adjust_hires_render` keeps last ≥1200px settle; `_restore_adjust_hires_before_zoom` puts it back before 100%; (4) zoom-in requests `full_quality=True`. Instant-gain baseline is not replaced by a deferred lite tier. |
-
 | 28 | Follow-up pass (2026-08-13): (a) `banded_worker_count` was `min(8, cpu_count)`, so export banding started 8 pool workers on a laptop, each also inside OpenCV/OpenMP; (b) numpy OpenBLAS / Accelerate ignored the existing `OMP_NUM_THREADS` cap; (c) Depth+Blur gather was a Python per-channel loop on the working base; (d) Compare skipped instant Exposure/WB LUTs even after the overlay started *scaling* the original to the edited pixmap (#24's crop bug) | Code review; `t_banded_workers.py`; existing `t_depth_blur.py` | **Implemented** — banded workers cap at 4 and follow `OMP_NUM_THREADS` / `RAWVIEWER_BANDED_WORKERS` (RAM-tier 2 on ≤12 GB); startup also setdefaults OPENBLAS/MKL/VECLIB/NUMEXPR and `cv2.setNumThreads`; Depth+Blur scatter is vectorized; Compare live-drag stays on the 640px lite path and uses instant gain. Instant transform stays off in Compare (the original pane is a separate geometry render). |
-
 | 29 | December 2026 follow-up after the PyQt6 perf review: portrait `rot90`/flip left non-contiguous edit bases, so drag resize measured ~130 ms vs ~12 ms packed; identical settle ticks re-encoded the same display buffer; filmstrip/compare UI reads could decode disk JPEGs; gallery enter left idle full-decode / EDR timers armed | M1 16 GB, 2560 edit-base cap: packed portrait drag resize ~12 ms; identical sharpness settle ~0.09 ms on encode-cache hit. Tests: `t_perf_followups.py` | **Implemented** — `apply_container_orientation_to_array` packs once; `PreviewStageCache` reuses an identical uint8 preview and trims encode after tone/detail; filmstrip/compare/map use memory-only cache APIs; gallery enter bumps idle generations. Live Adjust stays CPU. Core ML / Apple Vision remain the NPU path where the graphs fit. |
+| 30 | December 2026: the preview encode cache recognised a picture by its memory address, which Python can hand to a new picture once the old one is released | Outdated preview in 9 of 10 trials when the cache budget was forced low (2560×1708 at 48 MB, 2048×1365 at 24 MB); needs little memory or large pictures to happen | **Fixed** — `PreviewStageCache.encode_src` is a weak reference to the picture itself, and must be the same object. 0 outdated previews afterwards, at every budget tried |
 
 Numbers were captured with `raw_edit_pipeline.process_linear_edit_buffer` +
-`linear_to_display_uint8` directly (no Qt/GUI thread involved); see the
-conversation history or re-run the benchmark snippet against
+`linear_to_display_uint8` directly (no Qt/GUI thread involved); re-run against
 `scripts/test/phase_develop_adjust_linear.py`'s helpers for a repeatable check.
-
----
-
-## Roadmap investigations (2026-07-04)
-
-> Newer feasibility research (focus stacking, mask editing / local
-> adjustments, object-detection masking, content-aware AI removal, HE-NEF
-> constraint) lives in [FEATURE_FEASIBILITY.md](FEATURE_FEASIBILITY.md).
-
-Three feasibility investigations, requested as research only (no code changes
-in this pass). Each follows Finding → Feasibility → Suggestion.
-
-### A. Lightroom-compatible rating / label system
-
-**Finding.** Ratings exist today (0-5 stars, number keys `0`-`5` in single
-view via `rate_current_image()`, `main.py:22779`), but they are
-**not written to the file or an XMP sidecar at all**. A rating lives only
-inside the `exif_data` blob of the app's local SQLite cache
-(`image_cache.py`'s `exif_cache` table — `file_path, file_size, file_mtime,
-orientation, camera_make, camera_model, exif_data (BLOB), ...` — no dedicated
-`rating` column; it's a key inside the pickled blob, `main.py:22804-22807`
-sets `exif_data['rating'] = rating`, `main.py:17069-17073` reads it back).
-Rebuilding or deleting that cache silently loses every rating, and ratings
-never travel with the file (no round-trip to Lightroom, no round-trip even
-to a copy of the file on another machine). There is **no pick/reject flag**
-and **no color-label system** anywhere in the codebase — the closest hits are
-an unrelated "bookmark for sharing" star icon in the toolbar
-(`main.py:7903-7909`) and a "move to Discard subfolder" feature
-(`main.py:4839`), neither of which is a metadata flag.
-
-`raw_adjustments.py` already has a working XMP sidecar read/write path
-(`write_xmp_adjustments`, `parse_xmp_adjustments`, `resolve_xmp_path`) using
-`xml.etree.ElementTree`, but it only ever touches the Camera-Raw-Settings
-namespace:
-```python
-CRS_NS = "http://ns.adobe.com/camera-raw-settings/1.0/"
-RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-X_NS = "adobe:ns:meta/"
-```
-Lightroom's own rating/label/keyword fields live in namespaces this app
-never touches: `xmp:Rating` (`http://ns.adobe.com/xap/1.0/`), `xmp:Label`,
-and `dc:subject` (`http://purl.org/dc/elements/1.1/`) for keywords. Because
-the develop-settings parser already reads/writes the same `crs:` namespace
-Lightroom itself uses, **this app is already develop-setting-compatible with
-Lightroom XMP** (a sidecar written by either app is readable by the other for
-tone/color adjustments) — the gap is specifically rating/label/keywords,
-which live in namespaces never touched.
-
-One sharp edge: `write_xmp_adjustments` **deletes the whole sidecar file**
-when adjustments equal defaults (so an unedited image has no leftover XMP
-clutter). If rating/label moved into the same sidecar file, that delete-on-
-default logic would need to change first — a photo with 5 stars and no
-develop edits would otherwise have its rating silently deleted the moment
-adjustments reset to default.
-
-**Feasibility.** Moderate, well-scoped. Three independent pieces:
-1. Add `xmp:Rating` (int, -1 to 5, where -1 = rejected per Lightroom
-   convention) and `xmp:Label` (string) read/write to the existing
-   `ET`-based sidecar code, namespaced separately from `crs:`.
-2. Stop treating "adjustments are default" as "delete the sidecar" — instead
-   delete only the `crs:` elements/attributes when they reset to default,
-   and keep the file (or the `xmp:`/`dc:` elements within it) if a
-   rating/label/keyword is still present.
-3. Migrate existing SQLite-cached ratings into XMP sidecars once (a one-time
-   background pass, non-destructive — cache stays as a fast read-through
-   layer, XMP becomes the source of truth), plus point the gallery/filmstrip
-   at a star-rating UI (there's currently no rating UI outside single view
-   at all — gallery/filmstrip would need one built).
-
-Risk is concentrated in item 2 (sidecar lifecycle change touches a path
-several other features now depend on — export's XMP embedding, the gallery
-"edited" badge's existence-check) more than in the XMP schema itself, which
-is a small, well-documented addition.
-
-**Suggestion.** Do the sidecar-lifecycle change first, in isolation, with a
-regression test asserting current develop-settings behavior is unaffected
-(reset-to-default still cleans up `crs:` content; a sidecar with only a
-rating survives). Then add `xmp:Rating`/`xmp:Label` read/write. Defer the
-SQLite-to-XMP migration and any new gallery/filmstrip rating UI to a
-follow-up — they're additive and don't block XMP compatibility itself.
-
----
-
-### B. Aspect / perspective correction, rotation, straighten
-
-**Finding.** The existing rotate button (`main.py:7924-7930`,
-`_rotate_current_image_clockwise_persist`) is **90°-step-only** and purely
-cosmetic: it applies a `QTransform.rotate(degrees)` to the displayed
-`QPixmap` at render time (`_apply_visual_rotation_for_current`,
-`main.py:20479-20490`) and persists the chosen angle per-file in `QSettings`
-— it never touches RAW pixel data, never writes XMP, and isn't a continuous
-angle. A separate, unrelated code path
-(`metadata_backend.rotate_exif_orientation_meta_cw90`) rewrites the EXIF
-orientation tag for on-disk rotation, again in 90° steps only. There is
-**no crop tool, no straighten tool, and no perspective/lens-correction code
-anywhere** in the codebase — a full-repo search for
-`perspective|straighten|warp|homography|lens correction` returns zero hits.
-`DEFAULT_ADJUSTMENTS`/`SLIDER_SPECS` (`raw_adjustments.py`) have no geometry
-keys at all, and `write_xmp_adjustments` writes none of Lightroom's
-`crs:CropTop/Left/Bottom/Right`, `crs:StraightenAngle`, or
-`crs:PerspectiveVertical/Horizontal` fields. This is confirmed as an
-intentional gap, not an oversight — the "Not supported" line earlier in this
-doc already lists it.
-
-The building blocks for adding this are already present, though: `cv2` is a
-real dependency (`raw_chroma_denoise.py`, `raw_detail_enhance.py`,
-`raw_hsl.py` all already import it), so `cv2.warpAffine`/
-`cv2.warpPerspective`/`cv2.getPerspectiveTransform` are available with zero
-new dependencies (`scipy.ndimage` was present at the time this was written
-but has since been removed — see Performance review #21 — so `cv2` is the
-only, and the more direct, fit now). The display path, `gpu_image_view.py`'s
-`GpuImageView`, is a
-`QGraphicsView`/`QGraphicsPixmapItem` with an optional `QOpenGLWidget`
-*viewport* for GPU-accelerated compositing of an already-CPU-computed
-`QPixmap` — **not** a shader/compute pipeline. That distinction matters for
-scope: a **straighten** control (continuous-angle rotation, which is affine)
-could get a cheap live-preview path via a `QTransform` applied to the scene
-item directly, no pixel resampling needed until the user commits. **True
-perspective correction is a projective transform**, which `QTransform`-on-a-
-pixmap-item cannot represent correctly for anything beyond a coarse preview
-— it needs real pixel resampling (`cv2.warpPerspective`) baked into
-`raw_edit_pipeline.py`'s scene-linear buffer, both for preview and for
-full-resolution export.
-
-**Feasibility.** Substantial — this is a new subsystem, not an extension of
-existing sliders, roughly comparable in size to adding the tone-curve UI was.
-Concretely it needs: (1) new adjustment keys (`CropTop/Left/Bottom/Right`,
-`StraightenAngle`, `PerspectiveVertical/Horizontal`) in
-`DEFAULT_ADJUSTMENTS`; (2) a geometry stage in `raw_edit_pipeline.py` that
-runs *before* the tone/color stages (crop/rotate/warp changes the buffer's
-shape and pixel positions, so everything downstream — denoise, tone,
-detail — must operate on the already-geometry-corrected buffer, not the
-other way around); (3) `PreviewStageCache` would need a new, earliest
-checkpoint for this stage, since a geometry change invalidates literally
-everything downstream (the existing 4-stage chain already handles "upstream
-change invalidates downstream" — this just adds one more link at the front);
-(4) UI: a crop-rectangle overlay with draggable handles and a straighten
-slider/dial on the image canvas itself (`gpu_image_view.py`), which is a
-different interaction model than any control this app has today (closest
-precedent is the WB dropper's click-to-sample mode, `set_color_pick_mode`);
-(5) XMP read/write for the new fields; (6) export-path integration so a
-baked TIFF/JPEG/WebP actually reflects the crop/straighten/perspective, not
-just the preview.
-
-**Suggestion.** Split into two independent phases rather than one project:
-- **Phase 1 — straighten + basic rotate/crop.** Affine-only (no
-  perspective), which is both the most commonly used of these tools in
-  practice and the cheaper build (no projective math, `QTransform` covers
-  live preview). This alone would address "rotation" and "straighten" from
-  the request.
-- **Phase 2 — perspective/aspect correction.** Projective transform, real
-  pixel resampling required even for preview, and meaningfully more UI
-  complexity (4 independent corner/edge handles or vertical+horizontal
-  sliders with a live keystone preview). Worth gating on whether Phase 1
-  proves out the geometry-stage architecture (the "runs before
-  everything else + gets its own cache checkpoint" design) cleanly first.
-
----
-
-### C. Mask / brush / gradient local edits
-
-**Finding.** Confirmed: the entire pipeline is global-only today. Every
-stage in `raw_edit_pipeline.py` (`process_linear_edit_buffer`,
-`_apply_display_stage`) takes the full frame and one flat
-`dict[str, float]` of scalar adjustments — there is no mask, region, ROI, or
-per-pixel weight concept anywhere in `raw_edit_pipeline.py`,
-`raw_adjustments.py`, `raw_pv2012.py`, `raw_hsl.py`,
-`raw_detail_enhance.py`, or `raw_chroma_denoise.py`. This doc's own "Not
-supported" line already says so. `gpu_image_view.py` is, as in section B,
-GPU-accelerated *display* of a CPU-computed bitmap (`QGraphicsView` +
-optional `QOpenGLWidget` viewport), not a shader pipeline — there's no cheap
-GPU path to evaluate a mask; it would be rasterized and composited on the
-CPU like everything else already is.
-
-Two existing precedents are useful building blocks even though neither is a
-mask tool: `tone_curve_widget.py`'s `ToneCurveWidget` has a full drag
-lifecycle (press → hit-test → drag with live repaint → release commits,
-`editing_finished` signal) that's a reasonable template for "drag a handle,
-see it live, commit on release" — just on an abstract curve-graph, not image
-pixels. `gpu_image_view.py` already does real image-canvas mouse handling
-and scene-to-image-pixel coordinate mapping for the WB dropper's
-click-to-sample mode (`set_color_pick_mode`/`colorPickRequested`) — the
-coordinate-mapping plumbing a brush/gradient tool needs already exists, but
-continuous drag-paint stroke accumulation (brush) or two-point gradient
-handles (linear/radial gradient) would be new interaction code built on top
-of it.
-
-XMP serialization is the deepest structural gap. `write_xmp_adjustments`
-writes almost everything as **flat attributes on a single
-`rdf:Description`** — one `dict[str, float]` per image, full stop. The one
-exception (`ToneCurvePV2012`, a nested `rdf:Seq` of points) proves nested
-XML is usable in principle, but there's exactly one such element, not a
-repeatable collection. Lightroom's real local-adjustment XMP
-(`crs:MaskGroupBasedCorrections`) is an **indexed array of correction
-groups**, each with its own nested mask geometry (brush stroke points +
-radii, or gradient endpoints) *and* its own scalar adjustment sub-dict.
-Supporting this means the in-memory adjustment model — currently one flat
-dict, threaded through `process_linear_edit_buffer`, `PreviewStageCache`,
-`adjust_panel.py`, and the XMP read/write functions — would need to become
-something like `{"global": {...flat dict...}, "local": [{"mask": ...,
-"adjustments": {...}}, ...]}`, which touches essentially every call site
-that currently assumes "the adjustments are a flat dict."
-
-The recently-added `PreviewStageCache` (Performance review #18) is not
-naturally extensible to per-mask recompute — its whole design is "memoize
-whole-frame stage outputs keyed by scalar adjustment tuples," and mask
-geometry/values have no representation as a scalar key. The pipeline shape
-does suggest a workable approach, though: keep the existing global cache
-exactly as-is for the base/global look, and treat each local-adjustment
-layer as an **additional final compositing stage** — compute a layer's
-effect on a (possibly bbox-cropped-to-the-mask) copy of the cached global
-output, blend by the mask's alpha, and stack layers in order. This adds cost
-roughly proportional to affected pixels/active masks rather than forcing a
-full-frame recompute per mask edit, but it's new architecture layered on top
-of the existing cache, not a natural extension of it.
-
-**Feasibility.** Large. Rough size comparison: the core pipeline files
-(`raw_edit_pipeline.py`, `raw_adjustments.py`, `adjust_panel.py`,
-`gpu_image_view.py`, `tone_curve_widget.py`) total ~3,400 lines today. Full
-local-adjustment support — mask rasterization engine, brush stroke math,
-linear/radial gradient math, a new XMP schema and parser for indexed
-correction groups, a per-layer management UI (add/select/delete/reorder
-layers, each with its own scalar sliders), and compositing integration into
-both the live preview and full-resolution export paths — is plausibly
-**1,500-3,000+ new lines**, i.e. on the order of doubling this subsystem
-rather than an incremental addition on top of it.
-
-**Suggestion.** This is the largest of the three asks by a wide margin and
-has the least existing infrastructure to build on. If pursued, sequence it
-as: (1) radial + linear gradient tools first (two-point/two-circle
-parametric masks — no rasterized stroke data, no incremental brush storage,
-much simpler math and a much smaller XMP footprint: just endpoint
-coordinates + feather, not a point cloud) with the "composite as a final
-stage on top of the cached global result" architecture; (2) only build the
-adjustment brush (arbitrary rasterized mask, incremental stroke
-accumulation, by far the most implementation work of the three tools) once
-the gradient tools have validated the compositing/XMP-schema approach
-end-to-end. Given the size, this likely warrants being scoped and planned as
-its own multi-session project rather than a single follow-up task.
-
----
-
-### D. Dodge & burn
-
-**Finding.** No existing infrastructure — same zero-mask starting point as
-section C (there is no code to build on beyond what C already found).
-Classic dodge/burn is functionally a **narrower** special case of a full
-adjustment brush, not a separate feature: a single luminance-only intensity
-delta (dodge = brighten, burn = darken), applied through an accumulated
-grayscale stroke mask, with no color/HSL/detail sliders per stroke the way a
-general adjustment brush would need. That narrower scope helps on the
-*adjustment* side (one scalar instead of an arbitrary slider set to store
-per mask) but does **not** avoid the hard part identified in section C: it
-still needs real stroke rasterization and incremental accumulation (repeated
-brush passes building up strength, brush hardness/falloff, feathering) —
-the same "arbitrary rasterized mask" work section C flagged as the most
-expensive of the three tools there, not the gradient tools' cheap parametric
-math.
-
-Two things in this codebase are a genuinely good fit for the *adjustment*
-side specifically, though: (1) luminance-only math already exists and is
-proven — `_luminance()` (`raw_pv2012.py`, `raw_chroma_denoise.py`'s
-`_rgb_to_ycbcr`) is exactly the "touch only lightness, preserve hue/chroma"
-operation dodge/burn needs, no new color science required; (2) real
-dodge/burn tools (Photoshop, Lightroom's Adjustment Brush "Exposure") almost
-always protect/target a luminosity range (shadows, midtones, or highlights)
-rather than applying a flat delta everywhere a stroke lands, to avoid
-blowing out highlights or crushing shadows that are already extreme — and
-this exact "smooth region-weight targeting a tonal range" pattern already
-exists, twice, in this codebase: `_region_weight_shadows`/
-`_region_weight_highlights` in `raw_pv2012.py` and the equivalent
-`_region_masks` in `raw_tone_curve.py`, both using the same
-`_smooth_weight`/`_SPLIT_SHADOWS` smoothstep shape this doc's monotonicity
-fixes (#10, #14) were tuned against. A dodge/burn "range" selector (shadows/
-midtones/highlights, matching Photoshop's own tool) could reuse this math
-directly instead of inventing new region logic.
-
-The other real design question dodge/burn shares with the general brush: a
-rasterized per-pixel stroke mask is a full-resolution single-channel array,
-and section C's XMP-schema discussion (moving from a flat scalar dict to
-Lightroom's indexed `MaskGroupBasedCorrections`) didn't fully address *how*
-such a mask gets serialized. Storing a full-resolution raster as text inside
-an XMP sidecar would bloat file sizes considerably; Lightroom's own solution
-compresses/encodes mask data compactly within the correction group. This
-codebase already has a directly-applicable precedent for "shrink an
-auxiliary channel that doesn't need full resolution" — the chroma-denoise
-downsample/blur/upsample pass added in Performance review #20 — the same
-idea (store the stroke mask at reduced resolution, upsample on the fly) is
-a reasonable starting point rather than storing it at full pixel resolution.
-
-**Feasibility.** Same order of magnitude as section C's adjustment brush
-(large), because it needs the identical stroke-rasterization/accumulation
-architecture — narrowing the adjustment to one luminance scalar plus a
-range selector reduces the UI/slider surface area but not the masking
-engine work, which is the dominant cost.
-
-**Suggestion.** If a brush tool gets built at all, dodge/burn is the
-smallest *useful* version of it — grayscale-only mask, one adjustment
-value, one range selector, directly reusing existing luminance and
-region-weight code — so it's a reasonable first concrete target for
-validating the stroke/mask engine, rather than building a full multi-slider
-adjustment brush from the start. This refines, rather than replaces, section
-C's suggested order: gradient tools first (cheapest, purely parametric, no
-rasterized mask at all), then dodge/burn as the first brush-based tool
-(validates stroke rasterization + a compact storage format with the
-smallest possible adjustment surface), then the general adjustment brush
-once both the mask engine and its storage format are proven.
-
----
-
-### E. Trackpad pressure controlling brush intensity
-
-**Finding.** The key enabling fact is already true of this codebase: PyObjC
-is a real, actively-used dependency, not just an AppleScript shim.
-`pixi.toml`/`pixi.lock` pin `pyobjc-framework-Cocoa` and
-`pyobjc-framework-Quartz` (both already resolved in the environment), and
-`main.py`'s native file-dialog code (`_create_macos_open_panel`,
-`_create_macos_save_panel`) does genuine Objective-C bridging today —
-`import objc; objc.lookUpClass("NSOpenPanel")`, `from AppKit import NSURL`,
-calling `panel.runModal()` directly — with AppleScript (`osascript` via
-`subprocess.run`) only as a fallback when the PyObjC path raises. So the
-low-level capability needed here (talking to Cocoa classes directly, not
-just shelling out to a script) is proven and already shipping.
-
-Qt itself is not the path in, though. PyQt6's installed bindings do have a
-pressure API (`QTabletEvent.pressure()`, `QEventPoint.pressure()` — both
-confirmed present in the installed `QtGui.pyi` stubs), but it's designed for
-stylus/tablet devices reported by the platform plugin (a Wacom tablet, for
-example) — a macOS Force Touch trackpad's "deep press" does not arrive
-through `QTabletEvent` at all. Trackpad pressure is a Cocoa-level concept
-(`NSEvent.pressure`, `NSPressureConfiguration`, and the
-`pressureChangeWithEvent:` `NSResponder` method that fires continuously
-during a physical press) that Qt's cross-platform event system doesn't
-surface. Confirmed no existing code in this app reads pressure anywhere
-today (`gpu_image_view.py`'s and `tone_curve_widget.py`'s mouse handlers use
-only `button()`/`buttons()`/`position()`/`modifiers()`).
-
-An important hardware/API limitation, independent of implementation effort:
-continuous pressure is **only** available on Force Touch trackpads (all
-modern MacBook trackpads, Magic Trackpad 2) with the responder opted into
-continuous reporting — a plain click, an external mouse, a Magic Mouse, an
-older Magic Trackpad 1, and every non-macOS platform report no continuous
-pressure signal at all, only a binary click. Any pressure-driven intensity
-control therefore cannot be the *only* way to set brush intensity; it has
-to be an optional modulation on top of a baseline control (a slider, a
-fixed per-stroke opacity, or drag-speed) that works everywhere else.
-
-**Feasibility.** Good for the native-bridge part specifically (this
-codebase already proves PyObjC/Cocoa integration works here, for a
-different but analogous purpose), but this is a small, platform-specific
-addition on top of whatever brush/dodge-burn tool exists — not something to
-build before there's a brush to modulate. Concretely it needs: a custom
-`NSView`/`NSResponder` override (likely reachable by wrapping the native
-view underneath `GpuImageView`'s window via PyObjC, similar in spirit to how
-the save/open panel code already reaches into AppKit) overriding
-`pressureChangeWithEvent:`, forwarding the continuous pressure float into
-Qt (macOS integrates the Cocoa run loop with Qt's event loop on the main
-thread, so this shouldn't need complex cross-thread marshaling, but that
-needs to be verified in practice, not assumed), and a fallback path (no-op,
-or a fixed default intensity) for every device/platform that can't supply
-pressure.
-
-**Suggestion.** Treat this strictly as a follow-on refinement, scoped and
-built only after a baseline (non-pressure-sensitive) brush/dodge-burn tool
-exists and ships — bundling "build the local-adjustment masking engine" and
-"also get low-level Cocoa pressure events flowing into Qt" into one project
-multiplies risk (two largely-unrelated hard problems) for a payoff (pressure
-modulation) that's meaningless without the brush already working. When it
-is picked up, prototype the Cocoa bridge in isolation first (e.g. log
-pressure values to the console while dragging on a Force Touch trackpad)
-before wiring it into any real intensity control, to validate the
-main-thread event-forwarding assumption above cheaply.
-
----
-
-### F. Lens profile automatic aspect/distortion correction — Implemented (2026-07-05)
-
-Originally scoped out here as low-feasibility because no lens-calibration
-database existed in the project (`lensfun`/`lensfunpy` unvendored). Re-scoped
-and implemented after further research corrected two things: (1) `lensfunpy`
-ships **prebuilt wheels bundling the lensfun C library and its full lens
-database** for Linux/macOS/Windows (948 cameras / 1304 lenses out of the box,
-confirmed by loading `lensfunpy.Database()` directly) — not a from-source
-build as first assumed; (2) the lens database itself is CC BY-SA 3.0 (the C
-library is LGPLv3, fine to link from closed-source code) — a real license
-term to be aware of when bundling, but not a blocker. See the "Lens profile
-correction" section below for the implementation. Geometric distortion only
-(the "aspect correction" originally asked about) — vignetting/TCA correction
-(lensfunpy supports both) are not wired up, a possible future extension.
-
----
-
-### G. Per-channel R/G/B tone curves
-
-**Finding.** Deferred (2026-07-05): user asked to keep the single RGB tone
-curve for now rather than add separate R/G/B channel curves. Worth
-recording why this isn't a small variation on the existing curve, for
-whoever picks it up later.
-
-The current point tone curve and all PV2012 sliders are deliberately
-**hue-preserving**: `apply_pv2012_tone_rgb` computes one scalar ratio per
-pixel from luminance alone and multiplies all three channels by that same
-ratio (`out = img * ratio[..., newaxis]`) — this is exactly what keeps tone
-edits from shifting color, and was the property this doc's PV2012 bug hunts
-(#9, #10, #16) were protecting.
-
-A per-channel curve (`R' = curveR(R)`, `G' = curveG(G)`, `B' = curveB(B)`
-applied independently) is a fundamentally different operation: once the
-three curves diverge, the ratio *between* channels changes per-pixel in a
-curve-shaped way, which does shift hue/saturation — usually on purpose
-(this is how "teal shadows, orange highlights" film-look grades are built).
-It sits between what the existing tone curve does and what HSL
-(`raw_hsl.py`) does: HSL shifts hue/saturation directly in HSV space for
-8 selected hue bands; a per-channel curve shifts hue/saturation as a
-side-effect of independent per-channel tone shaping. Different mechanism,
-different creative purpose, not a superset/subset of either existing tool.
-
-**Feasibility.** Moderate-to-large, not because the curve math is hard —
-the PCHIP fitting machinery already built (`_monotone_cubic_fit`,
-`sample_point_curve_for_display` in `raw_tone_curve.py`) is generic over
-any point list and directly reusable per channel with no new correctness
-risk — but because of everything around it: (1) where it composes in the
-pipeline (before or after the existing hue-preserving ratio stage — after,
-as a final grade on top of tone-corrected output, is the sane choice, but
-that's a new stage at a specific point, not a reused slot); (2) UI — 3 more
-curve graphs or a channel-switcher on the existing widget (color-coded
-R/G/B tabs); (3) XMP — 3 new point-array fields (Lightroom's own schema has
-separate `ToneCurveRed`/`Green`/`Blue` sequences alongside the master
-curve, so the shape is known, just needs replicating ×3, not invented from
-scratch).
-
-**Suggestion.** If picked up later: reuse `_monotone_cubic_fit`/
-`sample_point_curve_for_display` as-is per channel (no new math), compose
-the per-channel stage *after* the existing hue-preserving ratio (so it
-reads as an intentional grading step on top of corrected tone, not tangled
-into the ratio math itself), and mirror Lightroom's `ToneCurveRed`/`Green`/
-`Blue` XMP field naming for compatibility with sidecars written by either
-app. Scope this as its own task — it touches pipeline placement, UI, and
-XMP simultaneously, so it doesn't fit as a quick add-on to the existing
-curve.
-
----

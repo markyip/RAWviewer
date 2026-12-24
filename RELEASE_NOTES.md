@@ -41,6 +41,11 @@
 - **Closed-eye badge** on gallery thumbnails, once the folder has been scanned (**Tools → Scan Folder for Blinks / Closed Eyes…**).
 - **16-bit display** for RAW browsing and the Adjust preview, for smoother gradients on screens that support it.
 
+**AI assistants**
+
+- **Edit this folder with AI** (Tools menu) lets Claude Code, Gemini CLI or Cursor edit a whole folder scene by scene, and **Undo AI edits** puts every photo back ([details](docs/MCP.md#a-whole-folder)).
+- **Share to AI agent** opens Claude Code, Gemini CLI, Cursor or Cursor Agent with RAWviewer's editing tools set up; before, assistants could not connect ([details](docs/MCP.md)). The preview is at most 2048 px and carries no location.
+
 **Fixes**
 
 - Data safety: importing a different photo with a name already in use renames it instead of skipping it; a failed export leaves the existing file alone; a damaged sidecar is copied before it is rewritten; clearing edits keeps ratings, labels and keywords; Delete and Discard take the sidecars along.
@@ -48,6 +53,9 @@
 - An edited preview no longer swaps itself for the unedited photo, which stalled slider drags.
 - Mac menus show again in Traditional Chinese and Japanese.
 - Purple highlights on Sony water sparkles are neutral, and pins on the map open their photos in the gallery.
+- **Uninstalling** removes only RAWviewer's own files and asks before deleting your looks, presets and settings. Windows used to delete the whole install folder. Setup now makes a `RAWviewer` folder inside the one you choose.
+- **Clear Cache** keeps names given to people and the export signature picture.
+- RAW photos edited outside the Adjust panel no longer turn too dark in the gallery, and AI assistants now see them as bright as you do. A "Loading Image…" message no longer sticks over the gallery after such an edit.
 
 ### Follow-ups after the 3.2.0 `main` merge
 
@@ -113,9 +121,9 @@
 ---
 
 ## 🚀 Version 3.1.0 (+ Follow-ups)
-**Status: `3.1-followups` branch (built on top of `v3.1.0`).**
+**Status: released as `v3.1.0`; the follow-ups are part of 3.2.0.**
 
-**3.1.0 + follow-ups** focus on memory/low-RAM reliability, gallery load/scroll, cache correctness, export reliability, a **hybrid Rust compute core**, **LibRaw 202611** readiness, and high-impact culling & ingest tools relative to **3.0.2**. Testers: [`testplan/TEST_PLAN_3.1.md`](testplan/TEST_PLAN_3.1.md).
+**3.1.0 + follow-ups** focus on memory/low-RAM reliability, gallery load/scroll, cache correctness, export reliability, a **hybrid Rust compute core**, **LibRaw 202611** readiness, and high-impact culling & ingest tools relative to **3.0.2**.
 
 ### Hybrid Rust Compute Core & RAW Pipeline Optimizations
 
@@ -145,8 +153,6 @@
 
 There is **no** user-facing memory-tier picker; RAM caps stay automatic. **Generative editing stays shelved.**
 
-**Branch policy.** Until PR **#10** merges, `origin/main` is still the 3.0.2 line. `release/3.1.0` is the 3.1 landing train. `development` keeps the **later train** (masks, merges, pairing, MCP, Share to AI, …) for **3.2+** — that code is **not** in 3.1.0. Items marked *(uncommitted)* are still not in the 3.1 git.
-
 ### Memory and RAM tier *(low-end / limited-RAM machines)*
 
 3.0.2 already classified installed RAM (`low` &lt;10 GB, `medium` 10–14, `balanced` 14–20, `high` 20–28, `ultra` ≥28) and tuned **indexing / decode concurrency**. The 3.0.2 overlay used `setdefault` *after* shared gallery prefetch, so an 8 GB laptop still inherited idle-preload **120**, **12** preload threads, and hover full-res. **3.1.0 overlays those numbers** (user-exported `RAWVIEWER_*` still win). Opt out: `RAWVIEWER_MEMORY_TIER_AUTO=0`.
@@ -157,7 +163,7 @@ There is **no** user-facing memory-tier picker; RAM caps stay automatic. **Gener
 - **Full-image cache is a byte budget** (~55% of the cache memory cap), not a hard count of 8, so smaller files keep more of them.
 - **OS memory-pressure backoff**: if available RAM stays low (or Windows `dwMemoryLoad` / macOS jetsam headroom is tight) for several idle samples, shrink thumbnail / full-image budgets, pause idle preload, and cap unpack concurrency for the rest of the session. Does **not** re-tier from installed RAM, does **not** change `RAWVIEWER_EDIT_BASE_MAX_EDGE` mid-Adjust, and does not auto-upgrade budgets until the next launch. Opt out: `RAWVIEWER_MEMORY_PRESSURE_BACKOFF=0`.
 - **Preview long-edge and unpack overlap** follow the same tiers (e.g. low: preview max 1280 px, unpack concurrency 1). Fast RAW / GPU demosaic fallbacks are unchanged 3.0 paths; GPU in-flight count still follows **VRAM**, not this RAM overlay.
-- **Not in 3.1.0:** RAM-tiered `RAWVIEWER_BANDED_WORKERS` and OpenBLAS / Accelerate following the same cap. Those live on `development` (3.2+). 3.1 still setdefaults `OMP_NUM_THREADS` to half the cores (2–8), as 3.0.2 already did.
+- **Not in 3.1.0:** RAM-tiered `RAWVIEWER_BANDED_WORKERS` and OpenBLAS / Accelerate following the same cap. Those came with 3.2. 3.1 still setdefaults `OMP_NUM_THREADS` to half the cores (2–8), as 3.0.2 already did.
 
 ### Adjust tab (ported from the later train, Global only)
 

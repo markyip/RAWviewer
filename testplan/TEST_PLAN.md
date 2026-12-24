@@ -19,6 +19,8 @@ absent, so the plan runs on any machine.
 
 ### 1. Invariant suites (`testplan/auto/t_*.py`, hermetic, < 30s)
 
+Over 200 suites; `run_all.sh` lists them. Five examples:
+
 | Suite | Covers | Key assertions |
 |---|---|---|
 | `t_tone_engine.py` | PV2012 tone engine (`raw_pv2012.py`, `raw_edit_pipeline.py`) | default adjustments are an exact no-op; Shadows/Blacks/Whites/Highlights monotonic at extremes (no banding); absolute black pinned at 0 under max lift; black-anchor toe shape; Shadows+Blacks ≥ either alone; recovery strength floor (deep-shadow lift ≥ 2× the pre-rework 3.0-cap engine) |
@@ -74,8 +76,8 @@ Run after significant display/editing changes:
 - [ ] R6 Mark III (or other misparsed-WB body) files: no pink/red cast in browse, editor, export
 - [ ] Shadows/Blacks +100 on an underexposed RAW: strong recovery, blacks stay black, no grey veil, colors survive
 - [ ] Export TIFF/JPEG of an edited file matches the on-screen preview
-- [ ] Masks section: Add Mask arms Paint; strokes deposit visible coverage (overlay M); mask sliders (Exposure/Sat/etc.) affect ONLY the painted region live
-- [ ] Masks: Erase removes coverage; Invert flips the affected region; disabling a layer (checkbox) removes its effect immediately
+- [ ] Masks: Create new mask → Brush, then **P** to paint; strokes show coverage (overlay **O**); mask sliders (Exposure/Sat/etc.) affect ONLY the painted region live
+- [ ] Masks: Erase removes coverage; Invert flips the affected region; switching off **Effect** removes its effect immediately
 - [ ] Masks: paint two overlapping masks with different adjustments — both apply, later layer composites over earlier
 - [ ] Masks: edit → close editor → reopen file: mask layers, names, and slider values restore from XMP; undo (Cmd/Ctrl+Z) steps mask edits back
 - [ ] Masks vs Dodge/Burn: arming one brush disarms the other (buttons and D/B/X/H hotkeys); brush size/flow/Edge Assist shared from Local section
@@ -86,5 +88,4 @@ Run after significant display/editing changes:
 - `run_all.sh` (full) — before pushing decode/edit-pipeline changes; after
   `pixi install` / LibRaw rebuild (`scripts/libraw/build_libraw_openmp.sh`)
 - Manual checklist — before tagging a release
-- **3.1.0 vs 3.0.2 (stability / performance only):** [`TEST_PLAN_3.1.md`](TEST_PLAN_3.1.md). Feature tours (masks, pairing, MCP, …) wait for **3.2+**.
-- **3.2.0 feature tour + Windows:** [`TEST_PLAN_3.2.md`](TEST_PLAN_3.2.md) (AF overlay, vectorscope, ingest filters, duplicates, linear DNG, JPEG/HEIC denoise, OCR + multilingual search, Windows install/share/DPI).
+- **3.2.0 feature tour + Windows:** [`TEST_PLAN_3.2.md`](TEST_PLAN_3.2.md) (AF overlay, vectorscope, ingest filters, duplicates, linear DNG, JPEG/HEIC denoise, OCR + multilingual search, Windows install/share/DPI, AI assistants, uninstalling).

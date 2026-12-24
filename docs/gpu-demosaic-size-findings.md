@@ -1,14 +1,10 @@
-# GPU demosaic: size vs speed findings & torch footprint review
+# GPU demosaic: how much it gains, and why PyTorch is not included
 
-**Date:** 2026-07-19  
-**Hardware:** NVIDIA GeForce RTX 4070 · `torch 2.6.0+cu124`  
-**Method:** RAW HQ (`RAWVIEWER_AUTOTEST_RAW_MODE=1`); clear `~/.rawviewer_cache` + `HKCU\Software\RAWviewer` between every run.  
-**Harness:** `scripts/bench/run_gpu_vs_cpu_demosaic_justification_bench.ps1`  
-**Raw report:** `bench/logs/gpu_vs_cpu_demosaic_report_20260719_022103.txt`
+Measured 19 July 2026 on Windows with an NVIDIA GeForce RTX 4070, RAW HQ mode, cache and settings cleared
+before every run. The GPU figures were taken with PyTorch; the app has since moved to CuPy, which was not
+measured again with this set. Harness: `scripts/bench/run_gpu_vs_cpu_demosaic_justification_bench.ps1`.
 
----
-
-## 1. Bench findings
+## Results
 
 ### Suites
 
@@ -33,126 +29,19 @@ Stress GPU path logged **1000** `pytorch_cuda` demosaics.
 | DNG | mixed | 1.832 s | 1.721 s | 1.06× |
 | 3FR | Hasselblad | 2.039 s | 2.025 s | 1.01× |
 
-### Install size context (measured on this machine)
+## What was decided
 
-| Component | Approx. size |
-|-----------|--------------|
-| CUDA Full install total | **~5.9 GB** |
-| `torch` package alone | **~4.45 GB** (`torch/lib` ~4.36 GB) |
-| MobileCLIP + SCUNet models | **~642 MB** |
-| `RAWviewer_Setup.exe` left in install dir | **~119 MB** |
-| Lite install | **~0.9 GB** |
-| Ratio CUDA Full / Lite | **~6.5×** |
+- **1.25–1.38× is real but modest**, so GPU demosaic is a bonus on NVIDIA PCs, not a requirement.
+- **CuPy instead of PyTorch.** The PyTorch package alone took about 4.45 GB on disk, and it could not be cut
+  down safely: apart from about 0.77 GB of link-time `.lib` files, its libraries depend on each other.
+- **No borrowing a PyTorch or CUDA the user already has.** Tried and removed the same day: versions rarely
+  match, and failures are hard to diagnose.
+- `gpu_raw_processor.py` can still use PyTorch when a developer's own environment has it.
+- **AI features do not need PyTorch**: ONNX Runtime with DirectML, CUDA or Core ML, or Apple Vision.
 
-### Verdict
+## CPU decode: how many RAW files unpack at once
 
-Observed speedup **1.25×–1.38×** (avg ~**1.31×**) does **not** justify shipping CUDA Full as the default for everyone. Keep:
-
-- **DirectML Full** as the recommended Full path (AI search, smaller install).
-- **CUDA Full** as an **opt-in** for heavy RAW HQ culling (best gains on CR3 / RW2 / NEF / ARW).
-
----
-
-## 2. Do we need the whole `torch/lib`? Can we cherry-pick?
-
-### What RAWviewer actually uses
-
-| Feature | Stack | Torch surface |
-|---------|--------|---------------|
-| GPU demosaic | `gpu_raw_processor.py` + **kornia** | CUDA tensors, streams, pin_memory, `matmul` / clamp / dtype casts, `kornia.color.raw_to_rgb` |
-| SCUNet export denoise | `raw_nn_denoise.py` + **spandrel** | Load `.pth`, fp16 inference on CUDA/MPS |
-| AI search | **onnxruntime-directml** | No torch |
-
-Demosaic is a **general tensor ISP**, not a single frozen ONNX graph. We do not call a tiny subset of “one op”; we need a working PyTorch CUDA runtime.
-
-### Measured `torch/lib` (CUDA Full install)
-
-| Kind | Size | Notes |
-|------|------|--------|
-| `*.dll` | **~3.6 GB** | Runtime — required for a stock cu124 wheel |
-| `*.lib` | **~770 MB** | **Link-time only** (e.g. `dnnl.lib` ~623 MB) — **not needed to run** the app |
-| Largest DLLs | `torch_cuda.dll` ~913 MB, cuDNN engines ~562 MB, `cublasLt` ~451 MB, `cufft` ~278 MB, `cusparse` ~263 MB, `torch_cpu.dll` ~240 MB, … | Monolithic upstream binaries |
-
-### Cherry-pick options (realistic)
-
-| Approach | Feasible? | Saving | Risk |
-|----------|-----------|--------|------|
-| **Delete `torch/lib/*.lib` after install** | **Yes** (safe prune) | **~0.7–0.8 GB** | None for runtime |
-| Delete unused CUDA DLLs (`cufft`, `cusparse`, `cusolver`, parts of cuDNN, …) | **Risky / fragile** | Possibly 0.5–1.5 GB | Hard to prove unused; upgrades / kornia / inductor / SCUNet can pull symbols; breakage is opaque |
-| Strip symbols inside `torch_cuda.dll` / ship a custom torch build | **No** for this product | Large in theory | Requires maintaining a custom PyTorch build matrix |
-| “Cherry-pick only the Python functions we call” | **No** | — | Python API ≠ disk; one `import torch` + CUDA op loads the shared libs |
-| Replace demosaic with non-torch GPU (OpenCL / shaders / LibRaw-only) | Long-term rewrite | Could drop torch from CUDA profile | Large engineering; separate from install prune |
-| SCUNet → ONNX + DirectML | Medium project | Keeps AI denoise without torch on DirectML builds | Does not shrink CUDA demosaic path |
-
-**Conclusion:** We cannot meaningfully “cherry-pick torch functions” from the wheel. The only **low-risk** near-term win on `torch/lib` is **post-install removal of `*.lib`**. Deeper cuts mean either a custom torch build or rewriting GPU demosaic off PyTorch.
-
----
-
-## 3. Reuse existing user CUDA / torch instead of downloading again?
-
-### What users often already have
-
-On a typical ML workstation (this machine as example):
-
-- `CUDA_PATH` / Toolkit **12.2** and **12.6** on `PATH`
-- System / Miniconda `python` that may already have (or can install) torch
-- Optional `TORCH_HOME` (usually **model cache**, not the library)
-
-PyTorch’s Windows **cu124 wheel does not use the CUDA Toolkit install** as its primary dependency: it **vendors** CUDA runtime / cuDNN / cublas DLLs under `torch/lib` (or `nvidia-*` packages). Pointing at `CUDA_PATH` alone does **not** remove the ~4 GB wheel.
-
-### Reuse strategies
-
-| Strategy | Pros | Cons | Recommendation |
-|----------|------|------|----------------|
-| **Probe another env’s site-packages** (conda/venv/`AppData\Roaming\Python`) and set `PYTHONPATH` / symlink into Pixi | Skip re-download when versions match | ABI / CUDA tag mismatch (`cu118` vs `cu124`); broken upgrades; hard for support; conflicts with `PYTHONNOUSERSITE=1` isolation | **Advanced / opt-in only**, with strict version checks |
-| **Use system CUDA Toolkit libs** and install a “slim” torch | Smaller if it worked | Official Windows wheels are not packaged this way; version skew with Toolkit 12.2 vs wheel 12.4 | **Not recommended** |
-| **“Bring your own torch” installer mode** | Power users with a known-good `torch==2.x+cu124` skip Pixi’s torch dep | Must validate `torch.cuda.is_available()`, device, and import `kornia`/`spandrel`; document unsupported configs | **Worth prototyping** as optional CUDA Full path |
-| **Shared cache / offline wheel** (`PIP_CACHE_DIR`, Pixi cache, copy wheel from another machine) | Avoids re-download bandwidth; still uses disk once per install root | Does not reduce **on-disk install size** unless installs share one env | Good for **bandwidth**; separate from size |
-| **Single shared Pixi/conda env** used by multiple apps | One torch on disk | Couples RAWviewer to foreign env lifecycle | Only for advanced users |
-
-### Practical recommendation
-
-1. **Default:** keep bundling an isolated Pixi env (predictable support).  
-2. **Near-term size:** prune `*.lib` after CUDA install; don’t leave `RAWviewer_Setup.exe` in the install folder; prefer DirectML Full by default.  
-3. **Optional later:** “Use existing PyTorch” checkbox that:
-   - discovers candidates (`py -0p`, `%LOCALAPPDATA%\…\site-packages`, conda envs),
-   - requires `torch` with CUDA, matching major.minor policy (e.g. `2.5–2.6` + cu12x),
-   - verifies `import kornia` / demosaic smoke test,
-   - records the chosen prefix in a local config (no silent fallback to a broken env).
-
-**Rolled back (2026-07-19):** Automatic BYO torch was removed. Plus CUDA now
-ships **CuPy** (`cupy-cuda12x`) for demosaic — no external torch probe, no
-`pixi-cuda-byo` manifest, no runtime `torch_provider` binding or multi-GB
-repair download. Semantic search stays on ONNX DirectML / Core ML (torch-free).
-
-Do **not** treat a generic “CUDA on PATH” or a user conda torch as a substitute
-for the product demosaic stack.
-
----
-
-## 4. Product implications (from this review)
-
-1. **CUDA Plus stays opt-in** — demosaic speedup is real but modest; prefer DirectML for most AI-search users.  
-2. **Torch-free CUDA path:** ship **CuPy** instead of cu124 torch (~multi-GB saved).  
-3. **Do not** auto-BYO external torch (ABI / support risk; rolled back).  
-4. **Safe prune** of `torch/lib/*.lib` remains useful only if a leftover torch wheel is present.  
-5. Semantic search stays on **ORT DirectML / Core ML** — independent of demosaic backend.
-
----
-
-## 5. CPU Fast RAW concurrency (follow-up)
-
-Bottleneck was not only worker-pool size: in-process LibRaw unpack was gated to **1** concurrent context (`RAWVIEWER_UNPACK_CONCURRENCY`), while process pool was often forced off (`RAWVIEWER_USE_PROCESS_POOL=0`) even when GPU demosaic was unused.
-
-**Changes (2026-07-19):**
-
-| Lever | Before | After |
-|-------|--------|--------|
-| Unpack gate | default **1** | adaptive **1–3** (cores + RAM); Lite setdefault **2**; low-RAM tier forces **1** |
-| Process pool (Windows release) | forced `0` in `pyi_rth_release_defaults` | auto: on when GPU demosaic **not** in use and CPU ≥ 4 |
-| Pixi day-to-day | `USE_PROCESS_POOL=0` | unset (same auto rule) |
-
-Override anytime: `RAWVIEWER_UNPACK_CONCURRENCY=1..4`, `RAWVIEWER_USE_PROCESS_POOL=0|1`.
+`RAWVIEWER_UNPACK_CONCURRENCY` (1–4) overrides the automatic choice of 1–3, which depends on cores and memory.
 
 ### A/B on this machine (RAW_Sample 259, CPU Fast RAW, cache cleared)
 
@@ -161,40 +50,3 @@ Override anytime: `RAWVIEWER_UNPACK_CONCURRENCY=1..4`, `RAWVIEWER_USE_PROCESS_PO
 | `UNPACK=1` (old default) | 0.840 s | 1.335 s | 6.4 min | one 60 s TIMEOUT |
 | adaptive / `=3` (new default here) | **0.749 s** | **1.013 s** | **4.9 min** | 0 TIMEOUT |
 | `UNPACK=3` explicit | 0.799 s | 1.049 s | 5.2 min | ≈ adaptive |
-
-Wall-clock improved ~**1.3×** vs serialized unpack (prefetch benefits more than single-image median). Live install also pruned **22 × `.lib` → −769.5 MB** (`torch/lib` 4358 → 3589 MB).
-
----
-
-## 6. Evaluation: rewrite demosaic vs custom torch
-
-### Option A — Rewrite GPU demosaic off PyTorch
-
-| Aspect | Assessment |
-|--------|------------|
-| Goal | CUDA Full without ~4.5 GB torch; keep GPU demosaic |
-| Approach | OpenCL / CUDA kernels / compute shaders for CFA → RGB + colour matrix; keep CPU path as cv2 EA |
-| Effort | **Large** (weeks–months): parity tests across Bayer patterns, bit depths, orientation, half-size, cancel, VRAM budgeting |
-| Risk | Quality/perf regressions; no kornia; SCUNet still needs a NN runtime unless also ported |
-| Fit | Best **long-term** if CUDA Full must stay under ~2 GB |
-
-**Verdict:** Viable product direction, **not** a quick size win. Do only with a dedicated milestone and golden-image suite.
-
-### Option B — Custom / slim PyTorch build
-
-| Aspect | Assessment |
-|--------|------------|
-| Goal | Ship a torch that omits unused CUDA libs / ops |
-| Approach | Build from source with `USE_CUDNN=0` / selective CUDA libs, or community “lite” wheels |
-| Effort | **High ongoing**: own CI for Windows cu12x wheels, track every torch upgrade |
-| Risk | Breakage when kornia/spandrel need an op you stripped; support burden |
-| Saving | Uncertain; `torch_cuda.dll` alone is ~900 MB and hard to carve |
-
-**Verdict:** **Poor ROI** for an app installer vs CuPy torch-free demosaic + DirectML search.
-
-### Option C — Keep stock torch, shrink elsewhere (superseded)
-
-1. Prune `*.lib` (~0.7–0.8 GB) — still useful if a leftover torch wheel appears.  
-2. DirectML Plus default for search; CUDA Plus opt-in for demosaic.  
-3. CPU Fast RAW concurrency improvements (above).  
-4. **Superseded:** Windows Plus CUDA now uses **CuPy**; automatic BYO torch was **rolled back**.

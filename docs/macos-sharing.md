@@ -66,6 +66,3 @@ when a flyout is not available.
 | `src/macos_share.py` | Out-of-process system Share picker + AirDrop helpers |
 | `testplan/auto/t_share_payload.py` | Proxy vs original |
 | `testplan/auto/t_macos_system_share_picker.py` | System picker script, result protocol, routing |
-
-Older v2.1–v2.2 picker experiments lived in a since-removed
-`macos-sharing-v21-v22.md`. AirDrop is no longer hidden by default.

@@ -37,6 +37,15 @@ jobs:
       - name: Windows integration (Open with, Share chain, DPI, build helper)
         shell: bash
         run: pixi run python testplan/auto/t_windows_integration.py
+      - name: Uninstall and Clear Cache scripts (read, not run)
+        shell: bash
+        run: pixi run python testplan/auto/t_uninstallers.py
+      - name: Share to AI agent (server and launching; no assistant is started)
+        shell: bash
+        run: pixi run python testplan/auto/t_ai_share_connection.py
+      - name: AI edit of a whole folder (no assistant is started)
+        shell: bash
+        run: pixi run python testplan/auto/t_ai_folder_edit.py
       - name: Card ingest filters
         shell: bash
         run: pixi run python testplan/auto/t_card_ingest_filters.py

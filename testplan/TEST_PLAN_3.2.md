@@ -7,7 +7,7 @@ A manual walkthrough for testers. The automated suites are in [`TEST_PLAN.md`](T
 
 **Locked product rules (fail if violated):**
 
-- Nothing leaves the machine unless the user clicks Share or Download. Search, OCR, denoise and face scanning are all on-device.
+- Nothing leaves the machine unless the user clicks Share or Download, or hands photos to an AI assistant. Search, OCR, denoise and face scanning are all on-device.
 - Edits never touch the original file; settings live in the `.xmp` sidecar.
 - An exported edit matches the on-screen preview and is full resolution.
 - macOS 15 or later only (`LSMinimumSystemVersion` 15.0): on 14, macOS itself refuses to open it with its standard "requires a newer version of macOS" alert.
@@ -226,7 +226,29 @@ A manual walkthrough for testers. The automated suites are in [`TEST_PLAN.md`](T
 
 ---
 
-## 18. Sign-off
+## 18. AI assistants
+
+Use a **copy** of 10–20 RAW photos from two or three scenes, some already edited, cropped or rated.
+
+| | |
+|---|---|
+| **Steps** | Right-click a photo → **Share to AI agent**, with each assistant you have. Then **Tools → Edit this folder with AI…**. When it's done, look at the gallery, open a few photos in Adjust, and run **Tools → Undo AI edits…**. |
+| **Expected** | The assistant finds the `rawviewer` tools and edits without further setup. Photos of one scene end up alike in brightness and colour. Crops, masks and stars stay. Gallery tiles match Adjust. Undo brings back every photo except those you changed afterwards. |
+| **Fail** | The assistant reports no tools; a RAW is pushed far too bright; a photo you didn't share is touched; an edit is lost after undo. |
+
+---
+
+## 19. Uninstall
+
+| | |
+|---|---|
+| **Steps** | Put a file of your own in the install folder. Save a look and a preset. Run **Uninstall RAWviewer** (macOS) or uninstall from Windows Settings; once keep your content, once remove it. Run **Clear Cache** separately. |
+| **Expected** | Only RAWviewer's own files go, downloaded AI models and caches included. It asks before deleting looks, presets and settings. Clear Cache keeps names given to people. |
+| **Fail** | Your own file is gone; looks are deleted without asking; several GB of models stay behind. |
+
+---
+
+## 20. Sign-off
 
 | Area | macOS 15 | macOS 26 | Windows 11 | Notes |
 |---|---|---|---|---|
@@ -238,3 +260,4 @@ A manual walkthrough for testers. The automated suites are in [`TEST_PLAN.md`](T
 | 12–15 Faces, drawer, XMP, share | | | | |
 | 16 Windows | n/a | n/a | | |
 | 17 Performance | | | | |
+| 18–19 AI assistants, uninstall | | | | |

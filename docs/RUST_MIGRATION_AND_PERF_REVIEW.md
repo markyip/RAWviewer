@@ -1,8 +1,9 @@
 # RAWviewer 3.2 — performance and Rust migration review
 
-20 December 2026 · `main` at `a7aafb2` plus local changes. The implementation update below supersedes the original recommendations and measurements that follow.
+December 2026. What was moved to Rust or otherwise sped up, in order, with measurements. Rebuild the library with
+`scripts/build_rust_core.sh` (Windows: `scripts/build_rust_core.ps1`) after pulling a change to `rust/`.
 
-## Implementation update
+## First round: grouping, decode sharing and tone
 
 The local working tree now includes subsecond-aware duplicate grouping, NumPy population count, tiled upper-triangle embedding comparisons, in-flight RAW unpack sharing, file-identity checks and a 384 MiB mosaic stash ceiling. Interactive display replacement no longer waits for converters or the legacy processor's `wait(100)` branch. Two converter slots serve the newest pending request; stale signals are ignored. Disk cache tiers share a source stat per lookup and publish complete JPEGs atomically. OCR-only search omits embedding payloads on normal lookups and prepares terms once.
 
@@ -17,7 +18,7 @@ Three optional Rust kernels handle tone gain, chroma blending and weighted stack
 | 2048×1365 settle | 113.9 ms | 100.5 ms | 12% |
 | 2048×1365 full | 310.0 ms | 240.6 ms | 22% |
 
-Same synthetic inputs as below, alternating Rust off/on over seven warmed trials per mode. Maximum absolute difference was zero for these inputs. A separate 256×6000 float32 RGB accumulation benchmark (11 warmed trials) fell from 7.16 to 2.79 ms. The implemented 8k hash loop measured 27.8 ms. Three simultaneous Canon CR3 requests returned the same unpacked object. These measurements do not establish end-to-end UI or export speedups.
+Synthetic inputs, alternating Rust off/on over seven warmed trials per mode. Maximum absolute difference was zero for these inputs. A separate 256×6000 float32 RGB accumulation benchmark (11 warmed trials) fell from 7.16 to 2.79 ms. The implemented 8k hash loop measured 27.8 ms. Three simultaneous Canon CR3 requests returned the same unpacked object. These measurements do not establish end-to-end UI or export speedups.
 
 ### Stability follow-up
 
@@ -60,7 +61,6 @@ Local arm64 measurements: five warmed trials per path, alternating order. NumPy 
 | Smart Refine, all cues + Edge Snap, 6 MP | 220.2 ms | 114.3 ms | 1.9× |
 | Edge Snap alone, 6 MP | 139.5 ms | 99.0 ms | 1.4× |
 | Brush stamp, radius 120, without / with edge assist | 0.48 / 2.34 ms | 0.27 / 2.11 ms | 1.8× / 1.1× |
-| Focus heat map, 6 MP / 24 MP photo (no caller in the app) | 438 / 1347 ms | 151 / 231 ms | 2.9× / 5.8× |
 | Brush falloff stamp, radius 200 / 40 | 1.07 / 0.07 ms | 0.49 / 0.03 ms | 2.2× / 2.3× |
 | RGB + luma histogram, 384 px sample | 0.91 ms | 0.16 ms | 5.5× |
 | Clipping counts, 384 px sample | 0.27 ms | 0.10 ms | 2.7× |
@@ -74,7 +74,9 @@ Wall clock, 2048×1365, ~30 sliders (no LUT, masks, dodge/burn or depth blur), m
 |---|---:|---:|---:|---:|
 | Full render + display encode | 494 ms | 307 ms | 269 ms | 273 ms |
 | Preview render, cold stage cache | 706 ms | 308 ms | 255 ms | 266 ms |
-| Live-drag `preview_lite` | 506 ms | 167 ms | 120 ms | 127 ms | Local arm64 measurements, medians of warmed runs alternating Rust off and on, random float32 or uint8 images from `default_rng`. The heat map's cost was mostly the full-resolution jet overlay (278 ms of 477 ms at 6 MP), not the focus measures. `src/focus_heatmap.py` has no caller anywhere in the app, so its port only matters if the module is wired up again. A probe that built inputs the way the app does (render, histogram widget from a padded QImage, `to_display_rgb` range masks, Smart Refine with a depth map at another size and an RGBA guide, Edge Snap with float64 alpha) took the Rust path in every call to the other 13 wrappers, with no fallbacks.
+| Live-drag `preview_lite` | 506 ms | 167 ms | 120 ms | 127 ms |
+
+Local arm64 measurements, medians of warmed runs alternating Rust off and on, random float32 or uint8 images from `default_rng`. `src/focus_heatmap.py` was ported too, but nothing in the app calls it. A probe that built inputs the way the app does (render, histogram widget from a padded QImage, `to_display_rgb` range masks, Smart Refine with a depth map at another size and an RGBA guide, Edge Snap with float64 alpha) took the Rust path in every call to the other 13 wrappers, with no fallbacks.
 
 Not ported, and why: Qt painting, SQLite, LibRaw and ONNX Runtime are native libraries already; OpenCV box, bilateral, guided, morphology and resize filters are already SIMD and threaded (they are 58 ms of the remaining 101 ms in Edge Snap); spot heal uses OpenCV inpaint; `apply_mask_layers` and the integer channel-curve path already used Rust; BLAS-backed colour matrices are already native. The brush's edge-assist gate (2.1 ms a stamp) is a flood fill split across OpenCV resize, blur and two percentile calls of 0.1–0.6 ms each, so a Rust rewrite would save under 1 ms a stamp. SCUNet denoise and face analysis are ONNX-inference work with only a pad and a weighted tile add in NumPy around it; not measured. Windows behaviour of the new kernels is written but unverified.
 
@@ -98,94 +100,30 @@ The largest difference in the encoded picture was 0.02 of one 8-bit level (Point
 
 A trial of the remaining guided-filter, edge and chroma steps cut a typical settled redraw from 291 to 243 ms and did nothing for dragging. Not done.
 
-## Original review (before implementation)
+### Fifth Rust migration: one work queue, saturation, shrinking and clamping
 
-**Fix duplicate grouping before making scans faster.** Then use NumPy's native population count (20× faster for the isolated 8,000-hash comparison). For RAW navigation, prioritize avoiding repeated unpack work. For Rust, prototype the full-quality chroma blend first; it will not speed up slider drag, which skips that stage.
+- **Work queue.** Each thread used to get one equal share of the picture. Threads (at most 8) now take
+  smaller pieces from a queue, four per thread, so slow cores no longer hold up the fast ones. The calling thread works too, and a thread that cannot be started is no longer fatal. Pixels are identical.
+- **Saturation and Vibrance** without converting to hue and back, which they never needed.
+- **`rust/rawviewer_core/src/image_kernels.rs`** adds shrinking (within 6e-7 of OpenCV's `INTER_AREA`) and clamping
+  at zero, with OpenCV and NumPy as the fallback. `testplan/auto/t_rust_image_kernels.py` compares them.
 
-## Findings in priority order
+Apple M1, 16 GB, one Canon CR3, medians, alternating the old and new version:
 
-| Priority | Finding | First change | Evidence |
-|---|---|---|---|
-| High | Distinct burst frames can appear as the same picture | Preserve subsecond constraints across group merges | Reproduced |
-| High | Duplicate comparison expands each hash into eight byte lookups | Use `np.bitwise_count` | A/B measured |
-| High | RAW unpack costs more than the subsequent pixel work | Trace repeated unpack per file generation; share eligible results | Stage timings; reuse opportunity unquantified |
-| High | Replacing a display conversion can synchronously wait up to 500 ms | Retire stale work asynchronously with bounded concurrency | Code path; not an observed stall |
-| High for large bursts | Aligned frames coexist with full-resolution inputs | Drop unused reference copy, then bound retained frames | Allocation analysis |
-| Medium | Full-quality tone processing repeatedly materializes RGB intermediates | Prototype fused Rust chroma blend | Profiled; no port timed |
-| Medium | OCR-only queries retrieve embeddings; disk cache does per-item I/O | Narrow SQL and batch writes | Code inspection |
-
-## Measurements
-
-Local macOS arm64, Pixi Python 3.12.16, NumPy 2.5.5, OpenCV 5.1.0. Wall-clock medians of seven single calls after warm-up. These are component timings, not UI latency, cold disk tests, or Windows results. The local native library loaded from `src/_native`; no rebuild. The default golden CR3 was absent, so these are independent measurements, not a comparison to the stored regression baseline.
-
-### RAW navigation and decode
-
-| Operation | Native core enabled | `RAWVIEWER_RUST_CORE=0` |
+| Preview | Before | After |
 |---|---:|---:|
-| Canon `6J8A0376.CR3`, `unpack_raw` | 203.4 ms | — |
-| `decode_half_from_unpacked`, 3492×2330 | 19.6 ms | 24.5 ms |
-| `finish_full_decode`, 6984×4660 | 39.3 ms | 75.5 ms |
-| Embedded JPEG → 1280 px, same Canon | 14.8 ms | — |
-| Embedded JPEG → 1280 px, Fuji X100VI `DSCF0075.RAF` | 69.0 ms | — |
+| Dragging, many sliders set, 1280 px | 39.0 ms | 22.5 ms |
+| Dragging, three sliders set, 1280 px | 15.9 ms | 11.0 ms |
+| After release, many sliders, 2560 px | 128.7 ms | 94.2 ms |
+| After release, three sliders, 2560 px | 68.0 ms | 58.7 ms |
+| Full quality, 2560 px | 319.3 ms | 273.4 ms |
 
-Reproduce with `PYTHONPATH=src .pixi/envs/default/bin/python`, `timeit.repeat(fn, number=1, repeat=7)` and separate processes for the Rust flag. Reuse one `UnpackedRaw` for the half and full tests. Time `enhanced_raw_processor._extract_embedded_jpeg_by_scan_impl(path, 1280)` to bypass the outer result cache; repeat calls to the public wrapper were under 0.1 ms here. Filesystem caches remained warm. The Fuji measurement is preview only, not Bayer decode.
+| Kernel | Before | After |
+|---|---:|---:|
+| Saturation and Vibrance | 19.2 ms | 5.5 ms |
+| Shrink | 10.9 ms | 1.1 ms |
+| Clamp at zero | 5.6 ms | 1.9 ms |
 
-`src/fast_raw_decode.py:761–790,1028–1072,1142–1156`: the native core already helps, particularly full decode (~1.9× for that stage). In a serial unpack + full decode, unpack accounts for ~84% of the two medians. Even eliminating the entire 39 ms stage would save only ~16% of that sum. This does not measure time to first paint.
-
-- Count `unpack_raw` starts, lock wait, cache hits and discarded completions per path/size/mtime_ns across fit → zoom → Adjust. Preserve the existing unsupported-file cache and preview coalescing. If concurrent requests still unpack the same file, share one in-flight result and retain only a byte-budgeted set of immutable sensor buffers. Do not share mutable rawpy handles or mix preview and edit color transforms.
-- Keep embedded previews ahead of speculative full decodes. For RAF, split byte extraction, JPEG decode, orientation and resize before optimizing the parser. One slower sample does not establish a format-wide bottleneck.
-- `src/main.py:22659–22661,23373–23391,23668`: converter cancellation calls `wait(500)`; legacy processor cleanup can additionally call `wait(100)` at `22335`. These are conditional timeout limits. On interactive replacement, disconnect, cancel, retain until `finished`, and validate the generation **and** path before painting queued results. Coalesce pending requests so rapid keys cannot accumulate unlimited native workers. Keep shutdown joins separate. Test A → B → A, rotation during decode and close during conversion.
-
-### Duplicate finder: correctness and scaling
-
-`src/duplicate_finder.py:309–332,445–465`: `_different_moments` compares known subseconds, but union-find stores only whole seconds. With identical mocked pHashes, aspect ratios and luma signatures, no byte-identical groups, and times A=`00:00:00.100`, B=unknown, C=`00:00:00.200` on the same date, the direct A/C check returned true for different moments. The actual grouping returned **one visual group [A, B, C] with score 1.0**. A stripped export bridges two distinct burst exposures. This is a review/selection risk, not an observed deletion.
-
-Store the most precise compatible timestamp per component. Missing fields must not erase known information; reject conflicting known seconds or fractional seconds on every union. Normalize equivalent fractions (`.1` and `.100`). Test all input orders, a seconds-only bridge and an unrelated image. Scope `_capture_time` caching to a scan or key it by file identity; a path-only LRU also retains stale timestamps and failed reads after a file changes.
-
-`src/duplicate_finder.py:338–340,430–439`: replace the byte lookup and row sum with `np.bitwise_count(h[i+1:] ^ h[i])`. NumPy ≥2.5 is already required by `pixi.toml`. Output becomes uint8, sufficient for 0–64; retain conversion to Python int for stored distances.
-
-| Hashes | Existing | NumPy bit count | Speedup |
-|---:|---:|---:|---:|
-| 2,000 | 40.5 ms | 4.5 ms | 9.1× |
-| 4,000 | 150.2 ms | 10.3 ms | 14.6× |
-| 8,000 | 556.2 ms | 27.8 ms | 20.0× |
-
-Reproduction: one `np.random.default_rng(42)` generating successive `uint64` vectors with `integers(0, 2**64, n, dtype=np.uint64)`. Set the last two entries to the first and its complement. Compared every distance row for equality, then timed `sum(np.count_nonzero(op(v,i) <= 6) for i in range(n-1))`. All rows matched. Excludes image I/O, DCT, MAD, EXIF and grouping. Both paths remain quadratic.
-
-`src/duplicate_finder.py:503–534`: the embedding pass computes both triangles, then ignores one and skips already grouped photos. Filter grouped paths before stacking, compute only upper block pairs, and keep maximum similarity per union root instead of every edge in `best_s`. Preserve cross-block matches and RAW/JPEG exclusions. At 100k photos the current 512×100k float32 result alone is ~195 MiB; a 512² tile is 1 MiB. Benchmark tile sizes against BLAS throughput. Dense visual matches also grow `same_edges` quadratically; preserve closest-first ordering if spilling sorted runs. Check cancellation inside dense batches.
-
-### Adjust and export
-
-`src/raw_pv2012.py:461–636`, isolated `apply_pv2012_tone_rgb` on scene-linear synthetic RGB:
-
-| Dimensions | `preview_lite=True` | `settle_fast=True` | Full quality |
-|---|---:|---:|---:|
-| 1280×853 | 50.3 ms | 54.8 ms | 123.7 ms |
-| 2048×1365 | 107.3 ms | 141.6 ms | 286.5 ms |
-
-One seeded generator (`default_rng(42)`), smaller image first, `random((h,w,3), dtype=np.float32)**3`. Shadows2012=55, Highlights2012=−40, Contrast2012=20, Blacks2012=10. No external shadow mask or stage cache. This intentionally exercises two lift paths; neutral edits will differ.
-
-A separate 283 ms `cProfile` sample at 2048 px attributed 136 ms inclusive (77 ms self) to two `_damp_chroma_after_lift` calls, 58 ms to regional exposure and 49 ms to nine guided filters. Times overlap; do not add them. Halving the entire damping stage would save ~68 ms in this example, **not** a prediction for a blend-only kernel. Neither lite nor fast settle runs this damping.
-
-## Rust roadmap
-
-The working tree already exposes Bayer scale/half decode, gamma, sensor histogram, dither and BT.709 encoding, focus peaking, sharpness, cube/RGB LUTs, vignette, HSL and saturation/vibrance in `rust/rawviewer_core/src/lib.rs` and `src/rawviewer_core_bridge.py`. Extend this ABI selectively.
-
-1. **Full-quality chroma blend** (`raw_pv2012.py:285–310`). Keep OpenCV resize and guided filters. First time the final expression separately. Fuse damping strength, mask multiplication and `luma + chroma_lf + (chroma - chroma_lf) * damp` into one pass over contiguous buffers. Reuse dead chroma storage only when ownership is proven. Compare with NumPy `out=` scratch reuse. Do not collapse the two damping calls: they operate on different luminance states.
-2. **Interactive tone ratio** (`raw_pv2012.py:582–609`). For drag latency, fuse epsilon division, lower bound, tanh knee, dark anchor and RGB multiply. Preserve the uncurved denominator, return the ratio when full quality needs it, and keep spatial filters outside. Benchmark lite separately; if regional gain dominates, profile its mask and gain application next.
-3. **Noise-stack band accumulation** (`noise_stacking.py:447–480`). After memory fixes below, consider fusing half-to-float conversion, NaN validity, reference substitution and luminance; separately fuse weighted RGB accumulation after the spatial weights are known. Keep DIS, warp, box filtering and erosion in OpenCV. Validate invalid borders, motion rejection, band seams and mean frame count.
-4. **Defer** Rust rewrites of Qt scheduling, SQLite, JPEG/LibRaw, ONNX inference, BLAS cosine products and pHash DCT. These are mainly orchestration or already native. Consider batched Rust XOR/popcount only if the NumPy replacement still dominates real scans; never cross the ABI once per pair.
-
-Use optional symbols, explicit element counts, checked shapes and buffer lengths, caller-owned outputs and the existing Python fallback. Avoid hidden contiguous copies and nested thread pools inside band workers. Test Rust on/off on macOS arm64 and Windows x64, odd widths, strided crops, blacks, clipped highlights, HDR values and extreme sliders. Compare float error and rendered output against the reference; require exact discrete results. Suggested acceptance gate: ≥10% median improvement in the affected real workflow, no material p95 or peak-memory regression, and parity tests passing. No new kernel has been implemented or timed.
-
-## Memory, gallery and search
-
-- **Stacking** (`src/noise_stacking.py:372–425,442–480`): `aligned[0]` is a float16 reference copy never read as pixels; both loops use `aligned[1:]` and seed from float32 `ref`. Store only non-reference frames and adjust counts and rejection checks. At 45 MP this saves 270 MB decimal. Eight RGB float32 inputs plus eight aligned float16 buffers alone represent 6.48 GB before output, flow, dark correction or scratch. This is arithmetic, not measured RSS. Budget before decoding; for large bursts spool accepted frames to temporary band-readable storage with cleanup on cancel/error. Avoid full-list dark-subtracted copies where possible.
-- **Gallery/cache** (`src/image_cache.py:1609–1681,2659–2712,2814–2864`): tier fallback can repeat source stats, and each `put` commits individually. Share a validated stat snapshot within one lookup, batch commits with a short flush deadline, and measure on removable storage. Direct writes to the final cache filename outside the lock can expose partial JPEGs. Publish complete temporary files atomically and serialize same-key updates; failed writes must not remove a newer valid entry. Test concurrent read/write and replacement at the same path.
-- **OCR** (`src/semantic_search.py:5992–6006,6432–6540`): OCR-only lookup pulls embedding BLOBs into `found_map` and sorts identical 0.5 scores. Use a narrow projection preserving model preference, moved-file recovery and caller order. Score text once per candidate with prepared query terms; hydrate display metadata only for selected hits. Avoid changing multilingual substring behavior. Compare 10k/100k queries with and without embeddings.
-
-## Verification and next measurements
-
-`testplan/auto/t_duplicate_finder.py` and `testplan/auto/t_rust_edit_kernels.py` passed locally. The new subsecond bridge reproduction is outside those tests. No full-suite, Windows, live GUI, GPU, cold-storage or peak-RSS run was performed for this review.
-
-Before landing changes, record first preview, sharp replacement, slider event → paint, settle and export separately. Use 30+ interactions per scenario, median and p95, dropped stale results, peak RSS and cache hit rate. Compare cold and warm runs on the same mixed RAW/JPEG folder and separately on a memory card. Include real 24/45 MP images, a dense burst and a stripped export. `testplan/auto/t_perf_baseline.py` uses best-of-three (two for sidecar), which can hide stalls; retain it for continuity and add distribution reporting without silently resetting baselines.
+The work queue alone gave 5–10% on single kernels and 1–3% on whole previews. Finished pictures differ by at most
+one 8-bit level, in at most about 1 of 100,000 values. Not tested on Windows. What is left after release is mostly
+OpenCV's box blurs inside the guided filters, which are native already.

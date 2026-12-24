@@ -15,8 +15,8 @@ pixi run start          # full profile (default)
 
 | Task | Script |
 |------|--------|
-| Run (Plus / full) | `scripts\Launch\windows\launch_dev_full.bat` |
-| Run (Standard / lite) | `scripts\Launch\windows\launch_dev_lite.bat` |
+| Run (full) | `scripts\Launch\windows\launch_dev_full.bat` |
+| Run (lite: no AI) | `scripts\Launch\windows\launch_dev_lite.bat` |
 | Run (DirectML-like) | `scripts\Launch\windows\launch_dev_directml.bat` |
 | Run (CUDA-like) | `scripts\Launch\windows\launch_dev_cuda.bat` |
 | Debug menu | `scripts\Launch\windows\run_debug.bat menu` |
@@ -35,10 +35,10 @@ Build outputs:
 
 | Profile | Windows | macOS |
 |---------|---------|-------|
-| **Unified / Plus+Standard** | `dist/RAWviewer_Setup.exe` (wizard picks edition) | `dist/RAWviewer.app` + macOS zip |
-| **Standard only (macOS)** | — | `dist/RAWviewer-v3.0-macOS-Lite.zip` |
+| **full** (what is released) | `dist/RAWviewer_Setup.exe` | `dist/RAWviewer.app` + macOS zip |
+| **lite** (developer build, no AI features) | — | `dist/RAWviewer_Lite.app` + macOS-Lite zip |
 
-Dependencies are in `pixi.toml`. Packaging scripts use a local `rawviewer_env/` venv when building release artifacts.
+Dependencies are in `pixi.toml`. The packaging scripts use a local `rawviewer_env/` venv.
 
 **LibRaw submodule (required for release packaging):** newer Sony ARWs (e.g. A7 V / ARW6) need LibRaw newer than the stock rawpy wheel. Sources live under `third_party/LibRaw` + `third_party/LibRaw-cmake`:
 
@@ -102,7 +102,7 @@ On every launch, RAWviewer reads **installed system RAM** (not free RAM at that 
 
 - Startup log (dev / Terminal): `[PROFILE] memory tier=balanced (16.0 GB RAM)`
 - A note file: `~/.rawviewer_cache/memory_tier.json` (tier, RAM, how many defaults were applied)
-- **3.2 ships one unified edition.** Older Lite/Standard profile flags still exist for source builds; RAM tier fills remaining gaps
+- **There is one edition.** The lite profile remains for source builds
 - On an 8 GB Mac, semantic AI search can still run if enabled, but face indexing is disabled automatically to reduce memory pressure
 - **Relaunch (v2.4.1+):** Session restore staggers full decode and prefetch so reopening the last folder is less likely to OOM; see release notes if fit view stays soft for a few seconds
 
@@ -161,14 +161,14 @@ Semantic batch/chunk size for AI indexing is **auto-tuned separately** on first 
 
 Full list and dev defaults: [`scripts/Launch/README.md`](../scripts/Launch/README.md), [`docs/macos-sharing.md`](macos-sharing.md).
 
-## MobileCLIP models (Full — AI search)
+## AI search models
 
 | Platform | When downloaded | Change variant (Windows) |
 |----------|-----------------|--------------------------|
-| **Windows Full** | During setup (~600 MB) | Set `RAWVIEWER_MOBILECLIP_VARIANT` to `s0`, `s2`, `b`, or `l14` |
-| **macOS Full** | First gallery search (~150 MB) | Dev helper: `python scripts/models/download_mobileclip_coreml.py --out-dir models/mobileclip2_coreml` |
+| **Windows** | First search, or when building from source | Set `RAWVIEWER_MOBILECLIP_VARIANT` to `s0`, `s2`, `b`, or `l14` |
+| **macOS** | First search (~150 MB) | Dev helper: `python scripts/models/download_mobileclip_coreml.py --out-dir models/mobileclip2_coreml` |
 
-**Lite builds** do not use MobileCLIP models.
+The optional multilingual model (SigLIP 2, ~470 MB) is chosen in **Settings → AI & Models**. The lite profile has no AI search.
 
 ## UI languages
 
@@ -178,25 +178,25 @@ Runtime UI language is `src/i18n.py`. Switch live from **File → Language** (`E
 
 Not-done / later trains: README [Looking ahead](../README.md#looking-ahead). Current shipping notes: [RELEASE_NOTES.md](../RELEASE_NOTES.md) and [`testplan/TEST_PLAN_3.2.md`](../testplan/TEST_PLAN_3.2.md).
 
-**Shipped in 3.0:** Fast RAW vs 2.5, Adjust panel (HSL, Creative LUT, WB presets, crop, D&B + Heal, vignette/dehaze, XMP presets), OpenMP LibRaw in macOS packages, star ratings, burst / Compare (**C**), Lite without torch, gallery loading overhaul. GPU **viewport** on by default (`RAWVIEWER_GPU_VIEW=0` to disable).
-
 ## Architecture (brief)
 
 - **ImageLoadManager** — threaded load queue; folder changes cancel in-flight tasks (**v2.5.0**)
 - **UnifiedImageProcessor** — RAW/JPEG/TIFF via one path; **Fast RAW decode** shared unpack half/full (**v3.0.0**)
 - **Star ratings** — 1–5 + XMP; gallery min-rating filter (**v3.0.0**)
-- **Adjust / Develop** — icon layout or classic list ([details](EDIT_PIPELINE.md#ui-rawviewer_uiadjust_panelpy)); tone, WB, crop, Dodge/Burn, Heal (`cv2.inpaint`), vignette/dehaze, LUT/XMP presets; edits in Adjust by default (**v3.0.0**)
+- **Adjust / Develop** — icon layout or classic list ([details](EDIT_PIPELINE.md#ui-rawviewer_uiadjust_panelpy)); tone, WB, crop, Dodge/Burn, Heal (`cv2.inpaint`), vignette/dehaze, LUT/XMP presets; edits in Adjust by default (**v3.0.0**); masks ([guide](instruction.md))
 - **Cache** — memory-first; optional disk cache via env; **RAM-tier defaults** at startup (`rawviewer_profile.py`)
-- **Semantic index** — SQLite + local embeddings (Core ML on macOS, ONNX on Windows; **Full only**); background passes abort when folder scope changes (**v2.5.0**)
+- **Semantic index** — SQLite + local embeddings (Core ML on macOS, ONNX on Windows; not in the lite profile); background passes abort when folder scope changes (**v2.5.0**)
 - **Gallery (JustifiedGallery)** — justified grid with zoom slider; capture-time order after EXIF sort (**v2.5.0**+ gallery fill overhaul in **v3.0.0**)
 - **RAW recovery preview** — **P** key: half-res Reconstruct decode + local polish; **not** the Adjust Highlights/Shadows sliders (**v2.5.0**). Edit-base (Adjust working buffer) also Reconstructs clipped CFA, then restores browse brightness — default Adjust is not the P-key preview.
 - **Clipping overlay** — **J** key (`exposure_clipping.py`; **v2.5.0**)
-- **Lite profile** — no torch/kornia; semantic/face off; CPU Fast RAW + Adjust (**v3.0.0**)
+- **Lite profile** — source builds only: no AI search, faces or AI masks
 - **Headless MCP** — `src/rawviewer_mcp/`; see **[MCP.md](MCP.md)**. Live XMP reload updates Adjust and gallery tiles.
 
 ## Headless MCP
 
-AI agents can develop photos without the GUI. All paths are rooted (`--root` / `RAWVIEWER_MCP_ROOT`). See **[MCP.md](MCP.md)**.
+AI agents can develop one photo or a whole folder without the GUI. All paths are rooted (`--root` / `RAWVIEWER_MCP_ROOT`).
+Every sidecar write goes through `EditRun.writing()` (`src/ai_edit_runs.py`), so **Undo AI edits** can restore it. See
+**[MCP.md](MCP.md)**.
 
 ## Custom model preprocessing
 

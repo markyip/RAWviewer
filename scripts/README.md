@@ -11,7 +11,8 @@ scripts/
   packaging/    App icon / social-preview asset generators
   bench/        Perf benches and [PERF] log report
   test/         Correctness gates (Fast RAW parity, Adjust pipeline)
-  tools/        One-off tuning helpers (not part of CI)
+  tools/        One-off tuning helpers (not part of CI), synthetic aircraft training
+  android_fixtures/  Reference results the Android and iPad apps are tested against
 ```
 
 ## By folder
@@ -19,21 +20,22 @@ scripts/
 | Folder | Keep? | Notes |
 |--------|-------|--------|
 | **libraw/** | **Active** | `build_libraw_openmp.sh` is required before macOS packaging |
-| **models/** | **Active** | `download_mobileclip_onnx.py` runs from Windows installer / `build_windows.bat` |
+| **models/** | **Active** | `download_mobileclip_onnx.py` runs from `build_windows.bat`; the app downloads models itself on first use |
 | **test/** | **Active** | `fast_raw_decode_parity_gate.py` is in `testplan/run_all.sh` |
 | **bench/** | Dev tool | Local machine benches; some PS1 scripts hard-code dataset paths |
 | **packaging/** | Dev tool | Regenerate icons / GitHub social preview |
-| **tools/** | Weak / optional | `shadow_tuning_*` — hard-coded sample paths, not referenced by product or CI |
+| **tools/** | Weak / optional | `shadow_tuning_*`: hard-coded sample paths, not used by the app or CI |
+| **android_fixtures/** | **Active** | Run again after changing tone, colour or Camera Match maths |
 
 ## Obsolete / not here
 
-- **SCUNet** download scripts — removed with export AI denoise (3.0.1). Leftover weights under `models/scunet_*.pth` can be deleted locally.
-- **BYO torch** installer helpers — removed; Plus CUDA uses CuPy.
+- **SCUNet** `.pth` download scripts. AI Denoise uses an ONNX model that the app downloads on first use, so leftover `models/scunet_*.pth` files are only needed to export it again.
+- **Bring-your-own PyTorch** installer helpers. GPU demosaic on NVIDIA PCs uses CuPy.
 
 ## Common commands
 
 ```bash
-# Windows installer model fetch (also invoked by Setup)
+# MobileCLIP models for a source checkout
 pixi run python -u scripts/models/download_mobileclip_onnx.py
 
 # Fast RAW color gate

@@ -102,6 +102,9 @@ run "release update what's new" testplan/auto/t_release_update_notes.py
 run "banded worker cap" testplan/auto/t_banded_workers.py
 run "share payload" testplan/auto/t_share_payload.py
 run "share to AI agent" testplan/auto/t_share_agent.py
+run "share to AI agent: server and launching" testplan/auto/t_ai_share_connection.py
+run "AI edit of a whole folder" testplan/auto/t_ai_folder_edit.py
+run "uninstall and clear cache" testplan/auto/t_uninstallers.py
 run "memory tier overlay" testplan/auto/t_memory_tier_overlay.py
 run "half decode return_linear" testplan/auto/t_half_decode_return_linear.py
 run "shadow edge-aware damp" testplan/auto/t_shadow_edge_aware_damp.py
@@ -176,7 +179,7 @@ run "Gallery zoom steps" testplan/auto/t_gallery_zoom_steps.py testplan/auto/t_g
 run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_pixels.py
 run "Rust kernel setup race" testplan/auto/t_rust_kernel_setup_race.py
 run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
-run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py
+run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py testplan/auto/t_rust_image_kernels.py
 run "build refuses a missing or outdated Rust core" testplan/auto/t_build_rust_core.py
 run "damaged lossless NEFs are noticed" testplan/auto/t_nikon_check.py
 run "photo shapes and JPEG tiles" testplan/auto/t_photo_shapes.py
