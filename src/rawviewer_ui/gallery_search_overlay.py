@@ -523,7 +523,7 @@ class GallerySearchOverlay(QWidget):
                 pass
         self._toggle_btn.setText("▴" if self._expanded else "▾")
 
-    def _top_inset(self) -> int:
+    def top_inset(self) -> int:
         """Keep the pill below macOS menu/title chrome when the gallery draws under it."""
         parent = self.parentWidget()
         win = self.window()
@@ -583,7 +583,7 @@ class GallerySearchOverlay(QWidget):
         target_w = min(target_w, max(260, pw - 48))
         x = max(12, (pw - target_w) // 2)
         self.setFixedWidth(target_w)
-        self.move(x, self._TOP_MARGIN + self._top_inset())
+        self.move(x, self._TOP_MARGIN + self.top_inset())
         self.raise_()
 
     # ---------------------------------------------------- facet population

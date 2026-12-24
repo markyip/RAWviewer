@@ -4,6 +4,7 @@ from PyQt6.QtCore import pyqtSignal, Qt, QObject, QPoint, QUrl, QMimeData, QPoin
 from PyQt6.QtGui import QPixmap, QDrag, QPainter, QColor, QPolygonF
 
 import theme
+from rawviewer_ui.gallery_zoom import SLIDER_STEP as GALLERY_ZOOM_STEP
 
 RAWVIEWER_INTERNAL_FILE_DRAG_MIME = "application/x-rawviewer-internal-file-drag"
 
@@ -463,7 +464,7 @@ class GalleryZoomSlider(QSlider):
     Custom-styled slider with a slanted wedge-shaped track and circular thumb handle.
     Represents thumbnail sizes scaling from smaller to larger.
     """
-    ZOOM_STEP = 20
+    ZOOM_STEP = GALLERY_ZOOM_STEP
     THUMB_RADIUS = 9.0
 
     def __init__(self, orientation=Qt.Orientation.Horizontal, parent=None):

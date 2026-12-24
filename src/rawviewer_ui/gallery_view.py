@@ -22,6 +22,13 @@ try:
     import rawviewer_ui.theme as theme
 except ModuleNotFoundError:
     import theme as theme
+from rawviewer_ui.gallery_zoom import (
+    LAYOUT_LEFT_MARGIN,
+    MIN_SPACING as GALLERY_MIN_SPACING,
+    SLIDER_DEFAULT as GALLERY_ZOOM_DEFAULT,
+    gallery_row_height_for_zoom,
+    gallery_zoom_t_from_slider,
+)
 from rawviewer_ui.widgets import ThumbnailLabel
 from image_cache import LRUCache
 from image_load_manager import get_image_load_manager, Priority
@@ -457,7 +464,11 @@ class JustifiedGallery(QWidget):
 
     TARGET_ROW_HEIGHT = 220
     HEIGHT_TOLERANCE = 0.25
-    MIN_SPACING = 6
+    MIN_SPACING = GALLERY_MIN_SPACING
+    # Space above the first row. The search pill floats over the photos.
+    TOP_MARGIN = 10
+    # Height the pill covers, so scrolling to a photo does not leave it hidden.
+    SEARCH_PILL_CLEARANCE = 58
     # Never bulk-read EXIF for entire huge folders on the UI thread during layout build.
     BUILD_EXIF_PREFETCH_MAX = 128
 
@@ -475,6 +486,7 @@ class JustifiedGallery(QWidget):
         self._rebuild_normalized_map()
 
         self.TARGET_ROW_HEIGHT = 220
+        self._gallery_zoom_t = gallery_zoom_t_from_slider(GALLERY_ZOOM_DEFAULT)
 
         # Virtualization Data
         self._gallery_layout_items = []  # List of {rect, file_path, aspect}
@@ -544,6 +556,7 @@ class JustifiedGallery(QWidget):
         self._last_scheduled_scroll_y = 0
         self._scroll_area = None
         self._last_layout_viewport_width = -1
+        self._built_viewport_width = -1
         self._last_layout_content_height = 0
         self._layout_image_sequence: tuple = ()
         self._last_build_ts = 0.0
@@ -769,6 +782,7 @@ class JustifiedGallery(QWidget):
         self._layout_image_sequence = ()
         self._last_layout_content_height = 0
         self._last_layout_viewport_width = -1
+        self._built_viewport_width = -1
         self._last_build_ts = 0.0
         self._is_zooming = False
         self._zoom_anchor_state = None
@@ -1490,6 +1504,12 @@ class JustifiedGallery(QWidget):
         self.hide_loading_message()
         return True
 
+    def _layout_top(self) -> int:
+        """Y of the first row, below any macOS title bar drawn over the gallery."""
+        overlay = getattr(self.parent_viewer, "gallery_search_overlay", None)
+        inset = overlay.top_inset() if overlay is not None else 0
+        return self.TOP_MARGIN + inset
+
     def _append_justified_row(
         self,
         row,
@@ -1528,12 +1548,15 @@ class JustifiedGallery(QWidget):
             curr_x += int(width) + int(gap)
         return current_y + row_h + self.MIN_SPACING
 
-    def apply_gallery_zoom(self, row_height: int) -> None:
-        """Justified relayout at the new row height; keep the zoom anchor fixed vertically."""
-        row_height = max(220, min(500, int(row_height)))
+    def set_gallery_zoom(self, slider_value: int) -> None:
+        """Set the zoom, relative to the width; the next build applies it."""
+        self._gallery_zoom_t = gallery_zoom_t_from_slider(slider_value)
+
+    def apply_gallery_zoom(self, slider_value: int) -> None:
+        """Justified relayout at the new zoom; keep the zoom anchor fixed vertically."""
         if not self._is_zooming:
             self.begin_zoom_session()
-        self.TARGET_ROW_HEIGHT = row_height
+        self.set_gallery_zoom(slider_value)
         self._gallery_zoom_rebuild = True
         try:
             self.build_gallery(force=True)
@@ -1970,7 +1993,7 @@ class JustifiedGallery(QWidget):
         sa = self._scroll_area
         if sa is None or sa.viewport() is None:
             return False
-        top_pad = int(getattr(self, "TOP_HEADER_PADDING", 58))
+        top_pad = self.SEARCH_PILL_CLEARANCE
         scroll_y = int(sa.verticalScrollBar().value())
         vh = int(sa.viewport().height())
         # Intersect the viewport. Requiring the whole tile to fit treated a
@@ -1983,7 +2006,7 @@ class JustifiedGallery(QWidget):
         """Scroll so file_path is visible below the floating search pill after layout is built."""
         if not file_path:
             return
-        top_offset = int(getattr(self, "TOP_HEADER_PADDING", 58)) + 12
+        top_offset = self.SEARCH_PILL_CLEARANCE + 12
         self._pending_scroll_to_path = file_path
         self._pending_scroll_anchor_state = {
             "file_path": file_path,
@@ -3619,8 +3642,10 @@ class JustifiedGallery(QWidget):
         # Layout may report width 0 right after gallery_container.show() — do not clear
         # thumbnails/layout in that case or the gallery stays empty ("failed to load").
         viewport_width = self._get_viewport_width()
+        # The width the rows were built for, not _last_layout_viewport_width:
+        # a resize sets that one before its rebuild runs.
         layout_unchanged = (
-            viewport_width == self._last_layout_viewport_width
+            viewport_width == self._built_viewport_width
             and self._layout_matches_current_images()
             and self._total_content_height == self._last_layout_content_height
         )
@@ -3635,7 +3660,7 @@ class JustifiedGallery(QWidget):
             return
         # Layout margins for symmetry with scrollbar
         # Left margin 24px, Right margin 0px + 24px scrollbar gutter = 24px on both sides
-        left_margin = 24
+        left_margin = LAYOUT_LEFT_MARGIN
         right_margin = 0
         net_width = viewport_width - left_margin - right_margin
         if net_width <= 0:
@@ -3661,6 +3686,10 @@ class JustifiedGallery(QWidget):
         if self._resize_timer is not None and self._resize_timer.isActive():
             self._resize_timer.stop()
         self._last_layout_viewport_width = viewport_width
+        self._built_viewport_width = viewport_width
+        self.TARGET_ROW_HEIGHT = gallery_row_height_for_zoom(
+            self._gallery_zoom_t, viewport_width
+        )
         should_load_visible = False
         try:
 
@@ -3697,8 +3726,8 @@ class JustifiedGallery(QWidget):
                     if bulk_fetched:
                         self._metadata_cache.update(bulk_fetched)
 
-            current_y = int(getattr(self, "TOP_HEADER_PADDING", 58))
-            left_margin = 24
+            current_y = self._layout_top()
+            left_margin = LAYOUT_LEFT_MARGIN
             row = []
 
             for item in self.images:
@@ -5314,7 +5343,7 @@ class JustifiedGallery(QWidget):
             return False
 
         viewport_width = self._get_viewport_width()
-        left_margin = 24
+        left_margin = LAYOUT_LEFT_MARGIN
         right_margin = 0
         net_width = viewport_width - left_margin - right_margin
         if net_width <= 0:

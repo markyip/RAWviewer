@@ -2071,6 +2071,9 @@ from rawviewer_app.workers import (
 
 from rawviewer_app.viewer.session_mixin import SessionMixin
 
+if sys.platform == "win32":
+    from windows_snap import handle_native_event as _windows_snap_native_event
+
 
 def _avatar_cache_key(cluster) -> Optional[tuple]:
     photo = str(getattr(cluster, "representative_photo", "") or "")
@@ -10597,9 +10600,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """Initialize the user interface"""
         # qtawesome doesn't require initialization - can be used directly
         
-        # Set window to frameless for custom title bar only on Windows
+        # Set window to frameless for custom title bar only on Windows.
+        # The button hints keep it a normal window to Windows, so it can snap.
         if platform.system() == 'Windows':
-            self.setWindowFlags(Qt.WindowType.FramelessWindowHint)
+            self.setWindowFlags(
+                Qt.WindowType.Window
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowSystemMenuHint
+                | Qt.WindowType.WindowMinimizeButtonHint
+                | Qt.WindowType.WindowMaximizeButtonHint
+                | Qt.WindowType.WindowCloseButtonHint
+            )
         self.setWindowTitle('RAWviewer')
         
         # Set simple background style (no rounded corners - simplifies window resizing)
@@ -11594,17 +11605,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
         self.sort_toggle_button.hide()  # Hidden by default (single view)
 
-        # Size slider (gallery zoom)
+        # Size slider (gallery zoom, relative to the window width)
+        from rawviewer_ui.gallery_zoom import (
+            SLIDER_MAX,
+            SLIDER_MIN,
+            load_gallery_zoom_slider_value,
+        )
         from rawviewer_ui.widgets import GalleryZoomSlider
         self.size_slider = GalleryZoomSlider(Qt.Orientation.Horizontal, self)
         
-        # Read saved row height from settings
-        settings = self.get_settings()
-        saved_row_height = int(settings.value("gallery_row_height", 220))
-        saved_row_height = max(220, min(380, saved_row_height))
-        
-        self.size_slider.setRange(220, 380)
-        self.size_slider.setValue(saved_row_height)
+        self.size_slider.setRange(SLIDER_MIN, SLIDER_MAX)
+        self.size_slider.setValue(load_gallery_zoom_slider_value(self.get_settings()))
         self._ui_tip(self.size_slider, "Adjust thumbnail size")
         self.size_slider.hide()  # Hidden by default (single view)
         
@@ -12257,7 +12268,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         elif platform.system() == "Windows":
             # HWND is valid after show; frameless taskbar icon needs WM_SETICON.
             _apply_windows_native_window_icon(self)
+            from windows_snap import enable_frameless_snap_styles
+
+            enable_frameless_snap_styles(self)
         QTimer.singleShot(0, self._restore_keyboard_focus)
+
+    if sys.platform == "win32":
+
+        def nativeEvent(self, eventType, message):
+            """Hide the native caption that the snap styles bring with them."""
+            return _windows_snap_native_event(eventType, message) or (False, 0)
 
     def _ui_tr(self, text: str) -> str:
         """Translate a menu/source English string into the active UI language."""
@@ -17871,15 +17891,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # Create optimized justified gallery widget from rawviewer_ui module.
         justified_gallery = ExternalJustifiedGallery([], self)  # Empty list initially, will be populated
         
-        # Restore saved row height from settings
-        try:
-            settings = self.get_settings()
-            saved_row_height = int(settings.value("gallery_row_height", 220))
-            saved_row_height = max(220, min(500, saved_row_height))
-            justified_gallery.TARGET_ROW_HEIGHT = saved_row_height
-        except Exception:
-            pass
-
         # Capture dates for the scrollbar-drag date bubble. Injected because
         # the times live in this window's image cache, not in the gallery.
         try:
@@ -17928,7 +17939,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.gallery_frame_gutter = gallery_grip
         self.gallery_justified = justified_gallery
         if hasattr(self, "size_slider") and self.size_slider is not None:
-            self.gallery_justified.TARGET_ROW_HEIGHT = self.size_slider.value()
+            self.gallery_justified.set_gallery_zoom(self.size_slider.value())
         gallery_scroll.setMouseTracking(True)
         gallery_scroll.viewport().setMouseTracking(True)
         gallery_scroll.installEventFilter(self)
@@ -17993,7 +18004,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _on_zoom_slider_released(self):
         if hasattr(self, "gallery_justified") and self.gallery_justified:
             value = self.size_slider.value()
-            self.get_settings().setValue("gallery_row_height", value)
+            self.get_settings().setValue("gallery_zoom", value)
             if self._zoom_debounce_timer.isActive():
                 self._zoom_debounce_timer.stop()
             gj = self.gallery_justified
@@ -18009,7 +18020,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             gj.apply_gallery_zoom(value)
             gj.end_zoom_session()
             try:
-                self.get_settings().setValue("gallery_row_height", value)
+                self.get_settings().setValue("gallery_zoom", value)
             except Exception:
                 pass
 
@@ -43585,6 +43596,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return False
         if self.isMaximized():
             return False
+        if sys.platform == "win32":
+            from windows_snap import start_system_resize
+
+            if start_system_resize(self, edge):
+                return True
         self._resize_edge_active = edge
         if hasattr(event, "globalPosition"):
             self._resize_start_pos = event.globalPosition().toPoint()
@@ -43613,25 +43629,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         edge = self._get_resize_edge(pos)
         if not edge:
             return False
-        self._resize_edge_active = edge
-        if hasattr(event, "globalPosition"):
-            self._resize_start_pos = event.globalPosition().toPoint()
-        else:
-            self._resize_start_pos = event.globalPos()
-        self._resize_start_geometry = self.geometry()
-        self._is_resizing = True
-        grip = getattr(self, "_resize_grip", None)
-        if grip is not None:
-            grip.hide()
-        if hasattr(self, "view_mode") and self.view_mode == "gallery":
-            gallery = getattr(self, "gallery_justified", None)
-            if gallery is not None:
-                gallery._ignore_resize_events = True
-        try:
-            self.grabMouse()
-        except Exception:
-            pass
-        return True
+        return self._begin_resize_at_edge(event, edge)
 
     def _continue_resize_drag(self, event) -> bool:
         if not self._resize_edge_active:

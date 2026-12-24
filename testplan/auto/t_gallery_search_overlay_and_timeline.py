@@ -235,6 +235,29 @@ def test_gallery_search_overlay_facets_and_expansion():
     print("  OK   GallerySearchOverlay slim pill, expansion, People/Places/Labels/Blinks facets & clear")
 
 
+def test_search_pill_floats_over_first_row():
+    from rawviewer_ui.gallery_search_overlay import GallerySearchOverlay
+    from rawviewer_ui.gallery_view import JustifiedGallery
+
+    host = QWidget()
+    host.resize(1200, 800)
+    pill = GallerySearchOverlay(host)
+    pill.reposition_in_parent()
+    viewer = SimpleNamespace(gallery_search_overlay=pill)
+    gallery = JustifiedGallery([f"photo_{i}.jpg" for i in range(30)])
+    gallery.parent_viewer = viewer
+    gallery._get_viewport_width = lambda: 1200
+    gallery.build_gallery(force=True)
+    top = gallery._gallery_layout_items[0]["rect"].top()
+    assert top < pill.y() + pill._PILL_H, f"first row at {top} leaves an empty strip"
+
+    # A title bar drawn over the gallery (macOS) must not hide the first row.
+    pill.top_inset = lambda: 40
+    gallery.build_gallery(force=True)
+    assert gallery._gallery_layout_items[0]["rect"].top() == top + 40
+    print("  OK   search pill floats over the first row")
+
+
 def test_facet_counts_for_paths_private_connection():
     """facet_counts_for_paths: place, label & blink totals on a private connection."""
     import sqlite3
@@ -276,5 +299,6 @@ if __name__ == "__main__":
     print("Running Gallery Search Overlay test suite...")
     test_animated_controls_and_theme_tokens()
     test_gallery_search_overlay_facets_and_expansion()
+    test_search_pill_floats_over_first_row()
     test_facet_counts_for_paths_private_connection()
     print("ALL GALLERY SEARCH OVERLAY TESTS PASSED")

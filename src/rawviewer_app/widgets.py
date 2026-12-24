@@ -329,6 +329,7 @@ class CustomTitleBar(QFrame):
         layout.addWidget(self.close_btn)
         
         self._is_maximized = False
+        self._press_global = None  # set while a press may still become a drag
         self._dragging = False
         self._drag_pos = None
 
@@ -379,17 +380,22 @@ class CustomTitleBar(QFrame):
                 if parent._title_bar_corner_resize_at(pos):
                     super().mousePressEvent(event)
                     return
-            # Top frame strip is reserved for window resize (handled by parent event filter).
-            if event.position().y() <= 10:
-                super().mousePressEvent(event)
-                return
-            self._dragging = True
-            self._drag_pos = event.globalPosition().toPoint() - self.parent.frameGeometry().topLeft()
+            # Move only once dragged, so a double-click still maximizes.
+            self._press_global = event.globalPosition().toPoint()
+            self._drag_pos = self._press_global - self.parent.frameGeometry().topLeft()
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._press_global is not None:
+            moved = event.globalPosition().toPoint() - self._press_global
+            if moved.manhattanLength() >= QApplication.startDragDistance():
+                self._press_global = None
+                from windows_snap import start_system_move
+
+                # The system move is what lets Windows snap to edges and corners.
+                self._dragging = not start_system_move(self.parent)
         if self._dragging and not self._is_maximized:
             self.parent.move(event.globalPosition().toPoint() - self._drag_pos)
             event.accept()
@@ -397,7 +403,8 @@ class CustomTitleBar(QFrame):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if self._dragging:
+        if self._dragging or self._press_global is not None:
+            self._press_global = None
             self._dragging = False
             event.accept()
             return
@@ -405,6 +412,7 @@ class CustomTitleBar(QFrame):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._press_global = None
             self._toggle_maximize()
             event.accept()
     

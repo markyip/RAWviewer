@@ -166,7 +166,7 @@ run "Duplicate finder (identical, same picture, near)" testplan/auto/t_duplicate
 run "Performance followups and native parity" testplan/auto/t_perf_followups.py
 run "Rust edit kernels parity & stage cache" testplan/auto/t_rust_edit_kernels.py
 run "Gallery navigation & queue scheduling" testplan/auto/t_gallery_navigation_improvements.py
-run "Gallery zoom steps" testplan/auto/t_gallery_zoom_steps.py
+run "Gallery zoom steps" testplan/auto/t_gallery_zoom_steps.py testplan/auto/t_gallery_zoom.py
 run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_pixels.py
 run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
 run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py
@@ -182,7 +182,7 @@ run "Linear DNG (noise stack + AI denoise export)" testplan/auto/t_linear_dng.py
 run "AI denoise for JPEG/HEIC + HEIF edit base" testplan/auto/t_raster_ai_denoise.py
 run "Smart Search OCR + hybrid ranking" testplan/auto/t_search_ocr_hybrid.py
 run "Multilingual search (SigLIP 2)" testplan/auto/t_siglip2_search.py
-run "Windows integration (Open with, Share, DPI, CI)" testplan/auto/t_windows_integration.py
+run "Windows integration (Open with, Share, DPI, CI)" testplan/auto/t_windows_integration.py testplan/auto/t_windows_snap.py
 run "Vectorscope + Fujifilm AF point" testplan/auto/t_vectorscope.py
 run "golden spiral guide" testplan/auto/t_golden_spiral_grid.py
 run "X-Trans RAF compatibility" testplan/auto/t_xtrans_raf.py
