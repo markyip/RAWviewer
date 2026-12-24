@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from i18n import translate_message as _msg
 
 try:
     import rawviewer_ui.theme as theme
@@ -87,7 +88,7 @@ class _FrameRow(QWidget):
         swatch = QLabel(self)
         swatch.setFixedSize(10, 10)
         swatch.setStyleSheet(f"background-color: {color}; border-radius: 5px;")
-        swatch.setToolTip("This photo's colour in the source map")
+        swatch.setToolTip(_msg("This photo's colour in the source map"))
         row.addWidget(swatch)
 
         name = QLabel(os.path.basename(path), self)
@@ -269,9 +270,9 @@ class HDRPanoramaDialog(QDialog):
         col.addWidget(self.preview, 1)
 
         self.status_lbl = QLabel(
-            (self._order_note + " Preparing preview…")
+            _msg((self._order_note + " Preparing preview…")
             if getattr(self, "_order_note", "")
-            else "Preparing preview…",
+            else "Preparing preview…"),
             self,
         )
         self.status_lbl.setWordWrap(True)
@@ -280,18 +281,18 @@ class HDRPanoramaDialog(QDialog):
 
         if self.mode == "focus_stack":
             view_row = QHBoxLayout()
-            self.view_result_rb = QRadioButton("Merged result", self)
+            self.view_result_rb = QRadioButton(_msg("Merged result"), self)
             self.view_result_rb.setChecked(True)
-            self.view_source_rb = QRadioButton("Source map", self)
+            self.view_source_rb = QRadioButton(_msg("Source map"), self)
             self.view_source_rb.setToolTip(
-                "Which photo each region is being taken from"
+                _msg("Which photo each region is being taken from")
             )
             for rb in (self.view_result_rb, self.view_source_rb):
                 rb.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
                 rb.toggled.connect(lambda _v: self._refresh_displayed())
                 view_row.addWidget(rb)
             view_row.addStretch()
-            self.clear_points_btn = QPushButton("Clear focus points", self)
+            self.clear_points_btn = QPushButton(_msg("Clear focus points"), self)
             self.clear_points_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             self.clear_points_btn.setStyleSheet(
                 f"QPushButton {{ background-color: {theme.SURFACE}; color: {theme.INK}; "
@@ -320,7 +321,7 @@ class HDRPanoramaDialog(QDialog):
         return col
 
     def _build_exposure_box(self) -> QGroupBox:
-        box = QGroupBox("Exposure Weights", self)
+        box = QGroupBox(_msg("Exposure Weights"), self)
         lay = QVBoxLayout(box)
         lay.setSpacing(8)
 
@@ -346,7 +347,7 @@ class HDRPanoramaDialog(QDialog):
         return box
 
     def _build_frames_box(self) -> QGroupBox:
-        box = QGroupBox(f"Source Photos ({len(self.image_paths)})", self)
+        box = QGroupBox(_msg(f"Source Photos ({len(self.image_paths)})"), self)
         lay = QVBoxLayout(box)
         lay.setContentsMargins(6, 10, 6, 6)
 
@@ -382,10 +383,10 @@ class HDRPanoramaDialog(QDialog):
         # did not fit -- 12 frames shot as 4 panels x 3 stops being the obvious
         # one. It is a fact about the shoot, so it is asked, seeded from the
         # EXIF exposure pattern.
-        box = QGroupBox("Bracket Layout", self)
+        box = QGroupBox(_msg("Bracket Layout"), self)
         lay = QVBoxLayout(box)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Exposures per panel:"))
+        row.addWidget(QLabel(_msg("Exposures per panel:")))
         self.group_spin = QSpinBox(self)
         self.group_spin.setRange(2, max(2, n // 2))
         self.group_spin.setValue(self._inferred_group_size())
@@ -397,13 +398,13 @@ class HDRPanoramaDialog(QDialog):
         row.addWidget(self.group_spin)
 
         row.addSpacing(12)
-        row.addWidget(QLabel("Preview panel:"))
+        row.addWidget(QLabel(_msg("Preview panel:")))
         self.panel_spin = QSpinBox(self)
         self.panel_spin.setRange(1, max(1, n // 2))
         self.panel_spin.setStyleSheet(self.group_spin.styleSheet())
         self.panel_spin.setToolTip(
-            "The stitch itself is not previewed — the exposure controls act on "
-            "each panel's fusion, so one panel is shown."
+            _msg("The stitch itself is not previewed — the exposure controls act on "
+            "each panel's fusion, so one panel is shown.")
         )
         self.panel_spin.valueChanged.connect(lambda _v: self._schedule_render())
         row.addWidget(self.panel_spin)
@@ -416,7 +417,7 @@ class HDRPanoramaDialog(QDialog):
         return box
 
     def _build_options_box(self) -> QGroupBox:
-        box = QGroupBox("Options", self)
+        box = QGroupBox(_msg("Options"), self)
         lay = QVBoxLayout(box)
         is_focus = self.mode == "focus_stack"
 
@@ -447,45 +448,45 @@ class HDRPanoramaDialog(QDialog):
 
         if self.mode in ("hdr", "hdr_panorama"):
             self.deghost_cb = QCheckBox(
-                "Deghost moving subjects (motion-aware fusion)", self
+                _msg("Deghost moving subjects (motion-aware fusion)"), self
             )
             self.deghost_cb.setChecked(True)
             self.deghost_cb.setStyleSheet(f"color: {theme.INK}; font-size: 13px;")
             self.deghost_cb.setToolTip(
-                "Suppress moving subjects that differ between exposures while "
-                "preserving highlight and shadow recovery."
+                _msg("Suppress moving subjects that differ between exposures while "
+                "preserving highlight and shadow recovery.")
             )
             self.deghost_cb.toggled.connect(lambda _v: self._schedule_render())
             lay.addWidget(self.deghost_cb)
 
         if self.mode == "noise_stack":
-            self.dng_cb = QCheckBox("Save as linear DNG (keeps RAW latitude in Lightroom / ACR)", self)
+            self.dng_cb = QCheckBox(_msg("Save as linear DNG (keeps RAW latitude in Lightroom / ACR)"), self)
             self.dng_cb.setChecked(True)
             self.dng_cb.setStyleSheet(f"color: {theme.INK}; font-size: 13px;")
             self.dng_cb.setToolTip(
-                "Writes the averaged, still scene-linear result as a 16-bit linear DNG, "
+                _msg("Writes the averaged, still scene-linear result as a 16-bit linear DNG, "
                 "so white balance, exposure and highlight recovery keep working in any "
                 "RAW editor. Off: a 16-bit TIFF in display colour. "
-                "JPEG/HEIF stacks are always saved as TIFF."
+                "JPEG/HEIF stacks are always saved as TIFF.")
             )
             lay.addWidget(self.dng_cb)
 
         if self.mode in ("panorama", "hdr_panorama"):
             proj_row = QHBoxLayout()
-            proj_row.addWidget(QLabel("Projection:"))
+            proj_row.addWidget(QLabel(_msg("Projection:")))
             self.projection_combo = QComboBox(self)
             self.projection_combo.setStyleSheet(
                 f"QComboBox {{ background-color: {theme.SURFACE}; color: {theme.INK}; "
                 f"border: 1px solid {theme.LINE}; border-radius: 4px; padding: 3px; "
                 "font-size: 12px; }"
             )
-            self.projection_combo.addItem("Spherical (360° / standard)", "spherical")
-            self.projection_combo.addItem("Cylindrical (level horizon)", "cylindrical")
-            self.projection_combo.addItem("Planar (flat / architectural)", "planar")
+            self.projection_combo.addItem(_msg("Spherical (360° / standard)"), "spherical")
+            self.projection_combo.addItem(_msg("Cylindrical (level horizon)"), "cylindrical")
+            self.projection_combo.addItem(_msg("Planar (flat / architectural)"), "planar")
             self.projection_combo.setToolTip(
-                "Spherical suits wide/multi-row panoramas; Cylindrical keeps vertical "
+                _msg("Spherical suits wide/multi-row panoramas; Cylindrical keeps vertical "
                 "lines straight along the horizon; Planar keeps straight lines on flat "
-                "architectural facades or murals."
+                "architectural facades or murals.")
             )
             self.projection_combo.currentIndexChanged.connect(self._on_projection_changed)
             proj_row.addWidget(self.projection_combo, 1)
@@ -493,7 +494,7 @@ class HDRPanoramaDialog(QDialog):
 
         if is_focus:
             self.parallax_cb = QCheckBox(
-                "Correct parallax (local optical-flow align — slower, for handheld)", self
+                _msg("Correct parallax (local optical-flow align — slower, for handheld)"), self
             )
             self.parallax_cb.setChecked(True)
             self.parallax_cb.setStyleSheet(f"color: {theme.INK}; font-size: 13px;")
@@ -501,7 +502,7 @@ class HDRPanoramaDialog(QDialog):
             lay.addWidget(self.parallax_cb)
 
             pick_row = QHBoxLayout()
-            pick_row.addWidget(QLabel("Clicks assign the area to:"))
+            pick_row.addWidget(QLabel(_msg("Clicks assign the area to:")))
             self.focus_target_combo = QComboBox(self)
             self.focus_target_combo.setStyleSheet(
                 f"QComboBox {{ background-color: {theme.SURFACE}; color: {theme.INK}; "
@@ -512,21 +513,21 @@ class HDRPanoramaDialog(QDialog):
             lay.addLayout(pick_row)
 
             size_row = QHBoxLayout()
-            size_row.addWidget(QLabel("Area size:"))
+            size_row.addWidget(QLabel(_msg("Area size:")))
             self.focus_radius_slider = QSlider(Qt.Orientation.Horizontal, self)
             self.focus_radius_slider.setRange(3, 40)  # 3%-40% of the long edge
             self.focus_radius_slider.setValue(12)
             self.focus_radius_slider.setToolTip(
-                "How far a click's influence reaches. Applies to the next click."
+                _msg("How far a click's influence reaches. Applies to the next click.")
             )
             size_row.addWidget(self.focus_radius_slider, 1)
             lay.addLayout(size_row)
 
             hint = QLabel(
-                "Frames must be the same scene at different focal planes; order "
+                _msg("Frames must be the same scene at different focal planes; order "
                 "does not matter. Where the automatic choice picks the wrong "
                 "photo, click that spot in the preview to hand the area to the "
-                "photo chosen above."
+                "photo chosen above.")
             )
             hint.setWordWrap(True)
             hint.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
@@ -537,7 +538,7 @@ class HDRPanoramaDialog(QDialog):
         row = QHBoxLayout()
         row.addStretch()
 
-        cancel_btn = QPushButton("Cancel", self)
+        cancel_btn = QPushButton(_msg("Cancel"), self)
         cancel_btn.setMinimumHeight(36)
         cancel_btn.setMinimumWidth(90)
         cancel_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -556,7 +557,7 @@ class HDRPanoramaDialog(QDialog):
         row.addWidget(cancel_btn)
 
         # "&&" -- a single & is a Qt mnemonic and renders as "Merge _Stitch".
-        self.merge_btn = QPushButton("Merge && Stitch", self)
+        self.merge_btn = QPushButton(_msg("Merge && Stitch"), self)
         self.merge_btn.setMinimumHeight(36)
         self.merge_btn.setMinimumWidth(140)
         self.merge_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -614,8 +615,8 @@ class HDRPanoramaDialog(QDialog):
 
         if len(images) < 2:
             self.status_lbl.setText(
-                "Could not decode enough of these photos to preview the merge. "
-                "The merge itself will still run."
+                _msg("Could not decode enough of these photos to preview the merge. "
+                "The merge itself will still run.")
             )
             return
         self._engine.set_images(images)
@@ -648,7 +649,7 @@ class HDRPanoramaDialog(QDialog):
         if self._focus_points and included != self._last_included_rows:
             self._focus_points.clear()
             self.status_lbl.setText(
-                "Focus points cleared — the set of photos changed."
+                _msg("Focus points cleared — the set of photos changed.")
             )
         self._last_included_rows = included
         self._refresh_focus_targets()
@@ -692,7 +693,7 @@ class HDRPanoramaDialog(QDialog):
             return
         opts = self._render_opts()
         if len(opts["active"]) < 2:
-            self.status_lbl.setText("Tick at least two photos to preview a merge.")
+            self.status_lbl.setText(_msg("Tick at least two photos to preview a merge."))
             self.preview.set_image(None)
             return
 
@@ -701,15 +702,15 @@ class HDRPanoramaDialog(QDialog):
         gen = self._generation
         signals = self._signals
         engine = self._engine
-        self.status_lbl.setText("Rendering preview…")
+        self.status_lbl.setText(_msg("Rendering preview…"))
 
         def _slow_note(g=gen) -> None:
             # A merge step that cannot be interrupted (cv2.Stitcher) can run
             # for minutes on hard input; say so rather than look frozen.
             if not self._closing and self._rendering and g == self._generation:
                 self.status_lbl.setText(
-                    "Preview is taking longer than usual (difficult alignment?). "
-                    "You can keep waiting, change options, or run the merge anyway."
+                    _msg("Preview is taking longer than usual (difficult alignment?). "
+                    "You can keep waiting, change options, or run the merge anyway.")
                 )
 
         QTimer.singleShot(_PREVIEW_SLOW_MS, _slow_note)
@@ -742,20 +743,20 @@ class HDRPanoramaDialog(QDialog):
             return
         if gen == self._generation:
             self.preview.set_image(None)
-            self.status_lbl.setText(f"Preview unavailable: {message}")
+            self.status_lbl.setText(_msg(f"Preview unavailable: {message}"))
         if self._pending:
             self._pending = False
             self._render_preview()
 
     def _preview_hint(self) -> str:
-        base = "Preview at reduced size; the merge runs at full resolution."
+        base = _msg("Preview at reduced size; the merge runs at full resolution.")
         if getattr(self, "_order_note", ""):
             base = self._order_note + " " + base
         if self.mode == "hdr_panorama":
-            return "Showing one panel's exposure fusion. " + base
+            return _msg("Showing one panel's exposure fusion.") + " " + base
         if self.mode == "focus_stack" and self._focus_points:
             n = len(self._focus_points)
-            return f"{n} focus point{'s' if n != 1 else ''} set. " + base
+            return _msg(f"{n} focus point{'s' if n != 1 else ''} set.") + " " + base
         return base
 
     def _refresh_displayed(self) -> None:
@@ -850,19 +851,19 @@ class HDRPanoramaDialog(QDialog):
         enough = n >= 4
         ok = divides and enough
         if ok:
-            self.group_hint.setText(f"{n} photos = {n // g} panels of {g} exposures.")
+            self.group_hint.setText(_msg(f"{n} photos = {n // g} panels of {g} exposures."))
             self.group_hint.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
             self.panel_spin.setRange(1, max(1, n // g))
         elif not enough:
             self.group_hint.setText(
-                "Panorama HDR needs at least two panels (4 photos). "
-                "Use HDR Merge for a single bracket."
+                _msg("Panorama HDR needs at least two panels (4 photos). "
+                "Use HDR Merge for a single bracket.")
             )
             self.group_hint.setStyleSheet(f"color: {theme.EMBER}; font-size: 12px;")
         else:
             self.group_hint.setText(
-                f"{n} photos do not divide into brackets of {g}. "
-                "Adjust the count, or untick the extra frames."
+                _msg(f"{n} photos do not divide into brackets of {g}. "
+                "Adjust the count, or untick the extra frames.")
             )
             self.group_hint.setStyleSheet(f"color: {theme.EMBER}; font-size: 12px;")
         btn = getattr(self, "merge_btn", None)

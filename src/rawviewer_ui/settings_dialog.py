@@ -61,6 +61,7 @@ from app_settings import (
     reset_people_database,
 )
 import theme
+from i18n import translate_message as _msg
 
 
 def _tr(text: str) -> str:
@@ -110,6 +111,12 @@ def _table_cell_buttons(table, *labels):
 class CustomModelEditorDialog(QDialog):
     """Add or configure a custom ONNX classification model (SkySpotter-compatible)."""
 
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
+        super().showEvent(event)
+
     def __init__(
         self,
         parent: Optional[QWidget] = None,
@@ -121,7 +128,7 @@ class CustomModelEditorDialog(QDialog):
         self._result_spec = None
         is_edit = existing_spec is not None
 
-        self.setWindowTitle("Edit Custom Model" if is_edit else "Add Custom Classification Model")
+        self.setWindowTitle(_msg("Edit Custom Model" if is_edit else "Add Custom Classification Model"))
         self.setModal(True)
         self.setMinimumSize(520, 420)
         self.setStyleSheet(theme.form_dialog_stylesheet())
@@ -139,19 +146,19 @@ class CustomModelEditorDialog(QDialog):
             src_row.setSpacing(6)
             self.source_edit = QLineEdit(self)
             self.source_edit.setPlaceholderText(
-                "Select .onnx file, SkySpotter model folder, or .zip archive…"
+                _msg("Select .onnx file, SkySpotter model folder, or .zip archive…")
             )
             self._inspected_path = ""
             self.source_edit.editingFinished.connect(self._inspect_typed_source)
             src_row.addWidget(self.source_edit, 1)
 
-            btn_file = QPushButton("File / Zip…", self)
+            btn_file = QPushButton(_msg("File / Zip…"), self)
             btn_file.setFixedHeight(26)
             btn_file.setStyleSheet(theme.form_secondary_button_stylesheet())
             btn_file.clicked.connect(self._browse_file)
             src_row.addWidget(btn_file)
 
-            btn_dir = QPushButton("Folder…", self)
+            btn_dir = QPushButton(_msg("Folder…"), self)
             btn_dir.setFixedHeight(26)
             btn_dir.setStyleSheet(theme.form_secondary_button_stylesheet())
             btn_dir.clicked.connect(self._browse_folder)
@@ -165,10 +172,10 @@ class CustomModelEditorDialog(QDialog):
             lbl_row.setSpacing(6)
             self.labels_file_edit = QLineEdit(self)
             self.labels_file_edit.setPlaceholderText(
-                "Optional — auto-detected from sibling labels.txt or config.json"
+                _msg("Optional — auto-detected from sibling labels.txt or config.json")
             )
             lbl_row.addWidget(self.labels_file_edit, 1)
-            btn_lbl = QPushButton("Browse…", self)
+            btn_lbl = QPushButton(_msg("Browse…"), self)
             btn_lbl.setFixedHeight(26)
             btn_lbl.setStyleSheet(theme.form_secondary_button_stylesheet())
             btn_lbl.clicked.connect(self._browse_labels)
@@ -177,7 +184,7 @@ class CustomModelEditorDialog(QDialog):
             lbl_wrap.setLayout(lbl_row)
             form.addRow("Labels file", lbl_wrap)
 
-            self.inspect_lbl = QLabel("Pick a model file, folder, or zip to inspect.", self)
+            self.inspect_lbl = QLabel(_msg("Pick a model file, folder, or zip to inspect."), self)
             self.inspect_lbl.setWordWrap(True)
             self.inspect_lbl.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 11px;")
             form.addRow("", self.inspect_lbl)
@@ -185,13 +192,13 @@ class CustomModelEditorDialog(QDialog):
             self.source_edit = None
             self.labels_file_edit = None
             self.inspect_lbl = QLabel(
-                f"{len(existing_spec.labels)} classes · {existing_spec.onnx_file}", self
+                _msg(f"{len(existing_spec.labels)} classes · {existing_spec.onnx_file}"), self
             )
             self.inspect_lbl.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 11px;")
             form.addRow("Model info", self.inspect_lbl)
 
         self.name_edit = QLineEdit(self)
-        self.name_edit.setPlaceholderText("e.g. SkySpotter Military Aircraft")
+        self.name_edit.setPlaceholderText(_msg("e.g. SkySpotter Military Aircraft"))
         form.addRow("Display name", self.name_edit)
 
         self.input_size_spin = QSpinBox(self)
@@ -220,12 +227,12 @@ class CustomModelEditorDialog(QDialog):
         self.conf_spin.setValue(0.40)
         form.addRow("Min confidence", self.conf_spin)
 
-        self.enabled_cb = QCheckBox("Enabled", self)
+        self.enabled_cb = QCheckBox(_msg("Enabled"), self)
         self.enabled_cb.setChecked(True)
         form.addRow("Status", self.enabled_cb)
 
         self.crop_subject_cb = QCheckBox(
-            "Isolate && crop subject (AF focus biased — recommended for single subjects)", self
+            _msg("Isolate && crop subject (AF focus biased — recommended for single subjects)"), self
         )
         self.crop_subject_cb.setChecked(True)
         form.addRow("Preprocess", self.crop_subject_cb)
@@ -233,23 +240,23 @@ class CustomModelEditorDialog(QDialog):
         self.min_subject_spin = QSpinBox(self)
         self.min_subject_spin.setRange(0, 90)
         self.min_subject_spin.setSingleStep(5)
-        self.min_subject_spin.setSuffix(" % of photo")
-        self.min_subject_spin.setSpecialValueText("Off")
+        self.min_subject_spin.setSuffix(_msg(" % of photo"))
+        self.min_subject_spin.setSpecialValueText(_msg("Off"))
         self.min_subject_spin.setToolTip(
-            "Give no label when the isolated subject is narrower and shorter than this "
-            "share of the photo."
+            _msg("Give no label when the isolated subject is narrower and shorter than this "
+            "share of the photo.")
         )
         self.crop_subject_cb.toggled.connect(self.min_subject_spin.setEnabled)
         form.addRow("Min subject size", self.min_subject_spin)
 
         self.auto_run_cb = QCheckBox(
-            "Auto-run during folder indexing (off = manual Tools trigger only)", self
+            _msg("Auto-run during folder indexing (off = manual Tools trigger only)"), self
         )
         self.auto_run_cb.setChecked(False)
         form.addRow("Trigger", self.auto_run_cb)
 
         self.write_xmp_cb = QCheckBox(
-            "Also write detected label to XMP keywords (dc:subject)", self
+            _msg("Also write detected label to XMP keywords (dc:subject)"), self
         )
         self.write_xmp_cb.setChecked(False)
         form.addRow("Sidecars", self.write_xmp_cb)
@@ -259,13 +266,13 @@ class CustomModelEditorDialog(QDialog):
 
         btns = QHBoxLayout()
         btns.addStretch(1)
-        cancel_btn = QPushButton("Cancel", self)
+        cancel_btn = QPushButton(_msg("Cancel"), self)
         cancel_btn.setFixedHeight(30)
         cancel_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(cancel_btn)
 
-        save_btn = QPushButton("Save Changes" if is_edit else "Import Model", self)
+        save_btn = QPushButton(_msg("Save Changes" if is_edit else "Import Model"), self)
         save_btn.setFixedHeight(30)
         save_btn.setDefault(True)
         save_btn.setStyleSheet(theme.form_primary_button_stylesheet())
@@ -351,11 +358,11 @@ class CustomModelEditorDialog(QDialog):
         if info.get("onnx_found"):
             lbl_note = f"{len(info.get('labels') or [])} labels detected" if info.get("labels") else "no labels.txt/config.json found — pick a Labels file above"
             self.inspect_lbl.setText(
-                f"✓ ONNX ready · input {info.get('input_size')} px · {n_cls} classes ({lbl_note})\n{resize_note}"
+                _msg(f"✓ ONNX ready · input {info.get('input_size')} px · {n_cls} classes ({lbl_note})\n{resize_note}")
             )
         elif info.get("has_safetensors"):
             self.inspect_lbl.setText(
-                "PyTorch checkpoint detected (model.safetensors). Will auto-export if PyTorch is installed, otherwise export to .onnx first."
+                _msg("PyTorch checkpoint detected (model.safetensors). Will auto-export if PyTorch is installed, otherwise export to .onnx first.")
             )
 
     def _on_submit(self) -> None:
@@ -363,7 +370,7 @@ class CustomModelEditorDialog(QDialog):
 
         name = self.name_edit.text().strip()
         if not name:
-            QMessageBox.warning(self, "Missing Name", "Please enter a display name for the model.")
+            QMessageBox.warning(self, _msg("Missing Name"), _msg("Please enter a display name for the model."))
             return
 
         if self._existing is not None:
@@ -386,7 +393,7 @@ class CustomModelEditorDialog(QDialog):
         src_path = self.source_edit.text().strip() if self.source_edit is not None else ""
         if not src_path:
             QMessageBox.warning(
-                self, "Missing Model", "Please select an .onnx file, model folder, or .zip archive."
+                self, _msg("Missing Model"), _msg("Please select an .onnx file, model folder, or .zip archive.")
             )
             return
         lbl_path = (
@@ -408,10 +415,10 @@ class CustomModelEditorDialog(QDialog):
                 write_xmp_keywords=bool(self.write_xmp_cb.isChecked()),
             )
         except CustomModelImportError as exc:
-            QMessageBox.warning(self, "Could Not Import Model", str(exc))
+            QMessageBox.warning(self, _msg("Could Not Import Model"), str(exc))
             return
         except Exception as exc:
-            QMessageBox.warning(self, "Import Failed", str(exc))
+            QMessageBox.warning(self, _msg("Import Failed"), str(exc))
             return
         self.accept()
 
@@ -442,7 +449,7 @@ class SettingsDialog(QDialog):
         if prefs:
             self._initial_prefs.update(prefs)
 
-        self.setWindowTitle("Settings")
+        self.setWindowTitle(_msg("Settings"))
         self.setModal(True)
         self.setMinimumSize(760, 620)
         self.resize(780, 700)
@@ -501,20 +508,20 @@ class SettingsDialog(QDialog):
         root.setSpacing(12)
 
         self.tabs = QTabWidget(self)
-        self.tabs.addTab(self._build_general_tab(), "General")
-        self.tabs.addTab(self._build_gallery_tab(), "Gallery && Workflow")
-        self.tabs.addTab(self._build_memory_tab(), "Memory && Storage")
-        self.tabs.addTab(self._build_ai_tab(), "AI && Models")
-        self.tabs.addTab(self._build_camera_tab(), "Camera")
+        self.tabs.addTab(self._build_general_tab(), _msg("General"))
+        self.tabs.addTab(self._build_gallery_tab(), _msg("Gallery && Workflow"))
+        self.tabs.addTab(self._build_memory_tab(), _msg("Memory && Storage"))
+        self.tabs.addTab(self._build_ai_tab(), _msg("AI && Models"))
+        self.tabs.addTab(self._build_camera_tab(), _msg("Camera"))
         from rawviewer_ui.shortcut_cheatsheet import build_shortcuts_reference
 
-        self.tabs.addTab(build_shortcuts_reference(self), "Shortcuts")
+        self.tabs.addTab(build_shortcuts_reference(self), _msg("Shortcuts"))
         root.addWidget(self.tabs, 1)
 
         # Bottom action buttons
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.reset_btn = QPushButton("Reset Defaults", self)
+        self.reset_btn = QPushButton(_msg("Reset Defaults"), self)
         self.reset_btn.setMinimumHeight(34)
         self.reset_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.reset_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
@@ -523,7 +530,7 @@ class SettingsDialog(QDialog):
 
         btn_row.addStretch(1)
 
-        self.cancel_btn = QPushButton("Cancel", self)
+        self.cancel_btn = QPushButton(_msg("Cancel"), self)
         self.cancel_btn.setMinimumHeight(34)
         self.cancel_btn.setMinimumWidth(88)
         self.cancel_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -531,7 +538,7 @@ class SettingsDialog(QDialog):
         self.cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(self.cancel_btn)
 
-        self.apply_btn = QPushButton("Apply", self)
+        self.apply_btn = QPushButton(_msg("Apply"), self)
         self.apply_btn.setMinimumHeight(34)
         self.apply_btn.setMinimumWidth(88)
         self.apply_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -579,13 +586,13 @@ class SettingsDialog(QDialog):
             for code, label in SUPPORTED_LANGUAGES:
                 self.language_combo.addItem(label, code)
         except Exception:
-            self.language_combo.addItem("System Default", "system")
-            self.language_combo.addItem("English", "en")
+            self.language_combo.addItem(_msg("System Default"), "system")
+            self.language_combo.addItem(_msg("English"), "en")
         form.addRow("UI Language", self.language_combo)
 
         self.workflow_combo = QComboBox(page)
-        self.workflow_combo.addItem("Embedded JPEG (Fast Browse)", True)
-        self.workflow_combo.addItem("RAW (High Quality Decode)", False)
+        self.workflow_combo.addItem(_msg("Embedded JPEG (Fast Browse)"), True)
+        self.workflow_combo.addItem(_msg("RAW (High Quality Decode)"), False)
         form.addRow("Default Single-View Mode", self.workflow_combo)
 
         self.grid_combo = QComboBox(page)
@@ -593,11 +600,11 @@ class SettingsDialog(QDialog):
             self.grid_combo.addItem(label, code)
         form.addRow("Composition Grid", self.grid_combo)
 
-        self.restore_session_cb = QCheckBox("Restore last opened folder and view mode on launch", page)
+        self.restore_session_cb = QCheckBox(_msg("Restore last opened folder and view mode on launch"), page)
         form.addRow("Session", self.restore_session_cb)
 
         self.max_brightness_cb = QCheckBox(
-            "Boost display brightness while Adjust editor is open", page
+            _msg("Boost display brightness while Adjust editor is open"), page
         )
         form.addRow("Display", self.max_brightness_cb)
 
@@ -606,7 +613,7 @@ class SettingsDialog(QDialog):
             self.adjust_layout_combo.addItem(label, code)
         form.addRow("Adjust panel", self.adjust_layout_combo)
 
-        self.auto_updates_cb = QCheckBox("Automatically check for new releases on launch", page)
+        self.auto_updates_cb = QCheckBox(_msg("Automatically check for new releases on launch"), page)
         form.addRow("Updates", self.auto_updates_cb)
 
         if sys.platform == "win32":
@@ -624,8 +631,8 @@ class SettingsDialog(QDialog):
         lay.setSpacing(12)
 
         intro = QLabel(
-            "Calibrate a camera from a ColorChecker chart. The saved profile "
-            "applies to later photos from that body until the photo has its own XMP edits.",
+            _msg("Calibrate a camera from a ColorChecker chart. The saved profile "
+            "applies to later photos from that body until the photo has its own XMP edits."),
             page,
         )
         intro.setWordWrap(True)
@@ -634,7 +641,7 @@ class SettingsDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.calibrate_camera_btn = QPushButton("Calibrate Camera from Color Checker…", page)
+        self.calibrate_camera_btn = QPushButton(_msg("Calibrate Camera from Color Checker…"), page)
         self.calibrate_camera_btn.setObjectName("settings_calibrate_camera_btn")
         self.calibrate_camera_btn.setMinimumHeight(34)
         self.calibrate_camera_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -644,11 +651,11 @@ class SettingsDialog(QDialog):
         btn_row.addStretch(1)
         lay.addLayout(btn_row)
 
-        hdr = QLabel("Saved camera profiles", page)
+        hdr = QLabel(_msg("Saved camera profiles"), page)
         hdr.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
         lay.addWidget(hdr)
 
-        self.camera_profiles_empty_lbl = QLabel("No saved camera profiles yet.", page)
+        self.camera_profiles_empty_lbl = QLabel(_msg("No saved camera profiles yet."), page)
         self.camera_profiles_empty_lbl.setStyleSheet(f"color: {theme.INK_MUTED};")
         # Takes the spare height while the table is hidden; otherwise the
         # page spread its four items over the whole tab.
@@ -727,10 +734,10 @@ class SettingsDialog(QDialog):
         name = f"{make} {model}".strip() or "this camera"
         ans = QMessageBox.question(
             self,
-            "Remove Camera Profile",
-            f"Remove the saved calibration profile for {name}{iso_bit}?\n\n"
+            _msg("Remove Camera Profile"),
+            _msg(f"Remove the saved calibration profile for {name}{iso_bit}?\n\n"
             "Images from this camera will go back to the LibRaw baseline colour. "
-            "Edits already saved to an XMP sidecar are not affected.",
+            "Edits already saved to an XMP sidecar are not affected."),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -761,10 +768,10 @@ class SettingsDialog(QDialog):
 
         def _sync(note: str = ""):
             on = wfa.is_registered()
-            btn.setText("Remove from \"Open with\"" if on else "Repair \"Open with\"")
+            btn.setText(_msg("Remove from \"Open with\"" if on else "Repair \"Open with\""))
             status.setText(
-                (note + " " if note else "")
-                + (
+                (_msg(note) + " " if note else "")
+                + _msg(
                     "Listed in Open with. To make it the default, use Windows Settings > Apps > Default apps."
                     if on
                     else "Not listed in Open with (the installer adds it). Your default app is not changed."
@@ -781,7 +788,7 @@ class SettingsDialog(QDialog):
                     n = wfa.register()
                     note = f"Repaired for {n} file types."
             except Exception as exc:
-                QMessageBox.warning(self, "Open with", f"Could not update Explorer's \"Open with\":\n{exc}")
+                QMessageBox.warning(self, _msg("Open with"), _msg(f"Could not update Explorer's \"Open with\":\n{exc}"))
             _sync(note)
 
         btn.clicked.connect(_toggle)
@@ -806,7 +813,7 @@ class SettingsDialog(QDialog):
         self.burst_gap_spin.setDecimals(1)
         self.burst_gap_spin.setSuffix(" s")
         self.burst_gap_spin.setToolTip(
-            "Maximum time gap between consecutive frames to group them into a burst stack."
+            _msg("Maximum time gap between consecutive frames to group them into a burst stack.")
         )
         form.addRow("Burst grouping gap", self.burst_gap_spin)
 
@@ -823,20 +830,28 @@ class SettingsDialog(QDialog):
         form.addRow("Default map style", self.map_style_combo)
 
         self.cold_tiles_cb = QCheckBox(
-            "Regenerate edited gallery tiles in background for cold folders", page
+            _msg("Regenerate edited gallery tiles in background for cold folders"), page
         )
         self.cold_tiles_cb.setToolTip(
-            "Automatically bakes thumbnails reflecting existing XMP edits when opening a folder."
+            _msg("Automatically bakes thumbnails reflecting existing XMP edits when opening a folder.")
         )
         form.addRow("Thumbnails", self.cold_tiles_cb)
 
         self.mcp_reload_cb = QCheckBox(
-            "Live-reload external XMP sidecar edits (MCP / external tools)", page
+            _msg("Live-reload external XMP sidecar edits (MCP / external tools)"), page
         )
         self.mcp_reload_cb.setToolTip(
-            "Watches the active folder for external .xmp updates and refreshes Adjust & gallery tiles live."
+            _msg("Watches the active folder for external .xmp updates and refreshes Adjust & gallery tiles live.")
         )
         form.addRow("External Edits", self.mcp_reload_cb)
+
+        self.down_discards_cb = QCheckBox(
+            _msg("↓ moves the photo to Discard (single view)"), page
+        )
+        self.down_discards_cb.setToolTip(
+            _msg("Off: ↑ adds a star and ↓ takes one away. Shift + ↓ still moves the photo to Discard.")
+        )
+        form.addRow("Arrow keys", self.down_discards_cb)
 
         lay.addLayout(form)
         lay.addStretch(1)
@@ -856,12 +871,12 @@ class SettingsDialog(QDialog):
         card_lay.setSpacing(6)
 
         hdr_row = QHBoxLayout()
-        hdr_lbl = QLabel("Live Memory & Engine Status", card)
+        hdr_lbl = QLabel(_msg("Live Memory & Engine Status"), card)
         hdr_lbl.setStyleSheet(f"font-weight: 600; color: {theme.INK}; border: none;")
         hdr_row.addWidget(hdr_lbl)
         hdr_row.addStretch(1)
 
-        self.refresh_mem_btn = QPushButton("Refresh", card)
+        self.refresh_mem_btn = QPushButton(_msg("Refresh"), card)
         self.refresh_mem_btn.setFixedHeight(26)
         self.refresh_mem_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.refresh_mem_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
@@ -869,7 +884,7 @@ class SettingsDialog(QDialog):
         hdr_row.addWidget(self.refresh_mem_btn)
         card_lay.addLayout(hdr_row)
 
-        self.mem_summary_lbl = QLabel("Checking memory…", card)
+        self.mem_summary_lbl = QLabel(_msg("Checking memory…"), card)
         self.mem_summary_lbl.setWordWrap(True)
         self.mem_summary_lbl.setStyleSheet(
             f"color: {theme.INK_MUTED}; font-size: 12px; border: none;"
@@ -886,8 +901,8 @@ class SettingsDialog(QDialog):
         for code, label in MEMORY_MODES:
             self.memory_mode_combo.addItem(label, code)
         self.memory_mode_combo.setToolTip(
-            "Automatic adapts caches to installed RAM and OS memory pressure. "
-            "Conservative reduces RAM footprint when running heavy apps alongside RAWviewer."
+            _msg("Automatic adapts caches to installed RAM and OS memory pressure. "
+            "Conservative reduces RAM footprint when running heavy apps alongside RAWviewer.")
         )
         form.addRow("Memory profile", self.memory_mode_combo)
 
@@ -910,7 +925,7 @@ class SettingsDialog(QDialog):
         disk_wrap.setLayout(disk_row)
         form.addRow("Disk cache limit", disk_wrap)
 
-        self.rust_core_cb = QCheckBox("Use Rust native compute core when available", page)
+        self.rust_core_cb = QCheckBox(_msg("Use Rust native compute core when available"), page)
         form.addRow("Compute", self.rust_core_cb)
 
         self.gpu_decode_combo = QComboBox(page)
@@ -926,7 +941,7 @@ class SettingsDialog(QDialog):
         m_lay.setContentsMargins(12, 10, 12, 10)
         m_lay.setSpacing(8)
 
-        m_hdr = QLabel("Storage & Maintenance", maint_card)
+        m_hdr = QLabel(_msg("Storage & Maintenance"), maint_card)
         m_hdr.setStyleSheet(f"font-weight: 600; color: {theme.INK}; border: none;")
         m_lay.addWidget(m_hdr)
 
@@ -975,19 +990,19 @@ class SettingsDialog(QDialog):
         fc_lay.setContentsMargins(12, 9, 12, 9)
         fc_lay.setSpacing(6)
 
-        fc_hdr = QLabel("Built-in AI Features (toggle off any you don't need)", feat_card)
+        fc_hdr = QLabel(_msg("Built-in AI Features (toggle off any you don't need)"), feat_card)
         fc_hdr.setStyleSheet(f"font-weight: 600; color: {theme.INK}; border: none;")
         fc_lay.addWidget(fc_hdr)
 
         grid = QGridLayout()
         grid.setSpacing(6)
-        self.ai_semantic_cb = QCheckBox("Semantic Search", feat_card)
-        self.ai_face_cb = QCheckBox("Face Detection && People", feat_card)
-        self.ai_masks_cb = QCheckBox("AI Masks (Object / Sky / Depth / SAM)", feat_card)
-        self.ai_export_cb = QCheckBox("AI Export Enhance (Denoise && Upscale)", feat_card)
-        self.edge_snap_cb = QCheckBox("Guided Filter edge-snap on AI masks (0 MB)", feat_card)
+        self.ai_semantic_cb = QCheckBox(_msg("Semantic Search"), feat_card)
+        self.ai_face_cb = QCheckBox(_msg("Face Detection && People"), feat_card)
+        self.ai_masks_cb = QCheckBox(_msg("AI Masks (Object / Sky / Depth / SAM)"), feat_card)
+        self.ai_export_cb = QCheckBox(_msg("AI Export Enhance (Denoise && Upscale)"), feat_card)
+        self.edge_snap_cb = QCheckBox(_msg("Guided Filter edge-snap on AI masks (0 MB)"), feat_card)
         self.apple_vision_cb = QCheckBox(
-            "Prefer Apple Vision for Smart Object (0 MB)", feat_card
+            _msg("Prefer Apple Vision for Smart Object (0 MB)"), feat_card
         )
         self.apple_vision_cb.setVisible(sys.platform == "darwin")
         grid.addWidget(self.ai_semantic_cb, 0, 0)
@@ -999,7 +1014,7 @@ class SettingsDialog(QDialog):
         fc_lay.addLayout(grid)
 
         sm_row = QHBoxLayout()
-        sm_lbl = QLabel("Search model:", feat_card)
+        sm_lbl = QLabel(_msg("Search model:"), feat_card)
         sm_lbl.setStyleSheet("border: none;")
         self.search_model_combo = QComboBox(feat_card)
         from app_settings import SEARCH_MODELS
@@ -1007,9 +1022,9 @@ class SettingsDialog(QDialog):
         for key, label in SEARCH_MODELS:
             self.search_model_combo.addItem(label, key)
         self.search_model_combo.setToolTip(
-            "SigLIP 2 understands queries in Chinese, Japanese, Korean, Spanish, "
+            _msg("SigLIP 2 understands queries in Chinese, Japanese, Korean, Spanish, "
             "French and many more languages. Switching downloads the model once "
-            "and re-indexes your folders in the background."
+            "and re-indexes your folders in the background.")
         )
         sm_row.addWidget(sm_lbl)
         sm_row.addWidget(self.search_model_combo, 1)
@@ -1018,20 +1033,20 @@ class SettingsDialog(QDialog):
 
         # ---- Built-in Local AI Models ----
         hdr_row = QHBoxLayout()
-        self.models_hdr_lbl = QLabel("Built-in AI Models", page)
+        self.models_hdr_lbl = QLabel(_msg("Built-in AI Models"), page)
         self.models_hdr_lbl.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
         hdr_row.addWidget(self.models_hdr_lbl)
         hdr_row.addStretch(1)
 
         if callable(self._on_open_ai_template):
-            tmpl_btn = QPushButton("AI Description Template…", page)
+            tmpl_btn = QPushButton(_msg("AI Description Template…"), page)
             tmpl_btn.setFixedHeight(26)
             tmpl_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             tmpl_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
             tmpl_btn.clicked.connect(self._on_open_ai_template)
             hdr_row.addWidget(tmpl_btn)
 
-        refresh_btn = QPushButton("Refresh", page)
+        refresh_btn = QPushButton(_msg("Refresh"), page)
         refresh_btn.setFixedHeight(26)
         refresh_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         refresh_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
@@ -1055,20 +1070,20 @@ class SettingsDialog(QDialog):
 
         # ---- Custom Classification Models (SkySpotter / User ONNX) ----
         c_hdr = QHBoxLayout()
-        self.custom_models_hdr_lbl = QLabel("Custom Classification Models (SkySpotter / ONNX)", page)
+        self.custom_models_hdr_lbl = QLabel(_msg("Custom Classification Models (SkySpotter / ONNX)"), page)
         self.custom_models_hdr_lbl.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
         self.custom_models_hdr_lbl.setWordWrap(True)
         c_hdr.addWidget(self.custom_models_hdr_lbl, 1)
 
-        self.run_custom_btn = QPushButton("Run on Folder", page)
+        self.run_custom_btn = QPushButton(_msg("Run on Folder"), page)
         self.run_custom_btn.setFixedHeight(26)
         self.run_custom_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.run_custom_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
-        self.run_custom_btn.setToolTip("Run enabled custom classifiers on the active folder now.")
+        self.run_custom_btn.setToolTip(_msg("Run enabled custom classifiers on the active folder now."))
         self.run_custom_btn.clicked.connect(self._on_run_custom_models)
         c_hdr.addWidget(self.run_custom_btn)
 
-        self.add_custom_model_btn = QPushButton("+ Add Model…", page)
+        self.add_custom_model_btn = QPushButton(_msg("+ Add Model…"), page)
         self.add_custom_model_btn.setFixedHeight(26)
         self.add_custom_model_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.add_custom_model_btn.setStyleSheet(theme.form_primary_button_stylesheet())
@@ -1124,6 +1139,7 @@ class SettingsDialog(QDialog):
         self._set_combo_data(self.map_style_combo, str(p["default_map_style"]))
         self.cold_tiles_cb.setChecked(bool(p["cold_edited_tiles"]))
         self.mcp_reload_cb.setChecked(bool(p["mcp_live_reload"]))
+        self.down_discards_cb.setChecked(bool(p["down_key_discards"]))
 
         self._set_combo_data(self.memory_mode_combo, str(p["memory_mode"]))
         disk_mb = max(500, min(10240, int(p["disk_cache_max_mb"])))
@@ -1153,6 +1169,7 @@ class SettingsDialog(QDialog):
             "slideshow_interval_sec": round(float(self.slideshow_spin.value()), 2),
             "cold_edited_tiles": bool(self.cold_tiles_cb.isChecked()),
             "mcp_live_reload": bool(self.mcp_reload_cb.isChecked()),
+            "down_key_discards": bool(self.down_discards_cb.isChecked()),
             "default_map_style": str(self.map_style_combo.currentData() or "osm"),
             "memory_mode": str(self.memory_mode_combo.currentData() or "auto"),
             "disk_cache_max_mb": int(self.disk_cache_slider.value()),
@@ -1186,6 +1203,7 @@ class SettingsDialog(QDialog):
             self.auto_updates_cb,
             self.cold_tiles_cb,
             self.mcp_reload_cb,
+            self.down_discards_cb,
             self.rust_core_cb,
             self.ai_semantic_cb,
             self.ai_face_cb,

@@ -1,9 +1,10 @@
 import os
-from PyQt6.QtWidgets import QLabel, QApplication, QSlider
+from PyQt6.QtWidgets import QLabel, QApplication, QSlider, QStatusBar
 from PyQt6.QtCore import pyqtSignal, Qt, QObject, QPoint, QUrl, QMimeData, QPointF
 from PyQt6.QtGui import QPixmap, QDrag, QPainter, QColor, QPolygonF
 
 import theme
+from i18n import translate_message
 from rawviewer_ui.gallery_zoom import SLIDER_STEP as GALLERY_ZOOM_STEP
 
 RAWVIEWER_INTERNAL_FILE_DRAG_MIME = "application/x-rawviewer-internal-file-drag"
@@ -457,6 +458,13 @@ class ImageLoaded(QObject):
 
     # index (if needed), pixmap/image, generation
     loaded = pyqtSignal(int, object, int)
+
+
+class LocalizedStatusBar(QStatusBar):
+    """Status bar that shows English messages in the active language."""
+
+    def showMessage(self, message, timeout=0):
+        super().showMessage(translate_message(message), timeout)
 
 
 class GalleryZoomSlider(QSlider):

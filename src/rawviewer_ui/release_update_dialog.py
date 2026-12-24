@@ -19,12 +19,19 @@ from PyQt6.QtWidgets import (
 
 import theme
 from release_update import APP_VERSION, RELEASE_PAGE_URL
+from i18n import translate_message as _msg
 
 
 class ReleaseUpdateDialog(QDialog):
     """Material Design 3 prompt matching CustomConfirmDialog / theme.py chrome."""
 
     _DIALOG_WIDTH = 480
+
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
+        super().showEvent(event)
 
     def __init__(
         self,
@@ -61,7 +68,7 @@ class ReleaseUpdateDialog(QDialog):
         main_layout.setContentsMargins(24, 22, 24, 22)
         main_layout.setSpacing(12)
 
-        title_label = QLabel("Update Available")
+        title_label = QLabel(_msg("Update Available"))
         title_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme.INK};
@@ -71,7 +78,7 @@ class ReleaseUpdateDialog(QDialog):
         """)
         main_layout.addWidget(title_label)
 
-        message_label = QLabel(f"A new version of RAWviewer is available ({latest_v}).")
+        message_label = QLabel(_msg(f"A new version of RAWviewer is available ({latest_v})."))
         message_label.setWordWrap(True)
         message_label.setStyleSheet(f"""
             QLabel {{
@@ -84,7 +91,7 @@ class ReleaseUpdateDialog(QDialog):
 
         notes = (release_notes or "").strip()
         if notes:
-            whats_new_label = QLabel("What's new")
+            whats_new_label = QLabel(_msg("What's new"))
             whats_new_label.setObjectName("releaseUpdateWhatsNewHeading")
             whats_new_label.setStyleSheet(f"""
                 QLabel {{
@@ -129,7 +136,7 @@ class ReleaseUpdateDialog(QDialog):
 
         notes_link = QLabel(
             f'<a href="{self.release_url}" '
-            f'style="color: {theme.EMBER}; text-decoration: none;">Release notes</a>'
+            f'style="color: {theme.EMBER}; text-decoration: none;">{_msg("Release notes")}</a>'
         )
         notes_link.setObjectName("releaseUpdateNotesLink")
         notes_link.setTextFormat(Qt.TextFormat.RichText)
@@ -143,9 +150,9 @@ class ReleaseUpdateDialog(QDialog):
         main_layout.addWidget(notes_link)
 
         note_label = QLabel(
-            f"You are running {current_v}.\n"
+            _msg(f"You are running {current_v}.\n"
             f"The latest release is {latest_v}.\n\n"
-            "Open the GitHub releases page to download the update?"
+            "Open the GitHub releases page to download the update?")
         )
         note_label.setWordWrap(True)
         note_label.setStyleSheet(f"""
@@ -161,7 +168,7 @@ class ReleaseUpdateDialog(QDialog):
         button_layout.setSpacing(12)
         button_layout.addStretch()
 
-        not_now_btn = QPushButton("Not Now")
+        not_now_btn = QPushButton(_msg("Not Now"))
         not_now_btn.setFixedHeight(36)
         not_now_btn.setMinimumWidth(110)
         not_now_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -187,7 +194,7 @@ class ReleaseUpdateDialog(QDialog):
         not_now_btn.clicked.connect(self.reject)
         button_layout.addWidget(not_now_btn)
 
-        open_btn = QPushButton("Open Download Page")
+        open_btn = QPushButton(_msg("Open Download Page"))
         open_btn.setFixedHeight(36)
         open_btn.setMinimumWidth(160)
         open_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))

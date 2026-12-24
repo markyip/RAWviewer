@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
 )
 
 import theme
+from i18n import translate_message as _msg
 
 # (group title, [(keys, description), ...])
 # Keys are split on "/" into separate caps; " + " keeps them joined.
@@ -52,8 +53,9 @@ _BROWSE = [
             ("0 – 5", "Star rating (0 clears it)"),
             ("6 – 9 / Shift + 6", "Color label (Red / Yellow / Green / Blue / Purple; repeat clears)"),
             ("K", "Edit XMP keywords"),
-            ("↓", "Move to Discard (single view, not while editing)"),
-            ("Shift + ↓", "Gallery: move the selection to Discard"),
+            ("↑", "Single view: one star more"),
+            ("↓", "Single view: move to Discard, or one star fewer (choose in Settings)"),
+            ("Shift + ↓", "Move the photo or the selection to Discard"),
             ("Delete", "Delete photo(s)"),
             ("C", "Compare selected photos side by side"),
         ],
@@ -202,7 +204,7 @@ def _key_row(keys: str) -> QWidget:
             joiner.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
             row.addWidget(joiner)
         elif part.strip():
-            row.addWidget(_keycap(part.strip()))
+            row.addWidget(_keycap(_key_name(part.strip())))
     return wrap
 
 
@@ -215,7 +217,7 @@ def _groups_columns(groups, *, columns: int = 2, wrap_descriptions: bool = False
         col = QVBoxLayout()
         col.setSpacing(12)
         for group_title, entries in groups[start : start + per_column]:
-            label = QLabel(group_title.upper())
+            label = QLabel(_msg(group_title.upper()))
             label.setStyleSheet(
                 f"color: {theme.INK_MUTED}; font-size: 10px; font-weight: 700; "
                 "letter-spacing: 1.4px;"
@@ -231,7 +233,7 @@ def _groups_columns(groups, *, columns: int = 2, wrap_descriptions: bool = False
                     _key_row(keys), row_i, 0,
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
                 )
-                desc = QLabel(description)
+                desc = QLabel(_msg(description))
                 desc.setStyleSheet(f"color: {theme.INK}; font-size: 12px; padding-top: 3px;")
                 desc.setWordWrap(wrap_descriptions)
                 grid.addWidget(desc, row_i, 1)
@@ -255,6 +257,13 @@ _MAC_MODS = {"Shift": "⇧", "Ctrl": "⌃", "Control": "⌃", "Alt": "⌥",
              "Option": "⌥", "Cmd": "⌘", "⌘": "⌘"}
 _PC_MODS = {"Shift": "Shift+", "Ctrl": "Ctrl+", "Control": "Ctrl+", "Alt": "Alt+",
             "Option": "Alt+", "Cmd": "Ctrl+", "⌘": "Ctrl+"}
+
+
+def _key_name(key: str) -> str:
+    """Words in a key expression are translated; key names are not."""
+    if key in ("click", "Pinch", "Scroll") or " " in key:
+        return _msg(key)
+    return key
 
 
 def _plain_keys_html(keys: str, *, mac: bool) -> str:
@@ -287,7 +296,7 @@ def _plain_keys_html(keys: str, *, mac: bool) -> str:
             f'<span style="color:{theme.INK_MUTED};">{escape("".join(syms))}</span>'
             if syms else ""
         )
-        out.append(f"{mod_html}<b>{escape(key)}</b>")
+        out.append(f"{mod_html}<b>{escape(_key_name(key))}</b>")
     sep = f'<span style="color:{theme.INK_FAINT};"> / </span>'
     return sep.join(out)
 
@@ -360,7 +369,7 @@ def build_shortcuts_reference(parent=None, *, columns: int = 3) -> QWidget:
             if gi:
                 grid.setRowMinimumHeight(r, 10)
                 r += 1
-            head = QLabel(title)
+            head = QLabel(_msg(title))
             head.setStyleSheet(f"color: {theme.INK}; font-size: 13px; font-weight: 700;")
             grid.addWidget(head, r, 1)
             r += 1
@@ -369,11 +378,12 @@ def build_shortcuts_reference(parent=None, *, columns: int = 3) -> QWidget:
                     # A gesture, not a key ("Drag a gradient's handles"):
                     # in the narrow key column it would squeeze every
                     # description beside it, so it leads its own line.
-                    key_lbl = QLabel(keys)
+                    key_lbl = QLabel(_msg(keys))
+                    key_lbl.setWordWrap(True)
                     key_lbl.setStyleSheet(
                         f"color: {theme.INK}; font-size: 12px; font-weight: 700;"
                     )
-                    d = QLabel(description)
+                    d = QLabel(_msg(description))
                     d.setWordWrap(True)
                     d.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
                     grid.addWidget(key_lbl, r, 1, Qt.AlignmentFlag.AlignTop)
@@ -385,7 +395,7 @@ def build_shortcuts_reference(parent=None, *, columns: int = 3) -> QWidget:
                 k.setTextFormat(Qt.TextFormat.RichText)
                 k.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
                 k.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-                d = QLabel(description)
+                d = QLabel(_msg(description))
                 d.setWordWrap(True)
                 d.setStyleSheet(f"color: {theme.INK}; font-size: 12px;")
                 grid.addWidget(k, r, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
@@ -396,7 +406,7 @@ def build_shortcuts_reference(parent=None, *, columns: int = 3) -> QWidget:
         holder.setLayout(grid)
         row.addWidget(holder, 1)
     outer.addLayout(row)
-    foot = QLabel("Press ? for the shortcuts of what you are doing right now.")
+    foot = QLabel(_msg("Press ? for the shortcuts of what you are doing right now."))
     foot.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 11px; padding-top: 12px;")
     outer.addWidget(foot)
     outer.addStretch(1)
@@ -444,14 +454,14 @@ class ShortcutCheatSheet(QWidget):
         card_col.setSpacing(14)
 
         head = QHBoxLayout()
-        heading = QLabel("Keyboard shortcuts")
+        heading = QLabel(_msg("Keyboard shortcuts"))
         heading.setStyleSheet(
             f"color: {theme.INK}; font-size: 16px; font-weight: 700; "
             "letter-spacing: 0.3px;"
         )
         head.addWidget(heading)
         # EMBER only here: the mode you are actually in.
-        context = QLabel(title)
+        context = QLabel(_msg(title))
         context.setStyleSheet(
             f"color: {theme.EMBER}; font-size: 12px; font-weight: 700; "
             "letter-spacing: 1.2px;"
@@ -484,7 +494,7 @@ class ShortcutCheatSheet(QWidget):
 
         card_col.addLayout(_groups_columns(groups))
 
-        footer = QLabel("Esc to close")
+        footer = QLabel(_msg("Esc to close"))
         footer.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 11px;")
         card_col.addWidget(footer, alignment=Qt.AlignmentFlag.AlignRight)
 

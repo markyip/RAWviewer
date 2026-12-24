@@ -69,6 +69,7 @@ class SessionMixin:
                 # Legacy behavior: opening a specific file from gallery focuses single view.
                 self.view_mode = "single"
 
+            self._hide_welcome()
             self._folder_load_generation = getattr(self, "_folder_load_generation", 0) + 1
             token = self._folder_load_generation
             if not preserve_folder_index and hasattr(self, "_cancel_stale_folder_async_work"):

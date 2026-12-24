@@ -10,6 +10,7 @@ from exposure_clipping import clipping_counts
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QMenu, QSizePolicy, QWidget
+from i18n import translate_message as _msg
 
 VIEW_HISTOGRAM = "histogram"
 VIEW_VECTORSCOPE = "vectorscope"
@@ -409,13 +410,13 @@ class ImageHistogramWidget(QWidget):
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
-        a_hist = menu.addAction("Histogram")
-        a_vs = menu.addAction("Vectorscope")
-        a_vs2 = menu.addAction("Vectorscope (2× zoom)")
+        a_hist = menu.addAction(_msg("Histogram"))
+        a_vs = menu.addAction(_msg("Vectorscope"))
+        a_vs2 = menu.addAction(_msg("Vectorscope (2× zoom)"))
         a_raw = None
         if self._raw_sensor_hist is not None:
             menu.addSeparator()
-            a_raw = menu.addAction("RAW sensor histogram")
+            a_raw = menu.addAction(_msg("RAW sensor histogram"))
             a_raw.setCheckable(True)
             a_raw.setChecked(self._raw_mode and self._view_mode == VIEW_HISTOGRAM)
         for a, on in (
@@ -590,7 +591,7 @@ class ImageHistogramWidget(QWidget):
             painter.drawText(
                 chart.adjusted(2, 0, -2, 0),
                 Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
-                f"RAW hi {rh.max_hi_pct:.1f}% (2×click)",
+                _msg(f"RAW hi {rh.max_hi_pct:.1f}% (2×click)"),
             )
 
         if self._clip_total > 0:
@@ -679,11 +680,11 @@ class ImageHistogramWidget(QWidget):
         painter.drawText(
             inner.adjusted(2, 0, -2, 0),
             Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-            "- - skin line",
+            _msg("- - skin line"),
         )
         painter.setPen(QColor(170, 170, 170, 150))
         painter.drawText(
             inner.adjusted(2, 0, -2, 0),
             Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight,
-            "2×click: zoom",
+            _msg("2×click: zoom"),
         )

@@ -49,6 +49,9 @@ class _Host:
     def move_current_image_to_discard(self):
         self.actions.append("discard_image")
 
+    def _step_current_rating(self, step):
+        self.actions.append(f"star{step:+d}")
+
     def _compare_handle_reject_candidate(self):
         self.actions.append("reject_candidate")
 
@@ -85,6 +88,49 @@ def main() -> int:
         _press(h) == [],
         f"{h.actions} -- discarding mid-edit loses the work as well as the file",
     )
+
+    # --- the setting: off, plain Down takes a star and only Shift discards ---
+    from app_settings import DEFAULT_APP_SETTINGS
+
+    check("Down discards unless turned off", DEFAULT_APP_SETTINGS["down_key_discards"] is True)
+    for shift, want in ((False, "star-1"), (True, "discard_image")):
+        h = _Host("single")
+        h._down_key_discards = False
+        check(f"turned off, shift={shift}: {want}", _press(h, shift=shift) == [want], str(h.actions))
+    h = _Host("single", editor_open=True)
+    h._down_key_discards = False
+    check("turned off, editor open: nothing", _press(h, shift=True) == [], str(h.actions))
+    h = _Host("compare")
+    h._down_key_discards = False
+    check("turned off, compare still rejects", _press(h) == ["reject_candidate"], str(h.actions))
+
+    # --- Up and Down stop at five and no stars, and leave an open editor alone ---
+    import main as mainmod
+
+    class Rated(_Host):
+        current_file_path = "/a.NEF"
+        stars = 4
+
+        def _gallery_path_rating(self, _p):
+            return self.stars
+
+        def rate_current_image(self, n):
+            self.stars = n
+            self.actions.append(n)
+
+        def _pop_rating_stars(self, n, first=0):
+            pass
+
+    step = mainmod.RAWImageViewer._step_current_rating
+    h = Rated("single")
+    step(h, 1), step(h, 1)
+    check("Up stops at five", h.actions == [5], str(h.actions))
+    h.stars = 0
+    step(h, -1)
+    check("Down stops at none", h.actions == [5], str(h.actions))
+    h = Rated("single", editor_open=True)
+    step(h, 1)
+    check("Up does nothing while editing", h.actions == [], str(h.actions))
 
     # --- gallery: Down navigates, always ---
     h = _Host("gallery", has_selection=True)

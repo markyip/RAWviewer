@@ -52,6 +52,8 @@ DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     "slideshow_interval_sec": 5.0,
     "cold_edited_tiles": True,
     "mcp_live_reload": True,
+    # Down in single view moves the photo to Discard; off, it takes a star away.
+    "down_key_discards": True,
     "default_map_style": "osm",
     # Memory & Storage
     "memory_mode": "auto",  # "auto" | "conservative" | "performance"
@@ -183,6 +185,7 @@ def load_app_settings(settings) -> Dict[str, Any]:
     )
     out["cold_edited_tiles"] = _to_bool(_get("prefs/cold_edited_tiles", True), True)
     out["mcp_live_reload"] = _to_bool(_get("prefs/mcp_live_reload", True), True)
+    out["down_key_discards"] = _to_bool(_get("prefs/down_key_discards", True), True)
     mstyle = str(_get("prefs/default_map_style", "osm") or "osm").strip().lower()
     valid_maps = {k for k, _ in MAP_STYLES}
     out["default_map_style"] = mstyle if mstyle in valid_maps else "osm"
@@ -238,6 +241,7 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
     )
     merged["cold_edited_tiles"] = _to_bool(merged["cold_edited_tiles"], True)
     merged["mcp_live_reload"] = _to_bool(merged["mcp_live_reload"], True)
+    merged["down_key_discards"] = _to_bool(merged["down_key_discards"], True)
     merged["disk_cache_max_mb"] = _to_int(
         merged["disk_cache_max_mb"], 2048, lo=500, hi=10240
     )
@@ -286,6 +290,7 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
         settings.setValue("prefs/slideshow_interval_sec", merged["slideshow_interval_sec"])
         settings.setValue("prefs/cold_edited_tiles", merged["cold_edited_tiles"])
         settings.setValue("prefs/mcp_live_reload", merged["mcp_live_reload"])
+        settings.setValue("prefs/down_key_discards", merged["down_key_discards"])
         settings.setValue("prefs/default_map_style", merged["default_map_style"])
 
         settings.setValue("prefs/memory_mode", merged["memory_mode"])

@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from rawviewer_ui.widgets import stamp_rawviewer_export_drag
+from i18n import translate_message as _msg
 
 # Single justified row
 ROW_H = 78
@@ -974,7 +975,7 @@ class FilmStripBar(QFrame):
                 )
                 cell._rating_badge = badge
             badge.setText(f"★{r}")
-            badge.setToolTip(f"{r} star{'s' if r != 1 else ''}")
+            badge.setToolTip(_msg(f"{r} star{'s' if r != 1 else ''}"))
             badge.show()
             self._position_rating_badge(cell)
         elif badge is not None:
@@ -1033,7 +1034,7 @@ class FilmStripBar(QFrame):
                 " border: 1px solid rgba(20, 18, 15, 220);"
                 " border-radius: 4px;"
             )
-            badge.setToolTip(f"{label} label")
+            badge.setToolTip(_msg(f"{label} label"))
             badge.show()
             self._position_color_label_badge(cell)
         elif badge is not None:

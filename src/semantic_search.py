@@ -54,6 +54,7 @@ def _bundled_resource_path(relative_path: str) -> str:
     return os.path.join(base, relative_path)
 
 import metadata_backend
+import place_names
 
 from raw_file_extensions import RAW_FILE_EXTENSIONS
 
@@ -2652,6 +2653,7 @@ class CustomReverseGeocoder:
             else None
         )
         self._place_names = self._build_place_name_index()
+        self.cjk_names = place_names.index_city_names(self.cities)
 
     @staticmethod
     def _build_place_name_index_from_rows(
@@ -7048,9 +7050,11 @@ class SemanticImageIndex:
                 matched = True
                 needle = t.split(":", 1)[1].strip().lower()
                 if needle:
+                    places = self._cjk_places(needle)
                     filtered = [
                         r for r in filtered 
-                        if self._contains_location_place(str(r["city"] or ""), needle)
+                        if self._row_in_places(r, places)
+                        or self._contains_location_place(str(r["city"] or ""), needle)
                         or self._contains_location_place(str(self._row_value(r, "landmark") or ""), needle)
                     ]
                 continue
@@ -7059,9 +7063,11 @@ class SemanticImageIndex:
                 matched = True
                 needle = t.split(":", 1)[1].strip().lower()
                 if needle:
+                    places = self._cjk_places(needle)
                     filtered = [
                         r for r in filtered
-                        if self._contains_location_place(str(r["admin1"] or ""), needle)
+                        if self._row_in_places(r, places)
+                        or self._contains_location_place(str(r["admin1"] or ""), needle)
                     ]
                 continue
 
@@ -7069,11 +7075,13 @@ class SemanticImageIndex:
                 matched = True
                 needle = t.split(":", 1)[1].strip().lower()
                 if needle:
+                    places = self._cjk_places(needle)
                     filtered = [
                         r
                         for r in filtered
                         if (
-                            self._contains_location_place(str(r["country"] or ""), needle)
+                            self._row_in_places(r, places)
+                            or self._contains_location_place(str(r["country"] or ""), needle)
                             or self._contains_location_place(str(r["country_code"] or ""), needle)
                         )
                     ]
@@ -7381,6 +7389,9 @@ class SemanticImageIndex:
             flags=re.I,
         )
 
+        # "in 東京" / "from 日本": the place name says enough on its own.
+        text = re.sub(r"\b(?:in|at|near|from)\s+(?=[\u3040-\u30ff\u3400-\u9fff])", "", text, flags=re.I)
+
         # GPS / Location shortcuts
         text = re.sub(r"\b(?:with|has|include|containing|containing\s+exif)\s+gps\b", "has:gps", text, flags=re.I)
         text = re.sub(r"\b(?:no|without|missing|missing\s+exif)\s+gps\b", "no:gps", text, flags=re.I)
@@ -7412,6 +7423,56 @@ class SemanticImageIndex:
             return geo.has_place_name(needle)
 
         return False
+
+    def _cjk_places(self, term: str) -> List[place_names.Place]:
+        """Places with this Chinese or Japanese name; empty for other text."""
+        if not place_names.is_cjk(term):
+            return []
+        known = place_names.find(term)
+        if known:
+            return known  # No need to load the city list.
+        geo = self._ensure_reverse_geocoder()
+        return place_names.find(term, geo.cjk_names) if geo else []
+
+    def _row_in_places(self, row: MetadataRow, places: Sequence[place_names.Place]) -> bool:
+        return any(p.matches(lambda key: self._row_value(row, key)) for p in places)
+
+    def _filter_cjk_place(
+        self, rows: List[MetadataRow], term: str
+    ) -> tuple[List[MetadataRow], str, bool]:
+        """Use a Chinese or Japanese place name in ``term`` as a filter.
+
+        Returns the rows, what is left of the term, and whether it was used.
+        """
+        attempts = [(term, "")]
+        name, rest = place_names.split(term)
+        if name and (name, rest) != attempts[0]:
+            attempts.append((name, rest))
+        known = False
+        for name, rest in attempts:
+            places = self._cjk_places(name)
+            if not places:
+                continue
+            needle = name.lower()
+            matched = [
+                r for r in rows
+                if self._row_in_places(r, places)
+                or self._contains_loose(str(self._row_value(r, "keywords_text") or ""), needle)
+            ]
+            if matched:
+                return matched, rest, True
+            known = known or (not rest and bool(place_names.find(name)))
+        if known and not semantic_embeddings_enabled():
+            # A place none of these photos is in, as for an English name.
+            named = [
+                r for r in rows
+                if any(
+                    self._contains_loose(str(self._row_value(r, f) or ""), term.lower())
+                    for f in ("file_name", "custom_labels")
+                )
+            ]
+            return named, "", True
+        return rows, term, False
 
     def _row_matches_location_place(self, row: MetadataRow, needle: str) -> bool:
         place = (needle or "").strip().lower()
@@ -7447,6 +7508,10 @@ class SemanticImageIndex:
         logger = logging.getLogger(__name__)
 
         for term in semantic_terms:
+            if place_names.is_cjk(term):
+                filtered, term, used = self._filter_cjk_place(filtered, term)
+                if used and not term:
+                    continue
             needle = (term or "").strip().lower()
             if len(needle) < 3:
                 remaining.append(term)

@@ -33,6 +33,7 @@ from export_options import (
     template_context_for_path,
 )
 import theme
+from i18n import translate_message as _msg
 
 
 def _form_row_buttons(parent: QDialog, *, ok_text: str, cancel_text: str = "Cancel") -> QHBoxLayout:
@@ -80,29 +81,29 @@ class ExportOptionsForm(QWidget):
         self.template_edit = QLineEdit()
         self.template_edit.setPlaceholderText(DEFAULT_FILENAME_TEMPLATE)
         self.template_edit.setToolTip(
-            "{name} {ext} {seq} {yyyy} {mm} {dd} {hh} {min} {ss} {rating} {label}"
+            _msg("{name} {ext} {seq} {yyyy} {mm} {dd} {hh} {min} {ss} {rating} {label}")
         )
         self.preview_label = QLabel("")
         self.preview_label.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
         self.template_edit.textChanged.connect(self._refresh_preview)
 
-        self.strip_gps = QCheckBox("Strip GPS from exported metadata")
+        self.strip_gps = QCheckBox(_msg("Strip GPS from exported metadata"))
         self.strip_gps.setChecked(True)
-        self.copy_metadata = QCheckBox("Copy camera metadata (EXIF)")
+        self.copy_metadata = QCheckBox(_msg("Copy camera metadata (EXIF)"))
         self.copy_metadata.setChecked(True)
 
         self.signature_name = QLineEdit()
-        self.signature_name.setPlaceholderText("Your name")
+        self.signature_name.setPlaceholderText(_msg("Your name"))
         self.signature_name.setMaxLength(MAX_SIGNATURE_NAME)
-        self.signature_name.setToolTip("Leave empty for no signature. Can be used with a remark.")
+        self.signature_name.setToolTip(_msg("Leave empty for no signature. Can be used with a remark."))
         self.signature_font = QComboBox()
         for font_id, label in list_signature_fonts():
             self.signature_font.addItem(label, font_id)
 
         self.watermark_text = QLineEdit()
-        self.watermark_text.setPlaceholderText("© your name  ·  proof")
+        self.watermark_text.setPlaceholderText(_msg("© your name  ·  proof"))
         self.watermark_text.setMaxLength(MAX_WATERMARK_REMARK)
-        self.watermark_text.setToolTip("Optional one-line caption. Can be used with a signature.")
+        self.watermark_text.setToolTip(_msg("Optional one-line caption. Can be used with a signature."))
 
         self.watermark_corner = QComboBox()
         for corner_id, label in list_watermark_corners():
@@ -110,7 +111,7 @@ class ExportOptionsForm(QWidget):
         br = self.watermark_corner.findData(DEFAULT_WATERMARK_CORNER)
         if br >= 0:
             self.watermark_corner.setCurrentIndex(br)
-        self.watermark_corner.setToolTip("Signature and remark share this corner as one block.")
+        self.watermark_corner.setToolTip(_msg("Signature and remark share this corner as one block."))
 
         layout.addRow("Filename", self.template_edit)
         layout.addRow("", self.preview_label)
@@ -123,24 +124,24 @@ class ExportOptionsForm(QWidget):
 
         if show_format:
             self.format_combo = QComboBox()
-            self.format_combo.addItem("JPEG", "jpeg")
-            self.format_combo.addItem("WebP", "webp")
-            self.format_combo.addItem("16-bit TIFF", "tiff16")
+            self.format_combo.addItem(_msg("JPEG"), "jpeg")
+            self.format_combo.addItem(_msg("WebP"), "webp")
+            self.format_combo.addItem(_msg("16-bit TIFF"), "tiff16")
             self.format_combo.currentIndexChanged.connect(self._refresh_preview)
             layout.addRow("Format", self.format_combo)
             denoise_ready, upscale_ready = queue_ai_export_availability()
-            self.ai_denoise = QCheckBox("AI denoise (SCUNet) — this queue only")
+            self.ai_denoise = QCheckBox(_msg("AI denoise (SCUNet) — this queue only"))
             self.ai_denoise.setToolTip(
-                "Uses SCUNet AI denoise instead of the sidecar Chroma NR method (configure in Settings → AI & Models)."
+                _msg("Uses SCUNet AI denoise instead of the sidecar Chroma NR method (configure in Settings → AI & Models).")
             )
-            self.ai_upscale = QCheckBox("AI upscale 2× (Real-ESRGAN) — this queue only")
-            self.ai_upscale.setToolTip("Exports at double width and height.")
+            self.ai_upscale = QCheckBox(_msg("AI upscale 2× (Real-ESRGAN) — this queue only"))
+            self.ai_upscale.setToolTip(_msg("Exports at double width and height."))
             self.ai_denoise.setEnabled(denoise_ready)
             self.ai_upscale.setEnabled(upscale_ready)
             if not denoise_ready:
-                self.ai_denoise.setToolTip("AI denoise is unavailable (edition or model).")
+                self.ai_denoise.setToolTip(_msg("AI denoise is unavailable (edition or model)."))
             if not upscale_ready:
-                self.ai_upscale.setToolTip("AI upscale is unavailable (edition or model).")
+                self.ai_upscale.setToolTip(_msg("AI upscale is unavailable (edition or model)."))
             if denoise_ready or upscale_ready:
                 layout.addRow(self.ai_denoise)
                 layout.addRow(self.ai_upscale)
@@ -161,8 +162,8 @@ class ExportOptionsForm(QWidget):
         self.ai_upscale_strength.setRange(0, 100)
         self.ai_upscale_strength.setValue(100)
         self.ai_upscale_strength.setToolTip(
-            "Blend between natural Lanczos 2× (0%) and full Real-ESRGAN detail synthesis (100%). "
-            "Try 50–75% on clean RAWs to avoid over-sharpening."
+            _msg("Blend between natural Lanczos 2× (0%) and full Real-ESRGAN detail synthesis (100%). "
+            "Try 50–75% on clean RAWs to avoid over-sharpening.")
         )
         self.ai_upscale_strength_label = QLabel("100%")
         self.ai_upscale_strength_label.setFixedWidth(40)
@@ -196,7 +197,7 @@ class ExportOptionsForm(QWidget):
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(8)
             self.dir_edit = QLineEdit()
-            browse = QPushButton("Browse…")
+            browse = QPushButton(_msg("Browse…"))
             browse.setMinimumHeight(32)
             browse.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             browse.setStyleSheet(theme.form_secondary_button_stylesheet())
@@ -226,7 +227,7 @@ class ExportOptionsForm(QWidget):
             fmt = str(self.format_combo.currentData() or "jpeg")
         ctx = template_context_for_path(self._sample_path, export_format=fmt, seq=1)
         name = format_export_filename(self.template_edit.text(), ctx)
-        self.preview_label.setText(f"Example: {name}")
+        self.preview_label.setText(_msg(f"Example: {name}"))
 
     def set_values(self, prefs: dict) -> None:
         self.template_edit.setText(str(prefs.get("filename_template") or DEFAULT_FILENAME_TEMPLATE))
@@ -325,7 +326,7 @@ class ExportOptionsDialog(QDialog):
         use_ai_upscale: bool = False,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Export queue" if queue_mode else "Export options")
+        self.setWindowTitle(_msg("Export queue" if queue_mode else "Export options"))
         self.setModal(True)
         self.setMinimumWidth(480)
         self.queue_mode = queue_mode
@@ -334,9 +335,9 @@ class ExportOptionsDialog(QDialog):
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(8)
         hint = QLabel(
-            f"Export {count} photo{'s' if count != 1 else ''} with the same naming and metadata rules."
+            _msg(f"Export {count} photo{'s' if count != 1 else ''} with the same naming and metadata rules."
             if queue_mode
-            else "These options apply to this export. GPS is stripped by default."
+            else "These options apply to this export. GPS is stripped by default.")
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")

@@ -29,14 +29,21 @@ from rawviewer_share_agent import (
     suggest_share_description,
 )
 from rawviewer_ui.export_options_dialog import _form_row_buttons
+from i18n import translate_message as _msg
 
 
 class DescriptionTemplateDialog(QDialog):
     """Optional starter text. Not applied to every share automatically."""
 
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
+        super().showEvent(event)
+
     def __init__(self, parent=None, *, template: str = "", style_brief: str = ""):
         super().__init__(parent)
-        self.setWindowTitle("AI description template")
+        self.setWindowTitle(_msg("AI description template"))
         self.setModal(True)
         self.setMinimumWidth(480)
         self.setStyleSheet(theme.form_dialog_stylesheet())
@@ -45,9 +52,9 @@ class DescriptionTemplateDialog(QDialog):
         layout.setSpacing(8)
 
         hint = QLabel(
-            "Optional starter text you can insert when sharing. "
+            _msg("Optional starter text you can insert when sharing. "
             "Each photo or selection has its own description — this is not "
-            "applied automatically."
+            "applied automatically.")
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
@@ -55,7 +62,7 @@ class DescriptionTemplateDialog(QDialog):
 
         self.brief_edit = QPlainTextEdit()
         self.brief_edit.setPlaceholderText(
-            "e.g. keep skin natural, never crush blacks"
+            _msg("e.g. keep skin natural, never crush blacks")
         )
         self.brief_edit.setPlainText(clamp_description(template or style_brief))
         self.brief_edit.setMinimumHeight(140)
@@ -76,6 +83,12 @@ StyleBriefDialog = DescriptionTemplateDialog
 class ShareToAgentDialog(QDialog):
     """Per-photo or group description for this share."""
 
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
+        super().showEvent(event)
+
     def __init__(
         self,
         parent=None,
@@ -88,7 +101,7 @@ class ShareToAgentDialog(QDialog):
         settings_store=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Share to AI agent")
+        self.setWindowTitle(_msg("Share to AI agent"))
         self.setModal(True)
         self.setMinimumWidth(520)
         self.setStyleSheet(theme.form_dialog_stylesheet())
@@ -111,16 +124,16 @@ class ShareToAgentDialog(QDialog):
             field_label = "Description for this photo"
             save_label = "Save on this photo"
             placeholder = (
-                "e.g. keep the neon signs  ·  wedding — don’t oversharpen"
+                _msg("e.g. keep the neon signs  ·  wedding — don’t oversharpen")
             )
         else:
             summary = f"{self._n} photos selected"
             field_label = "Description for this group"
             save_label = "Save on these photos"
             placeholder = (
-                "e.g. this wedding set: stay warm, don’t oversharpen"
+                _msg("e.g. this wedding set: stay warm, don’t oversharpen")
             )
-        title = QLabel(summary)
+        title = QLabel(_msg(summary))
         title.setWordWrap(True)
         title.setStyleSheet(
             f"color: {theme.INK}; font-size: 17px; font-weight: 500;"
@@ -128,28 +141,28 @@ class ShareToAgentDialog(QDialog):
         layout.addWidget(title)
 
         hint = QLabel(
-            "Sends preview JPEG(s) plus paths. The agent edits via MCP (XMP), "
+            _msg("Sends preview JPEG(s) plus paths. The agent edits via MCP (XMP), "
             "not by overwriting the RAW. Instructions are for this photo or "
-            "selection — not an app-wide preset."
+            "selection — not an app-wide preset.")
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
         layout.addWidget(hint)
 
-        mode_lbl = QLabel("What should the agent do?")
+        mode_lbl = QLabel(_msg("What should the agent do?"))
         mode_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px; font-weight: 500;")
         layout.addWidget(mode_lbl)
-        self.mcp_radio = QRadioButton("Adjust in RAWviewer (MCP)")
+        self.mcp_radio = QRadioButton(_msg("Adjust in RAWviewer (MCP)"))
         self.mcp_radio.setToolTip(
-            "Headless XMP edits: get_preview / set_adjustments / export_jpeg"
+            _msg("Headless XMP edits: get_preview / set_adjustments / export_jpeg")
         )
-        self.gen_radio = QRadioButton("Generate a new image")
+        self.gen_radio = QRadioButton(_msg("Generate a new image"))
         gen_ok, gen_reason = generate_hook_status()
         self.gen_radio.setEnabled(gen_ok)
         if gen_ok:
             self.gen_radio.setToolTip(
-                "The agent may use its own image generation. "
-                "Saves a new JPEG next to the source — never overwrites the RAW."
+                _msg("The agent may use its own image generation. "
+                "Saves a new JPEG next to the source — never overwrites the RAW.")
             )
         else:
             self.gen_radio.setToolTip(gen_reason)
@@ -165,7 +178,7 @@ class ShareToAgentDialog(QDialog):
             reason.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
             layout.addWidget(reason)
 
-        desc_lbl = QLabel(field_label)
+        desc_lbl = QLabel(_msg(field_label))
         desc_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px; font-weight: 500;")
         layout.addWidget(desc_lbl)
         self.desc_edit = QPlainTextEdit()
@@ -178,15 +191,15 @@ class ShareToAgentDialog(QDialog):
         insert_row = QHBoxLayout()
         insert_row.setContentsMargins(0, 0, 0, 0)
         insert_row.addStretch(1)
-        insert_btn = QPushButton("Insert template")
+        insert_btn = QPushButton(_msg("Insert template"))
         insert_btn.setMinimumHeight(32)
         insert_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         insert_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
         insert_btn.setEnabled(bool(self._template))
         insert_btn.setToolTip(
-            "Paste the optional saved template into this description"
+            _msg("Paste the optional saved template into this description"
             if self._template
-            else "No template saved — File → AI description template…"
+            else "No template saved — File → AI description template…")
         )
         insert_btn.clicked.connect(self._insert_template)
         insert_row.addWidget(insert_btn)
@@ -196,14 +209,14 @@ class ShareToAgentDialog(QDialog):
             existing = member_description_lines(self._paths)
             if existing:
                 members = QLabel(
-                    "Already saved on some photos:\n" + "\n".join(existing)
+                    _msg("Already saved on some photos:\n") + "\n".join(existing)
                 )
                 members.setWordWrap(True)
                 members.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
                 layout.addWidget(members)
 
-        self.save_radio = QRadioButton(save_label)
-        self.share_only_radio = QRadioButton("Use for this share only")
+        self.save_radio = QRadioButton(_msg(save_label))
+        self.share_only_radio = QRadioButton(_msg("Use for this share only"))
         self._persist_group = QButtonGroup(self)
         self._persist_group.addButton(self.share_only_radio)
         self._persist_group.addButton(self.save_radio)

@@ -2656,18 +2656,6 @@
       "ja": "XMPキーワードを編集",
       "ref": ""
     },
-    "cheatsheet.discard_single": {
-      "en": "Move to Discard (single view, not while editing)",
-      "zh_TW": "移至淘汰（單張檢視，編輯中除外）",
-      "ja": "不採用へ移動（ルーペ、編集中は不可）",
-      "ref": ""
-    },
-    "cheatsheet.discard_gallery": {
-      "en": "Gallery: move the selection to Discard",
-      "zh_TW": "圖庫：將選取項目移至淘汰",
-      "ja": "ギャラリー：選択項目を不採用へ移動",
-      "ref": ""
-    },
     "cheatsheet.delete_photos": {
       "en": "Delete photo(s)",
       "zh_TW": "刪除相片",
@@ -4941,6 +4929,5698 @@
       "zh_TW": "有 GPS",
       "ja": "GPS あり",
       "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "msg.000": {
+      "en": "Vectorscope",
+      "zh_TW": "向量示波器",
+      "ja": "ベクトルスコープ",
+      "ref": "message"
+    },
+    "msg.001": {
+      "en": "Vectorscope (2× zoom)",
+      "zh_TW": "向量示波器（2× 放大）",
+      "ja": "ベクトルスコープ（2×拡大）",
+      "ref": "message"
+    },
+    "msg.002": {
+      "en": "- - skin line",
+      "zh_TW": "- - 膚色線",
+      "ja": "- - 肌色ライン",
+      "ref": "message"
+    },
+    "msg.003": {
+      "en": "2×click: zoom",
+      "zh_TW": "按兩下：放大",
+      "ja": "2×クリック：拡大",
+      "ref": "message"
+    },
+    "msg.004": {
+      "en": "RAW sensor histogram",
+      "zh_TW": "RAW 感光元件直方圖",
+      "ja": "RAWセンサーヒストグラム",
+      "ref": "message"
+    },
+    "msg.005": {
+      "en": "Recovery preview is fit-only (~half-res). Press P to return to full resolution.",
+      "zh_TW": "復原預覽只能符合視窗顯示（約一半解析度）。按 P 回到完整解析度。",
+      "ja": "リカバリープレビューは全体表示のみです（約半分の解像度）。Pキーでフル解像度に戻ります。",
+      "ref": "message"
+    },
+    "msg.006": {
+      "en": "RAW recovery preview ready (Reconstruct + local polish; not the Highlights/Shadows sliders). P=off",
+      "zh_TW": "RAW 復原預覽已就緒（重建＋局部修飾，並非高光／陰影滑桿）。P=關",
+      "ja": "RAWリカバリープレビューの準備ができました（復元＋部分補正。ハイライト／シャドウのスライダーではありません）。P=オフ",
+      "ref": "message"
+    },
+    "msg.007": {
+      "en": "Ingest from Card (SHA-256 Verified)",
+      "zh_TW": "從記憶卡匯入（SHA-256 驗證）",
+      "ja": "カードから読み込み（SHA-256検証）",
+      "ref": "message"
+    },
+    "msg.008": {
+      "en": "Organize into YYYY-MM-DD capture-date subfolders",
+      "zh_TW": "依拍攝日期整理到 YYYY-MM-DD 子資料夾",
+      "ja": "撮影日のYYYY-MM-DDサブフォルダーに整理",
+      "ref": "message"
+    },
+    "msg.009": {
+      "en": "Verify every file with SHA-256 after copy",
+      "zh_TW": "複製後以 SHA-256 驗證每個檔案",
+      "ja": "コピー後にすべてのファイルをSHA-256で検証",
+      "ref": "message"
+    },
+    "msg.010": {
+      "en": "Only copy",
+      "zh_TW": "只複製",
+      "ja": "コピーする対象",
+      "ref": "message"
+    },
+    "msg.011": {
+      "en": "Any",
+      "zh_TW": "不限",
+      "ja": "すべて",
+      "ref": "message"
+    },
+    "msg.012": {
+      "en": "Protected (locked) in camera only",
+      "zh_TW": "只限相機內已保護（鎖定）的照片",
+      "ja": "カメラで保護（ロック）された写真のみ",
+      "ref": "message"
+    },
+    "msg.013": {
+      "en": "Skip rejected (−1)",
+      "zh_TW": "略過已淘汰（−1）",
+      "ja": "不採用（−1）を除く",
+      "ref": "message"
+    },
+    "msg.014": {
+      "en": "Ready to ingest.",
+      "zh_TW": "可以開始匯入。",
+      "ja": "読み込みの準備ができました。",
+      "ref": "message"
+    },
+    "msg.015": {
+      "en": "Start Ingest",
+      "zh_TW": "開始匯入",
+      "ja": "読み込みを開始",
+      "ref": "message"
+    },
+    "msg.016": {
+      "en": "Card Ingest Complete",
+      "zh_TW": "記憶卡匯入完成",
+      "ja": "カードの読み込みが完了",
+      "ref": "message"
+    },
+    "msg.017": {
+      "en": "Burst grouping off — every image shown separately",
+      "zh_TW": "連拍摺疊已關閉 — 每張照片分開顯示",
+      "ja": "連写のグループ化オフ — すべての写真を個別に表示します",
+      "ref": "message"
+    },
+    "msg.018": {
+      "en": "Burst grouping on — rapid captures stack into one tile",
+      "zh_TW": "連拍摺疊已開啟 — 連續拍攝的照片合為一格",
+      "ja": "連写のグループ化オン — 連続撮影をひとつのタイルにまとめます",
+      "ref": "message"
+    },
+    "msg.019": {
+      "en": "RAW+JPEG pairing off — RAW and JPEG shown separately",
+      "zh_TW": "RAW+JPEG 配對已關閉 — RAW 與 JPEG 分開顯示",
+      "ja": "RAW+JPEGのペア表示オフ — RAWとJPEGを別々に表示します",
+      "ref": "message"
+    },
+    "msg.020": {
+      "en": "RAW+JPEG pairing on — same-name pairs share one tile",
+      "zh_TW": "RAW+JPEG 配對已開啟 — 同名檔案共用一格",
+      "ja": "RAW+JPEGのペア表示オン — 同名のペアをひとつのタイルに表示します",
+      "ref": "message"
+    },
+    "msg.021": {
+      "en": "Search gallery",
+      "zh_TW": "搜尋圖庫",
+      "ja": "ギャラリーを検索",
+      "ref": "message"
+    },
+    "msg.022": {
+      "en": "Relabel Photos?",
+      "zh_TW": "要重新標記照片嗎？",
+      "ja": "写真にラベルを付け直しますか？",
+      "ref": "message"
+    },
+    "msg.023": {
+      "en": "Manage Custom Models…",
+      "zh_TW": "管理自訂模型…",
+      "ja": "カスタムモデルを管理…",
+      "ref": "message"
+    },
+    "msg.024": {
+      "en": "Preparing search index...",
+      "zh_TW": "正在準備搜尋索引…",
+      "ja": "検索インデックスを準備中…",
+      "ref": "message"
+    },
+    "msg.025": {
+      "en": "Describe image + optional filters.\nExamples:\n  jet takeoff camera:sony iso<800 has:gps city:tokyo\n  date:2026:05 lens:70-200 country:jp\n  year>=2024 month=5",
+      "zh_TW": "描述照片內容，可加上篩選條件。\n範例：\n  飛機起飛 camera:sony iso<800 has:gps city:東京\n  date:2026:05 lens:70-200 country:日本\n  year>=2024 month=5",
+      "ja": "写真の内容を入力します。フィルターも追加できます。\n例：\n  飛行機の離陸 camera:sony iso<800 has:gps city:東京\n  date:2026:05 lens:70-200 country:日本\n  year>=2024 month=5",
+      "ref": "message"
+    },
+    "msg.026": {
+      "en": "Available Keyboard Shortcuts:",
+      "zh_TW": "可用的鍵盤快速鍵：",
+      "ja": "使用できるキーボードショートカット：",
+      "ref": "message"
+    },
+    "msg.027": {
+      "en": "Loading full resolution for 100% zoom...",
+      "zh_TW": "正在載入完整解析度以 100% 檢視…",
+      "ja": "100%表示のためフル解像度を読み込み中…",
+      "ref": "message"
+    },
+    "msg.028": {
+      "en": "AI mask cancelled.",
+      "zh_TW": "已取消 AI 遮罩。",
+      "ja": "AIマスクをキャンセルしました。",
+      "ref": "message"
+    },
+    "msg.029": {
+      "en": "Estimating depth for Smart Refine…",
+      "zh_TW": "正在為智慧修邊估算景深…",
+      "ja": "スマート調整用に深度を推定中…",
+      "ref": "message"
+    },
+    "msg.030": {
+      "en": "Depth + Blur now keeps a smooth depth falloff (a previous bug could flatten other adjustments). Existing Depth+Blur edits may look slightly different — that is the corrected render.",
+      "zh_TW": "「景深＋模糊」現在會保留平滑的景深過渡（先前的錯誤可能會削弱其他調整）。已有的景深＋模糊編修看起來可能略有不同，這才是正確的效果。",
+      "ja": "「深度＋ぼかし」は滑らかな深度の変化を保つようになりました（以前の不具合では他の調整が弱まることがありました）。既存の編集の見た目が少し変わる場合がありますが、これが正しい結果です。",
+      "ref": "message"
+    },
+    "msg.031": {
+      "en": "Clear rating",
+      "zh_TW": "清除評分",
+      "ja": "評価を消去",
+      "ref": "message"
+    },
+    "msg.032": {
+      "en": "Delete…",
+      "zh_TW": "刪除…",
+      "ja": "削除…",
+      "ref": "message"
+    },
+    "msg.033": {
+      "en": "Noise Reduction Stack",
+      "zh_TW": "降噪疊加",
+      "ja": "ノイズ低減スタック",
+      "ref": "message"
+    },
+    "msg.034": {
+      "en": "Save as linear DNG (keeps RAW latitude in Lightroom / ACR)",
+      "zh_TW": "儲存為線性 DNG（在 Lightroom／ACR 中保留 RAW 寬容度）",
+      "ja": "リニアDNGとして保存（Lightroom / ACRでRAWの調整幅を維持）",
+      "ref": "message"
+    },
+    "msg.035": {
+      "en": "Share unavailable — path copied to clipboard",
+      "zh_TW": "無法分享 — 路徑已複製到剪貼簿",
+      "ja": "共有できません — パスをクリップボードにコピーしました",
+      "ref": "message"
+    },
+    "msg.036": {
+      "en": "Preparing JPEG for sharing…",
+      "zh_TW": "正在準備要分享的 JPEG…",
+      "ja": "共有用のJPEGを準備中…",
+      "ref": "message"
+    },
+    "msg.037": {
+      "en": "Image copied to clipboard — paste into messaging apps to send",
+      "zh_TW": "照片已複製到剪貼簿 — 貼到通訊軟體即可傳送",
+      "ja": "画像をクリップボードにコピーしました — メッセージアプリに貼り付けて送信できます",
+      "ref": "message"
+    },
+    "msg.038": {
+      "en": "Color label cleared",
+      "zh_TW": "已清除顏色標籤",
+      "ja": "カラーラベルを消去しました",
+      "ref": "message"
+    },
+    "msg.039": {
+      "en": "Vectorscope (right-click the card for 2× zoom; dashed = skin line)",
+      "zh_TW": "向量示波器（在卡片上按右鍵可放大 2×；虛線＝膚色線）",
+      "ja": "ベクトルスコープ（カードを右クリックで2×拡大、破線＝肌色ライン）",
+      "ref": "message"
+    },
+    "msg.040": {
+      "en": "Cleared search and filters",
+      "zh_TW": "已清除搜尋與篩選",
+      "ja": "検索とフィルターをクリアしました",
+      "ref": "message"
+    },
+    "msg.041": {
+      "en": "No images found",
+      "zh_TW": "找不到照片",
+      "ja": "写真が見つかりません",
+      "ref": "message"
+    },
+    "msg.042": {
+      "en": "Failed to load image",
+      "zh_TW": "無法載入照片",
+      "ja": "写真を読み込めませんでした",
+      "ref": "message"
+    },
+    "msg.043": {
+      "en": "Focus outline off",
+      "zh_TW": "對焦框已關閉",
+      "ja": "フォーカス枠オフ",
+      "ref": "message"
+    },
+    "msg.044": {
+      "en": "Recovery preview ON — adjusted image, fit-only (not full resolution). Press P to exit.",
+      "zh_TW": "復原預覽已開啟 — 已調整的照片，只能符合視窗顯示（非完整解析度）。按 P 離開。",
+      "ja": "リカバリープレビューオン — 調整後の写真を全体表示のみで表示します（フル解像度ではありません）。Pキーで終了します。",
+      "ref": "message"
+    },
+    "msg.045": {
+      "en": "RAW recovery is only available for RAW/DNG",
+      "zh_TW": "RAW 復原只適用於 RAW/DNG",
+      "ja": "RAWリカバリーはRAW/DNGのみ対応しています",
+      "ref": "message"
+    },
+    "msg.046": {
+      "en": "Decoding RAW recovery preview (Reconstruct + polish; not HS sliders)…",
+      "zh_TW": "正在解碼 RAW 復原預覽（重建＋修飾，並非高光／陰影滑桿）…",
+      "ja": "RAWリカバリープレビューをデコード中（復元＋補正。ハイライト／シャドウのスライダーではありません）…",
+      "ref": "message"
+    },
+    "msg.047": {
+      "en": "RAW recovery preview off",
+      "zh_TW": "RAW 復原預覽已關閉",
+      "ja": "RAWリカバリープレビューオフ",
+      "ref": "message"
+    },
+    "msg.048": {
+      "en": "Focus peaking ON (cyan = sharp edges). V=off",
+      "zh_TW": "峰值對焦已開啟（青色＝銳利邊緣）。V=關",
+      "ja": "フォーカスピーキングオン（シアン＝シャープなエッジ）。V=オフ",
+      "ref": "message"
+    },
+    "msg.049": {
+      "en": "Focus peaking off",
+      "zh_TW": "峰值對焦已關閉",
+      "ja": "フォーカスピーキングオフ",
+      "ref": "message"
+    },
+    "msg.050": {
+      "en": "Exposure check reset (0 EV)",
+      "zh_TW": "曝光檢查已重設（0 EV）",
+      "ja": "露出確認をリセットしました（0 EV）",
+      "ref": "message"
+    },
+    "msg.051": {
+      "en": "Open a burst group or Compare session (2+ photos) to rank sharpness",
+      "zh_TW": "開啟連拍群組或比較模式（2 張以上）才能依銳利度排序",
+      "ja": "シャープネスで順位を付けるには、連写グループか比較表示（2枚以上）を開いてください",
+      "ref": "message"
+    },
+    "msg.052": {
+      "en": "Already ranking this burst…",
+      "zh_TW": "正在為這組連拍排序…",
+      "ja": "この連写はすでに順位付け中です…",
+      "ref": "message"
+    },
+    "msg.053": {
+      "en": "No supported photo files found in the selected folder.",
+      "zh_TW": "所選資料夾中沒有支援的照片檔案。",
+      "ja": "選択したフォルダーに対応する写真ファイルがありません。",
+      "ref": "message"
+    },
+    "msg.054": {
+      "en": "Ingest from Card",
+      "zh_TW": "從記憶卡匯入",
+      "ja": "カードから読み込み",
+      "ref": "message"
+    },
+    "msg.055": {
+      "en": "Clipping ON — red=highlights, blue=shadows. J=off",
+      "zh_TW": "裁切提示已開啟 — 紅＝高光，藍＝陰影。J=關",
+      "ja": "クリッピング警告オン — 赤＝ハイライト、青＝シャドウ。J=オフ",
+      "ref": "message"
+    },
+    "msg.056": {
+      "en": "Clipping overlay off",
+      "zh_TW": "裁切提示已關閉",
+      "ja": "クリッピング警告オフ",
+      "ref": "message"
+    },
+    "msg.057": {
+      "en": "Processing image...",
+      "zh_TW": "正在處理照片…",
+      "ja": "写真を処理中…",
+      "ref": "message"
+    },
+    "msg.058": {
+      "en": "Copy photos from a memory card with SHA-256 verification",
+      "zh_TW": "從記憶卡複製照片，並以 SHA-256 驗證",
+      "ja": "メモリーカードから写真をコピーし、SHA-256で検証します",
+      "ref": "message"
+    },
+    "msg.059": {
+      "en": "Find Duplicates…",
+      "zh_TW": "尋找重複照片…",
+      "ja": "重複写真を検索…",
+      "ref": "message"
+    },
+    "msg.060": {
+      "en": "Find identical, re-saved and near-duplicate photos across folders (report only)",
+      "zh_TW": "跨資料夾尋找相同、重新存檔及近似重複的照片（只列出，不更動）",
+      "ja": "複数のフォルダーから同一・再保存・ほぼ同じ写真を探します（一覧表示のみ）",
+      "ref": "message"
+    },
+    "msg.061": {
+      "en": "Select this file in the system file manager",
+      "zh_TW": "在系統檔案管理員中選取此檔案",
+      "ja": "システムのファイルマネージャーでこのファイルを選択します",
+      "ref": "message"
+    },
+    "msg.062": {
+      "en": "Queue the current photo or gallery selection for later export",
+      "zh_TW": "將目前照片或圖庫中選取的照片加入佇列，稍後匯出",
+      "ja": "表示中の写真またはギャラリーで選択した写真をキューに追加し、あとで書き出します",
+      "ref": "message"
+    },
+    "msg.063": {
+      "en": "Export queued photos with a filename template",
+      "zh_TW": "以檔名範本匯出佇列中的照片",
+      "ja": "ファイル名テンプレートを使ってキューの写真を書き出します",
+      "ref": "message"
+    },
+    "msg.064": {
+      "en": "Configure general preferences, memory, caches, AI models, and camera calibration",
+      "zh_TW": "設定一般偏好、記憶體、快取、AI 模型與相機校正",
+      "ja": "全般設定、メモリ、キャッシュ、AIモデル、カメラキャリブレーションを設定します",
+      "ref": "message"
+    },
+    "msg.065": {
+      "en": "Exit application",
+      "zh_TW": "結束應用程式",
+      "ja": "アプリを終了します",
+      "ref": "message"
+    },
+    "msg.066": {
+      "en": "Detect, cluster, and name familiar people in the current folder",
+      "zh_TW": "偵測、分組並命名目前資料夾中熟悉的人物",
+      "ja": "現在のフォルダーにいる人物を検出・分類し、名前を付けます",
+      "ref": "message"
+    },
+    "msg.067": {
+      "en": "Show all geotagged photos in the current folder on an interactive map",
+      "zh_TW": "在互動地圖上顯示目前資料夾中有位置資料的照片",
+      "ja": "現在のフォルダーにある位置情報付きの写真を地図に表示します",
+      "ref": "message"
+    },
+    "msg.068": {
+      "en": "Score active burst/compare frames (eye sharpness + blink check) and set the best as cover",
+      "zh_TW": "為目前連拍／比較中的照片評分（眼睛銳利度＋閉眼檢查），並將最佳者設為封面",
+      "ja": "連写／比較中の写真を採点し（目のシャープネス＋まばたき検査）、最良の1枚をカバーに設定します",
+      "ref": "message"
+    },
+    "msg.069": {
+      "en": "Edit XMP keywords (dc:subject)",
+      "zh_TW": "編輯 XMP 關鍵字（dc:subject）",
+      "ja": "XMPキーワード（dc:subject）を編集します",
+      "ref": "message"
+    },
+    "msg.070": {
+      "en": "Run enabled custom ONNX classifiers (e.g. SkySpotter) on photos in the current folder",
+      "zh_TW": "對目前資料夾的照片執行已啟用的自訂 ONNX 分類模型（例如 SkySpotter）",
+      "ja": "有効なカスタムONNX分類モデル（SkySpotterなど）を現在のフォルダーの写真に実行します",
+      "ref": "message"
+    },
+    "msg.071": {
+      "en": "Move classified photos (and their XMP sidecars) into label subfolders",
+      "zh_TW": "將已分類的照片（連同 XMP 附屬檔）移到標籤子資料夾",
+      "ja": "分類済みの写真を（XMPサイドカーごと）ラベル別のサブフォルダーへ移動します",
+      "ref": "message"
+    },
+    "msg.072": {
+      "en": "Send a preview JPEG and paths to an AI agent (MCP / XMP edits)",
+      "zh_TW": "將預覽 JPEG 與路徑傳給 AI 代理（MCP／XMP 編修）",
+      "ja": "プレビューJPEGとパスをAIエージェントに送ります（MCP / XMP編集）",
+      "ref": "message"
+    },
+    "msg.073": {
+      "en": "Optional starter text you can insert when sharing to an AI agent",
+      "zh_TW": "分享給 AI 代理時可插入的起始文字（選填）",
+      "ja": "AIエージェントとの共有時に挿入できる定型文（任意）",
+      "ref": "message"
+    },
+    "msg.074": {
+      "en": "Calibrate this camera from a ColorChecker chart and manage saved profiles",
+      "zh_TW": "以 ColorChecker 色卡校正這台相機，並管理已儲存的描述檔",
+      "ja": "ColorCheckerチャートでこのカメラを校正し、保存済みプロファイルを管理します",
+      "ref": "message"
+    },
+    "msg.075": {
+      "en": "Show keyboard shortcuts",
+      "zh_TW": "顯示鍵盤快速鍵",
+      "ja": "キーボードショートカットを表示します",
+      "ref": "message"
+    },
+    "msg.076": {
+      "en": "A classification run is still in progress, so existing labels were kept. When it finishes, edit the model again to relabel.",
+      "zh_TW": "分類仍在進行，因此保留原有標籤。完成後再編輯一次模型即可重新標記。",
+      "ja": "分類の実行中のため、既存のラベルを残しました。完了後にモデルをもう一度編集すると、ラベルを付け直せます。",
+      "ref": "message"
+    },
+    "msg.077": {
+      "en": "Labels Not Updated",
+      "zh_TW": "標籤未更新",
+      "ja": "ラベルは更新されていません",
+      "ref": "message"
+    },
+    "msg.078": {
+      "en": "Custom model classification is already running…",
+      "zh_TW": "自訂模型分類已在執行中…",
+      "ja": "カスタムモデルの分類はすでに実行中です…",
+      "ref": "message"
+    },
+    "msg.079": {
+      "en": "No custom ONNX classification models are installed or enabled yet.\n\nOpen Settings → AI & Models to add one?",
+      "zh_TW": "尚未安裝或啟用任何自訂 ONNX 分類模型。\n\n要開啟「設定 → AI 與模型」新增嗎？",
+      "ja": "カスタムONNX分類モデルがインストールされていないか、有効になっていません。\n\n「設定 → AIとモデル」を開いて追加しますか？",
+      "ref": "message"
+    },
+    "msg.080": {
+      "en": "No Custom Models Enabled",
+      "zh_TW": "沒有啟用的自訂模型",
+      "ja": "有効なカスタムモデルがありません",
+      "ref": "message"
+    },
+    "msg.081": {
+      "en": "Open a folder of images first.",
+      "zh_TW": "請先開啟照片資料夾。",
+      "ja": "先に写真フォルダーを開いてください。",
+      "ref": "message"
+    },
+    "msg.082": {
+      "en": "Auto-sort is already running…",
+      "zh_TW": "自動分類整理已在執行中…",
+      "ja": "自動振り分けはすでに実行中です…",
+      "ref": "message"
+    },
+    "msg.083": {
+      "en": "Wait for custom model classification to finish first.",
+      "zh_TW": "請先等待自訂模型分類完成。",
+      "ja": "先にカスタムモデルの分類が終わるまでお待ちください。",
+      "ref": "message"
+    },
+    "msg.084": {
+      "en": "Open a folder of photos first.",
+      "zh_TW": "請先開啟照片資料夾。",
+      "ja": "先に写真フォルダーを開いてください。",
+      "ref": "message"
+    },
+    "msg.085": {
+      "en": "No custom models enabled. Add one in Settings → AI & Models.",
+      "zh_TW": "沒有啟用的自訂模型。請到「設定 → AI 與模型」新增。",
+      "ja": "有効なカスタムモデルがありません。「設定 → AIとモデル」で追加してください。",
+      "ref": "message"
+    },
+    "msg.086": {
+      "en": "Choose which custom model's labels to sort this folder by:",
+      "zh_TW": "選擇要用哪個自訂模型的標籤來整理此資料夾：",
+      "ja": "このフォルダーの振り分けに使うカスタムモデルを選択：",
+      "ref": "message"
+    },
+    "msg.087": {
+      "en": "Auto-Sort by Custom Model",
+      "zh_TW": "依自訂模型自動整理",
+      "ja": "カスタムモデルで自動振り分け",
+      "ref": "message"
+    },
+    "msg.088": {
+      "en": "No Labels Ready",
+      "zh_TW": "尚無可用標籤",
+      "ja": "使えるラベルがありません",
+      "ref": "message"
+    },
+    "msg.089": {
+      "en": "Search model changed — photos will be re-indexed on the next search",
+      "zh_TW": "搜尋模型已變更 — 下次搜尋時會重新建立照片索引",
+      "ja": "検索モデルを変更しました — 次の検索時に写真のインデックスを作り直します",
+      "ref": "message"
+    },
+    "msg.090": {
+      "en": "Settings saved",
+      "zh_TW": "設定已儲存",
+      "ja": "設定を保存しました",
+      "ref": "message"
+    },
+    "msg.091": {
+      "en": "No images to search",
+      "zh_TW": "沒有可搜尋的照片",
+      "ja": "検索する写真がありません",
+      "ref": "message"
+    },
+    "msg.092": {
+      "en": "Semantic indexing in progress — search unlocks when indexing completes.",
+      "zh_TW": "正在建立語意索引 — 完成後即可搜尋。",
+      "ja": "セマンティックインデックスを作成中 — 完了すると検索できます。",
+      "ref": "message"
+    },
+    "msg.093": {
+      "en": "Complete semantic indexing before searching the gallery.",
+      "zh_TW": "請先完成語意索引，再搜尋圖庫。",
+      "ja": "ギャラリーを検索する前に、セマンティックインデックスの作成を完了してください。",
+      "ref": "message"
+    },
+    "msg.094": {
+      "en": "Running search...",
+      "zh_TW": "正在搜尋…",
+      "ja": "検索中…",
+      "ref": "message"
+    },
+    "msg.095": {
+      "en": "Use the bottom stars to filter by rating (bookmarks retired).",
+      "zh_TW": "請用底部的星星依評分篩選（書籤功能已停用）。",
+      "ja": "下部の星で評価を絞り込んでください（ブックマークは廃止されました）。",
+      "ref": "message"
+    },
+    "msg.096": {
+      "en": "No images remaining in folder",
+      "zh_TW": "資料夾中已沒有照片",
+      "ja": "フォルダーに写真が残っていません",
+      "ref": "message"
+    },
+    "msg.097": {
+      "en": "No images selected in gallery",
+      "zh_TW": "圖庫中沒有選取照片",
+      "ja": "ギャラリーで写真が選択されていません",
+      "ref": "message"
+    },
+    "msg.098": {
+      "en": "No masks to copy.",
+      "zh_TW": "沒有可複製的遮罩。",
+      "ja": "コピーするマスクがありません。",
+      "ref": "message"
+    },
+    "msg.099": {
+      "en": "No copied masks to paste.",
+      "zh_TW": "沒有可貼上的遮罩。",
+      "ja": "貼り付けるマスクがありません。",
+      "ref": "message"
+    },
+    "msg.100": {
+      "en": "Could not paste masks.",
+      "zh_TW": "無法貼上遮罩。",
+      "ja": "マスクを貼り付けられませんでした。",
+      "ref": "message"
+    },
+    "msg.101": {
+      "en": "Open an image in the editor before creating Face / Portrait masks.",
+      "zh_TW": "請先在編輯器中開啟照片，再建立臉部／人像遮罩。",
+      "ja": "顔／ポートレートマスクを作成する前に、編集画面で写真を開いてください。",
+      "ref": "message"
+    },
+    "msg.102": {
+      "en": "No faces detected in this photo.",
+      "zh_TW": "這張照片中未偵測到臉孔。",
+      "ja": "この写真から顔は検出されませんでした。",
+      "ref": "message"
+    },
+    "msg.103": {
+      "en": "Could not generate mask for the selected facial region.",
+      "zh_TW": "無法為所選的臉部區域產生遮罩。",
+      "ja": "選択した顔の部位のマスクを作成できませんでした。",
+      "ref": "message"
+    },
+    "msg.104": {
+      "en": "Blink scan is already running…",
+      "zh_TW": "閉眼掃描已在執行中…",
+      "ja": "まばたきのスキャンはすでに実行中です…",
+      "ref": "message"
+    },
+    "msg.105": {
+      "en": "Open an image in the editor before using AI masks.",
+      "zh_TW": "請先在編輯器中開啟照片，再使用 AI 遮罩。",
+      "ja": "AIマスクを使う前に、編集画面で写真を開いてください。",
+      "ref": "message"
+    },
+    "msg.106": {
+      "en": "Click the photo to select an object.",
+      "zh_TW": "點一下照片以選取物件。",
+      "ja": "写真をクリックして被写体を選択してください。",
+      "ref": "message"
+    },
+    "msg.107": {
+      "en": "Depth map ready — Smart Refine updated.",
+      "zh_TW": "景深圖已就緒 — 智慧修邊已更新。",
+      "ja": "深度マップの準備ができました — スマート調整を更新しました。",
+      "ref": "message"
+    },
+    "msg.108": {
+      "en": "Select Subject",
+      "zh_TW": "選取主體",
+      "ja": "被写体を選択",
+      "ref": "message"
+    },
+    "msg.109": {
+      "en": "Blur background is already masked in this photo — selected it.",
+      "zh_TW": "這張照片已有模糊背景遮罩 — 已選取。",
+      "ja": "この写真にはすでに背景ぼかしのマスクがあります — 選択しました。",
+      "ref": "message"
+    },
+    "msg.110": {
+      "en": "Open an image before using range masks.",
+      "zh_TW": "請先開啟照片，再使用範圍遮罩。",
+      "ja": "範囲マスクを使う前に写真を開いてください。",
+      "ref": "message"
+    },
+    "msg.111": {
+      "en": "Nothing near that sample to mask.",
+      "zh_TW": "取樣點附近沒有可建立遮罩的內容。",
+      "ja": "選んだ点の付近にマスクできるものがありません。",
+      "ref": "message"
+    },
+    "msg.112": {
+      "en": "Analysing image for click-to-select...",
+      "zh_TW": "正在分析照片以供點選…",
+      "ja": "クリック選択のために写真を解析中…",
+      "ref": "message"
+    },
+    "msg.113": {
+      "en": "Left-click an object first, then Right-click or Alt+click to exclude areas.",
+      "zh_TW": "請先以左鍵點選物件，再用右鍵或 Alt+點選排除區域。",
+      "ja": "先に被写体を左クリックし、除外する部分を右クリックまたはAlt+クリックしてください。",
+      "ref": "message"
+    },
+    "msg.114": {
+      "en": "Nothing selected there.",
+      "zh_TW": "該處沒有選到任何物件。",
+      "ja": "その場所では何も選択されませんでした。",
+      "ref": "message"
+    },
+    "msg.115": {
+      "en": "Nothing selected there — try clicking the object itself.",
+      "zh_TW": "該處沒有選到物件 — 請試著直接點選物件本身。",
+      "ja": "その場所では何も選択されませんでした — 被写体そのものをクリックしてください。",
+      "ref": "message"
+    },
+    "msg.116": {
+      "en": "Smart Object added — Left-click to add more, Right-click or Alt+click to exclude, or adjust Smart Refine cues.",
+      "zh_TW": "已新增智慧物件 — 左鍵加選，右鍵或 Alt+點選排除，也可調整智慧修邊的依據。",
+      "ja": "スマート被写体を追加しました — 左クリックで追加、右クリックまたはAlt+クリックで除外、スマート調整でも微調整できます。",
+      "ref": "message"
+    },
+    "msg.117": {
+      "en": "Select a photo first",
+      "zh_TW": "請先選取照片",
+      "ja": "先に写真を選択してください",
+      "ref": "message"
+    },
+    "msg.118": {
+      "en": "Select one photo to copy its edit settings",
+      "zh_TW": "請選取一張照片以複製其編輯設定",
+      "ja": "編集設定をコピーする写真を1枚選択してください",
+      "ref": "message"
+    },
+    "msg.119": {
+      "en": "No edit settings to paste",
+      "zh_TW": "沒有可貼上的編輯設定",
+      "ja": "貼り付ける編集設定がありません",
+      "ref": "message"
+    },
+    "msg.120": {
+      "en": "Still pasting the previous batch…",
+      "zh_TW": "上一批仍在貼上中…",
+      "ja": "前の一括貼り付けがまだ終わっていません…",
+      "ref": "message"
+    },
+    "msg.121": {
+      "en": "Select photos to paste onto first",
+      "zh_TW": "請先選取要貼上的照片",
+      "ja": "先に貼り付け先の写真を選択してください",
+      "ref": "message"
+    },
+    "msg.122": {
+      "en": "Reloaded external XMP edits",
+      "zh_TW": "已重新載入外部的 XMP 編修",
+      "ja": "外部で変更されたXMPを読み込み直しました",
+      "ref": "message"
+    },
+    "msg.123": {
+      "en": "Recovery look on — Shadows/Highlights readouts updated; tweak Exposure / Sat / HSL from here",
+      "zh_TW": "復原外觀已開啟 — 陰影／高光數值已更新，可由此微調曝光／飽和度／HSL",
+      "ja": "リカバリールックオン — シャドウ／ハイライトの値を更新しました。ここから露光量／彩度／HSLを調整できます",
+      "ref": "message"
+    },
+    "msg.124": {
+      "en": "Click a neutral gray/white area in the image to set white balance — Esc to cancel",
+      "zh_TW": "點選照片中的中性灰／白色區域以設定白平衡 — Esc 取消",
+      "ja": "写真のニュートラルなグレー／白の部分をクリックしてホワイトバランスを設定します — Escでキャンセル",
+      "ref": "message"
+    },
+    "msg.125": {
+      "en": "Rendering original for comparison…",
+      "zh_TW": "正在產生原圖以供比較…",
+      "ja": "比較用に元の写真を生成中…",
+      "ref": "message"
+    },
+    "msg.126": {
+      "en": "Re-decoding RAW…",
+      "zh_TW": "正在重新解碼 RAW…",
+      "ja": "RAWを再デコード中…",
+      "ref": "message"
+    },
+    "msg.127": {
+      "en": "Re-decoding RAW with lens correction…",
+      "zh_TW": "正在重新解碼 RAW 並套用鏡頭校正…",
+      "ja": "レンズ補正を適用してRAWを再デコード中…",
+      "ref": "message"
+    },
+    "msg.128": {
+      "en": "Export queue is empty — add photos first",
+      "zh_TW": "匯出佇列是空的 — 請先加入照片",
+      "ja": "書き出しキューが空です — 先に写真を追加してください",
+      "ref": "message"
+    },
+    "msg.129": {
+      "en": "No file to share",
+      "zh_TW": "沒有可分享的檔案",
+      "ja": "共有するファイルがありません",
+      "ref": "message"
+    },
+    "msg.130": {
+      "en": "AI description template saved (insert it when sharing)",
+      "zh_TW": "AI 描述範本已儲存（分享時插入）",
+      "ja": "AI説明テンプレートを保存しました（共有時に挿入できます）",
+      "ref": "message"
+    },
+    "msg.131": {
+      "en": "Preview saved — description and paths copied for the agent",
+      "zh_TW": "預覽已儲存 — 已為代理複製描述與路徑",
+      "ja": "プレビューを保存しました — エージェント用に説明とパスをコピーしました",
+      "ref": "message"
+    },
+    "msg.132": {
+      "en": "🌄 Standard Panorama...",
+      "zh_TW": "🌄 標準全景…",
+      "ja": "🌄 標準パノラマ…",
+      "ref": "message"
+    },
+    "msg.133": {
+      "en": "☀️ HDR Merge...",
+      "zh_TW": "☀️ HDR 合併…",
+      "ja": "☀️ HDR合成…",
+      "ref": "message"
+    },
+    "msg.134": {
+      "en": "🌅 Panorama HDR Merge...",
+      "zh_TW": "🌅 全景 HDR 合併…",
+      "ja": "🌅 パノラマHDR合成…",
+      "ref": "message"
+    },
+    "msg.135": {
+      "en": "🌙 Noise Reduction Stack...",
+      "zh_TW": "🌙 降噪疊加…",
+      "ja": "🌙 ノイズ低減スタック…",
+      "ref": "message"
+    },
+    "msg.136": {
+      "en": "🔬 Focus Stack (All-in-Focus)...",
+      "zh_TW": "🔬 對焦疊加（全景深）…",
+      "ja": "🔬 フォーカス合成（全面ピント）…",
+      "ref": "message"
+    },
+    "msg.137": {
+      "en": "Camera profile removed",
+      "zh_TW": "已移除相機描述檔",
+      "ja": "カメラプロファイルを削除しました",
+      "ref": "message"
+    },
+    "msg.138": {
+      "en": "Select at least two frames to stack",
+      "zh_TW": "請至少選取兩張照片進行疊加",
+      "ja": "スタックする写真を2枚以上選択してください",
+      "ref": "message"
+    },
+    "msg.139": {
+      "en": "Preparing images for stitching…",
+      "zh_TW": "正在準備接合照片…",
+      "ja": "合成用の写真を準備中…",
+      "ref": "message"
+    },
+    "msg.140": {
+      "en": "Stitching / Alignment Failure",
+      "zh_TW": "接合／對齊失敗",
+      "ja": "合成／位置合わせに失敗",
+      "ref": "message"
+    },
+    "msg.141": {
+      "en": "No file to open",
+      "zh_TW": "沒有可開啟的檔案",
+      "ja": "開くファイルがありません",
+      "ref": "message"
+    },
+    "msg.142": {
+      "en": "No editing app selected",
+      "zh_TW": "尚未選擇編輯軟體",
+      "ja": "編集アプリが選択されていません",
+      "ref": "message"
+    },
+    "msg.143": {
+      "en": "File copied to clipboard — paste into Mail, Teams, or other apps",
+      "zh_TW": "檔案已複製到剪貼簿 — 可貼到郵件、Teams 或其他軟體",
+      "ja": "ファイルをクリップボードにコピーしました — メールやTeamsなどに貼り付けてください",
+      "ref": "message"
+    },
+    "msg.144": {
+      "en": "AirDrop — in Finder: right-click the file(s) → Share → AirDrop",
+      "zh_TW": "AirDrop — 在 Finder 中：在檔案上按右鍵 → 分享 → AirDrop",
+      "ja": "AirDrop — Finderでファイルを右クリック → 共有 → AirDrop",
+      "ref": "message"
+    },
+    "msg.145": {
+      "en": "AirDrop — choose a recipient",
+      "zh_TW": "AirDrop — 選擇接收者",
+      "ja": "AirDrop — 送信先を選択",
+      "ref": "message"
+    },
+    "msg.146": {
+      "en": "Could not prepare JPEG to copy",
+      "zh_TW": "無法準備要複製的 JPEG",
+      "ja": "コピー用のJPEGを準備できませんでした",
+      "ref": "message"
+    },
+    "msg.147": {
+      "en": "Failed to copy photo to clipboard",
+      "zh_TW": "無法將照片複製到剪貼簿",
+      "ja": "写真をクリップボードにコピーできませんでした",
+      "ref": "message"
+    },
+    "msg.148": {
+      "en": "No share services available for this file — use Finder → Share",
+      "zh_TW": "此檔案沒有可用的分享服務 — 請使用 Finder → 分享",
+      "ja": "このファイルで使える共有サービスがありません — Finder → 共有を使ってください",
+      "ref": "message"
+    },
+    "msg.149": {
+      "en": "Share — choose a target below",
+      "zh_TW": "分享 — 請在下方選擇對象",
+      "ja": "共有 — 下から送信先を選んでください",
+      "ref": "message"
+    },
+    "msg.150": {
+      "en": "No image to rotate",
+      "zh_TW": "沒有可旋轉的照片",
+      "ja": "回転する写真がありません",
+      "ref": "message"
+    },
+    "msg.151": {
+      "en": "No file open",
+      "zh_TW": "沒有開啟的檔案",
+      "ja": "開いているファイルがありません",
+      "ref": "message"
+    },
+    "msg.152": {
+      "en": "No file to reveal",
+      "zh_TW": "沒有可顯示位置的檔案",
+      "ja": "表示するファイルがありません",
+      "ref": "message"
+    },
+    "msg.153": {
+      "en": "Revealed in file manager",
+      "zh_TW": "已在檔案管理員中顯示",
+      "ja": "ファイルマネージャーに表示しました",
+      "ref": "message"
+    },
+    "msg.154": {
+      "en": "No active image to rate",
+      "zh_TW": "沒有可評分的照片",
+      "ja": "評価する写真がありません",
+      "ref": "message"
+    },
+    "msg.155": {
+      "en": "Rating set, but couldn't save to XMP sidecar",
+      "zh_TW": "已設定評分，但無法存入 XMP 附屬檔",
+      "ja": "評価は設定しましたが、XMPサイドカーに保存できませんでした",
+      "ref": "message"
+    },
+    "msg.156": {
+      "en": "No image to keyword",
+      "zh_TW": "沒有可加關鍵字的照片",
+      "ja": "キーワードを付ける写真がありません",
+      "ref": "message"
+    },
+    "msg.157": {
+      "en": "Undo applied",
+      "zh_TW": "已還原",
+      "ja": "取り消しました",
+      "ref": "message"
+    },
+    "msg.158": {
+      "en": "Redo applied",
+      "zh_TW": "已重做",
+      "ja": "やり直しました",
+      "ref": "message"
+    },
+    "msg.159": {
+      "en": "No more images in this folder\n\nUse File > Open to load another image",
+      "zh_TW": "此資料夾已沒有其他照片\n\n請用「檔案 > 開啟」載入其他照片",
+      "ja": "このフォルダーにはこれ以上写真がありません\n\n「ファイル > 開く」で別の写真を読み込んでください",
+      "ref": "message"
+    },
+    "msg.160": {
+      "en": "Ready",
+      "zh_TW": "就緒",
+      "ja": "準備完了",
+      "ref": "message"
+    },
+    "msg.161": {
+      "en": "Folder sorted by capture time (EXIF)",
+      "zh_TW": "資料夾已依拍攝時間排序（EXIF）",
+      "ja": "フォルダーを撮影日時順に並べ替えました（EXIF）",
+      "ref": "message"
+    },
+    "msg.162": {
+      "en": "Focus outline ON — amber dashed = maker AF; lime = Subject / CIPA. From fit: Space centers each pane on its focus box (frame center if none). F = off.",
+      "zh_TW": "對焦框已開啟 — 琥珀色虛線＝相機對焦點，萊姆綠＝主體／CIPA。符合視窗時：空白鍵會將各窗格置中於對焦框（沒有則置中畫面）。F = 關。",
+      "ja": "フォーカス枠オン — 琥珀色の破線＝カメラのAF、ライム色＝被写体 / CIPA。全体表示中：スペースキーで各ペインをフォーカス枠に合わせます（ない場合は中央）。F = オフ。",
+      "ref": "message"
+    },
+    "msg.163": {
+      "en": "Focus outline ON — amber dashed = maker AF; lime = Subject / CIPA. From fit: Space centers on the box; double-click zooms to the click. F = off.",
+      "zh_TW": "對焦框已開啟 — 琥珀色虛線＝相機對焦點，萊姆綠＝主體／CIPA。符合視窗時：空白鍵置中於對焦框；按兩下則放大到點選處。F = 關。",
+      "ja": "フォーカス枠オン — 琥珀色の破線＝カメラのAF、ライム色＝被写体 / CIPA。全体表示中：スペースキーで枠に合わせ、ダブルクリックでクリック位置を拡大します。F = オフ。",
+      "ref": "message"
+    },
+    "msg.164": {
+      "en": "Could not compute sharpness scores",
+      "zh_TW": "無法計算銳利度分數",
+      "ja": "シャープネスのスコアを計算できませんでした",
+      "ref": "message"
+    },
+    "msg.165": {
+      "en": "Reading in-camera ratings / labels…",
+      "zh_TW": "正在讀取相機內的評分／標籤…",
+      "ja": "カメラ内の評価／ラベルを読み込み中…",
+      "ref": "message"
+    },
+    "msg.166": {
+      "en": "Cancelling…",
+      "zh_TW": "正在取消…",
+      "ja": "キャンセル中…",
+      "ref": "message"
+    },
+    "msg.167": {
+      "en": "Comparison complete. Press Esc to return.",
+      "zh_TW": "比較完成。按 Esc 返回。",
+      "ja": "比較が完了しました。Escで戻ります。",
+      "ref": "message"
+    },
+    "msg.168": {
+      "en": "Preview loaded - processing full image...",
+      "zh_TW": "預覽已載入，正在處理完整照片…",
+      "ja": "プレビューを読み込みました。写真全体を処理中…",
+      "ref": "message"
+    },
+    "msg.169": {
+      "en": "Processing full image for quality evaluation...",
+      "zh_TW": "正在處理完整照片以評估畫質…",
+      "ja": "画質評価のため写真全体を処理中…",
+      "ref": "message"
+    },
+    "msg.170": {
+      "en": "Auto-Sort",
+      "zh_TW": "自動整理",
+      "ja": "自動振り分け",
+      "ref": "message"
+    },
+    "msg.171": {
+      "en": "Open a folder of photos first to cluster faces.",
+      "zh_TW": "請先開啟照片資料夾，再為臉孔分組。",
+      "ja": "顔を分類するには、先に写真フォルダーを開いてください。",
+      "ref": "message"
+    },
+    "msg.172": {
+      "en": "Search EXIF, name, place",
+      "zh_TW": "搜尋 EXIF、檔名、地點",
+      "ja": "EXIF、ファイル名、場所を検索",
+      "ref": "message"
+    },
+    "msg.173": {
+      "en": "Searching while indexing — EXIF/metadata filters apply now; semantic ranking improves as indexing continues.",
+      "zh_TW": "索引建立期間即可搜尋 — EXIF／中繼資料篩選立即有效，語意排序會隨索引進度改善。",
+      "ja": "インデックス作成中も検索できます — EXIF／メタデータの絞り込みはすぐに使え、意味検索の精度は作成が進むにつれて向上します。",
+      "ref": "message"
+    },
+    "msg.174": {
+      "en": "No matching images",
+      "zh_TW": "沒有符合的照片",
+      "ja": "一致する写真がありません",
+      "ref": "message"
+    },
+    "msg.175": {
+      "en": "No active semantic search filter",
+      "zh_TW": "目前沒有語意搜尋篩選",
+      "ja": "有効なセマンティック検索フィルターはありません",
+      "ref": "message"
+    },
+    "msg.176": {
+      "en": "Search filter cleared, but no files remain",
+      "zh_TW": "已清除搜尋篩選，但沒有剩餘檔案",
+      "ja": "検索フィルターをクリアしましたが、ファイルが残っていません",
+      "ref": "message"
+    },
+    "msg.177": {
+      "en": "Semantic search filter cleared",
+      "zh_TW": "已清除語意搜尋篩選",
+      "ja": "セマンティック検索フィルターをクリアしました",
+      "ref": "message"
+    },
+    "msg.178": {
+      "en": "Rate with 1–5 (0 clears). Bookmarks are no longer used for culling.",
+      "zh_TW": "請用 1–5 評分（0 清除）。書籤已不再用於挑片。",
+      "ja": "1～5で評価します（0で消去）。ブックマークはセレクトに使われなくなりました。",
+      "ref": "message"
+    },
+    "msg.179": {
+      "en": "⇅ Newest",
+      "zh_TW": "⇅ 最新",
+      "ja": "⇅ 新しい順",
+      "ref": "message"
+    },
+    "msg.180": {
+      "en": "⇅ Oldest",
+      "zh_TW": "⇅ 最舊",
+      "ja": "⇅ 古い順",
+      "ref": "message"
+    },
+    "msg.181": {
+      "en": "Open an image in the editor before adding a mask.",
+      "zh_TW": "請先在編輯器中開啟照片，再新增遮罩。",
+      "ja": "マスクを追加する前に、編集画面で写真を開いてください。",
+      "ref": "message"
+    },
+    "msg.182": {
+      "en": "AI masks unavailable (onnxruntime missing).",
+      "zh_TW": "無法使用 AI 遮罩（缺少 onnxruntime）。",
+      "ja": "AIマスクは使えません（onnxruntimeがありません）。",
+      "ref": "message"
+    },
+    "msg.183": {
+      "en": "Smart Object click-to-select unavailable.",
+      "zh_TW": "無法使用智慧物件點選。",
+      "ja": "スマート被写体のクリック選択は使えません。",
+      "ref": "message"
+    },
+    "msg.184": {
+      "en": "Depth estimation unavailable for Smart Refine.",
+      "zh_TW": "無法為智慧修邊估算景深。",
+      "ja": "スマート調整用の深度推定は使えません。",
+      "ref": "message"
+    },
+    "msg.185": {
+      "en": "Range masks unavailable.",
+      "zh_TW": "無法使用範圍遮罩。",
+      "ja": "範囲マスクは使えません。",
+      "ref": "message"
+    },
+    "msg.186": {
+      "en": "No mask to paint yet — open a photo in Adjust, then press P again.",
+      "zh_TW": "還沒有可塗抹的遮罩 — 請在調整中開啟照片，再按一次 P。",
+      "ja": "塗れるマスクがまだありません — 調整画面で写真を開き、もう一度Pを押してください。",
+      "ref": "message"
+    },
+    "msg.187": {
+      "en": "Select a mask to paint, or use Create → Brush.",
+      "zh_TW": "請選取要塗抹的遮罩，或使用「建立 → 筆刷」。",
+      "ja": "塗るマスクを選択するか、「作成 → ブラシ」を使ってください。",
+      "ref": "message"
+    },
+    "msg.188": {
+      "en": "No mask to erase yet — paint one first.",
+      "zh_TW": "還沒有可擦除的遮罩 — 請先塗抹一個。",
+      "ja": "消去できるマスクがまだありません — 先に塗ってください。",
+      "ref": "message"
+    },
+    "msg.189": {
+      "en": "Crop mode — drag handles; pick a ratio to lock aspect; Apply to commit",
+      "zh_TW": "裁切模式 — 拖曳控制點，選擇比例可鎖定長寬比，按「套用」確認",
+      "ja": "切り抜きモード — ハンドルをドラッグし、比率を選ぶと縦横比を固定できます。「適用」で確定します",
+      "ref": "message"
+    },
+    "msg.190": {
+      "en": "Saved other edits — masks left unchanged (incomplete load). See the banner on the Masks tab.",
+      "zh_TW": "其他編修已儲存 — 遮罩未變更（載入不完整）。請查看遮罩分頁上的提示。",
+      "ja": "他の編集を保存しました — マスクは変更していません（読み込みが不完全です）。マスクタブの通知を確認してください。",
+      "ref": "message"
+    },
+    "msg.191": {
+      "en": "Recovery baseline is only available for RAW/DNG files",
+      "zh_TW": "復原基準只適用於 RAW/DNG 檔案",
+      "ja": "リカバリーの基準はRAW/DNGファイルのみ対応しています",
+      "ref": "message"
+    },
+    "msg.192": {
+      "en": "White balance dropper needs a decoded RAW edit base — try again in a moment",
+      "zh_TW": "白平衡滴管需要已解碼的 RAW — 請稍後再試",
+      "ja": "ホワイトバランスのスポイトにはデコード済みのRAWが必要です — しばらくしてからもう一度お試しください",
+      "ref": "message"
+    },
+    "msg.193": {
+      "en": "Compare needs a decoded RAW edit base — try again in a moment",
+      "zh_TW": "比較需要已解碼的 RAW — 請稍後再試",
+      "ja": "比較にはデコード済みのRAWが必要です — しばらくしてからもう一度お試しください",
+      "ref": "message"
+    },
+    "msg.194": {
+      "en": "Could not render original for comparison",
+      "zh_TW": "無法產生原圖以供比較",
+      "ja": "比較用の元の写真を生成できませんでした",
+      "ref": "message"
+    },
+    "msg.195": {
+      "en": "White balance pick was outside the image — try again",
+      "zh_TW": "白平衡取樣點在照片之外 — 請再試一次",
+      "ja": "ホワイトバランスの取得位置が写真の外です — もう一度お試しください",
+      "ref": "message"
+    },
+    "msg.196": {
+      "en": "Auto needs a decoded edit base — try again in a moment",
+      "zh_TW": "自動調整需要已解碼的照片 — 請稍後再試",
+      "ja": "自動補正にはデコード済みの写真が必要です — しばらくしてからもう一度お試しください",
+      "ref": "message"
+    },
+    "msg.197": {
+      "en": "Auto: already balanced — colour is in Color / WB and HSL",
+      "zh_TW": "自動：已經平衡 — 色彩調整請用「顏色／白平衡」與 HSL",
+      "ja": "自動補正：すでにバランスが取れています — 色は「カラー / WB」とHSLで調整できます",
+      "ref": "message"
+    },
+    "msg.198": {
+      "en": "Auto WB needs a decoded RAW edit base — try again in a moment",
+      "zh_TW": "自動白平衡需要已解碼的 RAW — 請稍後再試",
+      "ja": "自動WBにはデコード済みのRAWが必要です — しばらくしてからもう一度お試しください",
+      "ref": "message"
+    },
+    "msg.199": {
+      "en": "Auto WB: no reliable neutral estimate in this image",
+      "zh_TW": "自動白平衡：這張照片找不到可靠的中性色",
+      "ja": "自動WB：この写真では信頼できるニュートラル色を推定できません",
+      "ref": "message"
+    },
+    "msg.200": {
+      "en": "Auto tone needs a decoded RAW edit base — try again in a moment",
+      "zh_TW": "自動色調需要已解碼的 RAW — 請稍後再試",
+      "ja": "自動階調にはデコード済みのRAWが必要です — しばらくしてからもう一度お試しください",
+      "ref": "message"
+    },
+    "msg.201": {
+      "en": "Auto tone: this photo is already balanced",
+      "zh_TW": "自動色調：這張照片已經平衡",
+      "ja": "自動階調：この写真はすでにバランスが取れています",
+      "ref": "message"
+    },
+    "msg.202": {
+      "en": "Auto straighten needs a decoded image — try again in a moment",
+      "zh_TW": "自動拉直需要已解碼的照片 — 請稍後再試",
+      "ja": "自動水平補正にはデコード済みの写真が必要です — しばらくしてからもう一度お試しください",
+      "ref": "message"
+    },
+    "msg.203": {
+      "en": "Auto straighten: no dominant horizon/vertical found",
+      "zh_TW": "自動拉直：找不到明顯的水平線／垂直線",
+      "ja": "自動水平補正：はっきりした水平線／垂直線が見つかりません",
+      "ref": "message"
+    },
+    "msg.204": {
+      "en": "Export cancelled",
+      "zh_TW": "已取消匯出",
+      "ja": "書き出しをキャンセルしました",
+      "ref": "message"
+    },
+    "msg.205": {
+      "en": "No geotagged photos found in the current folder.",
+      "zh_TW": "目前資料夾中沒有含位置資料的照片。",
+      "ja": "現在のフォルダーに位置情報付きの写真はありません。",
+      "ref": "message"
+    },
+    "msg.206": {
+      "en": "No images selected to share",
+      "zh_TW": "尚未選取要分享的照片",
+      "ja": "共有する写真が選択されていません",
+      "ref": "message"
+    },
+    "msg.207": {
+      "en": "Could not bake a preview JPEG for the agent",
+      "zh_TW": "無法為代理產生預覽 JPEG",
+      "ja": "エージェント用のプレビューJPEGを作成できませんでした",
+      "ref": "message"
+    },
+    "msg.208": {
+      "en": "Still preparing the previous AI agent share…",
+      "zh_TW": "上一次的 AI 代理分享仍在準備中…",
+      "ja": "前回のAIエージェント共有をまだ準備中です…",
+      "ref": "message"
+    },
+    "msg.209": {
+      "en": "No image to share to AI agent",
+      "zh_TW": "沒有可分享給 AI 代理的照片",
+      "ja": "AIエージェントと共有する写真がありません",
+      "ref": "message"
+    },
+    "msg.210": {
+      "en": "Calibration Error",
+      "zh_TW": "校正錯誤",
+      "ja": "キャリブレーションエラー",
+      "ref": "message"
+    },
+    "msg.211": {
+      "en": "Stitching requires at least 2 active images.",
+      "zh_TW": "接合至少需要 2 張照片。",
+      "ja": "合成には2枚以上の写真が必要です。",
+      "ref": "message"
+    },
+    "msg.212": {
+      "en": "A merge is already running — wait for it to finish.",
+      "zh_TW": "合併正在進行 — 請等待完成。",
+      "ja": "合成をすでに実行中です — 完了までお待ちください。",
+      "ref": "message"
+    },
+    "msg.213": {
+      "en": "The previous merge is still stopping — try again in a moment.",
+      "zh_TW": "上一次合併仍在停止中 — 請稍後再試。",
+      "ja": "前の合成を停止中です — しばらくしてからもう一度お試しください。",
+      "ref": "message"
+    },
+    "msg.214": {
+      "en": "Merge cancelled",
+      "zh_TW": "已取消合併",
+      "ja": "合成をキャンセルしました",
+      "ref": "message"
+    },
+    "msg.215": {
+      "en": "Merge Complete — Notes",
+      "zh_TW": "合併完成 — 備註",
+      "ja": "合成が完了 — 注意事項",
+      "ref": "message"
+    },
+    "msg.216": {
+      "en": "Choose an app to open this file",
+      "zh_TW": "選擇開啟此檔案的軟體",
+      "ja": "このファイルを開くアプリを選択",
+      "ref": "message"
+    },
+    "msg.217": {
+      "en": "Open With unavailable for this file",
+      "zh_TW": "此檔案無法使用「打開檔案的應用程式」",
+      "ja": "このファイルでは「このアプリケーションで開く」を使えません",
+      "ref": "message"
+    },
+    "msg.218": {
+      "en": "Share failed: no shareable file",
+      "zh_TW": "分享失敗：沒有可分享的檔案",
+      "ja": "共有に失敗しました：共有できるファイルがありません",
+      "ref": "message"
+    },
+    "msg.219": {
+      "en": "Could not prepare JPEG for AirDrop",
+      "zh_TW": "無法為 AirDrop 準備 JPEG",
+      "ja": "AirDrop用のJPEGを準備できませんでした",
+      "ref": "message"
+    },
+    "msg.220": {
+      "en": "No valid files for AirDrop",
+      "zh_TW": "沒有可用於 AirDrop 的檔案",
+      "ja": "AirDropで送れるファイルがありません",
+      "ref": "message"
+    },
+    "msg.221": {
+      "en": "Photo (JPEG) copied — press ⌘V in WhatsApp, LINE, Signal, or any app",
+      "zh_TW": "照片（JPEG）已複製 — 在 WhatsApp、LINE、Signal 或任何軟體中按 ⌘V",
+      "ja": "写真（JPEG）をコピーしました — WhatsApp、LINE、Signalなどで⌘Vを押してください",
+      "ref": "message"
+    },
+    "msg.222": {
+      "en": "Could not prepare JPEG copies to share",
+      "zh_TW": "無法準備要分享的 JPEG",
+      "ja": "共有用のJPEGを準備できませんでした",
+      "ref": "message"
+    },
+    "msg.223": {
+      "en": "Share menu unavailable",
+      "zh_TW": "無法使用分享選單",
+      "ja": "共有メニューを使えません",
+      "ref": "message"
+    },
+    "msg.224": {
+      "en": "Could not open file manager",
+      "zh_TW": "無法開啟檔案管理員",
+      "ja": "ファイルマネージャーを開けませんでした",
+      "ref": "message"
+    },
+    "msg.225": {
+      "en": "Loading GPU decode backend…",
+      "zh_TW": "正在載入 GPU 解碼功能…",
+      "ja": "GPUデコード機能を読み込み中…",
+      "ref": "message"
+    },
+    "msg.226": {
+      "en": "Error loading image\n\nPlease try a different RAW file",
+      "zh_TW": "載入照片時發生錯誤\n\n請嘗試其他 RAW 檔案",
+      "ja": "写真の読み込み中にエラーが発生しました\n\n別のRAWファイルをお試しください",
+      "ref": "message"
+    },
+    "msg.227": {
+      "en": "Error loading image",
+      "zh_TW": "載入照片時發生錯誤",
+      "ja": "写真の読み込み中にエラーが発生しました",
+      "ref": "message"
+    },
+    "msg.228": {
+      "en": "Nothing to undo for this image",
+      "zh_TW": "這張照片沒有可還原的操作",
+      "ja": "この写真に取り消す操作はありません",
+      "ref": "message"
+    },
+    "msg.229": {
+      "en": "Nothing to redo for this image",
+      "zh_TW": "這張照片沒有可重做的操作",
+      "ja": "この写真にやり直す操作はありません",
+      "ref": "message"
+    },
+    "msg.231": {
+      "en": "No faces detected in this folder.",
+      "zh_TW": "此資料夾中未偵測到臉孔。",
+      "ja": "このフォルダーから顔は検出されませんでした。",
+      "ref": "message"
+    },
+    "msg.232": {
+      "en": "Sorting folder by capture time…",
+      "zh_TW": "正在依拍攝時間排序資料夾…",
+      "ja": "フォルダーを撮影日時順に並べ替え中…",
+      "ref": "message"
+    },
+    "msg.233": {
+      "en": "Loading folder...",
+      "zh_TW": "正在載入資料夾…",
+      "ja": "フォルダーを読み込み中…",
+      "ref": "message"
+    },
+    "msg.234": {
+      "en": "Preparing gallery...",
+      "zh_TW": "正在準備圖庫…",
+      "ja": "ギャラリーを準備中…",
+      "ref": "message"
+    },
+    "msg.235": {
+      "en": "Focus outline ON — no AF / SubjectArea box in this file’s metadata. F = off.",
+      "zh_TW": "對焦框已開啟 — 此檔案的中繼資料沒有對焦點／主體框。F = 關。",
+      "ja": "フォーカス枠オン — このファイルのメタデータにAF / 被写体領域の枠がありません。F = オフ。",
+      "ref": "message"
+    },
+    "msg.236": {
+      "en": "Focus outline ON — EXIF engine (pyexiv2) unavailable; maker AF points cannot be read. F = off.",
+      "zh_TW": "對焦框已開啟 — EXIF 引擎（pyexiv2）無法使用，讀不到相機對焦點。F = 關。",
+      "ja": "フォーカス枠オン — EXIFエンジン（pyexiv2）が使えないため、カメラのAF点を読み取れません。F = オフ。",
+      "ref": "message"
+    },
+    "msg.237": {
+      "en": "1 result",
+      "zh_TW": "1 個結果",
+      "ja": "1件の結果",
+      "ref": "message"
+    },
+    "msg.238": {
+      "en": "1 image",
+      "zh_TW": "1 張照片",
+      "ja": "1枚の写真",
+      "ref": "message"
+    },
+    "msg.239": {
+      "en": "Showing all images",
+      "zh_TW": "正在顯示所有照片",
+      "ja": "すべての写真を表示中",
+      "ref": "message"
+    },
+    "msg.240": {
+      "en": "RAW\nLoading...",
+      "zh_TW": "RAW\n載入中…",
+      "ja": "RAW\n読み込み中…",
+      "ref": "message"
+    },
+    "msg.241": {
+      "en": "Error",
+      "zh_TW": "錯誤",
+      "ja": "エラー",
+      "ref": "message"
+    },
+    "msg.242": {
+      "en": "Heal applied",
+      "zh_TW": "已套用修補",
+      "ja": "修復を適用しました",
+      "ref": "message"
+    },
+    "msg.243": {
+      "en": "AI Upscale Model Missing",
+      "zh_TW": "缺少 AI 放大模型",
+      "ja": "AI超解像モデルがありません",
+      "ref": "message"
+    },
+    "msg.244": {
+      "en": "Export queue finished",
+      "zh_TW": "匯出佇列已完成",
+      "ja": "キューの書き出しが完了しました",
+      "ref": "message"
+    },
+    "msg.245": {
+      "en": "Choose a ColorChecker file, or find a DPReview sample.",
+      "zh_TW": "選擇 ColorChecker 檔案，或尋找 DPReview 範例。",
+      "ja": "ColorCheckerのファイルを選ぶか、DPReviewのサンプルを探してください。",
+      "ref": "message"
+    },
+    "msg.246": {
+      "en": "Paths copied to clipboard",
+      "zh_TW": "路徑已複製到剪貼簿",
+      "ja": "パスをクリップボードにコピーしました",
+      "ref": "message"
+    },
+    "msg.247": {
+      "en": "Share unavailable — no active window",
+      "zh_TW": "無法分享 — 沒有作用中的視窗",
+      "ja": "共有できません — アクティブなウィンドウがありません",
+      "ref": "message"
+    },
+    "msg.248": {
+      "en": "Showing preview",
+      "zh_TW": "正在顯示預覽",
+      "ja": "プレビューを表示中",
+      "ref": "message"
+    },
+    "msg.249": {
+      "en": "Search cleared — showing full folder",
+      "zh_TW": "已清除搜尋 — 顯示整個資料夾",
+      "ja": "検索をクリアしました — フォルダー全体を表示中",
+      "ref": "message"
+    },
+    "msg.250": {
+      "en": "Fatal Error",
+      "zh_TW": "嚴重錯誤",
+      "ja": "致命的なエラー",
+      "ref": "message"
+    },
+    "msg.251": {
+      "en": "The application encountered a fatal error and will now exit.",
+      "zh_TW": "應用程式發生嚴重錯誤，即將結束。",
+      "ja": "アプリに致命的なエラーが発生したため、終了します。",
+      "ref": "message"
+    },
+    "msg.252": {
+      "en": "Adjustments saved to XMP sidecar",
+      "zh_TW": "調整已儲存到 XMP 附屬檔",
+      "ja": "調整をXMPサイドカーに保存しました",
+      "ref": "message"
+    },
+    "msg.253": {
+      "en": "Edits cleared",
+      "zh_TW": "已清除編修",
+      "ja": "編集を消去しました",
+      "ref": "message"
+    },
+    "msg.254": {
+      "en": "Edit settings copied",
+      "zh_TW": "已複製編輯設定",
+      "ja": "編集設定をコピーしました",
+      "ref": "message"
+    },
+    "msg.255": {
+      "en": "Edit settings pasted",
+      "zh_TW": "已貼上編輯設定",
+      "ja": "編集設定を貼り付けました",
+      "ref": "message"
+    },
+    "msg.256": {
+      "en": "Scanning folder...",
+      "zh_TW": "正在掃描資料夾…",
+      "ja": "フォルダーをスキャン中…",
+      "ref": "message"
+    },
+    "msg.257": {
+      "en": "Loading...",
+      "zh_TW": "載入中…",
+      "ja": "読み込み中…",
+      "ref": "message"
+    },
+    "msg.258": {
+      "en": "Keep loaded masks only?",
+      "zh_TW": "只保留已載入的遮罩？",
+      "ja": "読み込んだマスクだけを残しますか？",
+      "ref": "message"
+    },
+    "msg.259": {
+      "en": "XMP preset",
+      "zh_TW": "XMP 預設集",
+      "ja": "XMPプリセット",
+      "ref": "message"
+    },
+    "msg.260": {
+      "en": "Drag the 4 corner handles over your 24-patch ColorChecker chart, or click Auto-Detect.\nThe chart must be evenly lit and square-on — a shadow or falloff across the patches is measured as camera colour error and baked into the profile.",
+      "zh_TW": "將 4 個角落控制點拖到 24 色色卡上，或按「自動偵測」。\n色卡必須受光均勻且正對鏡頭 — 色塊上的陰影或光線衰減會被當成相機色彩誤差寫入描述檔。",
+      "ja": "4隅のハンドルを24色のColorCheckerチャートに合わせるか、「自動検出」をクリックしてください。\nチャートには均一に光を当て、正面から撮影してください — 影や明るさのムラはカメラの色誤差としてプロファイルに記録されます。",
+      "ref": "message"
+    },
+    "msg.261": {
+      "en": "🎯 Auto-Detect Chart",
+      "zh_TW": "🎯 自動偵測色卡",
+      "ja": "🎯 チャートを自動検出",
+      "ref": "message"
+    },
+    "msg.262": {
+      "en": "Auto (6-Patch Neutral Scale)",
+      "zh_TW": "自動（6 格中性灰階）",
+      "ja": "自動（6段のグレースケール）",
+      "ref": "message"
+    },
+    "msg.263": {
+      "en": "Patch 19 (White .05 D)",
+      "zh_TW": "第 19 格（白 .05 D）",
+      "ja": "パッチ19（白 .05 D）",
+      "ref": "message"
+    },
+    "msg.264": {
+      "en": "Patch 22 (Neutral 5 / 18% Gray)",
+      "zh_TW": "第 22 格（中性 5／18% 灰）",
+      "ja": "パッチ22（ニュートラル5 / 18%グレー）",
+      "ref": "message"
+    },
+    "msg.265": {
+      "en": "Calibrate && Save Camera Profile",
+      "zh_TW": "校正並儲存相機描述檔",
+      "ja": "校正してカメラプロファイルを保存",
+      "ref": "message"
+    },
+    "msg.266": {
+      "en": "Calibration image",
+      "zh_TW": "校正用照片",
+      "ja": "校正用の写真",
+      "ref": "message"
+    },
+    "msg.267": {
+      "en": "Prefer a DPReview studio or sample image when you can: those scenes are standardized, and RAWviewer's calibration was developed against them as reference. Search on DPReview, download the file yourself, then choose it here. This does not replace the photo you were editing.",
+      "zh_TW": "可以的話，建議使用 DPReview 的棚拍或範例照片：這些場景是標準化的，RAWviewer 的校正也以它們為參考開發。請在 DPReview 搜尋並自行下載檔案，再於此處選擇。這不會取代您正在編輯的照片。",
+      "ja": "できればDPReviewのスタジオ画像かサンプル画像をお使いください。撮影条件が標準化されており、RAWviewerの校正もこれを基準に開発されています。DPReviewで検索してファイルをダウンロードし、ここで選択してください。編集中の写真は置き換わりません。",
+      "ref": "message"
+    },
+    "msg.268": {
+      "en": "Use my own file…",
+      "zh_TW": "使用自己的檔案…",
+      "ja": "自分のファイルを使う…",
+      "ref": "message"
+    },
+    "msg.269": {
+      "en": "Find a DPReview sample",
+      "zh_TW": "尋找 DPReview 範例",
+      "ja": "DPReviewのサンプルを探す",
+      "ref": "message"
+    },
+    "msg.270": {
+      "en": "Choose a ColorChecker / studio-scene file,\nor find a DPReview sample.",
+      "zh_TW": "選擇 ColorChecker／棚拍檔案，\n或尋找 DPReview 範例。",
+      "ja": "ColorChecker / スタジオ撮影のファイルを選ぶか、\nDPReviewのサンプルを探してください。",
+      "ref": "message"
+    },
+    "msg.271": {
+      "en": "White Balance Reference:",
+      "zh_TW": "白平衡參考：",
+      "ja": "ホワイトバランスの基準：",
+      "ref": "message"
+    },
+    "msg.272": {
+      "en": "Opened DPReview's studio comparison. Pick a camera, download a sample, then choose it with Use my own file.",
+      "zh_TW": "已開啟 DPReview 的棚拍比較頁面。請選擇相機、下載範例，再用「使用自己的檔案」選取。",
+      "ja": "DPReviewのスタジオ比較ページを開きました。カメラを選んでサンプルをダウンロードし、「自分のファイルを使う」で選択してください。",
+      "ref": "message"
+    },
+    "msg.273": {
+      "en": "Find Duplicates",
+      "zh_TW": "尋找重複照片",
+      "ja": "重複写真を検索",
+      "ref": "message"
+    },
+    "msg.274": {
+      "en": "Add Folder…",
+      "zh_TW": "加入資料夾…",
+      "ja": "フォルダーを追加…",
+      "ref": "message"
+    },
+    "msg.275": {
+      "en": "Include subfolders",
+      "zh_TW": "包含子資料夾",
+      "ja": "サブフォルダーを含める",
+      "ref": "message"
+    },
+    "msg.276": {
+      "en": "Same picture, different file",
+      "zh_TW": "相同畫面、不同檔案",
+      "ja": "同じ画像の別ファイル",
+      "ref": "message"
+    },
+    "msg.277": {
+      "en": "Near-duplicates (Smart Search index)",
+      "zh_TW": "近似重複（智慧搜尋索引）",
+      "ja": "ほぼ同じ写真（スマート検索インデックス）",
+      "ref": "message"
+    },
+    "msg.278": {
+      "en": "Choose folders, then Find.",
+      "zh_TW": "選擇資料夾，再按「尋找」。",
+      "ja": "フォルダーを選んで「検索」を押してください。",
+      "ref": "message"
+    },
+    "msg.279": {
+      "en": "Show in folder",
+      "zh_TW": "在資料夾中顯示",
+      "ja": "フォルダーに表示",
+      "ref": "message"
+    },
+    "msg.280": {
+      "en": "Copy List",
+      "zh_TW": "複製清單",
+      "ja": "リストをコピー",
+      "ref": "message"
+    },
+    "msg.281": {
+      "en": "Find",
+      "zh_TW": "尋找",
+      "ja": "検索",
+      "ref": "message"
+    },
+    "msg.282": {
+      "en": "Close",
+      "zh_TW": "關閉",
+      "ja": "閉じる",
+      "ref": "message"
+    },
+    "msg.283": {
+      "en": "Nothing is deleted or moved: review a group, then act on files yourself.",
+      "zh_TW": "不會刪除或移動任何檔案：請檢視各組照片後自行處理。",
+      "ja": "削除や移動は行いません。グループを確認し、ファイルの操作はご自身で行ってください。",
+      "ref": "message"
+    },
+    "msg.284": {
+      "en": "Stop",
+      "zh_TW": "停止",
+      "ja": "停止",
+      "ref": "message"
+    },
+    "msg.285": {
+      "en": "Listing files…",
+      "zh_TW": "正在列出檔案…",
+      "ja": "ファイルを一覧にしています…",
+      "ref": "message"
+    },
+    "msg.286": {
+      "en": "Group list copied to the clipboard.",
+      "zh_TW": "群組清單已複製到剪貼簿。",
+      "ja": "グループの一覧をクリップボードにコピーしました。",
+      "ref": "message"
+    },
+    "msg.287": {
+      "en": "Folders to compare (duplicates are found within and across them):",
+      "zh_TW": "要比較的資料夾（會在資料夾內及彼此之間尋找重複）：",
+      "ja": "比較するフォルダー（フォルダー内とフォルダー間の重複を探します）：",
+      "ref": "message"
+    },
+    "msg.288": {
+      "en": "Stopping…",
+      "zh_TW": "正在停止…",
+      "ja": "停止中…",
+      "ref": "message"
+    },
+    "msg.289": {
+      "en": "Add at least one folder.",
+      "zh_TW": "請至少加入一個資料夾。",
+      "ja": "フォルダーを1つ以上追加してください。",
+      "ref": "message"
+    },
+    "msg.290": {
+      "en": "Strip GPS from exported metadata",
+      "zh_TW": "從匯出的中繼資料移除 GPS",
+      "ja": "書き出すメタデータからGPSを削除",
+      "ref": "message"
+    },
+    "msg.291": {
+      "en": "Copy camera metadata (EXIF)",
+      "zh_TW": "複製相機中繼資料（EXIF）",
+      "ja": "カメラのメタデータ（EXIF）をコピー",
+      "ref": "message"
+    },
+    "msg.292": {
+      "en": "Your name",
+      "zh_TW": "您的姓名",
+      "ja": "お名前",
+      "ref": "message"
+    },
+    "msg.293": {
+      "en": "© your name  ·  proof",
+      "zh_TW": "© 您的姓名  ·  樣張",
+      "ja": "© お名前  ·  校正用",
+      "ref": "message"
+    },
+    "msg.294": {
+      "en": "Export options",
+      "zh_TW": "匯出選項",
+      "ja": "書き出しオプション",
+      "ref": "message"
+    },
+    "msg.295": {
+      "en": "Export queue",
+      "zh_TW": "匯出佇列",
+      "ja": "書き出しキュー",
+      "ref": "message"
+    },
+    "msg.296": {
+      "en": "These options apply to this export. GPS is stripped by default.",
+      "zh_TW": "這些選項只套用於本次匯出。預設會移除 GPS。",
+      "ja": "これらのオプションは今回の書き出しに適用されます。GPSは初期設定で削除されます。",
+      "ref": "message"
+    },
+    "msg.297": {
+      "en": "16-bit TIFF",
+      "zh_TW": "16 位元 TIFF",
+      "ja": "16ビットTIFF",
+      "ref": "message"
+    },
+    "msg.298": {
+      "en": "AI denoise (SCUNet) — this queue only",
+      "zh_TW": "AI 降噪（SCUNet）— 只限此佇列",
+      "ja": "AIノイズ除去（SCUNet）— このキューのみ",
+      "ref": "message"
+    },
+    "msg.299": {
+      "en": "AI upscale 2× (Real-ESRGAN) — this queue only",
+      "zh_TW": "AI 放大 2×（Real-ESRGAN）— 只限此佇列",
+      "ja": "AI超解像2×（Real-ESRGAN）— このキューのみ",
+      "ref": "message"
+    },
+    "msg.300": {
+      "en": "Browse…",
+      "zh_TW": "瀏覽…",
+      "ja": "参照…",
+      "ref": "message"
+    },
+    "msg.301": {
+      "en": "Face / Portrait Masks",
+      "zh_TW": "臉部／人像遮罩",
+      "ja": "顔／ポートレートマスク",
+      "ref": "message"
+    },
+    "msg.302": {
+      "en": "Select facial regions to create masks for:",
+      "zh_TW": "選擇要建立遮罩的臉部區域：",
+      "ja": "マスクを作成する顔の部位を選択：",
+      "ref": "message"
+    },
+    "msg.303": {
+      "en": "Select facial region to mask:",
+      "zh_TW": "選擇要建立遮罩的臉部區域：",
+      "ja": "マスクする顔の部位を選択：",
+      "ref": "message"
+    },
+    "msg.304": {
+      "en": "Apply subtle portrait starter adjustments (skin smoothing / eye pop / teeth whiten)",
+      "zh_TW": "套用輕微的人像起始調整（柔膚／明亮眼神／美白牙齒）",
+      "ja": "控えめなポートレート補正を適用（肌をなめらかに／目を鮮明に／歯を白く）",
+      "ref": "message"
+    },
+    "msg.305": {
+      "en": "Create Mask(s)",
+      "zh_TW": "建立遮罩",
+      "ja": "マスクを作成",
+      "ref": "message"
+    },
+    "msg.306": {
+      "en": "Eyes open",
+      "zh_TW": "睜眼",
+      "ja": "目が開いています",
+      "ref": "message"
+    },
+    "msg.307": {
+      "en": "Blink",
+      "zh_TW": "閉眼",
+      "ja": "まばたき",
+      "ref": "message"
+    },
+    "msg.308": {
+      "en": "Select at least one face.",
+      "zh_TW": "請至少選取一張臉孔。",
+      "ja": "顔を1つ以上選択してください。",
+      "ref": "message"
+    },
+    "msg.309": {
+      "en": "No Face Selected",
+      "zh_TW": "尚未選取臉孔",
+      "ja": "顔が選択されていません",
+      "ref": "message"
+    },
+    "msg.310": {
+      "en": "Select at least one facial region.",
+      "zh_TW": "請至少選取一個臉部區域。",
+      "ja": "顔の部位を1つ以上選択してください。",
+      "ref": "message"
+    },
+    "msg.311": {
+      "en": "No Region Selected",
+      "zh_TW": "尚未選取區域",
+      "ja": "部位が選択されていません",
+      "ref": "message"
+    },
+    "msg.312": {
+      "en": "Preparing preview…",
+      "zh_TW": "正在準備預覽…",
+      "ja": "プレビューを準備中…",
+      "ref": "message"
+    },
+    "msg.313": {
+      "en": "Exposure Weights",
+      "zh_TW": "曝光權重",
+      "ja": "露出の重み",
+      "ref": "message"
+    },
+    "msg.314": {
+      "en": "Bracket Layout",
+      "zh_TW": "包圍曝光排列",
+      "ja": "ブラケットの構成",
+      "ref": "message"
+    },
+    "msg.315": {
+      "en": "Merge && Stitch",
+      "zh_TW": "合併並接合",
+      "ja": "合成してつなげる",
+      "ref": "message"
+    },
+    "msg.316": {
+      "en": "Rendering preview…",
+      "zh_TW": "正在產生預覽…",
+      "ja": "プレビューを生成中…",
+      "ref": "message"
+    },
+    "msg.317": {
+      "en": "Merged result",
+      "zh_TW": "合併結果",
+      "ja": "合成結果",
+      "ref": "message"
+    },
+    "msg.318": {
+      "en": "Source map",
+      "zh_TW": "來源分布圖",
+      "ja": "使用元マップ",
+      "ref": "message"
+    },
+    "msg.319": {
+      "en": "Clear focus points",
+      "zh_TW": "清除對焦點",
+      "ja": "フォーカスポイントを消去",
+      "ref": "message"
+    },
+    "msg.320": {
+      "en": "Exposures per panel:",
+      "zh_TW": "每個畫面的曝光張數：",
+      "ja": "1画面あたりの露出数：",
+      "ref": "message"
+    },
+    "msg.321": {
+      "en": "Preview panel:",
+      "zh_TW": "預覽畫面：",
+      "ja": "プレビューする画面：",
+      "ref": "message"
+    },
+    "msg.322": {
+      "en": "Deghost moving subjects (motion-aware fusion)",
+      "zh_TW": "移動物體去鬼影（動態感知融合）",
+      "ja": "動く被写体のゴーストを除去（動き対応の合成）",
+      "ref": "message"
+    },
+    "msg.323": {
+      "en": "Spherical (360° / standard)",
+      "zh_TW": "球面（360°／標準）",
+      "ja": "球面（360° / 標準）",
+      "ref": "message"
+    },
+    "msg.324": {
+      "en": "Cylindrical (level horizon)",
+      "zh_TW": "圓柱（水平線保持筆直）",
+      "ja": "円筒（水平線をまっすぐに）",
+      "ref": "message"
+    },
+    "msg.325": {
+      "en": "Planar (flat / architectural)",
+      "zh_TW": "平面（平面物／建築）",
+      "ja": "平面（平らな被写体 / 建築）",
+      "ref": "message"
+    },
+    "msg.326": {
+      "en": "Correct parallax (local optical-flow align — slower, for handheld)",
+      "zh_TW": "校正視差（局部光流對齊 — 較慢，適合手持拍攝）",
+      "ja": "視差を補正（部分的なオプティカルフロー位置合わせ — 低速、手持ち向け）",
+      "ref": "message"
+    },
+    "msg.327": {
+      "en": "Frames must be the same scene at different focal planes; order does not matter. Where the automatic choice picks the wrong photo, click that spot in the preview to hand the area to the photo chosen above.",
+      "zh_TW": "照片必須是同一場景、不同對焦距離，順序不拘。若自動選擇選錯照片，在預覽中點選該處，即可改用上方所選的照片。",
+      "ja": "同じ場面をピント位置を変えて撮影した写真を使ってください。順番は問いません。自動選択が違う写真を選んだ場合は、プレビューでその場所をクリックすると、上で選んだ写真に切り替わります。",
+      "ref": "message"
+    },
+    "msg.328": {
+      "en": "Could not decode enough of these photos to preview the merge. The merge itself will still run.",
+      "zh_TW": "無法解碼足夠的照片以預覽合併結果。合併本身仍會執行。",
+      "ja": "合成をプレビューするのに十分な写真をデコードできませんでした。合成自体は実行されます。",
+      "ref": "message"
+    },
+    "msg.329": {
+      "en": "Focus points cleared — the set of photos changed.",
+      "zh_TW": "對焦點已清除 — 照片組合已變更。",
+      "ja": "フォーカスポイントを消去しました — 写真の組み合わせが変わりました。",
+      "ref": "message"
+    },
+    "msg.330": {
+      "en": "Tick at least two photos to preview a merge.",
+      "zh_TW": "請至少勾選兩張照片以預覽合併。",
+      "ja": "合成をプレビューするには写真を2枚以上選んでください。",
+      "ref": "message"
+    },
+    "msg.331": {
+      "en": "Projection:",
+      "zh_TW": "投影方式：",
+      "ja": "投影法：",
+      "ref": "message"
+    },
+    "msg.332": {
+      "en": "Clicks assign the area to:",
+      "zh_TW": "點選時將該區域指定給：",
+      "ja": "クリックした範囲に使う写真：",
+      "ref": "message"
+    },
+    "msg.333": {
+      "en": "Area size:",
+      "zh_TW": "區域大小：",
+      "ja": "範囲の大きさ：",
+      "ref": "message"
+    },
+    "msg.334": {
+      "en": "Preview is taking longer than usual (difficult alignment?). You can keep waiting, change options, or run the merge anyway.",
+      "zh_TW": "預覽比平常久（對齊較困難？）。您可以繼續等待、變更選項，或直接執行合併。",
+      "ja": "プレビューに通常より時間がかかっています（位置合わせが難しい可能性があります）。このまま待つか、オプションを変えるか、そのまま合成を実行できます。",
+      "ref": "message"
+    },
+    "msg.335": {
+      "en": "Panorama HDR needs at least two panels (4 photos). Use HDR Merge for a single bracket.",
+      "zh_TW": "全景 HDR 至少需要兩個畫面（4 張照片）。單組包圍曝光請使用 HDR 合併。",
+      "ja": "パノラマHDRには2画面以上（4枚）が必要です。1組のブラケットにはHDR合成を使ってください。",
+      "ref": "message"
+    },
+    "msg.336": {
+      "en": "Keywords",
+      "zh_TW": "關鍵字",
+      "ja": "キーワード",
+      "ref": "message"
+    },
+    "msg.337": {
+      "en": "wedding, outdoor, 85mm",
+      "zh_TW": "婚禮, 戶外, 85mm",
+      "ja": "結婚式, 屋外, 85mm",
+      "ref": "message"
+    },
+    "msg.338": {
+      "en": "Album Location Map — RAWviewer",
+      "zh_TW": "相簿地點地圖 — RAWviewer",
+      "ja": "アルバム撮影地マップ — RAWviewer",
+      "ref": "message"
+    },
+    "msg.339": {
+      "en": "Fit All",
+      "zh_TW": "顯示全部",
+      "ja": "すべて表示",
+      "ref": "message"
+    },
+    "msg.340": {
+      "en": "Current Photo",
+      "zh_TW": "目前照片",
+      "ja": "現在の写真",
+      "ref": "message"
+    },
+    "msg.341": {
+      "en": "Click any pin to inspect photos",
+      "zh_TW": "點選任一圖釘以檢視照片",
+      "ja": "ピンをクリックすると写真を確認できます",
+      "ref": "message"
+    },
+    "msg.342": {
+      "en": "Map",
+      "zh_TW": "地圖",
+      "ja": "地図",
+      "ref": "message"
+    },
+    "msg.343": {
+      "en": "Switch map style (Map / Satellite / Terrain)",
+      "zh_TW": "切換地圖樣式（地圖／衛星／地形）",
+      "ja": "地図の種類を切り替え（地図 / 衛星 / 地形）",
+      "ref": "message"
+    },
+    "msg.344": {
+      "en": "Loading map…",
+      "zh_TW": "正在載入地圖…",
+      "ja": "地図を読み込み中…",
+      "ref": "message"
+    },
+    "msg.345": {
+      "en": "Enable Semantic Search",
+      "zh_TW": "啟用語意搜尋",
+      "ja": "セマンティック検索を有効にする",
+      "ref": "message"
+    },
+    "msg.346": {
+      "en": "You can still use EXIF-only search without downloading.",
+      "zh_TW": "不下載也可以使用 EXIF 搜尋。",
+      "ja": "ダウンロードしなくてもEXIF検索は使えます。",
+      "ref": "message"
+    },
+    "msg.347": {
+      "en": "EXIF Only",
+      "zh_TW": "只用 EXIF",
+      "ja": "EXIFのみ",
+      "ref": "message"
+    },
+    "msg.348": {
+      "en": "Downloading Models",
+      "zh_TW": "正在下載模型",
+      "ja": "モデルをダウンロード中",
+      "ref": "message"
+    },
+    "msg.349": {
+      "en": "Downloading AI models…",
+      "zh_TW": "正在下載 AI 模型…",
+      "ja": "AIモデルをダウンロード中…",
+      "ref": "message"
+    },
+    "msg.350": {
+      "en": "Keep RAWviewer open until the download finishes.",
+      "zh_TW": "下載完成前請勿關閉 RAWviewer。",
+      "ja": "ダウンロードが終わるまでRAWviewerを閉じないでください。",
+      "ref": "message"
+    },
+    "msg.351": {
+      "en": "Download Failed",
+      "zh_TW": "下載失敗",
+      "ja": "ダウンロードに失敗しました",
+      "ref": "message"
+    },
+    "msg.352": {
+      "en": "EXIF-only search remains available. Try again later from Search.",
+      "zh_TW": "仍可使用 EXIF 搜尋。稍後可從「搜尋」再試一次。",
+      "ja": "EXIF検索は引き続き使えます。あとで「検索」からもう一度お試しください。",
+      "ref": "message"
+    },
+    "msg.353": {
+      "en": "People — Familiar Face Clustering",
+      "zh_TW": "人物 — 熟悉臉孔分組",
+      "ja": "人物 — 顔のグループ分け",
+      "ref": "message"
+    },
+    "msg.354": {
+      "en": "Named People",
+      "zh_TW": "已命名的人物",
+      "ja": "名前を付けた人物",
+      "ref": "message"
+    },
+    "msg.355": {
+      "en": "Scan Folder for Faces",
+      "zh_TW": "掃描資料夾中的臉孔",
+      "ja": "フォルダー内の顔をスキャン",
+      "ref": "message"
+    },
+    "msg.356": {
+      "en": "Merge Selected",
+      "zh_TW": "合併所選",
+      "ja": "選択項目を統合",
+      "ref": "message"
+    },
+    "msg.357": {
+      "en": "Show Photos in Gallery",
+      "zh_TW": "在圖庫中顯示照片",
+      "ja": "ギャラリーに写真を表示",
+      "ref": "message"
+    },
+    "msg.358": {
+      "en": "Scanning folder for faces…",
+      "zh_TW": "正在掃描資料夾中的臉孔…",
+      "ja": "フォルダー内の顔をスキャン中…",
+      "ref": "message"
+    },
+    "msg.359": {
+      "en": "Person name:",
+      "zh_TW": "人物姓名：",
+      "ja": "人物の名前：",
+      "ref": "message"
+    },
+    "msg.360": {
+      "en": "Rename Person",
+      "zh_TW": "重新命名人物",
+      "ja": "人物の名前を変更",
+      "ref": "message"
+    },
+    "msg.361": {
+      "en": "No faces detected in the current folder.",
+      "zh_TW": "目前資料夾中未偵測到臉孔。",
+      "ja": "現在のフォルダーから顔は検出されませんでした。",
+      "ref": "message"
+    },
+    "msg.362": {
+      "en": "Update Available",
+      "zh_TW": "有可用的更新",
+      "ja": "アップデートがあります",
+      "ref": "message"
+    },
+    "msg.363": {
+      "en": "Open Download Page",
+      "zh_TW": "開啟下載頁面",
+      "ja": "ダウンロードページを開く",
+      "ref": "message"
+    },
+    "msg.364": {
+      "en": "What's new",
+      "zh_TW": "新功能",
+      "ja": "新機能",
+      "ref": "message"
+    },
+    "msg.365": {
+      "en": "Add Custom Classification Model",
+      "zh_TW": "新增自訂分類模型",
+      "ja": "カスタム分類モデルを追加",
+      "ref": "message"
+    },
+    "msg.366": {
+      "en": "Edit Custom Model",
+      "zh_TW": "編輯自訂模型",
+      "ja": "カスタムモデルを編集",
+      "ref": "message"
+    },
+    "msg.367": {
+      "en": "e.g. SkySpotter Military Aircraft",
+      "zh_TW": "例如 SkySpotter 軍用機",
+      "ja": "例：SkySpotter 軍用機",
+      "ref": "message"
+    },
+    "msg.368": {
+      "en": "Enabled",
+      "zh_TW": "啟用",
+      "ja": "有効",
+      "ref": "message"
+    },
+    "msg.369": {
+      "en": "Isolate && crop subject (AF focus biased — recommended for single subjects)",
+      "zh_TW": "分離並裁切主體（以對焦點為主 — 建議用於單一主體）",
+      "ja": "被写体を分離して切り抜く（AF位置を優先 — 被写体が1つの場合におすすめ）",
+      "ref": "message"
+    },
+    "msg.370": {
+      "en": " % of photo",
+      "zh_TW": " % 照片大小",
+      "ja": " %（写真に対する割合）",
+      "ref": "message"
+    },
+    "msg.371": {
+      "en": "Give no label when the isolated subject is narrower and shorter than this share of the photo.",
+      "zh_TW": "當分離出的主體寬與高都小於照片的此比例時，不給標籤。",
+      "ja": "分離した被写体の幅と高さがどちらも写真のこの割合より小さい場合、ラベルを付けません。",
+      "ref": "message"
+    },
+    "msg.372": {
+      "en": "Auto-run during folder indexing (off = manual Tools trigger only)",
+      "zh_TW": "建立資料夾索引時自動執行（關閉＝只從「工具」手動執行）",
+      "ja": "インデックス作成時に自動実行（オフ＝「ツール」から手動実行）",
+      "ref": "message"
+    },
+    "msg.373": {
+      "en": "Also write detected label to XMP keywords (dc:subject)",
+      "zh_TW": "同時將偵測到的標籤寫入 XMP 關鍵字（dc:subject）",
+      "ja": "検出したラベルをXMPキーワード（dc:subject）にも書き込む",
+      "ref": "message"
+    },
+    "msg.374": {
+      "en": "Import Model",
+      "zh_TW": "匯入模型",
+      "ja": "モデルを読み込む",
+      "ref": "message"
+    },
+    "msg.375": {
+      "en": "Save Changes",
+      "zh_TW": "儲存變更",
+      "ja": "変更を保存",
+      "ref": "message"
+    },
+    "msg.376": {
+      "en": "Remove Camera Profile",
+      "zh_TW": "移除相機描述檔",
+      "ja": "カメラプロファイルを削除",
+      "ref": "message"
+    },
+    "msg.377": {
+      "en": "Select .onnx file, SkySpotter model folder, or .zip archive…",
+      "zh_TW": "選擇 .onnx 檔案、SkySpotter 模型資料夾或 .zip 壓縮檔…",
+      "ja": ".onnxファイル、SkySpotterのモデルフォルダー、または.zipを選択…",
+      "ref": "message"
+    },
+    "msg.378": {
+      "en": "File / Zip…",
+      "zh_TW": "檔案／Zip…",
+      "ja": "ファイル / Zip…",
+      "ref": "message"
+    },
+    "msg.379": {
+      "en": "Folder…",
+      "zh_TW": "資料夾…",
+      "ja": "フォルダー…",
+      "ref": "message"
+    },
+    "msg.380": {
+      "en": "Optional — auto-detected from sibling labels.txt or config.json",
+      "zh_TW": "選填 — 會自動從同目錄的 labels.txt 或 config.json 偵測",
+      "ja": "任意 — 同じ場所のlabels.txtまたはconfig.jsonから自動検出します",
+      "ref": "message"
+    },
+    "msg.381": {
+      "en": "Pick a model file, folder, or zip to inspect.",
+      "zh_TW": "選擇模型檔案、資料夾或 zip 以檢查。",
+      "ja": "確認するモデルファイル、フォルダー、またはzipを選んでください。",
+      "ref": "message"
+    },
+    "msg.382": {
+      "en": "Please enter a display name for the model.",
+      "zh_TW": "請輸入模型的顯示名稱。",
+      "ja": "モデルの表示名を入力してください。",
+      "ref": "message"
+    },
+    "msg.383": {
+      "en": "Missing Name",
+      "zh_TW": "缺少名稱",
+      "ja": "名前がありません",
+      "ref": "message"
+    },
+    "msg.384": {
+      "en": "Please select an .onnx file, model folder, or .zip archive.",
+      "zh_TW": "請選擇 .onnx 檔案、模型資料夾或 .zip 壓縮檔。",
+      "ja": ".onnxファイル、モデルフォルダー、または.zipを選択してください。",
+      "ref": "message"
+    },
+    "msg.385": {
+      "en": "Missing Model",
+      "zh_TW": "缺少模型",
+      "ja": "モデルがありません",
+      "ref": "message"
+    },
+    "msg.386": {
+      "en": "Repair \"Open with\"",
+      "zh_TW": "修復「開啟檔案」清單",
+      "ja": "「プログラムから開く」を修復",
+      "ref": "message"
+    },
+    "msg.387": {
+      "en": "Remove from \"Open with\"",
+      "zh_TW": "從「開啟檔案」清單移除",
+      "ja": "「プログラムから開く」から削除",
+      "ref": "message"
+    },
+    "msg.388": {
+      "en": "PyTorch checkpoint detected (model.safetensors). Will auto-export if PyTorch is installed, otherwise export to .onnx first.",
+      "zh_TW": "偵測到 PyTorch 模型（model.safetensors）。若已安裝 PyTorch 會自動轉換，否則請先匯出為 .onnx。",
+      "ja": "PyTorchのモデル（model.safetensors）を検出しました。PyTorchがあれば自動で変換します。ない場合は先に.onnxへ書き出してください。",
+      "ref": "message"
+    },
+    "msg.389": {
+      "en": "Could Not Import Model",
+      "zh_TW": "無法匯入模型",
+      "ja": "モデルを読み込めませんでした",
+      "ref": "message"
+    },
+    "msg.390": {
+      "en": "Import Failed",
+      "zh_TW": "匯入失敗",
+      "ja": "読み込みに失敗しました",
+      "ref": "message"
+    },
+    "msg.391": {
+      "en": "AI description template",
+      "zh_TW": "AI 描述範本",
+      "ja": "AI説明テンプレート",
+      "ref": "message"
+    },
+    "msg.392": {
+      "en": "Optional starter text you can insert when sharing. Each photo or selection has its own description — this is not applied automatically.",
+      "zh_TW": "分享時可插入的起始文字（選填）。每張照片或每次選取都有各自的描述，此範本不會自動套用。",
+      "ja": "共有時に挿入できる定型文です（任意）。写真や選択ごとに個別の説明があり、自動では適用されません。",
+      "ref": "message"
+    },
+    "msg.393": {
+      "en": "e.g. keep skin natural, never crush blacks",
+      "zh_TW": "例如：膚色自然，不要壓死暗部",
+      "ja": "例：肌は自然に、黒つぶれは避ける",
+      "ref": "message"
+    },
+    "msg.394": {
+      "en": "Sends preview JPEG(s) plus paths. The agent edits via MCP (XMP), not by overwriting the RAW. Instructions are for this photo or selection — not an app-wide preset.",
+      "zh_TW": "傳送預覽 JPEG 與路徑。代理透過 MCP（XMP）編修，不會覆寫 RAW。指示只適用於這張照片或這次選取，不是整個軟體的預設。",
+      "ja": "プレビューJPEGとパスを送ります。エージェントはMCP（XMP）で編集し、RAWは上書きしません。指示はこの写真または選択だけに適用され、アプリ全体の設定にはなりません。",
+      "ref": "message"
+    },
+    "msg.395": {
+      "en": "What should the agent do?",
+      "zh_TW": "代理應該做什麼？",
+      "ja": "エージェントに何をしてもらいますか？",
+      "ref": "message"
+    },
+    "msg.396": {
+      "en": "Adjust in RAWviewer (MCP)",
+      "zh_TW": "在 RAWviewer 中調整（MCP）",
+      "ja": "RAWviewerで調整（MCP）",
+      "ref": "message"
+    },
+    "msg.397": {
+      "en": "Generate a new image",
+      "zh_TW": "產生新圖片",
+      "ja": "新しい画像を生成",
+      "ref": "message"
+    },
+    "msg.398": {
+      "en": "Insert template",
+      "zh_TW": "插入範本",
+      "ja": "テンプレートを挿入",
+      "ref": "message"
+    },
+    "msg.399": {
+      "en": "Use for this share only",
+      "zh_TW": "只用於這次分享",
+      "ja": "今回の共有のみに使う",
+      "ref": "message"
+    },
+    "msg.400": {
+      "en": "RAW hi {0}% (2×click)",
+      "zh_TW": "RAW 高光 {0}%（按兩下）",
+      "ja": "RAWハイライト {0}%（2×クリック）",
+      "ref": "message"
+    },
+    "msg.401": {
+      "en": "Loaded {0} from cache",
+      "zh_TW": "已從快取載入 {0}",
+      "ja": "{0}をキャッシュから読み込みました",
+      "ref": "message"
+    },
+    "msg.402": {
+      "en": "Scoring sharpness & blinks across {0} frames…",
+      "zh_TW": "正在為 {0} 張照片評估銳利度與閉眼…",
+      "ja": "{0}枚のシャープネスとまばたきを採点中…",
+      "ref": "message"
+    },
+    "msg.403": {
+      "en": "Source: {0}\nDestination: {1}\nPhotos found: {2}",
+      "zh_TW": "來源：{0}\n目的地：{1}\n找到的照片：{2}",
+      "ja": "コピー元：{0}\nコピー先：{1}\n見つかった写真：{2}",
+      "ref": "message"
+    },
+    "msg.404": {
+      "en": "{0} of {1} photos will be copied",
+      "zh_TW": "將複製 {1} 張照片中的 {0} 張",
+      "ja": "{1}枚中{0}枚の写真をコピーします",
+      "ref": "message"
+    },
+    "msg.405": {
+      "en": "Golden spiral → {0} (Shift+G turns it)",
+      "zh_TW": "黃金螺旋 → {0}（Shift+G 轉向）",
+      "ja": "黄金螺旋 → {0}（Shift+Gで向きを変更）",
+      "ref": "message"
+    },
+    "msg.406": {
+      "en": "Composition guide: {0}",
+      "zh_TW": "構圖輔助線：{0}",
+      "ja": "構図ガイド：{0}",
+      "ref": "message"
+    },
+    "msg.407": {
+      "en": "Deleted: {0}",
+      "zh_TW": "已刪除：{0}",
+      "ja": "削除しました：{0}",
+      "ref": "message"
+    },
+    "msg.408": {
+      "en": "Loaded {0}",
+      "zh_TW": "已載入 {0}",
+      "ja": "{0}を読み込みました",
+      "ref": "message"
+    },
+    "msg.409": {
+      "en": "Loading embedded preview for {0}…",
+      "zh_TW": "正在載入 {0} 的內嵌預覽…",
+      "ja": "{0}の埋め込みプレビューを読み込み中…",
+      "ref": "message"
+    },
+    "msg.410": {
+      "en": "Running {0} on {1} photos…",
+      "zh_TW": "正在對 {1} 張照片執行 {0}…",
+      "ja": "{1}枚の写真に{0}を実行中…",
+      "ref": "message"
+    },
+    "msg.411": {
+      "en": "Move {0} photo(s) (and their XMP sidecars) into {1} subfolder(s) inside:\n{2}\n\n{3}\n\nContinue?",
+      "zh_TW": "要將 {0} 張照片（連同 XMP 附屬檔）移到下列位置的 {1} 個子資料夾嗎？\n{2}\n\n{3}\n\n要繼續嗎？",
+      "ja": "{0}枚の写真を（XMPサイドカーごと）次の場所の{1}個のサブフォルダーへ移動します：\n{2}\n\n{3}\n\n続けますか？",
+      "ref": "message"
+    },
+    "msg.412": {
+      "en": "Auto-Sort by {0}",
+      "zh_TW": "依 {0} 自動整理",
+      "ja": "{0}で自動振り分け",
+      "ref": "message"
+    },
+    "msg.413": {
+      "en": "Index preparation error: {0}",
+      "zh_TW": "索引準備錯誤：{0}",
+      "ja": "インデックスの準備エラー：{0}",
+      "ref": "message"
+    },
+    "msg.414": {
+      "en": "Face search failed: {0}",
+      "zh_TW": "臉孔搜尋失敗：{0}",
+      "ja": "顔検索に失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.415": {
+      "en": "Semantic indexing failed: {0}",
+      "zh_TW": "語意索引失敗：{0}",
+      "ja": "セマンティックインデックスの作成に失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.416": {
+      "en": "Playing WebP: {0}",
+      "zh_TW": "正在播放 WebP：{0}",
+      "ja": "WebPを再生中：{0}",
+      "ref": "message"
+    },
+    "msg.417": {
+      "en": "Error loading WebP: {0}",
+      "zh_TW": "載入 WebP 時發生錯誤：{0}",
+      "ja": "WebPの読み込みエラー：{0}",
+      "ref": "message"
+    },
+    "msg.418": {
+      "en": "“{0}” is its own mask again",
+      "zh_TW": "「{0}」已恢復為獨立遮罩",
+      "ja": "「{0}」を独立したマスクに戻しました",
+      "ref": "message"
+    },
+    "msg.419": {
+      "en": "Deleted mask",
+      "zh_TW": "已刪除遮罩",
+      "ja": "マスクを削除しました",
+      "ref": "message"
+    },
+    "msg.420": {
+      "en": "Reset adjustments on '{0}'.",
+      "zh_TW": "已重設「{0}」的調整。",
+      "ja": "「{0}」の調整をリセットしました。",
+      "ref": "message"
+    },
+    "msg.421": {
+      "en": "Pasted settings onto '{0}'.",
+      "zh_TW": "已將設定貼到「{0}」。",
+      "ja": "「{0}」に設定を貼り付けました。",
+      "ref": "message"
+    },
+    "msg.422": {
+      "en": "Copied {0} mask{1}.",
+      "zh_TW": "已複製 {0} 個遮罩。",
+      "ja": "{0}個のマスクをコピーしました。",
+      "ref": "message"
+    },
+    "msg.423": {
+      "en": "Pasted {0} mask{1}.",
+      "zh_TW": "已貼上 {0} 個遮罩。",
+      "ja": "{0}個のマスクを貼り付けました。",
+      "ref": "message"
+    },
+    "msg.424": {
+      "en": "Detected {0}",
+      "zh_TW": "偵測到 {0}",
+      "ja": "{0}を検出しました",
+      "ref": "message"
+    },
+    "msg.425": {
+      "en": "Scanning {0} photos for faces & blinks…",
+      "zh_TW": "正在掃描 {0} 張照片的臉孔與閉眼…",
+      "ja": "{0}枚の写真の顔とまばたきをスキャン中…",
+      "ref": "message"
+    },
+    "msg.426": {
+      "en": "Showing {0} photo(s) with detected blinks (Esc to clear)",
+      "zh_TW": "正在顯示 {0} 張偵測到閉眼的照片（Esc 清除）",
+      "ja": "まばたきを検出した{0}枚の写真を表示中（Escで解除）",
+      "ref": "message"
+    },
+    "msg.427": {
+      "en": "{0} mask placed. Use Add / Erase to refine.",
+      "zh_TW": "已放置{0}遮罩。可用「加入／擦除」修飾。",
+      "ja": "{0}マスクを配置しました。追加／消去で調整できます。",
+      "ref": "message"
+    },
+    "msg.428": {
+      "en": "Gave up waiting for the {0} model after {1}s. Try again, or use a smaller preview size.",
+      "zh_TW": "{0} 模型等候 {1} 秒後仍未完成。請再試一次，或改用較小的預覽尺寸。",
+      "ja": "{0}モデルを{1}秒待ちましたが完了しませんでした。もう一度試すか、プレビューサイズを小さくしてください。",
+      "ref": "message"
+    },
+    "msg.429": {
+      "en": "{0} mask added ({1}% of the frame). Use Smart Refine or Brush / Erase to fine-tune.",
+      "zh_TW": "已新增{0}遮罩（佔畫面 {1}%）。可用智慧修邊或筆刷／擦除微調。",
+      "ja": "{0}マスクを追加しました（画面の{1}%）。スマート調整かブラシ／消去で微調整できます。",
+      "ref": "message"
+    },
+    "msg.430": {
+      "en": "Background blur added ({0}% subject kept sharp). Amount is under Blur — Ctrl+Z undoes.",
+      "zh_TW": "已新增背景模糊（{0}% 的主體保持清晰）。強度在「模糊」中 — Ctrl+Z 可還原。",
+      "ja": "背景ぼかしを追加しました（被写体{0}%はシャープなまま）。強さは「ぼかし」で調整します — Ctrl+Zで取り消せます。",
+      "ref": "message"
+    },
+    "msg.431": {
+      "en": "{0} mask added ({1}% of the frame). Use Add / Erase to refine it.",
+      "zh_TW": "已新增{0}遮罩（佔畫面 {1}%）。可用「加入／擦除」修飾。",
+      "ja": "{0}マスクを追加しました（画面の{1}%）。追加／消去で調整できます。",
+      "ref": "message"
+    },
+    "msg.432": {
+      "en": "Edit settings copied from {0}",
+      "zh_TW": "已從 {0} 複製編輯設定",
+      "ja": "{0}から編集設定をコピーしました",
+      "ref": "message"
+    },
+    "msg.433": {
+      "en": "Pasting edit settings to {0} photo(s)…",
+      "zh_TW": "正在將編輯設定貼到 {0} 張照片…",
+      "ja": "{0}枚の写真に編集設定を貼り付け中…",
+      "ref": "message"
+    },
+    "msg.434": {
+      "en": "Pasting edit settings… {0} / {1}",
+      "zh_TW": "正在貼上編輯設定… {0} / {1}",
+      "ja": "編集設定を貼り付け中… {0} / {1}",
+      "ref": "message"
+    },
+    "msg.435": {
+      "en": "Dust spots healed: {0}. Undo removes them all; Erase Strokes (X) removes one.",
+      "zh_TW": "已修補灰塵點：{0}。「還原」會全部移除；「擦除筆觸」（X）可移除一個。",
+      "ja": "ほこりを{0}か所修復しました。「取り消し」ですべて、「ストロークを消去」（X）で1つずつ削除できます。",
+      "ref": "message"
+    },
+    "msg.436": {
+      "en": "Delete version “{0}”? This cannot be undone.\nThe photo's current edit stays as it is.",
+      "zh_TW": "要刪除版本「{0}」嗎？此動作無法還原。\n照片目前的編修會保持不變。",
+      "ja": "バージョン「{0}」を削除しますか？この操作は取り消せません。\n写真の現在の編集はそのまま残ります。",
+      "names": "0",
+      "ref": "message"
+    },
+    "msg.437": {
+      "en": "Export queue: {0}",
+      "zh_TW": "匯出佇列：{0}",
+      "ja": "書き出しキュー：{0}",
+      "ref": "message"
+    },
+    "msg.438": {
+      "en": "Added {0} to export queue ({1} total)",
+      "zh_TW": "已將 {0} 加入匯出佇列（共 {1} 張）",
+      "ja": "{0}を書き出しキューに追加しました（合計{1}枚）",
+      "ref": "message"
+    },
+    "msg.439": {
+      "en": "Showing {0} {1} from this map location (Esc to clear)",
+      "zh_TW": "正在顯示此地圖位置的 {0} 張照片（Esc 清除）",
+      "ja": "この場所の{0}枚の写真を表示中（Escで解除）",
+      "ref": "message"
+    },
+    "msg.440": {
+      "en": "{0} photos selected",
+      "zh_TW": "已選取 {0} 張照片",
+      "ja": "{0}枚の写真を選択中",
+      "ref": "message"
+    },
+    "msg.441": {
+      "en": "Add {0} to Export Queue",
+      "zh_TW": "將 {0} 加入匯出佇列",
+      "ja": "{0}を書き出しキューに追加",
+      "ref": "message"
+    },
+    "msg.442": {
+      "en": "Move {0} to Discard",
+      "zh_TW": "將 {0} 移至淘汰資料夾",
+      "ja": "{0}を不採用フォルダーへ移動",
+      "ref": "message"
+    },
+    "msg.443": {
+      "en": "Delete {0}…",
+      "zh_TW": "刪除 {0}…",
+      "ja": "{0}を削除…",
+      "ref": "message"
+    },
+    "msg.444": {
+      "en": "Average {0} frames into one cleaner image?\n\n• Use frames of the same scene and exposure (a burst).\n• Handheld frames are aligned; moving things are rejected.\n• Lens-cap (dark) frames in the selection are detected and used to remove hot pixels and heat noise.\n\nThe result is saved next to the photos.",
+      "zh_TW": "要將 {0} 張照片平均成一張更乾淨的照片嗎？\n\n• 請使用同一場景、相同曝光的照片（連拍）。\n• 手持拍攝的照片會自動對齊，移動的物體會排除。\n• 選取範圍中的蓋鏡頭（全黑）照片會自動辨識，用來去除熱像素與熱雜訊。\n\n結果會存在照片旁邊。",
+      "ja": "{0}枚を平均して、ノイズの少ない1枚にしますか？\n\n• 同じ場面・同じ露出の写真（連写）を使ってください。\n• 手持ち撮影は位置合わせされ、動くものは除外されます。\n• 選択に含まれるレンズキャップ（真っ暗な）写真は自動で判別し、ホットピクセルと熱ノイズの除去に使います。\n\n結果は写真と同じ場所に保存されます。",
+      "ref": "message"
+    },
+    "msg.445": {
+      "en": "Rotated view {0}°",
+      "zh_TW": "檢視已旋轉 {0}°",
+      "ja": "表示を{0}°回転しました",
+      "ref": "message"
+    },
+    "msg.446": {
+      "en": "Color label: {0}",
+      "zh_TW": "顏色標籤：{0}",
+      "ja": "カラーラベル：{0}",
+      "ref": "message"
+    },
+    "msg.447": {
+      "en": "Applying color label to {0} photos…",
+      "zh_TW": "正在為 {0} 張照片套用顏色標籤…",
+      "ja": "{0}枚の写真にカラーラベルを適用中…",
+      "ref": "message"
+    },
+    "msg.448": {
+      "en": "Saving keywords on {0} photos…",
+      "zh_TW": "正在為 {0} 張照片儲存關鍵字…",
+      "ja": "{0}枚の写真にキーワードを保存中…",
+      "ref": "message"
+    },
+    "msg.449": {
+      "en": "Showing {0} of {1} photos",
+      "zh_TW": "正在顯示 {1} 張照片中的 {0} 張",
+      "ja": "{1}枚中{0}枚の写真を表示中",
+      "ref": "message"
+    },
+    "msg.450": {
+      "en": "RAW recovery failed — showing standard preview ({0})",
+      "zh_TW": "RAW 復原失敗 — 顯示標準預覽（{0}）",
+      "ja": "RAWリカバリーに失敗しました — 標準プレビューを表示中（{0}）",
+      "ref": "message"
+    },
+    "msg.451": {
+      "en": "Exposure check limit ({0} EV)",
+      "zh_TW": "已達曝光檢查上限（{0} EV）",
+      "ja": "露出確認の上限です（{0} EV）",
+      "ref": "message"
+    },
+    "msg.452": {
+      "en": "Exposure check: {0} EV (browse preview only — \\ resets)",
+      "zh_TW": "曝光檢查：{0} EV（只影響瀏覽預覽 — \\ 重設）",
+      "ja": "露出確認：{0} EV（閲覧プレビューのみ — \\でリセット）",
+      "ref": "message"
+    },
+    "msg.453": {
+      "en": "Best frame: {0} (sharpest of {1}{2}) — set as cover",
+      "zh_TW": "最佳照片：{0}（{1} 張中最銳利{2}）— 已設為封面",
+      "ja": "ベストショット：{0}（{1}枚中もっともシャープ{2}）— カバーに設定しました",
+      "ref": "message"
+    },
+    "msg.454": {
+      "en": "Low-res preview ({0}px) — loading higher quality…",
+      "zh_TW": "低解析度預覽（{0}px）— 正在載入更高畫質…",
+      "ja": "低解像度プレビュー（{0}px）— 高画質を読み込み中…",
+      "ref": "message"
+    },
+    "msg.455": {
+      "en": "Could not load {0}: {1}",
+      "zh_TW": "無法載入 {0}：{1}",
+      "ja": "{0}を読み込めませんでした：{1}",
+      "ref": "message"
+    },
+    "msg.456": {
+      "en": "{0}: preview unavailable, decoding full RAW…",
+      "zh_TW": "{0}：沒有預覽，正在解碼完整 RAW…",
+      "ja": "{0}：プレビューがないため、RAW全体をデコード中…",
+      "ref": "message"
+    },
+    "msg.457": {
+      "en": "Classifying… {0}",
+      "zh_TW": "正在分類… {0}",
+      "ja": "分類中… {0}",
+      "ref": "message"
+    },
+    "msg.458": {
+      "en": "Custom models done: {0} classified ({1} labeled, {2} cached). Search by label or use Magic Wand to auto-sort.",
+      "zh_TW": "自訂模型完成：已分類 {0} 張（{1} 張有標籤，{2} 張來自快取）。可依標籤搜尋，或用魔術棒自動整理。",
+      "ja": "カスタムモデルが完了：{0}枚を分類（ラベル付き{1}枚、キャッシュ{2}枚）。ラベルで検索するか、マジックワンドで自動振り分けできます。",
+      "ref": "message"
+    },
+    "msg.459": {
+      "en": "No photos in this folder have labels from “{0}” yet.\n\nRun custom models on this folder now?",
+      "zh_TW": "此資料夾中還沒有照片帶有「{0}」的標籤。\n\n要立即對此資料夾執行自訂模型嗎？",
+      "ja": "このフォルダーには「{0}」のラベルが付いた写真がまだありません。\n\n今すぐカスタムモデルを実行しますか？",
+      "names": "0",
+      "ref": "message"
+    },
+    "msg.460": {
+      "en": "Showing {0} photo(s) of {1}",
+      "zh_TW": "正在顯示 {1} 的 {0} 張照片",
+      "ja": "{1}の写真を{0}枚表示中",
+      "names": "1",
+      "ref": "message"
+    },
+    "msg.461": {
+      "en": "Language: {0}",
+      "zh_TW": "語言：{0}",
+      "ja": "言語：{0}",
+      "ref": "message"
+    },
+    "msg.462": {
+      "en": "Asset download failed: {0}",
+      "zh_TW": "下載失敗：{0}",
+      "ja": "ダウンロードに失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.463": {
+      "en": "Playing GIF: {0}",
+      "zh_TW": "正在播放 GIF：{0}",
+      "ja": "GIFを再生中：{0}",
+      "ref": "message"
+    },
+    "msg.464": {
+      "en": "{0} image{1} selected — {2}",
+      "zh_TW": "已選取 {0} 張照片 — {2}",
+      "ja": "{0}枚の写真を選択中 — {2}",
+      "ref": "message"
+    },
+    "msg.465": {
+      "en": "Loading {0}...",
+      "zh_TW": "正在載入 {0}…",
+      "ja": "{0}を読み込み中…",
+      "ref": "message"
+    },
+    "msg.466": {
+      "en": "Loading image for editing: {0}…",
+      "zh_TW": "正在載入要編輯的照片：{0}…",
+      "ja": "編集する写真を読み込み中：{0}…",
+      "ref": "message"
+    },
+    "msg.467": {
+      "en": "Mask limit reached ({0}). Delete one to add another.",
+      "zh_TW": "已達遮罩上限（{0}）。請先刪除一個再新增。",
+      "ja": "マスクの上限です（{0}）。追加するには1つ削除してください。",
+      "ref": "message"
+    },
+    "msg.468": {
+      "en": "Mask limit reached ({0}). Delete one to duplicate.",
+      "zh_TW": "已達遮罩上限（{0}）。請先刪除一個再複製。",
+      "ja": "マスクの上限です（{0}）。複製するには1つ削除してください。",
+      "ref": "message"
+    },
+    "msg.469": {
+      "en": "Mask limit reached ({0}).",
+      "zh_TW": "已達遮罩上限（{0}）。",
+      "ja": "マスクの上限です（{0}）。",
+      "ref": "message"
+    },
+    "msg.470": {
+      "en": "{0} with Brush — paint on the photo.",
+      "zh_TW": "以筆刷{0} — 在照片上塗抹。",
+      "ja": "ブラシで{0} — 写真の上を塗ってください。",
+      "ref": "message"
+    },
+    "msg.472": {
+      "en": "Face detection failed: {0}",
+      "zh_TW": "臉孔偵測失敗：{0}",
+      "ja": "顔の検出に失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.473": {
+      "en": "Created {0} Face / Portrait mask{1} ({2}).",
+      "zh_TW": "已建立 {0} 個臉部／人像遮罩（{2}）。",
+      "ja": "顔／ポートレートマスクを{0}個作成しました（{2}）。",
+      "ref": "message"
+    },
+    "msg.474": {
+      "en": "Scanning for blinks… {0}/{1}",
+      "zh_TW": "正在掃描閉眼… {0}/{1}",
+      "ja": "まばたきをスキャン中… {0}/{1}",
+      "ref": "message"
+    },
+    "msg.475": {
+      "en": "Downloading the {0} model (first use)...",
+      "zh_TW": "正在下載 {0} 模型（首次使用）…",
+      "ja": "{0}モデルをダウンロード中（初回のみ）…",
+      "ref": "message"
+    },
+    "msg.476": {
+      "en": "{0} added as a mask — adjust it under Masks",
+      "zh_TW": "已將{0}新增為遮罩 — 請在「遮罩」中調整",
+      "ja": "{0}をマスクとして追加しました — 「マスク」で調整できます",
+      "ref": "message"
+    },
+    "msg.477": {
+      "en": "{0} is already masked in this photo — selected it.{1}",
+      "zh_TW": "這張照片已有{0}遮罩 — 已選取。{1}",
+      "ja": "この写真にはすでに{0}マスクがあります — 選択しました。{1}",
+      "ref": "message"
+    },
+    "msg.478": {
+      "en": "Detected {0} foreground subjects. Pick all subjects or choose an individual subject to mask:",
+      "zh_TW": "偵測到 {0} 個前景主體。請選擇全部主體，或挑選單一主體來建立遮罩：",
+      "ja": "前景の被写体を{0}個検出しました。すべての被写体か、マスクする被写体を選んでください：",
+      "ref": "message"
+    },
+    "msg.479": {
+      "en": "Mask limit reached ({0}). Delete one before adding another.",
+      "zh_TW": "已達遮罩上限（{0}）。請先刪除一個再新增。",
+      "ja": "マスクの上限です（{0}）。追加する前に1つ削除してください。",
+      "ref": "message"
+    },
+    "msg.480": {
+      "en": "Smart Object refined ({0} include, {1} exclude) — Left-click to add, Right-click or Alt+click to exclude.",
+      "zh_TW": "智慧物件已修飾（加入 {0}，排除 {1}）— 左鍵加選，右鍵或 Alt+點選排除。",
+      "ja": "スマート被写体を調整しました（追加{0}、除外{1}）— 左クリックで追加、右クリックまたはAlt+クリックで除外。",
+      "ref": "message"
+    },
+    "msg.481": {
+      "en": "Applied basic adjustments to all {0} photos in burst group",
+      "zh_TW": "已將基本調整套用到連拍群組的全部 {0} 張照片",
+      "ja": "連写グループの{0}枚すべてに基本補正を適用しました",
+      "ref": "message"
+    },
+    "msg.482": {
+      "en": "White balance set from picked pixel ({0}K)",
+      "zh_TW": "已依取樣點設定白平衡（{0}K）",
+      "ja": "選んだ点からホワイトバランスを設定しました（{0}K）",
+      "ref": "message"
+    },
+    "msg.483": {
+      "en": "Auto white balance ({0}K)",
+      "zh_TW": "自動白平衡（{0}K）",
+      "ja": "自動ホワイトバランス（{0}K）",
+      "ref": "message"
+    },
+    "msg.484": {
+      "en": "Auto tone applied (Exposure {0}) — refine or Ctrl+Z to undo",
+      "zh_TW": "已套用自動色調（曝光 {0}）— 可再微調，或按 Ctrl+Z 還原",
+      "ja": "自動階調を適用しました（露光量 {0}）— 微調整するか、Ctrl+Zで取り消せます",
+      "ref": "message"
+    },
+    "msg.485": {
+      "en": "Saved version “{0}”",
+      "zh_TW": "已儲存版本「{0}」",
+      "ja": "バージョン「{0}」を保存しました",
+      "names": "0",
+      "ref": "message"
+    },
+    "msg.486": {
+      "en": "Applied version “{0}”",
+      "zh_TW": "已套用版本「{0}」",
+      "ja": "バージョン「{0}」を適用しました",
+      "names": "0",
+      "ref": "message"
+    },
+    "msg.487": {
+      "en": "Updated version “{0}”",
+      "zh_TW": "已更新版本「{0}」",
+      "ja": "バージョン「{0}」を更新しました",
+      "names": "0",
+      "ref": "message"
+    },
+    "msg.488": {
+      "en": "Exporting {0}…",
+      "zh_TW": "正在匯出 {0}…",
+      "ja": "{0}を書き出し中…",
+      "ref": "message"
+    },
+    "msg.489": {
+      "en": "Preparing {0} preview{1} for the AI agent…",
+      "zh_TW": "正在為 AI 代理準備 {0} 張預覽…",
+      "ja": "AIエージェント用にプレビューを{0}枚準備中…",
+      "ref": "message"
+    },
+    "msg.490": {
+      "en": "Paste Edit Settings to {0}",
+      "zh_TW": "將編輯設定貼到 {0}",
+      "ja": "{0}に編集設定を貼り付け",
+      "ref": "message"
+    },
+    "msg.491": {
+      "en": "Stitching failed:\n{0}\n\nPlease verify that the selected photos overlap sufficiently and have minimal camera movement.",
+      "zh_TW": "接合失敗：\n{0}\n\n請確認所選照片有足夠重疊，且拍攝時相機移動不大。",
+      "ja": "合成に失敗しました：\n{0}\n\n選択した写真に十分な重なりがあり、カメラの動きが小さいことを確認してください。",
+      "ref": "message"
+    },
+    "msg.492": {
+      "en": "Opening {0} file{1} in {2}",
+      "zh_TW": "正在以 {2} 開啟 {0} 個檔案",
+      "ja": "{0}個のファイルを{2}で開いています",
+      "ref": "message"
+    },
+    "msg.493": {
+      "en": "{0} — choose a recipient",
+      "zh_TW": "{0} — 選擇接收者",
+      "ja": "{0} — 送信先を選択",
+      "ref": "message"
+    },
+    "msg.494": {
+      "en": "No shareable files for {0}",
+      "zh_TW": "沒有可分享到 {0} 的檔案",
+      "ja": "{0}で共有できるファイルがありません",
+      "ref": "message"
+    },
+    "msg.495": {
+      "en": "Shared via {0}",
+      "zh_TW": "已透過 {0} 分享",
+      "ja": "{0}で共有しました",
+      "ref": "message"
+    },
+    "msg.496": {
+      "en": "Rating set to: {0}",
+      "zh_TW": "評分已設為：{0}",
+      "ja": "評価を設定しました：{0}",
+      "ref": "message"
+    },
+    "msg.497": {
+      "en": "Moved to Discard: {0}",
+      "zh_TW": "已移至淘汰資料夾：{0}",
+      "ja": "不採用フォルダーへ移動しました：{0}",
+      "ref": "message"
+    },
+    "msg.498": {
+      "en": "Reading in-camera ratings / labels… {0}/{1}",
+      "zh_TW": "正在讀取相機內的評分／標籤… {0}/{1}",
+      "ja": "カメラ内の評価／ラベルを読み込み中… {0}/{1}",
+      "ref": "message"
+    },
+    "msg.499": {
+      "en": "Custom models error: {0}",
+      "zh_TW": "自訂模型錯誤：{0}",
+      "ja": "カスタムモデルのエラー：{0}",
+      "ref": "message"
+    },
+    "msg.500": {
+      "en": "Could not read predictions:\n{0}",
+      "zh_TW": "無法讀取預測結果：\n{0}",
+      "ja": "予測結果を読み込めませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.501": {
+      "en": "Auto-sort failed:\n{0}",
+      "zh_TW": "自動整理失敗：\n{0}",
+      "ja": "自動振り分けに失敗しました：\n{0}",
+      "ref": "message"
+    },
+    "msg.502": {
+      "en": "{0} sidecar file(s) could not be moved with their photos and are still in the original folder:\n\n{1}{2}",
+      "zh_TW": "有 {0} 個附屬檔無法隨照片移動，仍留在原資料夾：\n\n{1}{2}",
+      "ja": "{0}個のサイドカーファイルを写真と一緒に移動できず、元のフォルダーに残っています：\n\n{1}{2}",
+      "ref": "message"
+    },
+    "msg.503": {
+      "en": "Face scan in background — {0} photos remaining",
+      "zh_TW": "正在背景掃描臉孔 — 剩餘 {0} 張照片",
+      "ja": "バックグラウンドで顔をスキャン中 — 残り{0}枚",
+      "ref": "message"
+    },
+    "msg.504": {
+      "en": "Searching while indexing — {0}",
+      "zh_TW": "索引建立期間搜尋 — {0}",
+      "ja": "インデックス作成中に検索 — {0}",
+      "ref": "message"
+    },
+    "msg.505": {
+      "en": "Showing {0} bookmarked image{1}",
+      "zh_TW": "正在顯示 {0} 張書籤照片",
+      "ja": "ブックマークした写真を{0}枚表示中",
+      "ref": "message"
+    },
+    "msg.506": {
+      "en": "Decoding WebP: {0}",
+      "zh_TW": "正在解碼 WebP：{0}",
+      "ja": "WebPをデコード中：{0}",
+      "ref": "message"
+    },
+    "msg.507": {
+      "en": "{0}: Loading preview…",
+      "zh_TW": "{0}：正在載入預覽…",
+      "ja": "{0}：プレビューを読み込み中…",
+      "ref": "message"
+    },
+    "msg.508": {
+      "en": "Skipped {0} (not editable)",
+      "zh_TW": "已略過 {0}（無法編輯）",
+      "ja": "{0}をスキップしました（編集できません）",
+      "ref": "message"
+    },
+    "msg.509": {
+      "en": "Editing embedded preview (RAW demosaic unavailable) ({0}×{1})",
+      "zh_TW": "正在編輯內嵌預覽（無法解碼 RAW）（{0}×{1}）",
+      "ja": "埋め込みプレビューを編集中（RAWをデコードできません）（{0}×{1}）",
+      "ref": "message"
+    },
+    "msg.510": {
+      "en": "Linear RAW edit base ready ({0}×{1})",
+      "zh_TW": "RAW 已可編輯（{0}×{1}）",
+      "ja": "RAWの編集準備ができました（{0}×{1}）",
+      "ref": "message"
+    },
+    "msg.511": {
+      "en": "Blink scan error: {0}",
+      "zh_TW": "閉眼掃描錯誤：{0}",
+      "ja": "まばたきスキャンのエラー：{0}",
+      "ref": "message"
+    },
+    "msg.512": {
+      "en": "Could not read edits: {0}",
+      "zh_TW": "無法讀取編修：{0}",
+      "ja": "編集内容を読み込めませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.513": {
+      "en": "Export failed: {0}",
+      "zh_TW": "匯出失敗：{0}",
+      "ja": "書き出しに失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.514": {
+      "en": "Exported {0}: {1} (source XMP not updated: {2})",
+      "zh_TW": "已匯出 {0}：{1}（未更新來源 XMP：{2}）",
+      "ja": "{0}を書き出しました：{1}（元のXMPは未更新：{2}）",
+      "ref": "message"
+    },
+    "msg.515": {
+      "en": "Exported {0}: {1}",
+      "zh_TW": "已匯出 {0}：{1}",
+      "ja": "{0}を書き出しました：{1}",
+      "ref": "message"
+    },
+    "msg.516": {
+      "en": "Share: {0}",
+      "zh_TW": "分享：{0}",
+      "ja": "共有：{0}",
+      "ref": "message"
+    },
+    "msg.517": {
+      "en": "Failed to launch calibration dialog: {0}",
+      "zh_TW": "無法開啟校正視窗：{0}",
+      "ja": "キャリブレーション画面を開けませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.518": {
+      "en": "Successfully created {0}",
+      "zh_TW": "已成功建立 {0}",
+      "ja": "{0}を作成しました",
+      "ref": "message"
+    },
+    "msg.519": {
+      "en": "Stitching Error: {0}",
+      "zh_TW": "接合錯誤：{0}",
+      "ja": "合成エラー：{0}",
+      "ref": "message"
+    },
+    "msg.520": {
+      "en": "AirDrop failed: {0}",
+      "zh_TW": "AirDrop 失敗：{0}",
+      "ja": "AirDropに失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.521": {
+      "en": "{0} photos (JPEG) copied — press ⌘V to paste",
+      "zh_TW": "已複製 {0} 張照片（JPEG）— 按 ⌘V 貼上",
+      "ja": "{0}枚の写真（JPEG）をコピーしました — ⌘Vで貼り付け",
+      "ref": "message"
+    },
+    "msg.522": {
+      "en": "Could not prepare JPEG for {0}",
+      "zh_TW": "無法為 {0} 準備 JPEG",
+      "ja": "{0}用のJPEGを準備できませんでした",
+      "ref": "message"
+    },
+    "msg.523": {
+      "en": "Detected {0} person cluster(s) — click any face to filter.",
+      "zh_TW": "偵測到 {0} 個人物群組 — 點選任一臉孔即可篩選。",
+      "ja": "{0}人分のグループを検出しました — 顔をクリックすると絞り込めます。",
+      "ref": "message"
+    },
+    "msg.524": {
+      "en": "Rename failed — {0}",
+      "zh_TW": "重新命名失敗 — {0}",
+      "ja": "名前の変更に失敗しました — {0}",
+      "ref": "message"
+    },
+    "msg.525": {
+      "en": "{0} results",
+      "zh_TW": "{0} 個結果",
+      "ja": "{0}件の結果",
+      "ref": "message"
+    },
+    "msg.526": {
+      "en": "{0} images",
+      "zh_TW": "{0} 張照片",
+      "ja": "{0}枚の写真",
+      "ref": "message"
+    },
+    "msg.527": {
+      "en": "Showing {0} matching {1}",
+      "zh_TW": "正在顯示 {0} 張符合的{1}",
+      "ja": "一致する{1}を{0}枚表示中",
+      "ref": "message"
+    },
+    "msg.528": {
+      "en": "Showing {0} {1}",
+      "zh_TW": "正在顯示 {0} 張{1}",
+      "ja": "{1}を{0}枚表示中",
+      "ref": "message"
+    },
+    "msg.529": {
+      "en": "Showing {0} search result{1}",
+      "zh_TW": "正在顯示 {0} 個搜尋結果",
+      "ja": "{0}件の検索結果を表示中",
+      "ref": "message"
+    },
+    "msg.530": {
+      "en": "Could not save adjustments: {0}",
+      "zh_TW": "無法儲存調整：{0}",
+      "ja": "調整を保存できませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.531": {
+      "en": "Could not save versions: {0}",
+      "zh_TW": "無法儲存版本：{0}",
+      "ja": "バージョンを保存できませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.532": {
+      "en": "The Real-ESRGAN 2× ONNX model is not downloaded yet (expected valid ONNX weights at:\n{0}).\n\nRun `git lfs pull` or download the model weights first, then retry AI Upscale 2× export.",
+      "zh_TW": "尚未下載 Real-ESRGAN 2× ONNX 模型（應有的模型檔位置：\n{0}）。\n\n請先執行 `git lfs pull` 或下載模型檔，再重試 AI 放大 2× 匯出。",
+      "ja": "Real-ESRGAN 2× ONNXモデルがまだダウンロードされていません（必要なモデルの場所：\n{0}）。\n\n先に`git lfs pull`を実行するかモデルをダウンロードしてから、AI超解像2×の書き出しをもう一度お試しください。",
+      "ref": "message"
+    },
+    "msg.533": {
+      "en": "Exported {0} to {1} (while viewing another image)",
+      "zh_TW": "已將 {0} 匯出到 {1}（檢視其他照片期間）",
+      "ja": "{0}を{1}に書き出しました（別の写真を表示中）",
+      "ref": "message"
+    },
+    "msg.534": {
+      "en": "Export queue finished — {0} failed ({1}{2})",
+      "zh_TW": "匯出佇列已完成 — {0} 張失敗（{1}{2}）",
+      "ja": "キューの書き出しが完了 — {0}枚失敗（{1}{2}）",
+      "ref": "message"
+    },
+    "msg.535": {
+      "en": "Calibrated profile saved for {0}{1}",
+      "zh_TW": "已為 {0}{1} 儲存校正描述檔",
+      "ja": "{0}{1}の校正プロファイルを保存しました",
+      "ref": "message"
+    },
+    "msg.536": {
+      "en": "{0} files copied to clipboard — paste into Mail, WhatsApp, or other apps",
+      "zh_TW": "已將 {0} 個檔案複製到剪貼簿 — 可貼到郵件、WhatsApp 或其他軟體",
+      "ja": "{0}個のファイルをクリップボードにコピーしました — メールやWhatsAppなどに貼り付けてください",
+      "ref": "message"
+    },
+    "msg.537": {
+      "en": "Share failed: {0}",
+      "zh_TW": "分享失敗：{0}",
+      "ja": "共有に失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.538": {
+      "en": "{0}: keeping embedded preview (decoder cannot demosaic this RAW compression).",
+      "zh_TW": "{0}：保留內嵌預覽（解碼器無法處理此 RAW 壓縮格式）。",
+      "ja": "{0}：埋め込みプレビューのまま表示します（このRAW圧縮形式はデコードできません）。",
+      "ref": "message"
+    },
+    "msg.539": {
+      "en": "Export of {0} failed (while viewing another image): {1}",
+      "zh_TW": "匯出 {0} 失敗（檢視其他照片期間）：{1}",
+      "ja": "{0}の書き出しに失敗しました（別の写真を表示中）：{1}",
+      "ref": "message"
+    },
+    "msg.540": {
+      "en": "{0}{1}. The rest stay safe on disk — mask edits will not be saved until you raise the limit or keep only these. Set RAWVIEWER_MASK_LAYERS_MAX higher, then reopen.",
+      "zh_TW": "{0}{1}。其餘的仍安全留在磁碟上 — 在提高上限或只保留這些之前，不會儲存遮罩編修。請將 RAWVIEWER_MASK_LAYERS_MAX 設高後重新開啟。",
+      "ja": "{0}{1}。残りはディスクに安全に残っています — 上限を上げるか、これだけを残すまでマスク編集は保存されません。RAWVIEWER_MASK_LAYERS_MAXを大きくして開き直してください。",
+      "ref": "message"
+    },
+    "msg.541": {
+      "en": "Desqueeze {0} — stretch width to restore natural proportions",
+      "zh_TW": "還原變形 {0} — 拉寬以恢復自然比例",
+      "ja": "デスクイーズ {0} — 横に伸ばして自然な比率に戻します",
+      "ref": "message"
+    },
+    "msg.542": {
+      "en": "Camera profile applied — {0}",
+      "zh_TW": "已套用相機描述檔 — {0}",
+      "ja": "カメラプロファイルを適用中 — {0}",
+      "ref": "message"
+    },
+    "msg.543": {
+      "en": "Apply to Burst Group ({0} photos)",
+      "zh_TW": "套用到連拍群組（{0} 張照片）",
+      "ja": "連写グループに適用（{0}枚）",
+      "ref": "message"
+    },
+    "msg.544": {
+      "en": "{0} — {1} photo{2}",
+      "zh_TW": "{0} — {1} 張照片",
+      "ja": "{0} — {1}枚の写真",
+      "ref": "message"
+    },
+    "msg.545": {
+      "en": "Camera Color Calibration — {0} {1}{2}",
+      "zh_TW": "相機色彩校正 — {0} {1}{2}",
+      "ja": "カメラの色校正 — {0} {1}{2}",
+      "ref": "message"
+    },
+    "msg.546": {
+      "en": "🎯 Color Target Calibration — {0} {1}{2}",
+      "zh_TW": "🎯 色卡校正 — {0} {1}{2}",
+      "ja": "🎯 カラーターゲット校正 — {0} {1}{2}",
+      "ref": "message"
+    },
+    "msg.547": {
+      "en": "Using {0} as the calibration reference (the photo you were editing is unchanged).",
+      "zh_TW": "以 {0} 作為校正參考（您正在編輯的照片不變）。",
+      "ja": "{0}を校正の基準に使います（編集中の写真は変わりません）。",
+      "ref": "message"
+    },
+    "msg.548": {
+      "en": "Opened DPReview search for {0}. Download a studio/sample file, then choose it with Use my own file.",
+      "zh_TW": "已開啟 DPReview 搜尋 {0}。請下載棚拍／範例檔案，再用「使用自己的檔案」選取。",
+      "ja": "DPReviewで{0}を検索しました。スタジオ／サンプルのファイルをダウンロードし、「自分のファイルを使う」で選択してください。",
+      "ref": "message"
+    },
+    "msg.549": {
+      "en": "Example: {0}",
+      "zh_TW": "範例：{0}",
+      "ja": "例：{0}",
+      "ref": "message"
+    },
+    "msg.550": {
+      "en": "Export {0} photo{1} with the same naming and metadata rules.",
+      "zh_TW": "以相同的命名與中繼資料規則匯出 {0} 張照片。",
+      "ja": "{0}枚の写真を同じ命名規則とメタデータ設定で書き出します。",
+      "ref": "message"
+    },
+    "msg.551": {
+      "en": "Face {0}",
+      "zh_TW": "臉孔 {0}",
+      "ja": "顔 {0}",
+      "ref": "message"
+    },
+    "msg.552": {
+      "en": "{0} star{1}",
+      "zh_TW": "{0} 星",
+      "ja": "星{0}つ",
+      "ref": "message"
+    },
+    "msg.553": {
+      "en": "{0} detected",
+      "zh_TW": "偵測到 {0} 人",
+      "ja": "{0}人を検出",
+      "ref": "message"
+    },
+    "msg.554": {
+      "en": "Blinks · {0}",
+      "zh_TW": "閉眼 · {0}",
+      "ja": "まばたき · {0}",
+      "ref": "message"
+    },
+    "msg.555": {
+      "en": "Source Photos ({0})",
+      "zh_TW": "來源照片（{0}）",
+      "ja": "元の写真（{0}）",
+      "ref": "message"
+    },
+    "msg.556": {
+      "en": "Preview unavailable: {0}",
+      "zh_TW": "無法預覽：{0}",
+      "ja": "プレビューできません：{0}",
+      "ref": "message"
+    },
+    "msg.557": {
+      "en": "{0} photos = {1} panels of {2} exposures.",
+      "zh_TW": "{0} 張照片＝{1} 個畫面，每個 {2} 種曝光。",
+      "ja": "{0}枚 = {1}画面 × {2}露出。",
+      "ref": "message"
+    },
+    "msg.558": {
+      "en": "{0} photos do not divide into brackets of {1}. Adjust the count, or untick the extra frames.",
+      "zh_TW": "{0} 張照片無法平分為每組 {1} 張。請調整張數，或取消勾選多餘的照片。",
+      "ja": "{0}枚は{1}枚ずつのブラケットに分けられません。枚数を変えるか、余分な写真のチェックを外してください。",
+      "ref": "message"
+    },
+    "msg.559": {
+      "en": "{0} geotagged {1} in album",
+      "zh_TW": "相簿中有 {0} 張含位置資料的照片",
+      "ja": "アルバム内の位置情報付き写真：{0}枚",
+      "ref": "message"
+    },
+    "msg.560": {
+      "en": "+{0} more — click pin to show in gallery",
+      "zh_TW": "還有 {0} 張 — 點選圖釘即可在圖庫中顯示",
+      "ja": "ほか{0}枚 — ピンをクリックするとギャラリーに表示します",
+      "ref": "message"
+    },
+    "msg.561": {
+      "en": "Semantic search needs a one-time download of {0} models (~{1} MB, internet required). Files are saved under your home folder and used offline after that.",
+      "zh_TW": "語意搜尋需要下載一次 {0} 模型（約 {1} MB，需要網路）。檔案會存在您的個人資料夾，之後可離線使用。",
+      "ja": "セマンティック検索には{0}モデルのダウンロードが1回必要です（約{1} MB、要インターネット）。ファイルはホームフォルダーに保存され、以後はオフラインで使えます。",
+      "ref": "message"
+    },
+    "msg.562": {
+      "en": "{0} photos in folder. Double-click a person to rename, or select two people to merge.",
+      "zh_TW": "資料夾中有 {0} 張照片。按兩下人物可重新命名，選取兩人可合併。",
+      "ja": "フォルダー内の写真：{0}枚。人物をダブルクリックで名前を変更、2人選ぶと統合できます。",
+      "ref": "message"
+    },
+    "msg.563": {
+      "en": "Scanning {0}/{1}: {2}",
+      "zh_TW": "正在掃描 {0}/{1}：{2}",
+      "ja": "スキャン中 {0}/{1}：{2}",
+      "ref": "message"
+    },
+    "msg.564": {
+      "en": "Face scan failed: {0}",
+      "zh_TW": "臉孔掃描失敗：{0}",
+      "ja": "顔のスキャンに失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.565": {
+      "en": "Found {0} person cluster(s). Double-click to rename, or select two clusters to merge.",
+      "zh_TW": "找到 {0} 個人物群組。按兩下可重新命名，選取兩個群組可合併。",
+      "ja": "{0}人分のグループが見つかりました。ダブルクリックで名前を変更、2つ選ぶと統合できます。",
+      "ref": "message"
+    },
+    "msg.566": {
+      "en": "A new version of RAWviewer is available ({0}).",
+      "zh_TW": "RAWviewer 有新版本（{0}）。",
+      "ja": "RAWviewerの新しいバージョンがあります（{0}）。",
+      "ref": "message"
+    },
+    "msg.567": {
+      "en": "You are running {0}.\nThe latest release is {1}.\n\nOpen the GitHub releases page to download the update?",
+      "zh_TW": "您目前使用 {0}。\n最新版本是 {1}。\n\n要開啟 GitHub 發行頁面下載更新嗎？",
+      "ja": "現在のバージョンは{0}です。\n最新版は{1}です。\n\nGitHubのリリースページを開いてダウンロードしますか？",
+      "ref": "message"
+    },
+    "msg.568": {
+      "en": "Remove the saved calibration profile for {0}{1}?\n\nImages from this camera will go back to the LibRaw baseline colour. Edits already saved to an XMP sidecar are not affected.",
+      "zh_TW": "要移除 {0}{1} 的已儲存校正描述檔嗎？\n\n這台相機的照片會恢復為 LibRaw 基準色彩。已存入 XMP 附屬檔的編修不受影響。",
+      "ja": "{0}{1}の保存済み校正プロファイルを削除しますか？\n\nこのカメラの写真はLibRawの標準色に戻ります。XMPサイドカーに保存済みの編集には影響しません。",
+      "ref": "message"
+    },
+    "msg.569": {
+      "en": "{0} classes · {1}",
+      "zh_TW": "{0} 個類別 · {1}",
+      "ja": "{0}クラス · {1}",
+      "ref": "message"
+    },
+    "msg.570": {
+      "en": "✓ ONNX ready · input {0} px · {1} classes ({2})\n{3}",
+      "zh_TW": "✓ ONNX 已就緒 · 輸入 {0} px · {1} 個類別（{2}）\n{3}",
+      "ja": "✓ ONNXの準備完了 · 入力 {0} px · {1}クラス（{2}）\n{3}",
+      "ref": "message"
+    },
+    "msg.571": {
+      "en": "Could not update Explorer's \"Open with\":\n{0}",
+      "zh_TW": "無法更新檔案總管的「開啟檔案」清單：\n{0}",
+      "ja": "エクスプローラーの「プログラムから開く」を更新できませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.b000": {
+      "en": "Finding the subject…",
+      "zh_TW": "正在尋找主體…",
+      "ja": "被写体を検出中…",
+      "ref": "message"
+    },
+    "msg.b001": {
+      "en": "Finding the sky…",
+      "zh_TW": "正在尋找天空…",
+      "ja": "空を検出中…",
+      "ref": "message"
+    },
+    "msg.b002": {
+      "en": "Measuring depth…",
+      "zh_TW": "正在測量景深…",
+      "ja": "深度を測定中…",
+      "ref": "message"
+    },
+    "msg.b003": {
+      "en": "Finding the focused subject…",
+      "zh_TW": "正在尋找合焦的主體…",
+      "ja": "ピントの合った被写体を検出中…",
+      "ref": "message"
+    },
+    "msg.b004": {
+      "en": "Analysing the photo for click-to-select…",
+      "zh_TW": "正在分析照片以供點選…",
+      "ja": "クリック選択のために写真を解析中…",
+      "ref": "message"
+    },
+    "msg.b005": {
+      "en": "Finding faces and landmarks…",
+      "zh_TW": "正在尋找臉孔與五官…",
+      "ja": "顔と目鼻立ちを検出中…",
+      "ref": "message"
+    },
+    "msg.b006": {
+      "en": "Could not find a subject in this photo",
+      "zh_TW": "在這張照片中找不到主體",
+      "ja": "この写真から被写体が見つかりませんでした",
+      "ref": "message"
+    },
+    "msg.b007": {
+      "en": "Could not find any sky in this photo",
+      "zh_TW": "在這張照片中找不到天空",
+      "ja": "この写真から空が見つかりませんでした",
+      "ref": "message"
+    },
+    "msg.b008": {
+      "en": "Could not find a subject to keep sharp in this photo",
+      "zh_TW": "在這張照片中找不到要保持清晰的主體",
+      "ja": "この写真からシャープに残す被写体が見つかりませんでした",
+      "ref": "message"
+    },
+    "msg.b009": {
+      "en": "Could not find a {0} in this photo",
+      "zh_TW": "在這張照片中找不到{0}",
+      "ja": "この写真から{0}が見つかりませんでした",
+      "ref": "message"
+    },
+    "msg.b010": {
+      "en": "{0} — no mask added.",
+      "zh_TW": "{0} — 未新增遮罩。",
+      "ja": "{0} — マスクは追加していません。",
+      "ref": "message"
+    },
+    "msg.b011": {
+      "en": "Copied: {0} ({1} MB verified)\nSkipped existing: {2}\nFailed: {3}",
+      "zh_TW": "已複製：{0}（已驗證 {1} MB）\n略過已存在：{2}\n失敗：{3}",
+      "ja": "コピー：{0}（{1} MBを検証済み）\n既存のためスキップ：{2}\n失敗：{3}",
+      "ref": "message"
+    },
+    "msg.b012": {
+      "en": "{0}: this file's RAW compression isn't supported by the current decoder -- showing the embedded preview instead.",
+      "zh_TW": "{0}：目前的解碼器不支援此檔案的 RAW 壓縮格式，改為顯示內嵌預覽。",
+      "ja": "{0}：現在のデコーダーはこのファイルのRAW圧縮に対応していないため、埋め込みプレビューを表示しています。",
+      "ref": "message"
+    },
+    "msg.b013": {
+      "en": "Paste undone on {0} photo(s)",
+      "zh_TW": "已還原 {0} 張照片的貼上",
+      "ja": "{0}枚の写真の貼り付けを取り消しました",
+      "ref": "message"
+    },
+    "msg.b014": {
+      "en": "No images found.\n\nSupported formats: {0}",
+      "zh_TW": "找不到照片。\n\n支援的格式：{0}",
+      "ja": "写真が見つかりません。\n\n対応形式：{0}",
+      "ref": "message"
+    },
+    "msg.b016": {
+      "en": "File types",
+      "zh_TW": "檔案類型",
+      "ja": "ファイルの種類",
+      "ref": "message"
+    },
+    "msg.b017": {
+      "en": "In-camera rating",
+      "zh_TW": "相機內評分",
+      "ja": "カメラ内の評価",
+      "ref": "message"
+    },
+    "msg.b019": {
+      "en": "Auto-sorted {0} photo(s) into {1} folder(s)",
+      "zh_TW": "已將 {0} 張照片自動整理到 {1} 個資料夾",
+      "ja": "{0}枚の写真を{1}個のフォルダーに自動で振り分けました",
+      "ref": "message"
+    },
+    "msg.b020": {
+      "en": "Semantic indexing failed",
+      "zh_TW": "語意索引失敗",
+      "ja": "セマンティックインデックスの作成に失敗しました",
+      "ref": "message"
+    },
+    "msg.b021": {
+      "en": "Downloading... 0%",
+      "zh_TW": "正在下載… 0%",
+      "ja": "ダウンロード中… 0%",
+      "ref": "message"
+    },
+    "msg.b022": {
+      "en": "Downloading... {0}%",
+      "zh_TW": "正在下載… {0}%",
+      "ja": "ダウンロード中… {0}%",
+      "ref": "message"
+    },
+    "msg.b023": {
+      "en": "EXIF, filename & place search — AI off",
+      "zh_TW": "搜尋 EXIF、檔名與地點 — AI 關閉",
+      "ja": "EXIF、ファイル名、場所を検索 — AIオフ",
+      "ref": "message"
+    },
+    "msg.b024": {
+      "en": "Bookmark removed",
+      "zh_TW": "已移除書籤",
+      "ja": "ブックマークを外しました",
+      "ref": "message"
+    },
+    "msg.b025": {
+      "en": "Bookmarked for opening in another app",
+      "zh_TW": "已加入書籤，可用其他軟體開啟",
+      "ja": "別のアプリで開くためにブックマークしました",
+      "ref": "message"
+    },
+    "msg.b026": {
+      "en": "Confirm Delete",
+      "zh_TW": "確認刪除",
+      "ja": "削除の確認",
+      "ref": "message"
+    },
+    "msg.b027": {
+      "en": "They will be moved to the Recycle Bin.",
+      "zh_TW": "檔案會移到資源回收筒。",
+      "ja": "ごみ箱へ移動します。",
+      "ref": "message"
+    },
+    "msg.b028": {
+      "en": "No export destination was chosen.",
+      "zh_TW": "尚未選擇匯出位置。",
+      "ja": "書き出し先が選択されていません。",
+      "ref": "message"
+    },
+    "msg.b029": {
+      "en": "Invalid export path:\n{0}",
+      "zh_TW": "匯出路徑無效：\n{0}",
+      "ja": "書き出し先のパスが正しくありません：\n{0}",
+      "ref": "message"
+    },
+    "msg.b030": {
+      "en": "Cannot overwrite (permission denied):\n{0}\n\nPick another name or folder.",
+      "zh_TW": "無法覆寫（沒有權限）：\n{0}\n\n請改用其他名稱或資料夾。",
+      "ja": "上書きできません（権限がありません）：\n{0}\n\n別の名前かフォルダーを選んでください。",
+      "ref": "message"
+    },
+    "msg.b031": {
+      "en": "Cannot write to this folder (permission denied or read-only volume):\n{0}\n\nChoose Desktop, Pictures, or Downloads. SD cards and camera volumes are often mounted read-only.",
+      "zh_TW": "無法寫入此資料夾（沒有權限或磁碟為唯讀）：\n{0}\n\n請選擇桌面、圖片或下載。SD 卡與相機磁碟通常是唯讀。",
+      "ja": "このフォルダーに書き込めません（権限がないか、読み取り専用です）：\n{0}\n\nデスクトップ、ピクチャ、ダウンロードを選んでください。SDカードやカメラは読み取り専用のことがよくあります。",
+      "ref": "message"
+    },
+    "msg.b032": {
+      "en": "Open Image",
+      "zh_TW": "開啟照片",
+      "ja": "写真を開く",
+      "ref": "message"
+    },
+    "msg.b033": {
+      "en": "Loading previous edit…",
+      "zh_TW": "正在載入先前的編修…",
+      "ja": "前回の編集を読み込み中…",
+      "ref": "message"
+    },
+    "msg.b034": {
+      "en": "Grouped “{0}”. Its adjustments moved onto the group because the other mask had none.",
+      "zh_TW": "已建立群組「{0}」。因另一個遮罩沒有調整，已將其調整移到群組。",
+      "ja": "「{0}」をグループ化しました。もう一方のマスクに調整がないため、調整をグループに移しました。",
+      "ref": "message"
+    },
+    "msg.b035": {
+      "en": "Downloading the {0} model (first use{1}).\nThis happens once.",
+      "zh_TW": "正在下載 {0} 模型（首次使用{1}）。\n只需下載一次。",
+      "ja": "{0}モデルをダウンロード中（初回のみ{1}）。\n次回からは不要です。",
+      "ref": "message"
+    },
+    "msg.b036": {
+      "en": "Only .cube, .3dl, HaldCLUT .png and .xmp files can be added to Looks",
+      "zh_TW": "外觀只能加入 .cube、.3dl、HaldCLUT .png 與 .xmp 檔案",
+      "ja": "ルックに追加できるのは.cube、.3dl、HaldCLUTの.png、.xmpのみです",
+      "ref": "message"
+    },
+    "msg.b037": {
+      "en": "Unsupported file",
+      "zh_TW": "不支援的檔案",
+      "ja": "対応していないファイル",
+      "ref": "message"
+    },
+    "msg.b038": {
+      "en": "Edit settings pasted to {0} photo(s)",
+      "zh_TW": "已將編輯設定貼到 {0} 張照片",
+      "ja": "{0}枚の写真に編集設定を貼り付けました",
+      "ref": "message"
+    },
+    "msg.b039": {
+      "en": "Export JPEG",
+      "zh_TW": "匯出 JPEG",
+      "ja": "JPEGを書き出し",
+      "ref": "message"
+    },
+    "msg.b040": {
+      "en": "Share unavailable — path(s) copied to clipboard",
+      "zh_TW": "無法分享 — 路徑已複製到剪貼簿",
+      "ja": "共有できません — パスをクリップボードにコピーしました",
+      "ref": "message"
+    },
+    "msg.b041": {
+      "en": "Copy Photo (JPEG)",
+      "zh_TW": "複製照片（JPEG）",
+      "ja": "写真をコピー（JPEG）",
+      "ref": "message"
+    },
+    "msg.b042": {
+      "en": "Copy {0} Photos (JPEG)",
+      "zh_TW": "複製 {0} 張照片（JPEG）",
+      "ja": "{0}枚の写真をコピー（JPEG）",
+      "ref": "message"
+    },
+    "msg.b043": {
+      "en": "Error processing RAW file:\n{0}",
+      "zh_TW": "處理 RAW 檔案時發生錯誤：\n{0}",
+      "ja": "RAWファイルの処理エラー：\n{0}",
+      "ref": "message"
+    },
+    "msg.b044": {
+      "en": "Color label {0} on {1} photo{2}",
+      "zh_TW": "已將顏色標籤 {0} 套用到 {1} 張照片",
+      "ja": "{1}枚の写真にカラーラベル（{0}）を付けました",
+      "ref": "message"
+    },
+    "msg.b045": {
+      "en": "Keywords saved ({0})",
+      "zh_TW": "已儲存關鍵字（{0}）",
+      "ja": "キーワードを保存しました（{0}）",
+      "ref": "message"
+    },
+    "msg.b046": {
+      "en": "Keywords cleared",
+      "zh_TW": "已清除關鍵字",
+      "ja": "キーワードを消去しました",
+      "ref": "message"
+    },
+    "msg.b047": {
+      "en": "Recovery preview (fit only)",
+      "zh_TW": "復原預覽（只能符合視窗）",
+      "ja": "リカバリープレビュー（全体表示のみ）",
+      "ref": "message"
+    },
+    "msg.b048": {
+      "en": "Ingest cancelled.\n\n",
+      "zh_TW": "匯入已取消。\n\n",
+      "ja": "読み込みをキャンセルしました。\n\n",
+      "ref": "message"
+    },
+    "msg.b050": {
+      "en": "Open Folder in File Manager",
+      "zh_TW": "在檔案管理員中開啟資料夾",
+      "ja": "ファイルマネージャーでフォルダーを開く",
+      "ref": "message"
+    },
+    "msg.b051": {
+      "en": "No images available for semantic search",
+      "zh_TW": "沒有可供語意搜尋的照片",
+      "ja": "セマンティック検索できる写真がありません",
+      "ref": "message"
+    },
+    "msg.b052": {
+      "en": "Asset download failed",
+      "zh_TW": "下載失敗",
+      "ja": "ダウンロードに失敗しました",
+      "ref": "message"
+    },
+    "msg.b053": {
+      "en": "Indexing metadata…",
+      "zh_TW": "正在建立中繼資料索引…",
+      "ja": "メタデータのインデックスを作成中…",
+      "ref": "message"
+    },
+    "msg.b054": {
+      "en": "Semantic search unavailable",
+      "zh_TW": "無法使用語意搜尋",
+      "ja": "セマンティック検索を使えません",
+      "ref": "message"
+    },
+    "msg.b055": {
+      "en": "Search: {0} bookmarked match{1} | top score {2}",
+      "zh_TW": "搜尋：{0} 張書籤照片符合 | 最高分 {2}",
+      "ja": "検索：ブックマーク{0}件が一致 | 最高スコア {2}",
+      "ref": "message"
+    },
+    "msg.b056": {
+      "en": "Semantic search: {0} result(s) | top score {1}",
+      "zh_TW": "語意搜尋：{0} 個結果 | 最高分 {1}",
+      "ja": "セマンティック検索：{0}件 | 最高スコア {1}",
+      "ref": "message"
+    },
+    "msg.b057": {
+      "en": "Semantic search: {0} result(s) | sorted by capture time | top score {1}",
+      "zh_TW": "語意搜尋：{0} 個結果 | 依拍攝時間排序 | 最高分 {1}",
+      "ja": "セマンティック検索：{0}件 | 撮影日時順 | 最高スコア {1}",
+      "ref": "message"
+    },
+    "msg.b058": {
+      "en": "Switching to RAW...",
+      "zh_TW": "正在切換到 RAW…",
+      "ja": "RAWに切り替え中…",
+      "ref": "message"
+    },
+    "msg.b059": {
+      "en": "Switching to Preview...",
+      "zh_TW": "正在切換到預覽…",
+      "ja": "プレビューに切り替え中…",
+      "ref": "message"
+    },
+    "msg.b060": {
+      "en": "Share — open in editor, Delete/Down bulk actions",
+      "zh_TW": "分享 — 以編輯軟體開啟，Delete／Down 批次處理",
+      "ja": "共有 — 編集アプリで開く、Delete / Downで一括操作",
+      "ref": "message"
+    },
+    "msg.b061": {
+      "en": "Bookmarked {0} image{1}",
+      "zh_TW": "已將 {0} 張照片加入書籤",
+      "ja": "{0}枚の写真をブックマークしました",
+      "ref": "message"
+    },
+    "msg.b062": {
+      "en": "The file {0} does not exist.",
+      "zh_TW": "檔案 {0} 不存在。",
+      "ja": "ファイル{0}は存在しません。",
+      "ref": "message"
+    },
+    "msg.b063": {
+      "en": "Error displaying image: {0}",
+      "zh_TW": "顯示照片時發生錯誤：{0}",
+      "ja": "写真の表示エラー：{0}",
+      "ref": "message"
+    },
+    "msg.b064": {
+      "en": "Error displaying numpy image: {0}",
+      "zh_TW": "顯示照片時發生錯誤：{0}",
+      "ja": "写真の表示エラー：{0}",
+      "ref": "message"
+    },
+    "msg.b065": {
+      "en": "Editing not available for this file",
+      "zh_TW": "此檔案無法編輯",
+      "ja": "このファイルは編集できません",
+      "ref": "message"
+    },
+    "msg.b066": {
+      "en": "Grouped “{0}”. Its adjustments were discarded because the group already had adjustments. Undo restores them.",
+      "zh_TW": "已建立群組「{0}」。因群組已有調整，其調整已捨棄。「還原」可恢復。",
+      "ja": "「{0}」をグループ化しました。グループにすでに調整があるため、元の調整は破棄しました。「取り消し」で戻せます。",
+      "ref": "message"
+    },
+    "msg.b067": {
+      "en": "Grouped “{0}”.",
+      "zh_TW": "已建立群組「{0}」。",
+      "ja": "「{0}」をグループ化しました。",
+      "ref": "message"
+    },
+    "msg.b068": {
+      "en": "Finding {0}...",
+      "zh_TW": "正在尋找 {0}…",
+      "ja": "{0}を検出中…",
+      "ref": "message"
+    },
+    "msg.b069": {
+      "en": "{0} already matched",
+      "zh_TW": "{0} 張原本就相同",
+      "ja": "{0}枚はすでに同じ設定",
+      "ref": "message"
+    },
+    "msg.b070": {
+      "en": "{0} cannot be edited",
+      "zh_TW": "{0} 張無法編輯",
+      "ja": "{0}枚は編集できません",
+      "ref": "message"
+    },
+    "msg.b071": {
+      "en": "{0} failed",
+      "zh_TW": "{0} 失敗",
+      "ja": "{0}に失敗",
+      "ref": "message"
+    },
+    "msg.b072": {
+      "en": "Auto straighten {0}°",
+      "zh_TW": "自動拉直 {0}°",
+      "ja": "自動水平補正 {0}°",
+      "ref": "message"
+    },
+    "msg.b073": {
+      "en": "Export WebP",
+      "zh_TW": "匯出 WebP",
+      "ja": "WebPを書き出し",
+      "ref": "message"
+    },
+    "msg.b074": {
+      "en": "Export — permission denied",
+      "zh_TW": "匯出 — 沒有權限",
+      "ja": "書き出し — 権限がありません",
+      "ref": "message"
+    },
+    "msg.b075": {
+      "en": "Exporting {0}… {1}",
+      "zh_TW": "正在匯出 {0}… {1}",
+      "ja": "{0}を書き出し中… {1}",
+      "ref": "message"
+    },
+    "msg.b076": {
+      "en": "{0}\n\nThe export folder may be read-only (SD card / camera volume / network share). Choose Desktop, Pictures, or Downloads and try again.",
+      "zh_TW": "{0}\n\n匯出資料夾可能是唯讀（SD 卡／相機磁碟／網路共用）。請選擇桌面、圖片或下載後再試一次。",
+      "ja": "{0}\n\n書き出し先が読み取り専用の可能性があります（SDカード / カメラ / ネットワーク共有）。デスクトップ、ピクチャ、ダウンロードを選んでもう一度お試しください。",
+      "ref": "message"
+    },
+    "msg.b077": {
+      "en": "Shared {0} photo{1} to AI agent",
+      "zh_TW": "已將 {0} 張照片分享給 AI 代理",
+      "ja": "{0}枚の写真をAIエージェントと共有しました",
+      "ref": "message"
+    },
+    "msg.b078": {
+      "en": "Shared to AI agent",
+      "zh_TW": "已分享給 AI 代理",
+      "ja": "AIエージェントと共有しました",
+      "ref": "message"
+    },
+    "msg.b079": {
+      "en": "The merge made no progress for {0} minute(s) and was stopped. Try fewer or smaller photos, or turn off alignment.",
+      "zh_TW": "合併已 {0} 分鐘沒有進展，因此停止。請減少照片張數或尺寸，或關閉對齊。",
+      "ja": "合成が{0}分間進まなかったため停止しました。枚数やサイズを減らすか、位置合わせをオフにしてください。",
+      "ref": "message"
+    },
+    "msg.b080": {
+      "en": "Merge cancelled.",
+      "zh_TW": "已取消合併。",
+      "ja": "合成をキャンセルしました。",
+      "ref": "message"
+    },
+    "msg.b082": {
+      "en": "More Options…",
+      "zh_TW": "更多選項…",
+      "ja": "その他のオプション…",
+      "ref": "message"
+    },
+    "msg.b083": {
+      "en": "Rating {0} applied to {1} {2}",
+      "zh_TW": "已將評分 {0} 套用到 {1} 張照片",
+      "ja": "{1}枚の写真に評価{0}を付けました",
+      "ref": "message"
+    },
+    "msg.b084": {
+      "en": "Delete Error",
+      "zh_TW": "刪除錯誤",
+      "ja": "削除エラー",
+      "ref": "message"
+    },
+    "msg.b085": {
+      "en": "No image file to delete.",
+      "zh_TW": "沒有可刪除的照片檔案。",
+      "ja": "削除する写真ファイルがありません。",
+      "ref": "message"
+    },
+    "msg.b086": {
+      "en": "Could not delete file:\n{0}",
+      "zh_TW": "無法刪除檔案：\n{0}",
+      "ja": "ファイルを削除できませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.b087": {
+      "en": "Error scanning folder:\n{0}",
+      "zh_TW": "掃描資料夾時發生錯誤：\n{0}",
+      "ja": "フォルダーのスキャンエラー：\n{0}",
+      "ref": "message"
+    },
+    "msg.b089": {
+      "en": "Could not move file to Discard folder:\n{0}",
+      "zh_TW": "無法將檔案移至淘汰資料夾：\n{0}",
+      "ja": "ファイルを不採用フォルダーへ移動できませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.b090": {
+      "en": "Discard Error",
+      "zh_TW": "淘汰錯誤",
+      "ja": "不採用フォルダーのエラー",
+      "ref": "message"
+    },
+    "msg.b091": {
+      "en": "No image file to move.",
+      "zh_TW": "沒有可移動的照片檔案。",
+      "ja": "移動する写真ファイルがありません。",
+      "ref": "message"
+    },
+    "msg.b092": {
+      "en": "Denoising (AI)…",
+      "zh_TW": "正在降噪（AI）…",
+      "ja": "ノイズ除去中（AI）…",
+      "ref": "message"
+    },
+    "msg.b093": {
+      "en": "Writing linear DNG…",
+      "zh_TW": "正在寫入線性 DNG…",
+      "ja": "リニアDNGを書き込み中…",
+      "ref": "message"
+    },
+    "msg.b094": {
+      "en": "Load Error",
+      "zh_TW": "載入錯誤",
+      "ja": "読み込みエラー",
+      "ref": "message"
+    },
+    "msg.b095": {
+      "en": "Failed to load image: {0}",
+      "zh_TW": "無法載入照片：{0}",
+      "ja": "写真を読み込めませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.b096": {
+      "en": "Decoding RAW…",
+      "zh_TW": "正在解碼 RAW…",
+      "ja": "RAWをデコード中…",
+      "ref": "message"
+    },
+    "msg.b097": {
+      "en": "Other folders are relabeled the next time you run the model there. Photos are not moved, and keywords already written to XMP stay.",
+      "zh_TW": "其他資料夾會在下次於該處執行模型時重新標記。照片不會移動，已寫入 XMP 的關鍵字會保留。",
+      "ja": "ほかのフォルダーは、次にそこでモデルを実行したときにラベルを付け直します。写真は移動せず、XMPに書き込み済みのキーワードも残ります。",
+      "ref": "message"
+    },
+    "msg.b098": {
+      "en": "Preparing metadata in background…",
+      "zh_TW": "正在背景準備中繼資料…",
+      "ja": "バックグラウンドでメタデータを準備中…",
+      "ref": "message"
+    },
+    "msg.b099": {
+      "en": "Search error: {0}",
+      "zh_TW": "搜尋錯誤：{0}",
+      "ja": "検索エラー：{0}",
+      "ref": "message"
+    },
+    "msg.b100": {
+      "en": "Gallery Error",
+      "zh_TW": "圖庫錯誤",
+      "ja": "ギャラリーのエラー",
+      "ref": "message"
+    },
+    "msg.b101": {
+      "en": "Could not build the gallery view:\n{0}",
+      "zh_TW": "無法建立圖庫檢視：\n{0}",
+      "ja": "ギャラリーを表示できませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.b102": {
+      "en": "Removed bookmark from {0} image{1}",
+      "zh_TW": "已移除 {0} 張照片的書籤",
+      "ja": "{0}枚の写真のブックマークを外しました",
+      "ref": "message"
+    },
+    "msg.b106": {
+      "en": "No images remaining in this folder",
+      "zh_TW": "此資料夾中已沒有照片",
+      "ja": "このフォルダーに写真は残っていません",
+      "ref": "message"
+    },
+    "msg.b107": {
+      "en": "Deleted {0} image{1}",
+      "zh_TW": "已刪除 {0} 張照片",
+      "ja": "{0}枚の写真を削除しました",
+      "ref": "message"
+    },
+    "msg.b108": {
+      "en": "Moved {0} image{1} to Discard",
+      "zh_TW": "已將 {0} 張照片移至淘汰資料夾",
+      "ja": "{0}枚の写真を不採用フォルダーへ移動しました",
+      "ref": "message"
+    },
+    "msg.b109": {
+      "en": "Cannot create export folder:\n{0}\n\n{1}\n\nChoose Desktop, Pictures, or Downloads instead (camera cards / network shares are often read-only).",
+      "zh_TW": "無法建立匯出資料夾：\n{0}\n\n{1}\n\n請改選桌面、圖片或下載（相機記憶卡／網路共用通常是唯讀）。",
+      "ja": "書き出しフォルダーを作成できません：\n{0}\n\n{1}\n\nデスクトップ、ピクチャ、ダウンロードを選んでください（カメラのカードやネットワーク共有は読み取り専用のことがよくあります）。",
+      "ref": "message"
+    },
+    "msg.b110": {
+      "en": "Could not open file chooser:\n{0}",
+      "zh_TW": "無法開啟檔案選擇視窗：\n{0}",
+      "ja": "ファイル選択画面を開けませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.b111": {
+      "en": "File not found",
+      "zh_TW": "找不到檔案",
+      "ja": "ファイルが見つかりません",
+      "ref": "message"
+    },
+    "msg.b112": {
+      "en": "Display Error",
+      "zh_TW": "顯示錯誤",
+      "ja": "表示エラー",
+      "ref": "message"
+    },
+    "msg.b113": {
+      "en": "This file has neither a demosaicable RAW base nor a usable embedded preview to edit.",
+      "zh_TW": "此檔案沒有可解碼的 RAW，也沒有可編輯的內嵌預覽。",
+      "ja": "このファイルにはデコードできるRAWも、編集に使える埋め込みプレビューもありません。",
+      "ref": "message"
+    },
+    "msg.b114": {
+      "en": "Radial Gradient — drag from center outward",
+      "zh_TW": "放射狀漸層 — 從中心向外拖曳",
+      "ja": "円形グラデーション — 中心から外側へドラッグ",
+      "ref": "message"
+    },
+    "msg.b115": {
+      "en": "Luminance Range — click a tone",
+      "zh_TW": "亮度範圍 — 點選一個色調",
+      "ja": "輝度範囲 — 階調をクリック",
+      "ref": "message"
+    },
+    "msg.b116": {
+      "en": "Color Range — click a color",
+      "zh_TW": "色彩範圍 — 點選一個顏色",
+      "ja": "カラー範囲 — 色をクリック",
+      "ref": "message"
+    },
+    "msg.b117": {
+      "en": "AI Selection — click an object",
+      "zh_TW": "AI 選取 — 點選一個物件",
+      "ja": "AI選択 — 被写体をクリック",
+      "ref": "message"
+    },
+    "msg.b118": {
+      "en": "All Subjects ({0})\n{1}% of frame",
+      "zh_TW": "全部主體（{0}）\n佔畫面 {1}%",
+      "ja": "すべての被写体（{0}）\n画面の{1}%",
+      "ref": "message"
+    },
+    "msg.b119": {
+      "en": "{0}\n{1}% of frame",
+      "zh_TW": "{0}\n佔畫面 {1}%",
+      "ja": "{0}\n画面の{1}%",
+      "ref": "message"
+    },
+    "msg.b120": {
+      "en": "Guided Upright: Straighten {0}°, Vertical {1}, Horizontal {2}",
+      "zh_TW": "引導式校正：拉直 {0}°，垂直 {1}，水平 {2}",
+      "ja": "ガイド付き補正：角度 {0}°、垂直 {1}、水平 {2}",
+      "ref": "message"
+    },
+    "msg.b121": {
+      "en": "Auto straighten: already level — Straighten reset to 0.0°",
+      "zh_TW": "自動拉直：已經水平 — 拉直已重設為 0.0°",
+      "ja": "自動水平補正：すでに水平です — 角度を0.0°にリセットしました",
+      "ref": "message"
+    },
+    "msg.b122": {
+      "en": "Auto straighten: already level (0.0°)",
+      "zh_TW": "自動拉直：已經水平（0.0°）",
+      "ja": "自動水平補正：すでに水平です（0.0°）",
+      "ref": "message"
+    },
+    "msg.b123": {
+      "en": "Export Denoised Linear DNG",
+      "zh_TW": "匯出已降噪的線性 DNG",
+      "ja": "ノイズ除去済みリニアDNGを書き出し",
+      "ref": "message"
+    },
+    "msg.b124": {
+      "en": "Export 16-bit TIFF",
+      "zh_TW": "匯出 16 位元 TIFF",
+      "ja": "16ビットTIFFを書き出し",
+      "ref": "message"
+    },
+    "msg.b125": {
+      "en": "Could not open save dialog:\n{0}",
+      "zh_TW": "無法開啟儲存視窗：\n{0}",
+      "ja": "保存画面を開けませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.b126": {
+      "en": "{0}\n\nChoose a writable folder (Desktop, Pictures, or Downloads) and try again.",
+      "zh_TW": "{0}\n\n請選擇可寫入的資料夾（桌面、圖片或下載）後再試一次。",
+      "ja": "{0}\n\n書き込めるフォルダー（デスクトップ、ピクチャ、ダウンロード）を選んで、もう一度お試しください。",
+      "ref": "message"
+    },
+    "msg.b127": {
+      "en": "Failed to decode edit base for selected photos.",
+      "zh_TW": "無法解碼所選的照片。",
+      "ja": "選択した写真をデコードできませんでした。",
+      "ref": "message"
+    },
+    "msg.b128": {
+      "en": "Could not save the merged image to {0} (folder read-only or disk full?).",
+      "zh_TW": "無法將合併結果存到 {0}（資料夾唯讀或磁碟已滿？）。",
+      "ja": "合成した画像を{0}に保存できませんでした（フォルダーが読み取り専用か、ディスクがいっぱいの可能性があります）。",
+      "ref": "message"
+    },
+    "msg.b129": {
+      "en": "AirDrop (JPEG — best for iPhone / Photos)",
+      "zh_TW": "AirDrop（JPEG — 最適合 iPhone／照片）",
+      "ja": "AirDrop（JPEG — iPhone / 写真アプリに最適）",
+      "ref": "message"
+    },
+    "msg.b130": {
+      "en": "AirDrop (Edited JPEG)",
+      "zh_TW": "AirDrop（已編修的 JPEG）",
+      "ja": "AirDrop（編集済みJPEG）",
+      "ref": "message"
+    },
+    "msg.b131": {
+      "en": "AirDrop (Original RAW)",
+      "zh_TW": "AirDrop（原始 RAW）",
+      "ja": "AirDrop（元のRAW）",
+      "ref": "message"
+    },
+    "msg.b132": {
+      "en": "AirDrop (Original File)",
+      "zh_TW": "AirDrop（原始檔案）",
+      "ja": "AirDrop（元のファイル）",
+      "ref": "message"
+    },
+    "msg.b133": {
+      "en": "Share as JPEG…",
+      "zh_TW": "以 JPEG 分享…",
+      "ja": "JPEGで共有…",
+      "ref": "message"
+    },
+    "msg.b134": {
+      "en": "RAW Processing Error",
+      "zh_TW": "RAW 處理錯誤",
+      "ja": "RAW処理エラー",
+      "ref": "message"
+    },
+    "msg.b135": {
+      "en": "Folder Not Found",
+      "zh_TW": "找不到資料夾",
+      "ja": "フォルダーが見つかりません",
+      "ref": "message"
+    },
+    "msg.b136": {
+      "en": "The folder does not exist:\n{0}",
+      "zh_TW": "資料夾不存在：\n{0}",
+      "ja": "フォルダーが存在しません：\n{0}",
+      "ref": "message"
+    },
+    "msg.b137": {
+      "en": "Cannot read folder contents:\n{0}",
+      "zh_TW": "無法讀取資料夾內容：\n{0}",
+      "ja": "フォルダーの内容を読み取れません：\n{0}",
+      "ref": "message"
+    },
+    "msg.b138": {
+      "en": "Folder Scan Error",
+      "zh_TW": "資料夾掃描錯誤",
+      "ja": "フォルダーのスキャンエラー",
+      "ref": "message"
+    },
+    "msg.b139": {
+      "en": "Gallery Update Error",
+      "zh_TW": "圖庫更新錯誤",
+      "ja": "ギャラリーの更新エラー",
+      "ref": "message"
+    },
+    "msg.b140": {
+      "en": "Error updating gallery view:\n{0}",
+      "zh_TW": "更新圖庫檢視時發生錯誤：\n{0}",
+      "ja": "ギャラリー表示の更新エラー：\n{0}",
+      "ref": "message"
+    },
+    "msg.b141": {
+      "en": "Downloading AI denoise model…",
+      "zh_TW": "正在下載 AI 降噪模型…",
+      "ja": "AIノイズ除去モデルをダウンロード中…",
+      "ref": "message"
+    },
+    "msg.b142": {
+      "en": "Moving photos… {0}/{1}",
+      "zh_TW": "正在移動照片… {0}/{1}",
+      "ja": "写真を移動中… {0}/{1}",
+      "ref": "message"
+    },
+    "msg.b143": {
+      "en": "Compare burst group (C) · Share · Delete/Down",
+      "zh_TW": "比較連拍群組（C）· 分享 · Delete／Down",
+      "ja": "連写グループを比較（C）· 共有 · Delete / Down",
+      "ref": "message"
+    },
+    "msg.b144": {
+      "en": "Compare selection (C) · Share · Delete/Down",
+      "zh_TW": "比較所選（C）· 分享 · Delete／Down",
+      "ja": "選択した写真を比較（C）· 共有 · Delete / Down",
+      "ref": "message"
+    },
+    "msg.b145": {
+      "en": "Updated bookmarks ({0} added, {1} removed)",
+      "zh_TW": "已更新書籤（新增 {0}，移除 {1}）",
+      "ja": "ブックマークを更新しました（追加{0}、解除{1}）",
+      "ref": "message"
+    },
+    "msg.b146": {
+      "en": "No bookmarks changed",
+      "zh_TW": "書籤沒有變更",
+      "ja": "ブックマークに変更はありません",
+      "ref": "message"
+    },
+    "msg.b147": {
+      "en": "No matching {0}",
+      "zh_TW": "沒有符合的{0}",
+      "ja": "一致する{0}がありません",
+      "ref": "message"
+    },
+    "msg.b148": {
+      "en": "Could not load image file.",
+      "zh_TW": "無法載入照片檔案。",
+      "ja": "写真ファイルを読み込めませんでした。",
+      "ref": "message"
+    },
+    "msg.b149": {
+      "en": "Subject {0}",
+      "zh_TW": "主體 {0}",
+      "ja": "被写体 {0}",
+      "ref": "message"
+    },
+    "msg.b150": {
+      "en": "Export failed",
+      "zh_TW": "匯出失敗",
+      "ja": "書き出しに失敗しました",
+      "ref": "message"
+    },
+    "msg.b151": {
+      "en": "Merged at half resolution: {0} frames at {1}x{2} would need about {3} GB and only {4} GB is free.",
+      "zh_TW": "已以一半解析度合併：{0} 張 {1}x{2} 的照片約需 {3} GB，但只有 {4} GB 可用。",
+      "ja": "半分の解像度で合成しました：{1}x{2}の写真{0}枚には約{3} GB必要ですが、空きは{4} GBです。",
+      "ref": "message"
+    },
+    "msg.b152": {
+      "en": "Stitching failed",
+      "zh_TW": "接合失敗",
+      "ja": "合成に失敗しました",
+      "ref": "message"
+    },
+    "msg.b153": {
+      "en": "The merge produced an almost empty image (alignment failed). Check that the photos overlap.",
+      "zh_TW": "合併結果幾乎是空白（對齊失敗）。請確認照片有重疊。",
+      "ja": "合成結果がほぼ空白でした（位置合わせに失敗）。写真が重なっているか確認してください。",
+      "ref": "message"
+    },
+    "msg.b154": {
+      "en": "Folder Access Error",
+      "zh_TW": "資料夾存取錯誤",
+      "ja": "フォルダーのアクセスエラー",
+      "ref": "message"
+    },
+    "msg.b155": {
+      "en": "Keywords: {0}{1}",
+      "zh_TW": "關鍵字：{0}{1}",
+      "ja": "キーワード：{0}{1}",
+      "names": "01",
+      "ref": "message"
+    },
+    "msg.b156": {
+      "en": "Applying Tone & Color…",
+      "zh_TW": "正在套用色調與色彩…",
+      "ja": "階調と色を適用中…",
+      "ref": "message"
+    },
+    "msg.b157": {
+      "en": "Saved · masks locked",
+      "zh_TW": "已儲存 · 遮罩鎖定",
+      "ja": "保存済み · マスクはロック中",
+      "ref": "message"
+    },
+    "msg.b158": {
+      "en": "Decoding {0}/{1}",
+      "zh_TW": "正在解碼 {0}/{1}",
+      "ja": "デコード中 {0}/{1}",
+      "ref": "message"
+    },
+    "msg.b159": {
+      "en": "Fusing exposures…",
+      "zh_TW": "正在融合曝光…",
+      "ja": "露出を合成中…",
+      "ref": "message"
+    },
+    "msg.b160": {
+      "en": "Finalizing HDR merge…",
+      "zh_TW": "正在完成 HDR 合併…",
+      "ja": "HDR合成を仕上げ中…",
+      "ref": "message"
+    },
+    "msg.b161": {
+      "en": "Not enough memory for this merge. Try fewer photos.",
+      "zh_TW": "記憶體不足以完成合併。請減少照片張數。",
+      "ja": "この合成にはメモリが足りません。枚数を減らしてください。",
+      "ref": "message"
+    },
+    "msg.b162": {
+      "en": "Merge storage error: {0}",
+      "zh_TW": "合併儲存錯誤：{0}",
+      "ja": "合成の保存領域エラー：{0}",
+      "ref": "message"
+    },
+    "msg.b163": {
+      "en": "Upscaling (AI)…",
+      "zh_TW": "正在放大（AI）…",
+      "ja": "超解像処理中（AI）…",
+      "ref": "message"
+    },
+    "msg.b164": {
+      "en": "{0} already labeled by “{1}” used the old settings.",
+      "zh_TW": "{0} 已由「{1}」標記，使用的是舊設定。",
+      "ja": "{0}は「{1}」の以前の設定でラベル付けされています。",
+      "names": "1",
+      "ref": "message"
+    },
+    "msg.b165": {
+      "en": "Clear those labels, in every folder, and relabel the open folder now?",
+      "zh_TW": "要清除所有資料夾中的這些標籤，並立即重新標記目前開啟的資料夾嗎？",
+      "ja": "すべてのフォルダーのこれらのラベルを消去し、開いているフォルダーのラベルを今すぐ付け直しますか？",
+      "ref": "message"
+    },
+    "msg.b166": {
+      "en": "Clear those labels, in every folder?",
+      "zh_TW": "要清除所有資料夾中的這些標籤嗎？",
+      "ja": "すべてのフォルダーのこれらのラベルを消去しますか？",
+      "ref": "message"
+    },
+    "msg.b167": {
+      "en": "No matches — this build supports metadata filters only (e.g. camera:sony iso<800 city:tokyo).",
+      "zh_TW": "沒有符合項目 — 此版本只支援中繼資料篩選（例如 camera:sony iso<800 city:東京）。",
+      "ja": "一致なし — このバージョンはメタデータの絞り込みのみ対応しています（例：camera:sony iso<800 city:東京）。",
+      "ref": "message"
+    },
+    "msg.b168": {
+      "en": "Aligning handheld exposures…",
+      "zh_TW": "正在對齊手持拍攝的照片…",
+      "ja": "手持ち撮影の写真を位置合わせ中…",
+      "ref": "message"
+    },
+    "msg.b169": {
+      "en": "{0} was created, with:",
+      "zh_TW": "已建立 {0}，備註如下：",
+      "ja": "{0}を作成しました。注意事項：",
+      "ref": "message"
+    },
+    "msg.b170": {
+      "en": "Error processing RAW image: {0}",
+      "zh_TW": "處理 RAW 照片時發生錯誤：{0}",
+      "ja": "RAW写真の処理エラー：{0}",
+      "ref": "message"
+    },
+    "msg.b171": {
+      "en": "Encoding {0}…",
+      "zh_TW": "正在編碼 {0}…",
+      "ja": "{0}をエンコード中…",
+      "ref": "message"
+    },
+    "msg.b172": {
+      "en": "Semantic backend unavailable: {0}",
+      "zh_TW": "無法使用語意搜尋功能：{0}",
+      "ja": "セマンティック検索機能を使えません：{0}",
+      "ref": "message"
+    },
+    "msg.b173": {
+      "en": "Noise stack temporary storage failed: {0}",
+      "zh_TW": "降噪疊加的暫存空間錯誤：{0}",
+      "ja": "ノイズ低減スタックの一時保存エラー：{0}",
+      "ref": "message"
+    },
+    "msg.b174": {
+      "en": "Only .cube, .3dl, HaldCLUT .png and .xmp files can be added here — ignored: {0}{1}",
+      "zh_TW": "這裡只能加入 .cube、.3dl、HaldCLUT .png 與 .xmp 檔案 — 已略過：{0}{1}",
+      "ja": "ここに追加できるのは.cube、.3dl、HaldCLUTの.png、.xmpのみです — 無視しました：{0}{1}",
+      "ref": "message"
+    },
+    "msg.b175": {
+      "en": "Subject — instant 1-click foreground subject separation (Apple Vision).\n\nFinds foreground subjects in ~25 ms with zero model download. It returns ONE mask — when multiple subjects are detected, a picker lets you mask all of them together or choose a single subject. Includes live Smart Refine (Edge Snap + Depth / Color / Luminance). To pick a specific object by clicking, use Smart Object.",
+      "zh_TW": "主體 — 一鍵分離前景主體（Apple Vision）。\n\n約 25 毫秒即可找出前景主體，無需下載模型。會產生一個遮罩；偵測到多個主體時，可選擇全部一起或只選其中一個。內含即時智慧修邊（邊緣貼齊＋景深／色彩／亮度）。若要點選特定物件，請使用智慧物件。",
+      "ja": "被写体 — 1クリックで前景の被写体を分離します（Apple Vision）。\n\n約25ミリ秒で検出し、モデルのダウンロードは不要です。作成されるマスクは1つで、複数の被写体が見つかった場合はすべてか1つを選べます。スマート調整（エッジスナップ＋深度／カラー／輝度）も使えます。特定のものをクリックで選ぶには、スマート被写体を使ってください。",
+      "ref": "message"
+    },
+    "msg.b176": {
+      "en": "Only the {0} masks shown will remain. {1} mask(s) that did not load will be removed from this photo the next time you save.",
+      "zh_TW": "只會保留目前顯示的 {0} 個遮罩。未載入的 {1} 個遮罩會在下次儲存時從這張照片移除。",
+      "ja": "表示中の{0}個のマスクだけが残ります。読み込まれなかった{1}個のマスクは、次に保存するときにこの写真から削除されます。",
+      "ref": "message"
+    },
+    "msg.b177": {
+      "en": "Only the {0} masks shown will remain on the next save.",
+      "zh_TW": "下次儲存時只會保留目前顯示的 {0} 個遮罩。",
+      "ja": "次に保存するときは、表示中の{0}個のマスクだけが残ります。",
+      "ref": "message"
+    },
+    "msg.b178": {
+      "en": "Overlay colour",
+      "zh_TW": "遮罩顯示顏色",
+      "ja": "オーバーレイの色",
+      "ref": "message"
+    },
+    "msg.b180": {
+      "en": "“{0}” already exists",
+      "zh_TW": "「{0}」已存在",
+      "ja": "「{0}」はすでにあります",
+      "names": "0",
+      "ref": "message"
+    },
+    "msg.b181": {
+      "en": "Heal always inpaints at full strength — only Brush Size and Brush Flow apply. Effect Strength is for Dodge/Burn.",
+      "zh_TW": "修補一律以完整強度進行 — 只有筆刷大小與流量有效。效果強度用於加亮／加深。",
+      "ja": "修復は常に最大の強さで行われます — 有効なのはブラシサイズとフローのみです。効果の強さは覆い焼き／焼き込み用です。",
+      "ref": "message"
+    },
+    "msg.b185": {
+      "en": "As Shot ({0}K)",
+      "zh_TW": "原照設定（{0}K）",
+      "ja": "撮影時の設定（{0}K）",
+      "ref": "message"
+    },
+    "msg.b187": {
+      "en": "Camera (EXIF): unknown — DPReview will open a generic studio/cameras page.",
+      "zh_TW": "相機（EXIF）：不明 — DPReview 會開啟一般的棚拍／相機頁面。",
+      "ja": "カメラ（EXIF）：不明 — DPReviewの一般的なスタジオ／カメラページを開きます。",
+      "ref": "message"
+    },
+    "msg.b188": {
+      "en": "Camera (EXIF): {0}{1}",
+      "zh_TW": "相機（EXIF）：{0}{1}",
+      "ja": "カメラ（EXIF）：{0}{1}",
+      "ref": "message"
+    },
+    "msg.b189": {
+      "en": "Camera Calibration Complete",
+      "zh_TW": "相機校正完成",
+      "ja": "カメラの校正が完了",
+      "ref": "message"
+    },
+    "msg.b190": {
+      "en": "Successfully calibrated and saved color profile for {0} {1}.\n\nAll future photos from this camera model will automatically receive this calibrated baseline color science without needing manual XMP or 3D LUT exports.",
+      "zh_TW": "已成功校正並儲存 {0} {1} 的色彩描述檔。\n\n之後這款相機的所有照片都會自動套用此校正基準，不需手動匯出 XMP 或 3D LUT。",
+      "ja": "{0} {1}のカラープロファイルを校正して保存しました。\n\n今後このカメラの写真には校正済みの基準色が自動で適用され、XMPや3D LUTを手動で書き出す必要はありません。",
+      "ref": "message"
+    },
+    "msg.b191": {
+      "en": "⚠️ LibRaw has a factory colour profile for this camera. Calibrating overrides it for every photo from this body that has no XMP sidecar — you can remove it later from the Adjust panel.",
+      "zh_TW": "⚠️ LibRaw 已有這台相機的原廠色彩描述檔。校正後，這台相機所有沒有 XMP 附屬檔的照片都會改用校正結果 — 之後可從調整面板移除。",
+      "ja": "⚠️ LibRawにはこのカメラの標準カラープロファイルがあります。校正すると、XMPサイドカーのないこのカメラの写真すべてに優先して適用されます — あとで調整パネルから削除できます。",
+      "ref": "message"
+    },
+    "msg.b192": {
+      "en": "This camera has no factory colour profile in LibRaw, so it currently decodes with generic colour. Calibration should noticeably improve it.",
+      "zh_TW": "LibRaw 沒有這台相機的原廠色彩描述檔，目前以通用色彩解碼。校正後應有明顯改善。",
+      "ja": "LibRawにこのカメラの標準カラープロファイルがないため、現在は汎用の色でデコードしています。校正すると目に見えて改善するはずです。",
+      "ref": "message"
+    },
+    "msg.b193": {
+      "en": "Could not open file",
+      "zh_TW": "無法開啟檔案",
+      "ja": "ファイルを開けませんでした",
+      "ref": "message"
+    },
+    "msg.b194": {
+      "en": "Could not decode {0} as a calibration image.",
+      "zh_TW": "無法將 {0} 解碼為校正用照片。",
+      "ja": "{0}を校正用の写真としてデコードできませんでした。",
+      "ref": "message"
+    },
+    "msg.b195": {
+      "en": "Auto-Detect Chart",
+      "zh_TW": "自動偵測色卡",
+      "ja": "チャートを自動検出",
+      "ref": "message"
+    },
+    "msg.b196": {
+      "en": "OpenCV could not auto-locate the ColorChecker chart. Please manually drag the 4 corner handles over the chart.\n\nAuto-detection is most reliable on an evenly lit, square-on chart. Use “Find a DPReview sample” to search DPReview, download a studio/sample file yourself, then choose it with “Use my own file”.",
+      "zh_TW": "OpenCV 無法自動找到 ColorChecker 色卡。請手動將 4 個角落控制點拖到色卡上。\n\n色卡受光均勻且正對鏡頭時，自動偵測最可靠。可用「尋找 DPReview 範例」搜尋 DPReview，自行下載棚拍／範例檔案，再用「使用自己的檔案」選取。",
+      "ja": "OpenCVでColorCheckerチャートを自動検出できませんでした。4隅のハンドルを手動でチャートに合わせてください。\n\n均一に照明され、正面から撮影したチャートで最も確実に検出できます。「DPReviewのサンプルを探す」で検索してファイルをダウンロードし、「自分のファイルを使う」で選択してください。",
+      "ref": "message"
+    },
+    "msg.b197": {
+      "en": "No calibration image",
+      "zh_TW": "沒有校正用照片",
+      "ja": "校正用の写真がありません",
+      "ref": "message"
+    },
+    "msg.b198": {
+      "en": "Choose a ColorChecker / studio-scene file, or find a DPReview sample and upload it here.",
+      "zh_TW": "選擇 ColorChecker／棚拍檔案，或尋找 DPReview 範例後在此載入。",
+      "ja": "ColorChecker / スタジオ撮影のファイルを選ぶか、DPReviewのサンプルを探してここに読み込んでください。",
+      "ref": "message"
+    },
+    "msg.b199": {
+      "en": "Color Checker Target Not Detected",
+      "zh_TW": "未偵測到色卡",
+      "ja": "カラーチャートが見つかりません",
+      "ref": "message"
+    },
+    "msg.b200": {
+      "en": "Failed to decode {0}:\n{1}",
+      "zh_TW": "無法解碼 {0}：\n{1}",
+      "ja": "{0}をデコードできませんでした：\n{1}",
+      "ref": "message"
+    },
+    "msg.b201": {
+      "en": "No valid 24-patch ColorChecker chart was detected within the 4 corners.",
+      "zh_TW": "在 4 個角落範圍內未偵測到有效的 24 色 ColorChecker 色卡。",
+      "ja": "4隅の範囲内に有効な24色のColorCheckerチャートが見つかりませんでした。",
+      "ref": "message"
+    },
+    "msg.b202": {
+      "en": "{0} group(s) in {1} photos",
+      "zh_TW": "{1} 張照片中有 {0} 組重複",
+      "ja": "{1}枚の写真の中に{0}グループ",
+      "ref": "message"
+    },
+    "msg.b203": {
+      "en": "{0} — {1} files",
+      "zh_TW": "{0} — {1} 個檔案",
+      "ja": "{0} — {1}個のファイル",
+      "ref": "message"
+    },
+    "msg.b204": {
+      "en": "Failed: {0}",
+      "zh_TW": "失敗：{0}",
+      "ja": "失敗：{0}",
+      "ref": "message"
+    },
+    "msg.b205": {
+      "en": "Start export",
+      "zh_TW": "開始匯出",
+      "ja": "書き出しを開始",
+      "ref": "message"
+    },
+    "msg.b207": {
+      "en": "Color Overlay on B&W",
+      "zh_TW": "在黑白照片上顯示色彩遮罩",
+      "ja": "白黒写真にカラーで重ねる",
+      "ref": "message"
+    },
+    "msg.b209": {
+      "en": "Standard Panorama Stitching",
+      "zh_TW": "標準全景接合",
+      "ja": "標準パノラマ合成",
+      "ref": "message"
+    },
+    "msg.b210": {
+      "en": "HDR Exposure Fusion & Weight Tuning",
+      "zh_TW": "HDR 曝光融合與權重調整",
+      "ja": "HDR露出合成と重みの調整",
+      "ref": "message"
+    },
+    "msg.b211": {
+      "en": "Panorama HDR Merge",
+      "zh_TW": "全景 HDR 合併",
+      "ja": "パノラマHDR合成",
+      "ref": "message"
+    },
+    "msg.b212": {
+      "en": "Focus Stacking (All-in-Focus Merge)",
+      "zh_TW": "對焦疊加（全景深合併）",
+      "ja": "フォーカス合成（全面ピント）",
+      "ref": "message"
+    },
+    "msg.b213": {
+      "en": "Highlights (from the darker frames):",
+      "zh_TW": "高光（來自較暗的照片）：",
+      "ja": "ハイライト（暗い写真から）：",
+      "ref": "message"
+    },
+    "msg.b214": {
+      "en": "Shadows (from the brighter frames):",
+      "zh_TW": "陰影（來自較亮的照片）：",
+      "ja": "シャドウ（明るい写真から）：",
+      "ref": "message"
+    },
+    "msg.b215": {
+      "en": "Auto-crop the alignment border",
+      "zh_TW": "自動裁去對齊後的邊緣",
+      "ja": "位置合わせで生じた縁を自動で切り抜く",
+      "ref": "message"
+    },
+    "msg.b216": {
+      "en": "Auto-crop warped black borders",
+      "zh_TW": "自動裁去變形產生的黑邊",
+      "ja": "変形で生じた黒い縁を自動で切り抜く",
+      "ref": "message"
+    },
+    "msg.b217": {
+      "en": "Stitch & Merge",
+      "zh_TW": "接合並合併",
+      "ja": "つなげて合成",
+      "ref": "message"
+    },
+    "msg.b218": {
+      "en": "Auto-align frames for focus breathing (ECC affine)",
+      "zh_TW": "自動對齊以補償對焦呼吸（ECC 仿射）",
+      "ja": "フォーカスブリージングを自動で位置合わせ（ECCアフィン）",
+      "ref": "message"
+    },
+    "msg.b219": {
+      "en": "Auto-align handheld exposures (MTB + rotation)",
+      "zh_TW": "自動對齊手持拍攝的照片（MTB＋旋轉）",
+      "ja": "手持ち撮影の写真を自動で位置合わせ（MTB＋回転）",
+      "ref": "message"
+    },
+    "msg.b220": {
+      "en": "{0} focus point{1} set. ",
+      "zh_TW": "已設定 {0} 個對焦點。",
+      "ja": "フォーカスポイントを{0}個設定しました。",
+      "ref": "message"
+    },
+    "msg.b221": {
+      "en": "Comma-separated keywords, saved to XMP dc:subject",
+      "zh_TW": "以逗號分隔的關鍵字，存入 XMP dc:subject",
+      "ja": "キーワードをカンマ区切りで入力（XMP dc:subjectに保存）",
+      "ref": "message"
+    },
+    "msg.b222": {
+      "en": "Download failed.",
+      "zh_TW": "下載失敗。",
+      "ja": "ダウンロードに失敗しました。",
+      "ref": "message"
+    },
+    "msg.b223": {
+      "en": "{0}\n({1} photo{2})",
+      "zh_TW": "{0}\n（{1} 張照片）",
+      "ja": "{0}\n（{1}枚）",
+      "ref": "message"
+    },
+    "msg.b224": {
+      "en": "Display name",
+      "zh_TW": "顯示名稱",
+      "ja": "表示名",
+      "ref": "message"
+    },
+    "msg.b225": {
+      "en": "Input size",
+      "zh_TW": "輸入尺寸",
+      "ja": "入力サイズ",
+      "ref": "message"
+    },
+    "msg.b226": {
+      "en": "Resize mode",
+      "zh_TW": "縮放方式",
+      "ja": "リサイズ方法",
+      "ref": "message"
+    },
+    "msg.b227": {
+      "en": "Min confidence",
+      "zh_TW": "最低信心值",
+      "ja": "最小の信頼度",
+      "ref": "message"
+    },
+    "msg.b228": {
+      "en": "Min subject size",
+      "zh_TW": "主體最小尺寸",
+      "ja": "被写体の最小サイズ",
+      "ref": "message"
+    },
+    "msg.b229": {
+      "en": "Resize mode set from the model's config.",
+      "zh_TW": "縮放方式已依模型設定檔設定。",
+      "ja": "リサイズ方法をモデルの設定から読み取りました。",
+      "ref": "message"
+    },
+    "msg.b230": {
+      "en": "The model doesn't say how its training images were resized. Pick the matching Resize mode, or accuracy may suffer.",
+      "zh_TW": "模型未註明訓練圖片的縮放方式。請選擇相符的縮放方式，否則準確度可能下降。",
+      "ja": "学習画像のリサイズ方法がモデルに書かれていません。合う方法を選ばないと精度が下がることがあります。",
+      "ref": "message"
+    },
+    "msg.b231": {
+      "en": "Thumbnail & Preview Disk Cache: …",
+      "zh_TW": "縮圖與預覽磁碟快取：…",
+      "ja": "サムネイルとプレビューのディスクキャッシュ：…",
+      "ref": "message"
+    },
+    "msg.b232": {
+      "en": "Map Tile Cache: …",
+      "zh_TW": "地圖圖磚快取：…",
+      "ja": "地図タイルのキャッシュ：…",
+      "ref": "message"
+    },
+    "msg.b233": {
+      "en": "People & Face Database: …",
+      "zh_TW": "人物與臉孔資料庫：…",
+      "ja": "人物と顔のデータベース：…",
+      "ref": "message"
+    },
+    "msg.b234": {
+      "en": "Model source",
+      "zh_TW": "模型來源",
+      "ja": "モデルの場所",
+      "ref": "message"
+    },
+    "msg.b235": {
+      "en": "Labels file",
+      "zh_TW": "標籤檔案",
+      "ja": "ラベルファイル",
+      "ref": "message"
+    },
+    "msg.b236": {
+      "en": "Model info",
+      "zh_TW": "模型資訊",
+      "ja": "モデル情報",
+      "ref": "message"
+    },
+    "msg.b237": {
+      "en": "Repaired for {0} file types.",
+      "zh_TW": "已修復 {0} 種檔案類型。",
+      "ja": "{0}種類のファイルを修復しました。",
+      "ref": "message"
+    },
+    "msg.b238": {
+      "en": "Listed in Open with. To make it the default, use Windows Settings > Apps > Default apps.",
+      "zh_TW": "已列在「開啟檔案」清單中。若要設為預設，請到 Windows 設定 > 應用程式 > 預設應用程式。",
+      "ja": "「プログラムから開く」に登録されています。既定にするには、Windowsの設定 > アプリ > 既定のアプリを使ってください。",
+      "ref": "message"
+    },
+    "msg.b239": {
+      "en": "Not listed in Open with (the installer adds it). Your default app is not changed.",
+      "zh_TW": "未列在「開啟檔案」清單中（安裝程式會加入）。您的預設程式不會變更。",
+      "ja": "「プログラムから開く」に登録されていません（インストーラーが追加します）。既定のアプリは変わりません。",
+      "ref": "message"
+    },
+    "msg.b240": {
+      "en": "Description for this photo",
+      "zh_TW": "這張照片的描述",
+      "ja": "この写真の説明",
+      "ref": "message"
+    },
+    "msg.b241": {
+      "en": "Save on this photo",
+      "zh_TW": "儲存到這張照片",
+      "ja": "この写真に保存",
+      "ref": "message"
+    },
+    "msg.b242": {
+      "en": "Description for this group",
+      "zh_TW": "這組照片的描述",
+      "ja": "このグループの説明",
+      "ref": "message"
+    },
+    "msg.b243": {
+      "en": "Save on these photos",
+      "zh_TW": "儲存到這些照片",
+      "ja": "これらの写真に保存",
+      "ref": "message"
+    },
+    "msg.b244": {
+      "en": "{0}  ·  plus {1} more",
+      "zh_TW": "{0}  ·  另外 {1} 張",
+      "ja": "{0}  ·  ほか{1}枚",
+      "ref": "message"
+    },
+    "msg.b245": {
+      "en": "Already saved on some photos:\n",
+      "zh_TW": "部分照片已儲存的描述：\n",
+      "ja": "一部の写真に保存済みの説明：\n",
+      "ref": "message"
+    },
+    "msg.b246": {
+      "en": "Copy the selected photo's edit settings (add Shift to choose which)",
+      "zh_TW": "複製所選照片的編輯設定（加按 Shift 可選擇項目）",
+      "ja": "選択した写真の編集設定をコピー（Shiftを加えると項目を選択）",
+      "ref": "message"
+    },
+    "msg.b247": {
+      "en": "Paste them onto every selected photo (Ctrl / ⌘ + Z takes it back)",
+      "zh_TW": "貼到所有選取的照片（Ctrl／⌘ + Z 可還原）",
+      "ja": "選択したすべての写真に貼り付け（Ctrl / ⌘ + Zで取り消し）",
+      "ref": "message"
+    },
+    "msg.b248": {
+      "en": "Double-click a slider",
+      "zh_TW": "按兩下滑桿",
+      "ja": "スライダーをダブルクリック",
+      "ref": "message"
+    },
+    "msg.b249": {
+      "en": "Reset it (its name works too)",
+      "zh_TW": "重設（按兩下名稱也可以）",
+      "ja": "リセット（名前のダブルクリックでも可）",
+      "ref": "message"
+    },
+    "msg.b250": {
+      "en": "Drag in the histogram",
+      "zh_TW": "在直方圖中拖曳",
+      "ja": "ヒストグラム内をドラッグ",
+      "ref": "message"
+    },
+    "msg.b251": {
+      "en": "Adjust that tone range: Blacks, Shadows, Exposure, Highlights, Whites",
+      "zh_TW": "調整該色調範圍：黑色、陰影、曝光、高光、白色",
+      "ja": "その階調を調整：黒レベル、シャドウ、露光量、ハイライト、白レベル",
+      "ref": "message"
+    },
+    "msg.b252": {
+      "en": "Copy / paste edit settings (Shift + C chooses which)",
+      "zh_TW": "複製／貼上編輯設定（Shift + C 可選擇項目）",
+      "ja": "編集設定のコピー / 貼り付け（Shift + Cで項目を選択）",
+      "ref": "message"
+    },
+    "msg.b253": {
+      "en": "Fit to window ↔ 100% · hold and drag to pan while cropping or painting",
+      "zh_TW": "符合視窗 ↔ 100% · 裁切或塗抹時按住並拖曳可平移",
+      "ja": "全体表示 ↔ 100% · 切り抜きや塗りの最中は押しながらドラッグで移動",
+      "ref": "message"
+    },
+    "msg.b254": {
+      "en": "Point at a look",
+      "zh_TW": "指向一個外觀",
+      "ja": "ルックにポインターを合わせる",
+      "ref": "message"
+    },
+    "msg.b255": {
+      "en": "While cropping: turn the crop on its side (3:2 ↔ 2:3)",
+      "zh_TW": "裁切時：將裁切框轉向（3:2 ↔ 2:3）",
+      "ja": "切り抜き中：枠の縦横を切り替え（3:2 ↔ 2:3）",
+      "ref": "message"
+    },
+    "msg.b256": {
+      "en": "Version {0}",
+      "zh_TW": "版本 {0}",
+      "ja": "バージョン {0}",
+      "ref": "message"
+    },
+    "msg.b257": {
+      "en": "RAW processing failed due to LibRaw compatibility issue.\n\nThis is a known issue with LibRaw 0.21.3 and certain NEF files.\nTry using a different RAW processor or contact the developer for updates.\n\nOriginal error: {0}",
+      "zh_TW": "因 LibRaw 相容性問題，RAW 處理失敗。\n\n這是 LibRaw 0.21.3 處理某些 NEF 檔案的已知問題。\n請改用其他 RAW 軟體，或聯絡開發者取得更新。\n\n原始錯誤：{0}",
+      "ja": "LibRawの互換性の問題でRAWを処理できませんでした。\n\nLibRaw 0.21.3と一部のNEFファイルで起きる既知の問題です。\n別のRAW現像ソフトを使うか、開発者に更新についてお問い合わせください。\n\n元のエラー：{0}",
+      "ref": "message"
+    },
+    "msg.b258": {
+      "en": "Reading metadata...",
+      "zh_TW": "正在讀取中繼資料…",
+      "ja": "メタデータを読み込み中…",
+      "ref": "message"
+    },
+    "msg.b259": {
+      "en": "This RAW file format may not be supported by your LibRaw version.\n\nOriginal error: {0}",
+      "zh_TW": "您的 LibRaw 版本可能不支援此 RAW 格式。\n\n原始錯誤：{0}",
+      "ja": "お使いのLibRawがこのRAW形式に対応していない可能性があります。\n\n元のエラー：{0}",
+      "ref": "message"
+    },
+    "msg.b260": {
+      "en": "Cannot read the file. It may be corrupted or in use by another program.\n\nOriginal error: {0}",
+      "zh_TW": "無法讀取檔案。檔案可能已損壞，或正被其他程式使用。\n\n原始錯誤：{0}",
+      "ja": "ファイルを読み取れません。破損しているか、別のプログラムが使用中の可能性があります。\n\n元のエラー：{0}",
+      "ref": "message"
+    },
+    "msg.b261": {
+      "en": "Failed to open RAW file: {0}",
+      "zh_TW": "無法開啟 RAW 檔案：{0}",
+      "ja": "RAWファイルを開けませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.b262": {
+      "en": "Not enough memory to process this large RAW file.\n\nOriginal error: {0}",
+      "zh_TW": "記憶體不足以處理這個大型 RAW 檔案。\n\n原始錯誤：{0}",
+      "ja": "この大きなRAWファイルを処理するメモリが足りません。\n\n元のエラー：{0}",
+      "ref": "message"
+    },
+    "msg.b263": {
+      "en": "Processing RAW image...",
+      "zh_TW": "正在處理 RAW 照片…",
+      "ja": "RAW写真を処理中…",
+      "ref": "message"
+    },
+    "msg.b264": {
+      "en": "Processing complete",
+      "zh_TW": "處理完成",
+      "ja": "処理が完了しました",
+      "ref": "message"
+    },
+    "msg.b265": {
+      "en": "Memory error processing RAW file:\n{0}\n\nTry:\n- Closing other applications\n- Processing smaller images\n- Restarting the application",
+      "zh_TW": "處理 RAW 檔案時記憶體不足：\n{0}\n\n請嘗試：\n- 關閉其他應用程式\n- 處理較小的照片\n- 重新啟動應用程式",
+      "ja": "RAWファイルの処理中にメモリが不足しました：\n{0}\n\n次をお試しください：\n- ほかのアプリを終了する\n- 小さい写真を処理する\n- アプリを再起動する",
+      "ref": "message"
+    },
+    "msg.b266": {
+      "en": "Extracting preview...",
+      "zh_TW": "正在擷取預覽…",
+      "ja": "プレビューを取り出し中…",
+      "ref": "message"
+    },
+    "msg.b267": {
+      "en": "Failed to process RAW file: {0}",
+      "zh_TW": "無法處理 RAW 檔案：{0}",
+      "ja": "RAWファイルを処理できませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.b268": {
+      "en": "Invalid Folder",
+      "zh_TW": "無效的資料夾",
+      "ja": "無効なフォルダー",
+      "ref": "message"
+    },
+    "msg.b269": {
+      "en": "No folder path provided",
+      "zh_TW": "未提供資料夾路徑",
+      "ja": "フォルダーのパスが指定されていません",
+      "ref": "message"
+    },
+    "msg.b270": {
+      "en": "Invalid Path",
+      "zh_TW": "無效的路徑",
+      "ja": "無効なパス",
+      "ref": "message"
+    },
+    "msg.b271": {
+      "en": "The path is not a folder:\n{0}",
+      "zh_TW": "此路徑不是資料夾：\n{0}",
+      "ja": "このパスはフォルダーではありません：\n{0}",
+      "ref": "message"
+    },
+    "msg.b272": {
+      "en": "Folder Load Error",
+      "zh_TW": "資料夾載入錯誤",
+      "ja": "フォルダーの読み込みエラー",
+      "ref": "message"
+    },
+    "msg.b273": {
+      "en": "Unexpected error loading folder:\n{0}",
+      "zh_TW": "載入資料夾時發生未預期的錯誤：\n{0}",
+      "ja": "フォルダーの読み込み中に予期しないエラーが発生しました：\n{0}",
+      "ref": "message"
+    },
+    "msg.b274": {
+      "en": "Loading recovery preview…",
+      "zh_TW": "正在載入復原預覽…",
+      "ja": "リカバリープレビューを読み込み中…",
+      "ref": "message"
+    },
+    "msg.b275": {
+      "en": "Recovery preview",
+      "zh_TW": "復原預覽",
+      "ja": "リカバリープレビュー",
+      "ref": "message"
+    },
+    "msg.b276": {
+      "en": "{0} · Reconstruct, not HS sliders · fit only · P to exit",
+      "zh_TW": "{0} · 重建，非高光／陰影滑桿 · 只能符合視窗 · 按 P 離開",
+      "ja": "{0} · 復元（ハイライト／シャドウのスライダーではありません）· 全体表示のみ · Pで終了",
+      "ref": "message"
+    },
+    "msg.b277": {
+      "en": "Refining alignment {0}…",
+      "zh_TW": "正在微調對齊 {0}…",
+      "ja": "位置合わせを微調整中 {0}…",
+      "ref": "message"
+    },
+    "msg.b278": {
+      "en": "Focus stacking needs at least 2 photos.",
+      "zh_TW": "對焦疊加至少需要 2 張照片。",
+      "ja": "フォーカス合成には2枚以上の写真が必要です。",
+      "ref": "message"
+    },
+    "msg.b279": {
+      "en": "Measuring sharpness…",
+      "zh_TW": "正在測量銳利度…",
+      "ja": "シャープネスを測定中…",
+      "ref": "message"
+    },
+    "msg.b280": {
+      "en": "Blending sharpest regions…",
+      "zh_TW": "正在融合最銳利的區域…",
+      "ja": "もっともシャープな部分を合成中…",
+      "ref": "message"
+    },
+    "msg.b281": {
+      "en": "Focus stack complete",
+      "zh_TW": "對焦疊加完成",
+      "ja": "フォーカス合成が完了しました",
+      "ref": "message"
+    },
+    "msg.b282": {
+      "en": "Aligning frame {0}…",
+      "zh_TW": "正在對齊照片 {0}…",
+      "ja": "写真を位置合わせ中 {0}…",
+      "ref": "message"
+    },
+    "msg.b283": {
+      "en": "Focus stacking failed: {0}",
+      "zh_TW": "對焦疊加失敗：{0}",
+      "ja": "フォーカス合成に失敗しました：{0}",
+      "ref": "message"
+    },
+    "msg.b284": {
+      "en": "Aligning frame {0}/{1}…",
+      "zh_TW": "正在對齊照片 {0}/{1}…",
+      "ja": "写真を位置合わせ中 {0}/{1}…",
+      "ref": "message"
+    },
+    "msg.c00": {
+      "en": "Ingest cancelled",
+      "zh_TW": "匯入已取消",
+      "ja": "読み込みをキャンセルしました",
+      "ref": "message"
+    },
+    "msg.c01": {
+      "en": "Renamed: {0} (a different photo with the same name was already there)",
+      "zh_TW": "已重新命名：{0}（已有同名的不同照片）",
+      "ja": "名前を変更：{0}（同じ名前の別の写真がすでにありました）",
+      "ref": "message"
+    },
+    "msg.c02": {
+      "en": "{0} changed since and left as they are",
+      "zh_TW": "{0} 張之後已變更，維持原樣",
+      "ja": "{0}枚はその後変更されたため、そのままにしました",
+      "ref": "message"
+    },
+    "msg.c03": {
+      "en": "a line is still {0}° off",
+      "zh_TW": "仍有一條線偏差 {0}°",
+      "ja": "まだ{0}°ずれている線があります",
+      "ref": "message"
+    },
+    "msg.c04": {
+      "en": "This cannot be undone from inside RAWviewer.",
+      "zh_TW": "此操作無法在 RAWviewer 中還原。",
+      "ja": "この操作はRAWviewerでは取り消せません。",
+      "ref": "message"
+    },
+    "msg.c05": {
+      "en": "Metadata: {0}",
+      "zh_TW": "中繼資料：{0}",
+      "ja": "メタデータ：{0}",
+      "ref": "message"
+    },
+    "msg.c06": {
+      "en": "Semantic: {0}",
+      "zh_TW": "語意：{0}",
+      "ja": "セマンティック：{0}",
+      "ref": "message"
+    },
+    "msg.c07": {
+      "en": "Face: {0}",
+      "zh_TW": "臉孔：{0}",
+      "ja": "顔：{0}",
+      "ref": "message"
+    },
+    "msg.c08": {
+      "en": "Cancelled",
+      "zh_TW": "已取消",
+      "ja": "キャンセルしました",
+      "ref": "message"
+    },
+    "msg.d00": {
+      "en": "Showing one panel's exposure fusion.",
+      "zh_TW": "目前顯示其中一格的曝光融合。",
+      "ja": "1コマ分の露出合成を表示しています。",
+      "ref": "message"
+    },
+    "msg.d01": {
+      "en": "Preview at reduced size; the merge runs at full resolution.",
+      "zh_TW": "預覽以縮小尺寸顯示；合併時使用完整解析度。",
+      "ja": "プレビューは縮小表示です。合成は元の解像度で行います。",
+      "ref": "message"
+    },
+    "msg.d02": {
+      "en": "Comma-separated keywords, saved to XMP dc:subject on {0} photos.",
+      "zh_TW": "以逗號分隔的關鍵字，存入 {0} 張照片的 XMP dc:subject。",
+      "ja": "キーワードをカンマ区切りで入力（{0}枚の写真のXMP dc:subjectに保存）",
+      "ref": "message"
+    },
+    "msg.d03": {
+      "en": "identical copies take {0} beyond one of each",
+      "zh_TW": "相同的重複檔案多佔 {0}",
+      "ja": "同一ファイルの重複で{0}を余分に使用",
+      "ref": "message"
+    },
+    "msg.d04": {
+      "en": "Near-duplicates need a Smart Search index of these folders",
+      "zh_TW": "尋找相似照片需先為這些資料夾建立智慧搜尋索引",
+      "ja": "類似写真の検索には、これらのフォルダーのスマート検索インデックスが必要です",
+      "ref": "message"
+    },
+    "msg.d05": {
+      "en": "Stopped.",
+      "zh_TW": "已停止。",
+      "ja": "停止しました。",
+      "ref": "message"
+    },
+    "msg.d06": {
+      "en": "Removed.",
+      "zh_TW": "已移除。",
+      "ja": "削除しました。",
+      "ref": "message"
+    },
+    "msg.e00": {
+      "en": "Are you sure you want to delete {0} file{1}?",
+      "zh_TW": "確定要刪除 {0} 個檔案嗎？",
+      "ja": "{0}個のファイルを削除しますか？",
+      "ref": "message"
+    },
+    "msg.e01": {
+      "en": "Are you sure you want to move {0} file{1}?",
+      "zh_TW": "確定要移動 {0} 個檔案嗎？",
+      "ja": "{0}個のファイルを移動しますか？",
+      "ref": "message"
+    },
+    "msg.e02": {
+      "en": "Auto (from preprocessor_config.json / ViT default)",
+      "zh_TW": "自動（依 preprocessor_config.json／ViT 預設）",
+      "ja": "自動（preprocessor_config.json / ViTの既定値）",
+      "ref": "message"
+    },
+    "msg.e03": {
+      "en": "Blinks",
+      "zh_TW": "閉眼",
+      "ja": "目つぶり",
+      "ref": "message"
+    },
+    "msg.e04": {
+      "en": "Bottom left",
+      "zh_TW": "左下",
+      "ja": "左下",
+      "ref": "message"
+    },
+    "msg.e05": {
+      "en": "Bottom right",
+      "zh_TW": "右下",
+      "ja": "右下",
+      "ref": "message"
+    },
+    "msg.e06": {
+      "en": "Top left",
+      "zh_TW": "左上",
+      "ja": "左上",
+      "ref": "message"
+    },
+    "msg.e07": {
+      "en": "Top right",
+      "zh_TW": "右上",
+      "ja": "右上",
+      "ref": "message"
+    },
+    "msg.e08": {
+      "en": "Center crop (cuts off the long sides)",
+      "zh_TW": "置中裁切（裁去長邊兩端）",
+      "ja": "中央を切り抜き（長辺の両端を除く）",
+      "ref": "message"
+    },
+    "msg.e09": {
+      "en": "Letterbox (keep proportions, black bars)",
+      "zh_TW": "加黑邊（維持比例）",
+      "ja": "黒帯を追加（縦横比を維持）",
+      "ref": "message"
+    },
+    "msg.e10": {
+      "en": "Stretch to square (fills the input)",
+      "zh_TW": "拉伸成正方形（填滿輸入）",
+      "ja": "正方形に引き伸ばす（入力いっぱい）",
+      "ref": "message"
+    },
+    "msg.e11": {
+      "en": "ImageNet (mean 0.485/0.456/0.406)",
+      "zh_TW": "ImageNet（平均 0.485/0.456/0.406）",
+      "ja": "ImageNet（平均 0.485/0.456/0.406）",
+      "ref": "message"
+    },
+    "msg.e12": {
+      "en": "Unit range ([0, 1])",
+      "zh_TW": "單位範圍（[0, 1]）",
+      "ja": "単位範囲（[0, 1]）",
+      "ref": "message"
+    },
+    "msg.e13": {
+      "en": "Filename",
+      "zh_TW": "檔名",
+      "ja": "ファイル名",
+      "ref": "message"
+    },
+    "msg.e14": {
+      "en": "Folder",
+      "zh_TW": "資料夾",
+      "ja": "フォルダー",
+      "ref": "message"
+    },
+    "msg.e15": {
+      "en": "Font",
+      "zh_TW": "字型",
+      "ja": "フォント",
+      "ref": "message"
+    },
+    "msg.e16": {
+      "en": "Format",
+      "zh_TW": "格式",
+      "ja": "形式",
+      "ref": "message"
+    },
+    "msg.e17": {
+      "en": "Normalization",
+      "zh_TW": "正規化",
+      "ja": "正規化",
+      "ref": "message"
+    },
+    "msg.e18": {
+      "en": "Pinch",
+      "zh_TW": "雙指縮放",
+      "ja": "ピンチ",
+      "ref": "message"
+    },
+    "msg.e19": {
+      "en": "click",
+      "zh_TW": "按一下",
+      "ja": "クリック",
+      "ref": "message"
+    },
+    "msg.e20": {
+      "en": "Plain",
+      "zh_TW": "一般",
+      "ja": "標準",
+      "ref": "message"
+    },
+    "msg.e21": {
+      "en": "Position",
+      "zh_TW": "位置",
+      "ja": "位置",
+      "ref": "message"
+    },
+    "msg.e22": {
+      "en": "Preprocess",
+      "zh_TW": "前處理",
+      "ja": "前処理",
+      "ref": "message"
+    },
+    "msg.e23": {
+      "en": "Preview it on the photo; click to apply",
+      "zh_TW": "在照片上預覽；按一下套用",
+      "ja": "写真上でプレビュー。クリックで適用",
+      "ref": "message"
+    },
+    "msg.e24": {
+      "en": "Release notes",
+      "zh_TW": "版本資訊",
+      "ja": "リリースノート",
+      "ref": "message"
+    },
+    "msg.e25": {
+      "en": "Remark",
+      "zh_TW": "備註文字",
+      "ja": "コメント",
+      "ref": "message"
+    },
+    "msg.e26": {
+      "en": "Sidecars",
+      "zh_TW": "附屬檔",
+      "ja": "サイドカー",
+      "ref": "message"
+    },
+    "msg.e27": {
+      "en": "Signature",
+      "zh_TW": "簽名",
+      "ja": "署名",
+      "ref": "message"
+    },
+    "msg.e28": {
+      "en": "Trigger",
+      "zh_TW": "執行時機",
+      "ja": "実行のタイミング",
+      "ref": "message"
+    },
+    "msg.e29": {
+      "en": "e.g. keep the neon signs  ·  wedding — don’t oversharpen",
+      "zh_TW": "例如：保留霓虹燈招牌  ·  婚禮 — 不要過度銳化",
+      "ja": "例：ネオンサインを残す  ·  結婚式 — シャープをかけすぎない",
+      "ref": "message"
+    },
+    "msg.e30": {
+      "en": "e.g. this wedding set: stay warm, don’t oversharpen",
+      "zh_TW": "例如：這組婚禮照片：保持暖色，不要過度銳化",
+      "ja": "例：この結婚式の写真：暖かい色味を保ち、シャープをかけすぎない",
+      "ref": "message"
+    },
+    "msg.e32": {
+      "en": "Paint this mask (P) — brush more coverage into the SELECTED mask.\n\nPress P or click this button to arm; press / click again to put the brush away. Click or drag on the photo to paint.\nRepeated strokes build toward full coverage.\nTo start a separate mask instead, use New brush mask under\nCreate new mask.\nSize, Flow, Feather and Edge Assist are under Brush while painting.",
+      "zh_TW": "塗繪此遮罩（P） — 以筆刷擴大所選遮罩的範圍。\n\n按 P 或此按鈕開始；再按一次收起筆刷。在照片上按一下或拖曳即可塗抹。\n重複塗抹會逐漸加深至完全覆蓋。\n若要另建遮罩，請使用「新增遮罩」中的「新增筆刷遮罩」。\n大小、流量、羽化與邊緣輔助位於塗抹時的筆刷區。",
+      "ja": "このマスクを塗る（P） — 選択中のマスクの範囲をブラシで広げます。\n\nPキーかこのボタンで開始し、もう一度押すと終了します。写真をクリックまたはドラッグして塗ります。\n重ねて塗ると、しだいに完全に覆われます。\n別のマスクを作るには、「マスクを作成」の「新しいブラシマスク」を使ってください。\nサイズ、フロー、ぼかし、エッジアシストは、塗っている間ブラシの欄にあります。",
+      "ref": "message"
+    },
+    "msg.f00": {
+      "en": "New brush mask — start a NEW empty mask.\n\nDoes not arm the paint brush — press P (or Paint this mask) to paint coverage into it.\nTo grow a mask you already have, select it and use Paint this mask.",
+      "zh_TW": "新增筆刷遮罩 — 建立一個新的空白遮罩。\n\n不會自動啟用筆刷 — 按 P（或「塗繪此遮罩」）即可開始塗抹。\n若要擴大現有的遮罩，請選取該遮罩並使用「塗繪此遮罩」。",
+      "ja": "新しいブラシマスク — 空のマスクを新しく作成します。\n\nブラシはまだ有効になりません — Pキー（または「このマスクを塗る」）で塗り始めます。\n既存のマスクを広げるには、そのマスクを選んで「このマスクを塗る」を使ってください。",
+      "ref": "message"
+    },
+    "msg.g00": {
+      "en": "Are you sure you want to move '{0}' to the Recycle Bin/Trash?",
+      "zh_TW": "確定要將「{0}」移至資源回收筒／垃圾桶嗎？",
+      "ja": "「{0}」をごみ箱へ移動しますか？",
+      "ref": "message"
+    },
+    "msg.g01": {
+      "en": "Are you sure you want to delete this file?",
+      "zh_TW": "確定要刪除此檔案嗎？",
+      "ja": "このファイルを削除しますか？",
+      "ref": "message"
+    },
+    "msg.g02": {
+      "en": "File: {0}\n\nThis will move the file to the Recycle Bin.",
+      "zh_TW": "檔案：{0}\n\n檔案會移至資源回收筒。",
+      "ja": "ファイル：{0}\n\nファイルはごみ箱へ移動します。",
+      "ref": "message"
+    },
+    "msg.g03": {
+      "en": "Loading image...",
+      "zh_TW": "正在載入照片…",
+      "ja": "写真を読み込み中…",
+      "ref": "message"
+    },
+    "msg.g04": {
+      "en": "Loading gallery...",
+      "zh_TW": "正在載入圖庫…",
+      "ja": "ギャラリーを読み込み中…",
+      "ref": "message"
+    },
+    "msg.g05": {
+      "en": "Loading thumbnail...",
+      "zh_TW": "正在載入縮圖…",
+      "ja": "サムネイルを読み込み中…",
+      "ref": "message"
+    },
+    "msg.g06": {
+      "en": "Loading full resolution...",
+      "zh_TW": "正在載入完整解析度…",
+      "ja": "フル解像度を読み込み中…",
+      "ref": "message"
+    },
+    "msg.g07": {
+      "en": "No matching bookmarked images",
+      "zh_TW": "沒有符合的書籤照片",
+      "ja": "一致するブックマーク済みの写真がありません",
+      "ref": "message"
+    },
+    "msg.g08": {
+      "en": "Decoding {0} (full resolution)",
+      "zh_TW": "正在解碼 {0}（完整解析度）",
+      "ja": "デコード中 {0}（フル解像度）",
+      "ref": "message"
+    },
+    "msg.g09": {
+      "en": "Rate 0–5; Ctrl/Cmd+click or Shift+click to select",
+      "zh_TW": "評分 0–5；Ctrl／Cmd＋按一下或 Shift＋按一下可選取",
+      "ja": "評価 0–5。Ctrl / Cmd＋クリックまたはShift＋クリックで選択",
+      "ref": "message"
+    },
+    "msg.h00": {
+      "en": "{0} photos",
+      "zh_TW": "{0} 張照片",
+      "ja": "{0}枚の写真",
+      "ref": "message"
+    },
+    "msg.h01": {
+      "en": "1 photo",
+      "zh_TW": "1 張照片",
+      "ja": "1枚の写真",
+      "ref": "message"
+    },
+    "msg.h02": {
+      "en": "Color label cleared on {0} photo{1}",
+      "zh_TW": "已清除 {0} 張照片的顏色標籤",
+      "ja": "{0}枚の写真のカラーラベルを外しました",
+      "ref": "message"
+    },
+    "msg.i00": {
+      "en": "Deleted mask “{0}”",
+      "zh_TW": "已刪除遮罩「{0}」",
+      "ja": "マスク「{0}」を削除しました",
+      "ref": "message"
+    },
+    "msg.i01": {
+      "en": "EXIF search: {0} bookmarked match{1}",
+      "zh_TW": "EXIF 搜尋：{0} 張書籤照片符合",
+      "ja": "EXIF検索：ブックマーク{0}件が一致",
+      "ref": "message"
+    },
+    "msg.i02": {
+      "en": "EXIF search: {0} result(s)",
+      "zh_TW": "EXIF 搜尋：{0} 個結果",
+      "ja": "EXIF検索：{0}件",
+      "ref": "message"
+    },
+    "msg.i03": {
+      "en": "EXIF search only (semantic models not downloaded)",
+      "zh_TW": "僅搜尋 EXIF（尚未下載語意模型）",
+      "ja": "EXIF検索のみ（セマンティックモデル未ダウンロード）",
+      "ref": "message"
+    },
+    "msg.i04": {
+      "en": "EXIF search only. Backend: {0}",
+      "zh_TW": "僅搜尋 EXIF。後端：{0}",
+      "ja": "EXIF検索のみ。バックエンド：{0}",
+      "ref": "message"
+    },
+    "msg.i05": {
+      "en": "{0}\nDouble-click to rename",
+      "zh_TW": "{0}\n按兩下可重新命名",
+      "ja": "{0}\nダブルクリックで名前を変更",
+      "names": "0",
+      "ref": "message"
+    },
+    "msg.i06": {
+      "en": "{0} labels detected",
+      "zh_TW": "偵測到 {0} 個標籤",
+      "ja": "{0}個のラベルを検出",
+      "ref": "message"
+    },
+    "msg.i07": {
+      "en": "no labels.txt/config.json found — pick a Labels file above",
+      "zh_TW": "找不到 labels.txt／config.json — 請在上方選擇標籤檔案",
+      "ja": "labels.txt / config.jsonが見つかりません — 上でラベルファイルを選んでください",
+      "ref": "message"
+    },
+    "msg.i08": {
+      "en": "Loaded {0} of {1} masks (limit {2}). Mask edits will not be saved — full set stays on disk. See the Masks tab, or set RAWVIEWER_MASK_LAYERS_MAX higher.",
+      "zh_TW": "已載入 {1} 個遮罩中的 {0} 個（上限 {2}）。遮罩編修不會儲存，完整內容仍保留在磁碟上。請見「遮罩」分頁，或調高 RAWVIEWER_MASK_LAYERS_MAX。",
+      "ja": "{1}個中{0}個のマスクを読み込みました（上限{2}）。マスクの編集は保存されず、すべてのマスクはディスクに残ります。「マスク」タブを見るか、RAWVIEWER_MASK_LAYERS_MAXを大きくしてください。",
+      "ref": "message"
+    },
+    "msg.i09": {
+      "en": "Loaded {0} masks (limit {1}). Mask edits will not be saved until you unlock on the Masks tab.",
+      "zh_TW": "已載入 {0} 個遮罩（上限 {1}）。在「遮罩」分頁解除鎖定前，遮罩編修不會儲存。",
+      "ja": "{0}個のマスクを読み込みました（上限{1}）。「マスク」タブでロックを解除するまで、マスクの編集は保存されません。",
+      "ref": "message"
+    },
+    "msg.j00": {
+      "en": "images",
+      "zh_TW": "照片",
+      "ja": "写真",
+      "ref": "message"
+    },
+    "msg.j01": {
+      "en": "bookmarked images",
+      "zh_TW": "書籤照片",
+      "ja": "ブックマークした写真",
+      "ref": "message"
+    },
+    "msg.j02": {
+      "en": "{0}★+ images",
+      "zh_TW": "{0}★ 以上照片",
+      "ja": "{0}★以上の写真",
+      "ref": "message"
+    },
+    "msg.j03": {
+      "en": "bookmarked, {0}★+ images",
+      "zh_TW": "{0}★ 以上書籤照片",
+      "ja": "{0}★以上のブックマークした写真",
+      "ref": "message"
+    },
+    "msg.j04": {
+      "en": "{0} focus point{1} set.",
+      "zh_TW": "已設定 {0} 個對焦點。",
+      "ja": "フォーカスポイントを{0}個設定しました。",
+      "ref": "message"
+    },
+    "msg.j05": {
+      "en": "Only {0} of this photo's {1} masks loaded.",
+      "zh_TW": "此照片的 {1} 個遮罩只載入了 {0} 個。",
+      "ja": "この写真のマスク{1}個のうち{0}個だけを読み込みました。",
+      "ref": "message"
+    },
+    "msg.j06": {
+      "en": "Only {0} masks loaded — the limit was reached.",
+      "zh_TW": "只載入了 {0} 個遮罩 — 已達上限。",
+      "ja": "マスクを{0}個だけ読み込みました — 上限に達しました。",
+      "ref": "message"
+    },
+    "msg.j07": {
+      "en": "Mask edits are not being saved, so the ones that did not load stay safe on disk. Open the Masks tab to raise the limit or to keep just these.",
+      "zh_TW": "遮罩編修目前不會儲存，因此未載入的遮罩仍安全留在磁碟上。請開啟「遮罩」分頁提高上限，或只保留這些遮罩。",
+      "ja": "マスクの編集は保存されないため、読み込めなかったマスクはディスクに安全に残っています。「マスク」タブで上限を上げるか、これらだけを残してください。",
+      "ref": "message"
+    },
+    "msg.j08": {
+      "en": "Flow  {0}%",
+      "zh_TW": "流量  {0}%",
+      "ja": "流量  {0}%",
+      "ref": "message"
+    },
+    "msg.j09": {
+      "en": "Size  {0} px",
+      "zh_TW": "大小  {0} px",
+      "ja": "サイズ  {0} px",
+      "ref": "message"
+    },
+    "msg.k00": {
+      "en": "↓ moves the photo to Discard (single view)",
+      "zh_TW": "↓ 將照片移至淘汰資料夾（單張檢視）",
+      "ja": "↓で写真を不採用フォルダーへ移動（ルーペ）",
+      "ref": "message"
+    },
+    "msg.k01": {
+      "en": "Off: ↑ adds a star and ↓ takes one away. Shift + ↓ still moves the photo to Discard.",
+      "zh_TW": "關閉時：↑ 加一星，↓ 減一星。Shift + ↓ 仍會將照片移至淘汰資料夾。",
+      "ja": "オフの場合：↑で星を1つ増やし、↓で1つ減らします。Shift + ↓は引き続き不採用へ移動します。",
+      "ref": "message"
+    },
+    "msg.k02": {
+      "en": "Arrow keys",
+      "zh_TW": "方向鍵",
+      "ja": "矢印キー",
+      "ref": "message"
+    },
+    "msg.k03": {
+      "en": "Drop photos or a folder here",
+      "zh_TW": "將照片或資料夾拖放到這裡",
+      "ja": "写真またはフォルダーをここにドロップ",
+      "ref": "message"
+    },
+    "msg.k04": {
+      "en": "Open Photo",
+      "zh_TW": "開啟照片",
+      "ja": "写真を開く",
+      "ref": "message"
+    },
+    "msg.k05": {
+      "en": "Recent folders",
+      "zh_TW": "最近開啟的資料夾",
+      "ja": "最近使ったフォルダー",
+      "ref": "message"
+    },
+    "msg.k06": {
+      "en": "Single view: one star more",
+      "zh_TW": "單張檢視：加一星",
+      "ja": "ルーペ：星を1つ増やす",
+      "ref": "message"
+    },
+    "msg.k07": {
+      "en": "Single view: move to Discard, or one star fewer (choose in Settings)",
+      "zh_TW": "單張檢視：移至淘汰資料夾，或減一星（在設定中選擇）",
+      "ja": "ルーペ：不採用へ移動、または星を1つ減らす（設定で選択）",
+      "ref": "message"
+    },
+    "msg.k08": {
+      "en": "Move the photo or the selection to Discard",
+      "zh_TW": "將照片或選取項目移至淘汰資料夾",
+      "ja": "写真または選択項目を不採用へ移動",
+      "ref": "message"
+    },
+    "tour.t00": {
+      "en": "Quick Tour",
+      "zh_TW": "快速導覽",
+      "ja": "クイックツアー",
+      "ref": "message"
+    },
+    "tour.t01": {
+      "en": "Skip",
+      "zh_TW": "略過",
+      "ja": "スキップ",
+      "ref": "message"
+    },
+    "tour.t02": {
+      "en": "Back",
+      "zh_TW": "返回",
+      "ja": "戻る",
+      "ref": "message"
+    },
+    "tour.t03": {
+      "en": "Next",
+      "zh_TW": "下一步",
+      "ja": "次へ",
+      "ref": "message"
+    },
+    "tour.t04": {
+      "en": "Get Started",
+      "zh_TW": "開始使用",
+      "ja": "はじめる",
+      "ref": "message"
+    },
+    "tour.t06": {
+      "en": "Open a folder of photos",
+      "zh_TW": "開啟照片資料夾",
+      "ja": "写真のフォルダーを開く",
+      "ref": "message"
+    },
+    "tour.t07": {
+      "en": "Your photos stay where they are and are never changed. Edits are saved in small files beside them.",
+      "zh_TW": "照片會留在原處，絕不會被更改。編輯會儲存在旁邊的小檔案中。",
+      "ja": "写真は元の場所に残り、変更されることはありません。編集内容は隣の小さなファイルに保存されます。",
+      "ref": "message"
+    },
+    "tour.t08": {
+      "en": "Pick the best ones",
+      "zh_TW": "挑出最好的照片",
+      "ja": "ベストショットを選ぶ",
+      "ref": "message"
+    },
+    "tour.t09": {
+      "en": "Move through photos with the arrow keys and give stars with 1–5.",
+      "zh_TW": "用方向鍵瀏覽照片，按 1–5 評星級。",
+      "ja": "矢印キーで写真を切り替え、1～5で星を付けます。",
+      "ref": "message"
+    },
+    "tour.t10": {
+      "en": "Bring out light and colour",
+      "zh_TW": "調出光線與色彩",
+      "ja": "光と色を引き出す",
+      "ref": "message"
+    },
+    "tour.t11": {
+      "en": "Press E on a photo to edit it, RAW or JPEG. You can always go back to the original.",
+      "zh_TW": "在照片上按 E 即可編輯，RAW 或 JPEG 都可以，隨時能回到原圖。",
+      "ja": "写真でEを押すとRAWもJPEGも編集できます。いつでも元に戻せます。",
+      "ref": "message"
+    },
+    "tour.t12": {
+      "en": "Change just one part",
+      "zh_TW": "只調整一個部分",
+      "ja": "一部分だけを調整",
+      "ref": "message"
+    },
+    "tour.t13": {
+      "en": "Masks pick out the sky, a person or anything you paint, so the rest stays as it is.",
+      "zh_TW": "遮罩可選出天空、人物或你塗抹的範圍，其他部分保持不變。",
+      "ja": "マスクで空や人物、塗った部分だけを選べるので、ほかはそのままです。",
+      "ref": "message"
+    },
+    "tour.t14": {
+      "en": "Find any photo",
+      "zh_TW": "找到任何照片",
+      "ja": "どの写真も見つかる",
+      "ref": "message"
+    },
+    "tour.t15": {
+      "en": "Search by place, camera, date or stars, in English, Chinese or Japanese.",
+      "zh_TW": "用地點、相機、日期或星級搜尋，可輸入中文、英文或日文。",
+      "ja": "場所、カメラ、日付、星で検索。日本語、英語、中国語で入力できます。",
+      "ref": "message"
+    },
+    "welcome.empty": {
+      "en": "There are no photos in this folder",
+      "zh_TW": "這個資料夾裡沒有照片",
+      "ja": "このフォルダーに写真はありません",
+      "ref": "message"
     },
     "crop.suggest_none": {
       "en": "This photo is too even to suggest a crop",

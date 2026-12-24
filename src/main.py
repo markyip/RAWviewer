@@ -1,6 +1,7 @@
 import sys
 # pyright: reportOptionalMemberAccess=false
 import os
+from i18n import translate_message as _msg
 # Safety net only: the REAL fix is scripts/libraw/build_libraw_openmp.sh retargeting
 # the custom LibRaw to torch's libomp so exactly one OpenMP runtime loads
 # (two runtimes = OMP Error #15 abort, or with this flag, possible crashes /
@@ -3787,9 +3788,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             _startup_prefs = load_app_settings(self.get_settings())
             apply_app_settings_to_runtime(_startup_prefs, respect_user_env=True)
             self._mcp_live_reload_enabled = bool(_startup_prefs.get("mcp_live_reload", True))
+            self._down_key_discards = bool(_startup_prefs.get("down_key_discards", True))
             self._default_map_style = str(_startup_prefs.get("default_map_style", "osm") or "osm")
         except Exception:
             self._mcp_live_reload_enabled = True
+            self._down_key_discards = True
             self._default_map_style = "osm"
 
         # Focus-area dashed outline from EXIF / maker AF (toggle with F)
@@ -3981,7 +3984,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if base is None or base.isNull():
             self._cancel_content_crossfade()
             self.image_label.setPixmap(QPixmap())
-            self.image_label.setText("Failed to load image")
+            self.image_label.setText(_msg("Failed to load image"))
             self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             return
 
@@ -5889,7 +5892,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         files = discover_ingest_files(src_dir)
         if not files:
             QMessageBox.information(
-                self, "Ingest from Card", "No supported photo files found in the selected folder."
+                self, _msg("Ingest from Card"), _msg("No supported photo files found in the selected folder.")
             )
             return
         dst_dir = QFileDialog.getExistingDirectory(
@@ -5899,18 +5902,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("Ingest from Card (SHA-256 Verified)")
+        dlg.setWindowTitle(_msg("Ingest from Card (SHA-256 Verified)"))
         dlg.setMinimumWidth(420)
         v = QVBoxLayout(dlg)
         info_lbl = QLabel(
-            f"Source: {src_dir}\nDestination: {dst_dir}\nPhotos found: {len(files)}"
+            _msg(f"Source: {src_dir}\nDestination: {dst_dir}\nPhotos found: {len(files)}")
         )
         info_lbl.setWordWrap(True)
         v.addWidget(info_lbl)
-        dated_cb = QCheckBox("Organize into YYYY-MM-DD capture-date subfolders")
+        dated_cb = QCheckBox(_msg("Organize into YYYY-MM-DD capture-date subfolders"))
         dated_cb.setChecked(True)
         v.addWidget(dated_cb)
-        verify_cb = QCheckBox("Verify every file with SHA-256 after copy")
+        verify_cb = QCheckBox(_msg("Verify every file with SHA-256 after copy"))
         verify_cb.setChecked(True)
         v.addWidget(verify_cb)
 
@@ -5924,7 +5927,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             filter_ingest_files,
         )
 
-        filt_box = QGroupBox("Only copy")
+        filt_box = QGroupBox(_msg("Only copy"))
         fl = QFormLayout(filt_box)
         kinds_row = QHBoxLayout()
         kind_cbs = {}
@@ -5943,20 +5946,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         kinds_row.addStretch(1)
         fl.addRow("File types", kinds_row)
         rating_combo = QComboBox()
-        rating_combo.addItem("Any", 0)
+        rating_combo.addItem(_msg("Any"), 0)
         for n_ in range(1, 6):
             rating_combo.addItem("★" * n_ + ("+" if n_ < 5 else ""), n_)
         fl.addRow("In-camera rating", rating_combo)
         label_combo = QComboBox()
-        label_combo.addItem("Any", "")
+        label_combo.addItem(_msg("Any"), "")
         for lab_ in ("Red", "Yellow", "Green", "Blue", "Purple"):
             label_combo.addItem(lab_, lab_)
         fl.addRow("Colour label", label_combo)
-        protected_cb = QCheckBox("Protected (locked) in camera only")
-        rejected_cb = QCheckBox("Skip rejected (−1)")
+        protected_cb = QCheckBox(_msg("Protected (locked) in camera only"))
+        rejected_cb = QCheckBox(_msg("Skip rejected (−1)"))
         fl.addRow(protected_cb)
         fl.addRow(rejected_cb)
-        match_lbl = QLabel(f"{len(files)} of {len(files)} photos will be copied")
+        match_lbl = QLabel(_msg(f"{len(files)} of {len(files)} photos will be copied"))
         fl.addRow(match_lbl)
         v.addWidget(filt_box)
 
@@ -5997,7 +6000,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             flt = _current_filter()
             start_btn.setEnabled(False)
             if flt.needs_metadata():
-                match_lbl.setText("Reading in-camera ratings / labels…")
+                match_lbl.setText(_msg("Reading in-camera ratings / labels…"))
 
             def _emit_progress(i, n):
                 try:
@@ -6027,13 +6030,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         def _on_filter_progress(gen: int, i: int, n: int) -> None:
             if gen == filter_gen[0] and i < n:
-                match_lbl.setText(f"Reading in-camera ratings / labels… {i}/{n}")
+                match_lbl.setText(_msg(f"Reading in-camera ratings / labels… {i}/{n}"))
 
         def _on_filter_done(gen: int, res) -> None:
             if gen != filter_gen[0]:
                 return
             selected[0] = list(res)
-            match_lbl.setText(f"{len(res)} of {len(files)} photos will be copied")
+            match_lbl.setText(_msg(f"{len(res)} of {len(files)} photos will be copied"))
             start_btn.setEnabled(bool(res) and not worker_holder)
             prog.setRange(0, max(1, len(res)))
 
@@ -6043,10 +6046,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         prog.setRange(0, len(files))
         prog.setValue(0)
         v.addWidget(prog)
-        status_lbl = QLabel("Ready to ingest.")
+        status_lbl = QLabel(_msg("Ready to ingest."))
         v.addWidget(status_lbl)
         btn_row = QHBoxLayout()
-        start_btn = QPushButton("Start Ingest")
+        start_btn = QPushButton(_msg("Start Ingest"))
         cancel_btn = QPushButton("Cancel")
         btn_row.addStretch(1)
         btn_row.addWidget(start_btn)
@@ -6110,7 +6113,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if not worker_holder:
                 dlg.reject()
             else:
-                status_lbl.setText("Cancelling…")
+                status_lbl.setText(_msg("Cancelling…"))
 
         start_btn.clicked.connect(_on_start)
         cancel_btn.clicked.connect(_on_cancel)
@@ -6129,12 +6132,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
         if summary.renamed:
             msg += (
-                f"\nRenamed: {summary.renamed} "
+                f"\n\nRenamed: {summary.renamed} "
                 "(a different photo with the same name was already there)"
             )
         if summary.cancelled:
-            msg = "Ingest cancelled.\n\n" + msg
-        QMessageBox.information(self, "Card Ingest Complete", msg)
+            msg = "Ingest cancelled\n\n" + msg
+        QMessageBox.information(self, _msg("Card Ingest Complete"), _msg(msg))
         open_target = summary.dest_folders[0] if len(summary.dest_folders) == 1 else dst_dir
         if open_target and os.path.isdir(open_target) and (summary.copied > 0 or summary.skipped_existing > 0):
             self.load_folder_images(open_target)
@@ -7752,7 +7755,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if hasattr(self, "_compare_complete_banner") and self._compare_complete_banner:
             if session.complete:
                 self._compare_complete_banner.setText(
-                    "Comparison complete. Press Esc to return."
+                    _msg("Comparison complete. Press Esc to return.")
                 )
                 self._compare_complete_banner.show()
                 self._compare_complete_banner.raise_()
@@ -9120,6 +9123,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 return
             bulk = getattr(self, "_gallery_bulk_metadata", None) or {}
             idx = getattr(self, "current_file_index", -1)
+            open_now = getattr(self, "current_file_path", None)
+            if open_now in files:
+                idx = files.index(open_now)
             bar.set_files(files, bulk_metadata=bulk, select_index=idx)
             self._refresh_filmstrip_bookmark_visuals()
 
@@ -9171,7 +9177,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 for i, fp in enumerate(files):
                     if _norm_path(fp) == target:
                         idx = i
-                        self.current_file_index = i
+                        # current_file_index counts image_files; the strip
+                        # shows fewer when a star filter is on.
+                        if fp in self.image_files:
+                            self.current_file_index = self.image_files.index(fp)
                         break
             except Exception:
                 pass
@@ -9188,7 +9197,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
             
         self._capture_nav_zoom_state_before_load()
-        self.current_file_index = index
+        # Of image_files: the strip may show fewer, with a star filter on.
+        self.current_file_index = (
+            self.image_files.index(path) if path in self.image_files else index
+        )
         self._loading_from_filmstrip = True
         self.load_raw_image(path)
 
@@ -10611,7 +10623,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 | Qt.WindowType.WindowMaximizeButtonHint
                 | Qt.WindowType.WindowCloseButtonHint
             )
-        self.setWindowTitle('RAWviewer')
+        self.setWindowTitle(_msg('RAWviewer'))
         
         # Set simple background style (no rounded corners - simplifies window resizing)
         self.setStyleSheet(f"""
@@ -10814,9 +10826,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # photo narrower than the viewport doesn't end up pinned to the
         # left edge with the empty space pushed entirely to the right.
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        # Create instruction text with modern folder icon
-        # Use modern folder icon (📁) instead of old style (🗁)
-        self.image_label.setText(self._no_image_loaded_help_text())
         self.image_label.setStyleSheet(
             f"QLabel {{ color: {theme.INK_MUTED}; font-size: 15px; background-color: {theme.VOID}; }}")
         self.image_label.setMinimumSize(400, 300)
@@ -11177,8 +11186,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             try:
                 from rawviewer_ui.gpu_image_view import GpuImageView
                 self.gpu_view = GpuImageView()
-                # Reuse the legacy instruction screen text as the empty-state placeholder.
-                self.gpu_view.set_placeholder_text(self.image_label.text())
                 self.gpu_view.wheelNavigate.connect(self._on_gpu_wheel_navigate)
                 self.gpu_view.fitModeChanged.connect(self._on_gpu_fit_mode_changed)
                 self.gpu_view.zoomChanged.connect(self._on_gpu_zoom_changed)
@@ -11243,6 +11250,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         main_layout.addWidget(self.single_view_splitter)
         self._init_compare_view(main_layout)
         QTimer.singleShot(800, self._show_edr_startup_status)
+        QTimer.singleShot(250, self._show_welcome_if_nothing_opens)
         # --- Status bar with darkroom styling (see theme.py) ---
         # - Surface: theme.VOID (dark background)
         # - On Surface: theme.INK (primary text)
@@ -11250,10 +11258,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # - Outline: theme.RAISED (borders)
         # - Secondary: theme.INK_MUTED (secondary text)
         # Create status bar
-        _status = self.statusBar()
-        if _status is None:
-            _status = QStatusBar(self)
-            self.setStatusBar(_status)
+        from rawviewer_ui.widgets import LocalizedStatusBar
+
+        _status = LocalizedStatusBar(self)
+        self.setStatusBar(_status)
         self.status_bar = _status
         self.status_bar.showMessage("")  # Empty message when no image loaded
         # Edge resize is handled on the frameless window; grip only adds dead space on the right.
@@ -11694,7 +11702,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.gallery_search_status_label.hide()
 
         self.gallery_search_input = QLineEdit()
-        self.gallery_search_input.setPlaceholderText("Search gallery")
+        self.gallery_search_input.setPlaceholderText(_msg("Search gallery"))
         self.gallery_search_input.setClearButtonEnabled(True)
         self.gallery_search_input.setMinimumWidth(140)
         self.gallery_search_input.setMaximumWidth(300)
@@ -12552,6 +12560,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         shortcuts_action.triggered.connect(self.show_keyboard_shortcuts)
         menubar.addAction(shortcuts_action)
 
+        tour_action = QAction(tr("Quick Tour"), self)
+        tour_action.triggered.connect(self.show_tour)
+        tools_menu.addSeparator()
+        tools_menu.addAction(tour_action)
+
         # Shortcuts still work when the menu bar is hidden (Windows frameless UI)
         self._menu_window_actions = [
             open_action,
@@ -12674,9 +12687,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if getattr(self, "_custom_models_busy", False):
             QMessageBox.information(
                 parent,
-                "Labels Not Updated",
-                "A classification run is still in progress, so existing labels were kept. "
-                "When it finishes, edit the model again to relabel.",
+                _msg("Labels Not Updated"),
+                _msg("A classification run is still in progress, so existing labels were kept. "
+                "When it finishes, edit the model again to relabel."),
             )
             return
         has_photos = bool(
@@ -12687,19 +12700,24 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         photos = "1 photo" if count == 1 else f"{count} photos"
         reply = QMessageBox.question(
             parent,
-            "Relabel Photos?",
-            f"{photos} already labeled by “{spec.name}” used the old settings.\n\n"
-            "Clear those labels, in every folder"
-            + (", and relabel the open folder now?" if run_now else "?")
-            + "\n\nOther folders are relabeled the next time you run the model there. "
-            "Photos are not moved, and keywords already written to XMP stay.",
+            _msg("Relabel Photos?"),
+            _msg(f"{photos} already labeled by “{spec.name}” used the old settings.")
+            + "\n\n"
+            + _msg(
+                "Clear those labels, in every folder, and relabel the open folder now?"
+                if run_now
+                else "Clear those labels, in every folder?"
+            )
+            + "\n\n"
+            + _msg("Other folders are relabeled the next time you run the model there. "
+            "Photos are not moved, and keywords already written to XMP stay."),
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
         try:
             index.delete_custom_model_predictions(model_id)
         except Exception as exc:
-            QMessageBox.warning(parent, "Labels Not Updated", str(exc))
+            QMessageBox.warning(parent, _msg("Labels Not Updated"), str(exc))
             return
         if run_now:
             self._run_custom_models_on_current_folder(model_ids=[model_id])
@@ -12709,12 +12727,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _on_magic_wand_clicked(self) -> None:
         btn = getattr(self, "magic_wand_button", None)
         menu = QMenu(self)
-        act_run = menu.addAction("Run Custom Models on Folder")
+        act_run = menu.addAction(_msg("Run Custom Models on Folder"))
         act_run.triggered.connect(self._run_custom_models_on_current_folder)
-        act_sort = menu.addAction("Auto-Sort Folder by Model Labels…")
+        act_sort = menu.addAction(_msg("Auto-Sort Folder by Model Labels…"))
         act_sort.triggered.connect(self._auto_sort_folder_by_custom_model)
         menu.addSeparator()
-        act_mgr = menu.addAction("Manage Custom Models…")
+        act_mgr = menu.addAction(_msg("Manage Custom Models…"))
         act_mgr.triggered.connect(lambda: self._open_settings_dialog(initial_tab=3))
         if btn is not None:
             menu.exec(btn.mapToGlobal(btn.rect().topLeft()))
@@ -12734,9 +12752,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not models:
             reply = QMessageBox.question(
                 self,
-                "No Custom Models Enabled",
-                "No custom ONNX classification models are installed or enabled yet.\n\n"
-                "Open Settings → AI & Models to add one?",
+                _msg("No Custom Models Enabled"),
+                _msg("No custom ONNX classification models are installed or enabled yet.\n\n"
+                "Open Settings → AI & Models to add one?"),
             )
             if reply == QMessageBox.StandardButton.Yes:
                 self._open_settings_dialog(initial_tab=3)
@@ -12860,8 +12878,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             items = [m.name for m in models]
             picked, ok = QInputDialog.getItem(
                 self,
-                "Auto-Sort by Custom Model",
-                "Choose which custom model's labels to sort this folder by:",
+                _msg("Auto-Sort by Custom Model"),
+                _msg("Choose which custom model's labels to sort this folder by:"),
                 items,
                 0,
                 False,
@@ -12874,16 +12892,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             index = self._get_semantic_index()
             labels_map = index.get_custom_predictions_for_paths(corpus, model_id=chosen.id)
         except Exception as exc:
-            QMessageBox.warning(self, "Auto-Sort", f"Could not read predictions:\n{exc}")
+            QMessageBox.warning(self, _msg("Auto-Sort"), _msg(f"Could not read predictions:\n{exc}"))
             return
 
         moves, counts = plan_auto_sort_by_labels(folder, labels_map)
         if not moves:
             reply = QMessageBox.question(
                 self,
-                "No Labels Ready",
-                f"No photos in this folder have labels from “{chosen.name}” yet.\n\n"
-                "Run custom models on this folder now?",
+                _msg("No Labels Ready"),
+                _msg(f"No photos in this folder have labels from “{chosen.name}” yet.\n\n"
+                "Run custom models on this folder now?"),
             )
             if reply == QMessageBox.StandardButton.Yes:
                 self._run_custom_models_on_current_folder()
@@ -12898,9 +12916,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         summary = "\n".join(top_lines)
         ans = QMessageBox.question(
             self,
-            f"Auto-Sort by {chosen.name}",
-            f"Move {len(moves)} photo(s) (and their XMP sidecars) into {len(counts)} subfolder(s) inside:\n"
-            f"{folder}\n\n{summary}\n\nContinue?",
+            _msg(f"Auto-Sort by {chosen.name}"),
+            _msg(f"Move {len(moves)} photo(s) (and their XMP sidecars) into {len(counts)} subfolder(s) inside:\n"
+            f"{folder}\n\n{summary}\n\nContinue?"),
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -12954,7 +12972,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 except Exception:
                     pass
             if isinstance(res, Exception):
-                QMessageBox.warning(self, "Auto-Sort", f"Auto-sort failed:\n{res}")
+                QMessageBox.warning(self, _msg("Auto-Sort"), _msg(f"Auto-sort failed:\n{res}"))
                 return
             moved_map = res.get("moved_map") or {}
             if moved_map:
@@ -12967,18 +12985,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             left = list(res.get("sidecars_left") or [])
             msg = f"Auto-sorted {moved} photo(s) into {n_labels} folder(s)"
             if failed:
-                msg += f", {failed} failed"
+                msg += f" · {failed} failed"
             if res.get("cancelled"):
-                msg += " (cancelled)"
-            self._show_status(msg + ".", 5000)
+                msg += " · Cancelled"
+            self._show_status(msg, 5000)
             if left:
                 shown = "\n".join(os.path.basename(p) for p in left[:10])
                 more = f"\n… and {len(left) - 10} more" if len(left) > 10 else ""
                 QMessageBox.warning(
                     self,
-                    "Auto-Sort",
-                    f"{len(left)} sidecar file(s) could not be moved with their photos "
-                    f"and are still in the original folder:\n\n{shown}{more}",
+                    _msg("Auto-Sort"),
+                    _msg(f"{len(left)} sidecar file(s) could not be moved with their photos "
+                    f"and are still in the original folder:\n\n{shown}{more}"),
                 )
             # Reload the folder so the gallery shows the moved files.
             if moved > 0 and hasattr(self, "load_folder_images"):
@@ -13046,6 +13064,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         # 4) MCP Live-Reload flag
         self._mcp_live_reload_enabled = bool(saved.get("mcp_live_reload", True))
+        self._down_key_discards = bool(saved.get("down_key_discards", True))
 
         # 5) Default map style
         new_map_style = str(saved.get("default_map_style", "osm") or "osm")
@@ -13147,7 +13166,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ov = getattr(self, "gallery_search_overlay", None)
         if ov is not None:
             old = ov.search_input.blockSignals(True)
-            ov.search_input.setText(f"person:{person_name}")
+            ov.search_input.setText(_msg(f"person:{person_name}"))
             ov.search_input.blockSignals(old)
             ov._sync_active_summary()
         if hasattr(self, "status_bar") and self.status_bar:
@@ -13502,7 +13521,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             finally:
                 self.gallery_search_input.blockSignals(False)
             ph = getattr(self, "_gallery_search_placeholder_saved", "") or "Search gallery"
-            self.gallery_search_input.setPlaceholderText(ph)
+            self.gallery_search_input.setPlaceholderText(_msg(ph))
             self._gallery_search_placeholder_saved = ""
 
     def _is_gallery_search_indexing_active(self) -> bool:
@@ -13609,7 +13628,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._gallery_search_placeholder_saved = ""
         inp = getattr(self, "gallery_search_input", None)
         if inp is not None:
-            inp.setPlaceholderText("Search gallery")
+            inp.setPlaceholderText(_msg("Search gallery"))
             self._ui_tip(inp, self._gallery_search_idle_tooltip())
             self._reset_gallery_search_panel_width()
         self._sync_gallery_search_input_editable()
@@ -13621,7 +13640,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ph = getattr(self, "_gallery_search_placeholder_saved", "") or "Search gallery"
         if self._should_show_search_index_progress(ph):
             ph = "Search gallery"
-        inp.setPlaceholderText(ph)
+        inp.setPlaceholderText(_msg(ph))
         self._gallery_search_placeholder_saved = ""
 
     def _clear_stale_gallery_search_index_progress(self) -> None:
@@ -13809,10 +13828,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             from semantic_search import semantic_embeddings_enabled
 
             if semantic_embeddings_enabled():
-                inp.setPlaceholderText("Search gallery")
+                inp.setPlaceholderText(_msg("Search gallery"))
             else:
                 # EXIF/location unlock: short placeholder; AI limitation is in the tooltip.
-                inp.setPlaceholderText("Search EXIF, name, place")
+                inp.setPlaceholderText(_msg("Search EXIF, name, place"))
             self._ui_tip(inp, self._gallery_search_idle_tooltip())
         self._reset_gallery_search_panel_width()
         self._sync_gallery_search_input_editable()
@@ -13882,7 +13901,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             ph = getattr(self, "_gallery_search_placeholder_saved", "") or "Search gallery"
             if self._should_show_search_index_progress(ph):
                 ph = "Search gallery"
-            inp.setPlaceholderText(ph)
+            inp.setPlaceholderText(_msg(ph))
 
     def _gallery_search_panel_is_visible(self) -> bool:
         return bool(
@@ -13979,6 +13998,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _set_gallery_search_status(
         self, message: str, animate: bool = False, *, relayout: bool = True
     ):
+        message = _msg(str(message or ""))
         has_msg = bool(message and str(message).strip())
         show_in_search = bool(getattr(self, "_gallery_search_show_index_progress", False))
         if has_msg and self._should_show_search_index_progress(message) and not show_in_search:
@@ -14790,7 +14810,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._set_gallery_search_status(fallback)
 
     def _should_show_search_index_progress(self, message: str) -> bool:
-        msg = (message or "").strip()
+        from i18n import english_source
+
+        msg = english_source((message or "").strip())
         if not msg:
             return False
         lowered = msg.lower()
@@ -15338,14 +15360,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             lite = False
         if lite:
             return (
-                "EXIF, filename & place search — AI off",
-                "Searches EXIF metadata, filenames, and GPS places.\n"
-                "Enable Semantic Search in Settings → AI & Models for AI search.",
+                _msg("EXIF, filename & place search — AI off"),
+                _msg("Searches EXIF metadata, filenames, and GPS places.\n"
+                "Enable Semantic Search in Settings → AI & Models for AI search."),
             )
         return (
-            "EXIF, filename & place search — AI off",
-            "Queries match EXIF metadata, filenames, and GPS places.\n"
-            "Enable Semantic Search in Settings → AI & Models for AI search.",
+            _msg("EXIF, filename & place search — AI off"),
+            _msg("Queries match EXIF metadata, filenames, and GPS places.\n"
+            "Enable Semantic Search in Settings → AI & Models for AI search."),
         )
 
     def _notify_semantic_embeddings_disabled(self) -> None:
@@ -15619,13 +15641,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         query, ok = QInputDialog.getText(
             self,
-            "Semantic Search",
+            _msg("Semantic Search"),
             (
-                "Describe image + optional filters.\n"
+                _msg("Describe image + optional filters.\n"
                 "Examples:\n"
                 "  jet takeoff camera:sony iso<800 has:gps city:tokyo\n"
                 "  date:2026:05 lens:70-200 country:jp\n"
-                "  year>=2024 month=5"
+                "  year>=2024 month=5")
             ),
         )
         if not ok:
@@ -15702,12 +15724,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             elif self._is_semantic_search_filter_active():
                 total = len(self.image_files) if self.image_files else 0
                 self.status_counter_label.setText(
-                    f"{total} results" if total != 1 else "1 result"
+                    _msg(f"{total} results" if total != 1 else "1 result")
                 )
             else:
                 total = len(self.image_files) if self.image_files else 0
                 self.status_counter_label.setText(
-                    f"{total} images" if total != 1 else "1 image"
+                    _msg(f"{total} images" if total != 1 else "1 image")
                 )
             self.status_counter_label.show()
         elif self.image_files and self.current_file_index >= 0:
@@ -15893,7 +15915,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             current = (self.gallery_search_input.text() or "").strip()
             if current and current != (query or "").strip():
                 return
-        QMessageBox.warning(self, "Semantic Search", message)
+        QMessageBox.warning(self, _msg("Semantic Search"), message)
 
     def _apply_semantic_search_query_result(self, token: int, query: str, result: dict) -> None:
         if token != getattr(self, "_semantic_search_query_generation", None):
@@ -16664,7 +16686,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from PyQt6.QtGui import QIcon
 
         self.raw_toggle_button.setIcon(QIcon())
-        self.raw_toggle_button.setText("RAW")
+        self.raw_toggle_button.setText(_msg("RAW"))
         self.raw_toggle_button.setFixedSize(44, 28)
 
         settings = self.get_settings()
@@ -16765,7 +16787,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         btn = getattr(self, "edr_toggle_button", None)
         if btn is None:
             return
-        btn.setText("EDR")
+        btn.setText(_msg("EDR"))
         settings = self.get_settings()
         enabled = settings.value("raw_edr_display_enabled", True, type=bool)
         base = """
@@ -17020,7 +17042,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         logging.getLogger(__name__).error(
             "Error loading animated WebP: %s", error_message, exc_info=True
         )
-        self.image_label.setText(f"Error loading WebP: {error_message}")
+        self.image_label.setText(_msg(f"Error loading WebP: {error_message}"))
 
     def _play_next_webp_frame(self):
         if not hasattr(self, "_current_webp_frames") or not self._current_webp_frames:
@@ -20623,20 +20645,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     
                     # For RAW files, we'll need to extract thumbnail
                     # This is a placeholder - full implementation would use ThumbnailExtractor
-                    label.setText("RAW\nLoading...")
+                    label.setText(_msg("RAW\nLoading..."))
             except Exception as e:
                 import logging
                 logger = logging.getLogger(__name__)
                 logger.debug(f"Error loading gallery thumbnail for {file_path}: {e}")
-                label.setText("Error")
+                label.setText(_msg("Error"))
     
     def _update_sort_button_text(self):
         """Update the sort toggle button text based on current preference"""
         if hasattr(self, 'sort_toggle_button'):
             if self.get_sort_preference():
-                self.sort_toggle_button.setText("⇅ Newest")
+                self.sort_toggle_button.setText(_msg("⇅ Newest"))
             else:
-                self.sort_toggle_button.setText("⇅ Oldest")
+                self.sort_toggle_button.setText(_msg("⇅ Oldest"))
         self._schedule_search_expand_overlay_sync()
     
     def resort_current_folder(self):
@@ -20644,7 +20666,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not self.current_folder or not self.image_files:
             return
 
-        paths = list(self.image_files)
+        # With a search on, the whole folder: it comes back when the search ends.
+        paths = list(
+            dict.fromkeys(
+                [
+                    *self.image_files,
+                    *(getattr(self, "_semantic_search_corpus_files", None) or []),
+                    *(getattr(self, "_semantic_search_backup_files", None) or []),
+                ]
+            )
+        )
         token = getattr(self, "_folder_resort_generation", 0) + 1
         self._folder_resort_generation = token
 
@@ -20705,6 +20736,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         _get_bg_thread_pool().start(_FolderResortWorker())
 
+    def _reorder_photo_lists(self, sorted_files: list) -> None:
+        """Put the shown photos, and the folder behind a search, in this order.
+
+        Reorders what is there now: a photo discarded while the sort ran must
+        not come back, and one that arrived meanwhile goes last.
+        """
+        place = {p: i for i, p in enumerate(sorted_files)}
+        for name in (
+            "image_files",
+            "_semantic_search_result_paths",
+            "_semantic_search_backup_files",
+            "_semantic_search_corpus_files",
+        ):
+            files = getattr(self, name, None)
+            if files:
+                setattr(self, name, sorted(files, key=lambda p: place.get(p, len(place))))
+
     def _apply_folder_resort(self, token: int, sorted_files: list, bulk_metadata: dict) -> None:
         """Apply background folder re-sort on the UI thread."""
         if token != getattr(self, "_folder_resort_generation", None):
@@ -20715,18 +20763,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not self.current_folder or not sorted_files:
             return
 
-        current_file = ctx.get("current_file")
         old_index = ctx.get("old_index", 0)
         in_gallery = ctx.get("in_gallery", False)
         anchor_file = ctx.get("anchor_file")
+        # The photo open now, not the one open when the sort began: another
+        # may have been clicked while it ran, and Left/Right start from here.
+        current_file = self.current_file_path
 
-        self.image_files = sorted_files
+        self._reorder_photo_lists(sorted_files)
         self._gallery_bulk_metadata = bulk_metadata
         self._bump_gallery_rating_presence_epoch()
 
         if current_file in self.image_files:
             self.current_file_index = self.image_files.index(current_file)
-            self.current_file_path = current_file
 
             import logging
 
@@ -20736,6 +20785,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             logger.debug(f"[SORT] Total files: {len(self.image_files)}")
 
             self.update_status_bar()
+        self._rebuild_burst_groups()
+        self._sync_filmstrip_to_folder()
 
         if in_gallery:
             self._sync_gallery_to_folder_files(
@@ -21302,8 +21353,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from AppKit import NSURL
 
         panel = self._create_macos_open_panel()
-        panel.setTitle_("Open Image")
-        panel.setPrompt_("Open")
+        panel.setTitle_(_msg("Open Image"))
+        panel.setPrompt_(_msg("Open"))
         panel.setCanChooseFiles_(True)
         panel.setCanChooseDirectories_(False)
         panel.setAllowsMultipleSelection_(False)
@@ -21325,7 +21376,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from AppKit import NSURL
 
         panel = self._create_macos_open_panel()
-        panel.setTitle_("Open Folder")
+        panel.setTitle_(_msg("Open Folder"))
         panel.setPrompt_("Open")
         panel.setCanChooseFiles_(False)
         panel.setCanChooseDirectories_(True)
@@ -21701,7 +21752,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             "0–5 — Star rating (0 clears; click bottom stars too)",
             "6–9 — Color label (Red / Yellow / Green / Blue; Shift+6 Purple; same key clears)",
             "K — Keywords (comma-separated, written to XMP)",
-            "↓ — Single view: move to Discard (not while the Adjust panel is open)",
+            "↑ — Single view: one star more",
+            (
+                "↓ — Single view: move to Discard (not while the Adjust panel is open)"
+                if getattr(self, "_down_key_discards", True)
+                else "↓ — Single view: one star fewer (Shift + ↓ moves to Discard)"
+            ),
             "Delete — Delete image(s); on the Masks tab, delete the selected mask",
             "Esc — Gallery: clear selection / exit filters; single view: back to gallery",
             "Gallery: Ctrl/Cmd+click — toggle selection; Shift+click two photos for range",
@@ -21718,17 +21774,76 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             lines.append("E — Show/hide adjustment panel (XMP sidecar)")
         return "\n".join(lines)
 
-    def _no_image_loaded_help_text(self) -> str:
-        """Empty-state instructions (single view / no folder loaded)."""
-        return (
-            "No image loaded\n\n"
-            "Click 📁 or drag and drop a folder or image to load it\n"
-            "← / → — Previous / next image\n"
-            "Space / Double-click — Toggle fit-to-window / 100% zoom\n"
-            "Click and drag to pan when zoomed\n"
-            "Scroll wheel (fit-to-window): Scroll down = next image, Scroll up = previous image\n\n"
-            "For all other shortcuts, open Settings → Shortcuts."
+    def _show_welcome(self, note: str = "") -> None:
+        """The opening screen: nothing is open, so offer something to open."""
+        if self.current_file_path or self.image_files:
+            return
+        from rawviewer_ui.welcome import WelcomeView, recent_folders
+
+        view = getattr(self, "_welcome_view", None)
+        if view is None:
+            view = self._welcome_view = WelcomeView(
+                self.centralWidget(), self._accept_drag_urls, self._process_dropped_urls
+            )
+            view.open_folder.connect(self.open_folder)
+            view.open_photo.connect(self.open_file)
+            view.show_shortcuts.connect(self.show_keyboard_shortcuts)
+            view.show_tour.connect(self.show_tour)
+            view.folder_chosen.connect(self.load_folder_images)
+        view.set_note(note)
+        view.set_recent(recent_folders(self.get_settings()))
+        view.cover(
+            # Whichever of the two views fills the window; the other has no height.
+            lambda: max(
+                (
+                    w.geometry()
+                    for w in (self.single_view_splitter, getattr(self, "gallery_widget", None))
+                    if w is not None and w.isVisible()
+                ),
+                key=lambda r: r.height(),
+                default=self.centralWidget().rect(),
+            )
         )
+
+    def _hide_welcome(self) -> None:
+        self._welcome_wanted = False
+        tour = getattr(self, "_tour", None)
+        if tour is not None:
+            tour.accept()
+        view = getattr(self, "_welcome_view", None)
+        if view is not None:
+            view.hide()
+
+    def _show_welcome_if_nothing_opens(self) -> None:
+        """At start-up; a restored session or a file from the system comes first."""
+        if not getattr(self, "_welcome_wanted", True):
+            return
+        self._show_welcome()
+        # Only for someone new: not after an update of an app already in use.
+        from rawviewer_ui.tour import SEEN_KEY
+        from rawviewer_ui.welcome import recent_folders
+
+        settings = self.get_settings()
+        if not settings.value(SEEN_KEY, False, type=bool) and not recent_folders(settings):
+            self.show_tour()
+
+    def show_tour(self) -> None:
+        """Five short pictures of what the app does; can be skipped."""
+        from rawviewer_ui.tour import SEEN_KEY, TourDialog
+
+        if getattr(self, "_tour", None) is not None:
+            return
+        tour = self._tour = TourDialog(self)
+
+        def closed(_result) -> None:
+            self._tour = None
+            self.get_settings().setValue(SEEN_KEY, True)
+            tour.deleteLater()
+
+        tour.finished.connect(closed)
+        tour.adjustSize()
+        tour.move(self.frameGeometry().center() - tour.rect().center())
+        tour.show()
 
     def show_keyboard_shortcuts(self):
         """Open the shortcut cheat sheet for whatever the user is doing now."""
@@ -21768,7 +21883,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         msg_box = QMessageBox()
         msg_box.setIcon(QMessageBox.Icon.Information)
         msg_box.setWindowTitle("Keyboard Shortcuts")
-        msg_box.setText("Available Keyboard Shortcuts:")
+        msg_box.setText(_msg("Available Keyboard Shortcuts:"))
         msg_box.setTextFormat(Qt.TextFormat.RichText)
         msg_box.setInformativeText(
             f"<div style='line-height:1.5;padding:4px 2px 0 2px;'>{body}</div>"
@@ -22947,6 +23062,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 logger.debug("[CLEANUP] Cleanup flag reset, cleanup_in_progress=False")
 
     def load_raw_image(self, file_path, force_reload=False):
+        self._hide_welcome()
         import time
         import logging
         import traceback
@@ -25356,7 +25472,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         layout.setContentsMargins(20, 14, 20, 14)
         layout.setSpacing(6)
 
-        msg = QLabel(message)
+        msg = QLabel(_msg(message))
         msg.setWordWrap(True)
         msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         msg.setStyleSheet(
@@ -25365,7 +25481,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         layout.addWidget(msg)
 
         if detail:
-            info = QLabel(detail)
+            info = QLabel(_msg(detail))
             info.setWordWrap(True)
             info.setAlignment(Qt.AlignmentFlag.AlignCenter)
             info.setStyleSheet(
@@ -27157,7 +27273,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 "color": "Color Range — click a color",
                 "ai_click": "AI Selection — click an object",
             }[tool_kind]
-            self._show_status(f"{blend_verb} with {tool_lbl}.", 3500)
+            self._show_status(f"{blend_verb} · {tool_lbl}", 3500)
         elif tool_kind == "face":
             self._on_mask_face_requested(single_part_only=True)
         elif tool_kind in ("subject", "sky", "depth"):
@@ -28229,7 +28345,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
 
             dlg = QDialog(self)
-            dlg.setWindowTitle("Select Subject")
+            dlg.setWindowTitle(_msg("Select Subject"))
             dlg.setModal(True)
             dlg.setStyleSheet(
                 f"QDialog {{ background: {theme.VOID}; color: {theme.INK}; }}"
@@ -28243,8 +28359,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             outer.setSpacing(10)
 
             hdr = QLabel(
-                f"Detected {len(instances)} foreground subjects. "
-                "Pick all subjects or choose an individual subject to mask:"
+                _msg(f"Detected {len(instances)} foreground subjects. "
+                "Pick all subjects or choose an individual subject to mask:")
             )
             hdr.setWordWrap(True)
             outer.addWidget(hdr)
@@ -28296,7 +28412,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     if idx == 0
                     else f"{label}\n{pct:.0f}% of frame"
                 )
-                btn = QPushButton(title)
+                btn = QPushButton(_msg(title))
                 btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
                 icon = _make_thumb_icon(alpha_arr)
                 if icon is not None:
@@ -33076,7 +33192,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 found["CropAngle"], found["PerspectiveVertical"], found["PerspectiveHorizontal"]
             )
             if off > 0.5:
-                msg += f" — a line is still {off:.1f}° off"
+                msg += f" · a line is still {off:.1f}° off"
             self.status_bar.showMessage(msg, 6000)
 
     # -- named versions ----------------------------------------------------
@@ -33172,7 +33288,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         path = self.current_file_path
         name, ok = QInputDialog.getText(
-            self, "Rename Version", "Version name", text=old["name"]
+            self, _msg("Rename Version"), _msg("Version name"), text=old["name"]
         )
         name = name.strip()[:80]
         if not ok or not name or path != self.current_file_path:
@@ -33189,9 +33305,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         path = self.current_file_path
         ans = QMessageBox.question(
             self,
-            "Delete Version",
-            f"Delete version “{old['name']}”? This cannot be undone.\n"
-            "The photo's current edit stays as it is.",
+            _msg("Delete Version"),
+            _msg(f"Delete version “{old['name']}”? This cannot be undone.\n"
+            "The photo's current edit stays as it is."),
         )
         if ans != QMessageBox.StandardButton.Yes or path != self.current_file_path:
             return
@@ -33315,10 +33431,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 if not realesrgan_model_available():
                     QMessageBox.information(
                         self,
-                        "AI Upscale Model Missing",
-                        "The Real-ESRGAN 2× ONNX model is not downloaded yet "
+                        _msg("AI Upscale Model Missing"),
+                        _msg("The Real-ESRGAN 2× ONNX model is not downloaded yet "
                         f"(expected valid ONNX weights at:\n{realesrgan_model_path()}).\n\n"
-                        "Run `git lfs pull` or download the model weights first, then retry AI Upscale 2× export.",
+                        "Run `git lfs pull` or download the model weights first, then retry AI Upscale 2× export."),
                     )
                     return
             except Exception:
@@ -33367,6 +33483,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         else:
             dialog_title = "Export 16-bit TIFF"
             file_filter = "TIFF (*.tif *.tiff)"
+        dialog_title = _msg(dialog_title)
 
         if fmt == EXPORT_FORMAT_JPEG:
             file_types = ["jpg", "jpeg"]
@@ -34719,19 +34836,19 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             menu.addSeparator()
             stitch_menu = QMenu("🌌 Stitch & Merge", menu)
 
-            pano_act = QAction("🌄 Standard Panorama...", self)
+            pano_act = QAction(_msg("🌄 Standard Panorama..."), self)
             pano_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_hdr_panorama_dialog("panorama", ps)
             )
             stitch_menu.addAction(pano_act)
 
-            hdr_act = QAction("☀️ HDR Merge...", self)
+            hdr_act = QAction(_msg("☀️ HDR Merge..."), self)
             hdr_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_hdr_panorama_dialog("hdr", ps)
             )
             stitch_menu.addAction(hdr_act)
 
-            hdr_pano_act = QAction("🌅 Panorama HDR Merge...", self)
+            hdr_pano_act = QAction(_msg("🌅 Panorama HDR Merge..."), self)
             hdr_pano_act.setEnabled(n >= 4)
             if n < 4:
                 self._ui_tip(
@@ -34743,7 +34860,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             stitch_menu.addAction(hdr_pano_act)
 
-            noise_act = QAction("🌙 Noise Reduction Stack...", self)
+            noise_act = QAction(_msg("🌙 Noise Reduction Stack..."), self)
             self._ui_tip(
                 noise_act,
                 "Average a burst of the same exposure: ~sqrt(N) less noise. "
@@ -34754,7 +34871,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             stitch_menu.addAction(noise_act)
 
-            focus_act = QAction("🔬 Focus Stack (All-in-Focus)...", self)
+            focus_act = QAction(_msg("🔬 Focus Stack (All-in-Focus)..."), self)
             focus_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_hdr_panorama_dialog("focus_stack", ps)
             )
@@ -34786,7 +34903,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         menu = QMenu(self)
 
         header = QAction(
-            f"{n} photos selected" if n > 1 else os.path.basename(paths[0]), self
+            _msg(f"{n} photos selected" if n > 1 else os.path.basename(paths[0])), self
         )
         header.setEnabled(False)
         menu.addAction(header)
@@ -34803,7 +34920,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             rate_menu.addAction(act)
         rate_menu.addSeparator()
-        clear_act = QAction("Clear rating", self)
+        clear_act = QAction(_msg("Clear rating"), self)
         clear_act.triggered.connect(lambda _checked=False: self.rate_gallery_selection(0))
         rate_menu.addAction(clear_act)
         menu.addMenu(rate_menu)
@@ -34817,17 +34934,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 lambda _checked=False, lab=name: self.label_gallery_selection(lab)
             )
             label_menu.addAction(act)
-        clear_lab = QAction("Clear label", self)
+        clear_lab = QAction(_msg("Clear label"), self)
         clear_lab.triggered.connect(lambda _checked=False: self.label_gallery_selection(""))
         label_menu.addAction(clear_lab)
         menu.addMenu(label_menu)
 
-        kw_act = QAction("Keywords…", self)
+        kw_act = QAction(_msg("Keywords…"), self)
         kw_act.triggered.connect(lambda _checked=False: self._prompt_keywords_for_current())
         menu.addAction(kw_act)
 
         queue_act = QAction(
-            f"Add {n} to Export Queue" if n > 1 else "Add to Export Queue", self
+            _msg(f"Add {n} to Export Queue" if n > 1 else "Add to Export Queue"), self
         )
         queue_act.triggered.connect(lambda _checked=False: self._add_paths_to_export_queue(paths))
         menu.addAction(queue_act)
@@ -34839,12 +34956,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
             menu.addSeparator()
             if n == 1:
-                copy_act = QAction("Copy Edit Settings", self)
+                copy_act = QAction(_msg("Copy Edit Settings"), self)
                 copy_act.triggered.connect(
                     lambda _checked=False: self._copy_edit_settings_from(paths[0])
                 )
                 menu.addAction(copy_act)
-                choose_act = QAction("Choose Settings to Copy…", self)
+                choose_act = QAction(_msg("Choose Settings to Copy…"), self)
                 choose_act.triggered.connect(
                     lambda _checked=False: self._copy_edit_settings_from(
                         paths[0], choose=True
@@ -34852,7 +34969,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
                 menu.addAction(choose_act)
             paste_act = QAction(
-                f"Paste Edit Settings to {n}" if n > 1 else "Paste Edit Settings", self
+                _msg(f"Paste Edit Settings to {n}" if n > 1 else "Paste Edit Settings"), self
             )
             paste_act.setEnabled(_edit_settings_clipboard() is not None)
             paste_act.triggered.connect(
@@ -34864,12 +34981,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         menu.addSeparator()
         discard_act = QAction(
-            f"Move {n} to Discard" if n > 1 else "Move to Discard", self
+            _msg(f"Move {n} to Discard" if n > 1 else "Move to Discard"), self
         )
         discard_act.triggered.connect(lambda _checked=False: self.discard_gallery_selection())
         menu.addAction(discard_act)
 
-        delete_act = QAction(f"Delete {n}…" if n > 1 else "Delete…", self)
+        delete_act = QAction(_msg(f"Delete {n}…" if n > 1 else "Delete…"), self)
         delete_act.triggered.connect(lambda _checked=False: self.delete_gallery_selection())
         menu.addAction(delete_act)
 
@@ -35047,7 +35164,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         except Exception as exc:
             from PyQt6.QtWidgets import QMessageBox
-            QMessageBox.warning(dlg_parent, "Calibration Error", f"Failed to launch calibration dialog: {exc}")
+            QMessageBox.warning(dlg_parent, _msg("Calibration Error"), _msg(f"Failed to launch calibration dialog: {exc}"))
 
     def _start_noise_stack(self, paths: List[str]) -> None:
         """Noise Reduction Stack: no tuning preview needed, confirm and run."""
@@ -35057,18 +35174,18 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.status_bar.showMessage("Select at least two frames to stack", 3000)
             return
         box = QMessageBox(self)
-        box.setWindowTitle("Noise Reduction Stack")
+        box.setWindowTitle(_msg("Noise Reduction Stack"))
         box.setText(
-            f"Average {len(paths)} frames into one cleaner image?\n\n"
+            _msg(f"Average {len(paths)} frames into one cleaner image?\n\n"
             "• Use frames of the same scene and exposure (a burst).\n"
             "• Handheld frames are aligned; moving things are rejected.\n"
             "• Lens-cap (dark) frames in the selection are detected and used to "
             "remove hot pixels and heat noise.\n\n"
-            "The result is saved next to the photos."
+            "The result is saved next to the photos.")
         )
         from PyQt6.QtWidgets import QCheckBox
 
-        dng_cb = QCheckBox("Save as linear DNG (keeps RAW latitude in Lightroom / ACR)")
+        dng_cb = QCheckBox(_msg("Save as linear DNG (keeps RAW latitude in Lightroom / ACR)"))
         self._ui_tip(dng_cb, "Off: 16-bit TIFF. A failed DNG write falls back to TIFF.")
         dng_cb.setChecked(True)
         box.setCheckBox(dng_cb)
@@ -35610,10 +35727,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if warnings:
                 QMessageBox.information(
                     self,
-                    "Merge Complete — Notes",
-                    os.path.basename(msg)
-                    + " was created, with:\n\n• "
-                    + "\n• ".join(warnings),
+                    _msg("Merge Complete — Notes"),
+                    _msg(f"{os.path.basename(msg)} was created, with:")
+                    + "\n\n• "
+                    + "\n• ".join(_msg(w) for w in warnings),
                 )
             if not self.register_new_file(msg, select=True):
                 self._show_created_file(msg)
@@ -35623,9 +35740,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self.status_bar.showMessage(f"Stitching Error: {msg}", 6000)
             QMessageBox.warning(
                 self,
-                "Stitching / Alignment Failure",
-                f"Stitching failed:\n{msg}\n\nPlease verify that the selected photos "
-                "overlap sufficiently and have minimal camera movement.",
+                _msg("Stitching / Alignment Failure"),
+                _msg(f"Stitching failed:\n{msg}\n\nPlease verify that the selected photos "
+                "overlap sufficiently and have minimal camera movement."),
             )
 
     def _valid_open_target_paths(self, paths: List[str]) -> List[str]:
@@ -36783,7 +36900,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     if has_raw
                     else "AirDrop (Edited JPEG)"
                 )
-                ad_jpeg = QAction(ad_jpeg_label, self)
+                ad_jpeg = QAction(_msg(ad_jpeg_label), self)
                 ad_jpeg.triggered.connect(
                     lambda _checked=False, ps=list(valid_paths): self._share_macos_airdrop_paths(
                         ps, as_jpeg=True
@@ -36792,7 +36909,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 menu.addAction(ad_jpeg)
 
                 ad_orig_label = "AirDrop (Original RAW)" if has_raw else "AirDrop (Original File)"
-                ad_orig = QAction(ad_orig_label, self)
+                ad_orig = QAction(_msg(ad_orig_label), self)
                 ad_orig.triggered.connect(
                     lambda _checked=False, ps=list(valid_paths): self._share_macos_airdrop_paths(
                         ps, as_jpeg=False
@@ -36800,7 +36917,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
                 menu.addAction(ad_orig)
             else:
-                ad_act = QAction("AirDrop", self)
+                ad_act = QAction(_msg("AirDrop"), self)
                 ad_act.triggered.connect(
                     lambda _checked=False, ps=list(valid_paths): self._share_macos_airdrop_paths(
                         ps, as_jpeg=False
@@ -36860,13 +36977,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         # --- Section 4: Clipboard & Finder ---
         copy_lbl = "Copy Photo (JPEG)" if len(valid_paths) == 1 else f"Copy {len(valid_paths)} Photos (JPEG)"
-        copy_act = QAction(copy_lbl, self)
+        copy_act = QAction(_msg(copy_lbl), self)
         copy_act.triggered.connect(
             lambda _checked=False, ps=list(valid_paths): self._share_macos_copy_jpeg_to_clipboard(ps)
         )
         menu.addAction(copy_act)
 
-        reveal_act = QAction("Reveal in Finder", self)
+        reveal_act = QAction(_msg("Reveal in Finder"), self)
         reveal_act.triggered.connect(
             lambda _checked=False, ps=list(valid_paths): self._macos_share_airdrop_finder(ps)
         )
@@ -37097,8 +37214,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return False
         extras = []
         if offer_jpeg and any(needs_jpeg_proxy(p) for p in paths):
-            extras.append({"id": "jpeg", "title": "Share as JPEG…", "symbol": "photo"})
-        extras.append({"id": "more", "title": "More Options…", "symbol": "ellipsis.circle"})
+            extras.append({"id": "jpeg", "title": _msg("Share as JPEG…"), "symbol": "photo"})
+        extras.append({"id": "more", "title": _msg("More Options…"), "symbol": "ellipsis.circle"})
         anchor, upward = self._macos_share_anchor_global()
         script = build_share_picker_jxa_script(
             items, anchor, extras=extras, open_upward=upward
@@ -40387,12 +40504,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             
             try:
                 self.image_label.setText(
-                    "Error loading image\n\nPlease try a different RAW file"
+                    _msg("Error loading image\n\nPlease try a different RAW file")
                 )
                 self._clear_single_image_histogram()
                 self.status_bar.showMessage("Error loading image")
                 # Reset window title on error
-                self.setWindowTitle('RAWviewer')
+                self.setWindowTitle(_msg('RAWviewer'))
                 # Update custom title bar
                 if hasattr(self, 'title_bar') and self.title_bar is not None:
                     self.title_bar.set_title('RAWviewer')
@@ -40575,13 +40692,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             stars_str = "⭐" * rating if rating > 0 else "Cleared"
             self.status_bar.showMessage(f"Rating set to: {stars_str}", 2000)
 
-    def _pop_rating_stars(self, rating: int) -> None:
-        """The stars just given swell and settle, one after the other."""
+    def _pop_rating_stars(self, rating: int, first: int = 0) -> None:
+        """The stars just given (or taken away) swell and settle, one after the other."""
         from rawviewer_ui.motion import Tween, reduced_motion
 
         if reduced_motion():
             return
-        for i, btn in enumerate((getattr(self, "_rating_star_buttons", None) or [])[:rating]):
+        for i, btn in enumerate((getattr(self, "_rating_star_buttons", None) or [])[first:rating]):
             tween = getattr(btn, "_pop_tween", None)
             if tween is None:
                 tween = btn._pop_tween = Tween(
@@ -41344,12 +41461,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._compare_handle_promote()
             return
         if vm == "single":
-            # Single view uses star ratings (0–5 / bottom stars); ↑ is unused here.
-            if hasattr(self, "status_bar") and self.status_bar is not None:
-                self.status_bar.showMessage(
-                    "Rate with 1–5 (0 clears). ↑ is not used in single view.",
-                    3500,
-                )
+            self._step_current_rating(1)
             return
         if vm != "gallery":
             return
@@ -41393,7 +41505,30 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # work as well as the file.
             if getattr(self, "_adjust_overlay_visible", False):
                 return
-            self.move_current_image_to_discard()
+            from PyQt6.QtWidgets import QApplication
+
+            # With the setting off, only the modifier discards, as in the
+            # gallery; plain Down is the opposite of Up.
+            shift = QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier
+            if shift or getattr(self, "_down_key_discards", True):
+                self.move_current_image_to_discard()
+            else:
+                self._step_current_rating(-1)
+
+    def _step_current_rating(self, step: int) -> None:
+        """One star more or fewer, so arrow keys alone can cull a folder."""
+        path = getattr(self, "current_file_path", None)
+        # While editing, the arrows belong to the sliders and handles.
+        if not path or getattr(self, "_adjust_overlay_visible", False):
+            return
+        now = self._gallery_path_rating(path)
+        stars = max(0, min(5, now + step))
+        if stars == now:
+            self._pop_rating_stars(now)
+            return
+        self.rate_current_image(stars)
+        if stars < now:
+            self._pop_rating_stars(now, stars)
 
     def _handle_app_shortcut(self, event):
         """Handle application-wide shortcuts for better consistency and focus-resilience."""
@@ -42026,6 +42161,27 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         except Exception:
             pass
 
+    def _navigation_steps_for_filter(self, delta: int) -> int:
+        """``delta`` photos among those the star or bookmark filter shows,
+        counted in ``image_files`` steps (0: there is nowhere to go)."""
+        if not (
+            getattr(self, "_gallery_bookmark_filter_active", False)
+            or int(getattr(self, "_gallery_rating_filter_min", 0) or 0) > 0
+        ):
+            return delta
+        shown = set(self._navigation_files())
+        n = len(self.image_files)
+        here = int(self.current_file_index) % n
+        way = 1 if delta > 0 else -1
+        # All others, nearest first in this direction, then the photo itself.
+        stops = [k for k in range(1, n) if self.image_files[(here + way * k) % n] in shown]
+        if not stops:
+            return 0
+        if self.image_files[here] in shown:
+            stops.append(n)
+        k = stops[(abs(delta) - 1) % len(stops)]
+        return 0 if k == n else way * k
+
     def _flush_coalesced_navigation(self) -> None:
         import logging
 
@@ -42044,6 +42200,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._nav_coalesce_delta = 0
         n = len(self.image_files)
         old_index = int(self.current_file_index)
+        delta = self._navigation_steps_for_filter(delta)
+        if delta == 0:
+            return
         new_index = (old_index + delta) % n
         if new_index == old_index:
             return
@@ -42467,11 +42626,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.current_pixmap = None
             self._sync_single_image_histogram()
             self.image_label.setText(
-                "No more images in this folder\n\n"
-                "Use File > Open to load another image"
+                _msg("No more images in this folder\n\n"
+                "Use File > Open to load another image")
             )
             self.status_bar.showMessage("No images remaining in folder")
-            self.setWindowTitle('RAWviewer')
+            self.setWindowTitle(_msg('RAWviewer'))
             # Update custom title bar
             if hasattr(self, 'title_bar') and self.title_bar is not None:
                 self.title_bar.set_title('RAWviewer')
@@ -43992,16 +44151,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.folder_path = None
         self._sync_single_image_histogram()
         
-        message = self._no_image_loaded_help_text()
-        
-        if hasattr(self, 'view_mode') and self.view_mode == 'gallery' and hasattr(self, 'gallery_justified') and self.gallery_justified:
-            self.gallery_justified.show_empty_message("No image loaded\nClick 📁 or drag and drop a folder or image to load it")
-        else:
-            if hasattr(self, 'image_label'):
-                self.image_label.setText(message)
-                self.image_label.setStyleSheet(
-                    f"QLabel {{ color: {theme.INK_MUTED}; font-size: 15px; background-color: {theme.VOID}; }}")
-            
+        gj = getattr(self, "gallery_justified", None)
+        if gj is not None:
+            gj.set_images([])
+        gv = getattr(self, "gpu_view", None)
+        if gv is not None:
+            gv.clear()
+        if hasattr(self, "image_label"):
+            self.image_label.clear()
+        self._show_welcome()
+
         if hasattr(self, 'status_metadata_label'):
             self._apply_top_metadata_text("")
         if hasattr(self, 'status_counter_label'):
@@ -44013,7 +44172,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             
         if hasattr(self, 'status_bar'):
             self.status_bar.showMessage("Ready")
-        self.setWindowTitle('RAWviewer')
+        self.setWindowTitle(_msg('RAWviewer'))
         if hasattr(self, 'title_bar') and self.title_bar is not None:
             self.title_bar.set_title('RAWviewer')
 
@@ -44051,7 +44210,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.status_bar.showMessage("No images found")
         
         # Reset window title
-        self.setWindowTitle('RAWviewer')
+        self.setWindowTitle(_msg('RAWviewer'))
         # Update custom title bar
         if hasattr(self, 'title_bar') and self.title_bar is not None:
             self.title_bar.set_title('RAWviewer')
@@ -44060,8 +44219,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """Show error message dialog"""
         msg_box = QMessageBox()
         msg_box.setIcon(QMessageBox.Icon.Critical)
-        msg_box.setWindowTitle(title)
-        msg_box.setText(message)
+        msg_box.setWindowTitle(_msg(title))
+        msg_box.setText(_msg(message))
         msg_box.exec()
 
     def extract_exif_data(self, file_path):
@@ -44163,7 +44322,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         display = (text or "").strip()
         if platform.system() == "Darwin":
             # Match Windows: metadata in the title area, not "filename — RAWviewer".
-            self.setWindowTitle(display if display else "RAWviewer")
+            self.setWindowTitle(_msg(display if display else "RAWviewer"))
             if hasattr(self, "top_metadata_bar") and self.top_metadata_bar is not None:
                 self.top_metadata_bar.hide()
             return
@@ -44582,7 +44741,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         # Get zoom level
         if self._raw_recovery_preview_active():
-            zoom_level = "Recovery preview (fit only)"
+            zoom_level = _msg("Recovery preview (fit only)")
         else:
             gv = getattr(self, "gpu_view", None)
             if gv is not None and gv.has_pixmap():
@@ -44989,7 +45148,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 shown = [str(k) for k in kws[:3] if k]
                 if shown:
                     suffix = f" (+{len(kws) - 3})" if len(kws) > 3 else ""
-                    metadata_parts.append(f"Keywords: {', '.join(shown)}{suffix}")
+                    metadata_parts.append(_msg(f"Keywords: {', '.join(shown)}{suffix}"))
         except Exception:
             pass
 
@@ -45772,6 +45931,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         self._folder_sort_refinement_token = token
         newest_first = self.get_sort_preference()
+        self._folder_sort_refinement_newest = newest_first
         viewer = self
 
         signals = FolderSortRefineSignals()
@@ -45910,6 +46070,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 scroll_anchor_path=anchor,
                 force=True,
             )
+        newest = getattr(self, "_folder_sort_refinement_newest", None)
+        if newest is not None and newest != self.get_sort_preference():
+            # The order was changed while this ran.
+            self.resort_current_folder()
 
     def _sync_gallery_to_folder_files(
         self,
@@ -46016,6 +46180,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._active_folder_load_worker = None
         self._active_folder_load_signals = None
         self._hide_all_loading_indicators()
+        self._show_welcome()  # unless a photo is still open
         self.show_error(title, message)
 
     def _on_folder_load_ready(self, token, image_files, bulk_metadata, file_stats,
@@ -46044,8 +46209,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self.current_file_index = -1
                 self.current_file_path = None
                 self.update_status_bar()
+                self._show_welcome("There are no photos in this folder")
                 return
 
+            from rawviewer_ui.welcome import remember_folder
+
+            remember_folder(self.get_settings(), folder_path)
             self.current_folder = folder_path
             self._sync_burst_rejected_for_current_folder()
             self.image_files = image_files
@@ -46101,7 +46270,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
                 # Immediately clear the image view to prevent stale pixels
                 self.image_label.setPixmap(QPixmap())
-                self.image_label.setText("Loading folder...")
+                self.image_label.setText(_msg("Loading folder..."))
                 self.image_label.adjustSize()
                 self.scroll_area.updateGeometry()
                 try:
@@ -46160,7 +46329,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
 
             if hasattr(self, 'view_mode') and self.view_mode == 'gallery' and getattr(self, 'gallery_justified', None):
-                self.gallery_justified.show_loading_message("Preparing gallery...")
+                self.gallery_justified.show_loading_message(_msg("Preparing gallery..."))
 
             if hasattr(self, 'view_mode') and self.view_mode == 'gallery':
                 self._ensure_gallery_widget()
@@ -46830,8 +46999,8 @@ def main():
                 from PyQt6.QtWidgets import QMessageBox
                 msg = QMessageBox()
                 msg.setIcon(QMessageBox.Icon.Critical)
-                msg.setWindowTitle("Fatal Error")
-                msg.setText("The application encountered a fatal error and will now exit.")
+                msg.setWindowTitle(_msg("Fatal Error"))
+                msg.setText(_msg("The application encountered a fatal error and will now exit."))
                 msg.setDetailedText(f"{error_msg}\n\n{error_traceback}")
                 msg.exec()
         except Exception:

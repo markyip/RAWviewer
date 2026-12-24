@@ -44,6 +44,7 @@ def _nav_probe():
 
         _schedule_coalesced_navigation = RAWImageViewer._schedule_coalesced_navigation
         _flush_coalesced_navigation = RAWImageViewer._flush_coalesced_navigation
+        _navigation_steps_for_filter = RAWImageViewer._navigation_steps_for_filter
 
     return Probe()
 

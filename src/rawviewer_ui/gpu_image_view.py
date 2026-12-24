@@ -2879,7 +2879,9 @@ class GpuImageView(QGraphicsView):
                 "padding: 4px 10px; font-size: 14px; font-weight: 600;"
             )
             self._brush_hud = hud
-        hud.setText(text)
+        from i18n import translate_message
+
+        hud.setText(translate_message(text))
         hud.adjustSize()
         vp = self.viewport()
         hud.move((vp.width() - hud.width()) // 2, 18)

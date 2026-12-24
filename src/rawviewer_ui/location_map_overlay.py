@@ -52,6 +52,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from i18n import translate_message as _msg
 
 try:
     from PyQt6.sip import isdeleted as _sip_isdeleted
@@ -428,7 +429,7 @@ class ClusterHoverPopup(QFrame):
 
             extra = cluster.count - len(members)
             if extra > 0:
-                self._more_lbl.setText(f"+{extra} more — click pin to show in gallery")
+                self._more_lbl.setText(_msg(f"+{extra} more — click pin to show in gallery"))
                 self._more_lbl.show()
             else:
                 self._more_lbl.hide()
@@ -526,14 +527,14 @@ class _SlippyMapCanvas(QWidget):
             self._zoom_in_btn = QPushButton("+", self)
             self._zoom_in_btn.setFixedSize(22, 22)
             self._zoom_in_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._zoom_in_btn.setToolTip("Zoom in")
+            self._zoom_in_btn.setToolTip(_msg("Zoom in"))
             self._zoom_in_btn.setStyleSheet(btn_style)
             self._zoom_in_btn.clicked.connect(lambda: self.zoom_by(+1.0))
 
             self._zoom_out_btn = QPushButton("−", self)
             self._zoom_out_btn.setFixedSize(22, 22)
             self._zoom_out_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._zoom_out_btn.setToolTip("Zoom out")
+            self._zoom_out_btn.setToolTip(_msg("Zoom out"))
             self._zoom_out_btn.setStyleSheet(btn_style)
             self._zoom_out_btn.clicked.connect(lambda: self.zoom_by(-1.0))
 
@@ -707,7 +708,7 @@ class _SlippyMapCanvas(QWidget):
                 font = QFont(p.font())
                 font.setPointSize(11)
                 p.setFont(font)
-                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Loading map…")
+                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, _msg("Loading map…"))
             p.end()
             return
 
@@ -899,7 +900,7 @@ class MapCoordinateBadge(QWidget):
             """
         )
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Open coordinates in Google Maps")
+        self.setToolTip(_msg("Open coordinates in Google Maps"))
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
@@ -951,7 +952,7 @@ class AlbumMapDialog(QDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Album Location Map — RAWviewer")
+        self.setWindowTitle(_msg("Album Location Map — RAWviewer"))
         self.resize(980, 650)
         self.setMinimumSize(640, 440)
         self._thumbnail_provider = thumbnail_provider
@@ -1023,13 +1024,13 @@ class AlbumMapDialog(QDialog):
             self._style_buttons[key] = btn
             tb_layout.addWidget(btn)
 
-        fit_btn = QPushButton("Fit All", toolbar)
+        fit_btn = QPushButton(_msg("Fit All"), toolbar)
         fit_btn.setProperty("class", "map_tool_btn")
         fit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         fit_btn.clicked.connect(self._fit_all)
         tb_layout.addWidget(fit_btn)
 
-        cur_btn = QPushButton("Current Photo", toolbar)
+        cur_btn = QPushButton(_msg("Current Photo"), toolbar)
         cur_btn.setProperty("class", "map_tool_btn")
         cur_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cur_btn.clicked.connect(self._center_current)
@@ -1064,7 +1065,7 @@ class AlbumMapDialog(QDialog):
         sb_layout.setContentsMargins(10, 10, 10, 10)
         sb_layout.setSpacing(8)
 
-        self._sb_title = QLabel("Click any pin to inspect photos", self._sidebar)
+        self._sb_title = QLabel(_msg("Click any pin to inspect photos"), self._sidebar)
         self._sb_title.setWordWrap(True)
         self._sb_title.setStyleSheet("color: #cfd4dc; font-size: 11px; font-weight: 600;")
         sb_layout.addWidget(self._sb_title)
@@ -1098,7 +1099,7 @@ class AlbumMapDialog(QDialog):
     def set_points(self, points: Sequence[GpsPhotoPoint]) -> None:
         pts = list(points)
         noun = "photo" if len(pts) == 1 else "photos"
-        self._stats_lbl.setText(f"{len(pts)} geotagged {noun} in album")
+        self._stats_lbl.setText(_msg(f"{len(pts)} geotagged {noun} in album"))
         self._canvas.set_points(pts, fit_all=(len(pts) > 1))
         if self._canvas.clusters:
             cur_cluster = next((c for c in self._canvas.clusters if c.is_current), self._canvas.clusters[0])
@@ -1273,7 +1274,7 @@ class ImageLocationMapWidget(QWidget):
 
         grip = QLabel("⋮⋮", self._header)
         grip.setStyleSheet("color: rgba(255,255,255,110); font-size: 11px; background: transparent;")
-        grip.setToolTip("Drag to move map card")
+        grip.setToolTip(_msg("Drag to move map card"))
         hdr.addWidget(grip)
 
         self._coordinate_badge = MapCoordinateBadge(self._header)
@@ -1298,10 +1299,10 @@ class ImageLocationMapWidget(QWidget):
             }
         """
 
-        self._style_btn = QPushButton("Map", self._header)
+        self._style_btn = QPushButton(_msg("Map"), self._header)
         self._style_btn.setFixedHeight(20)
         self._style_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._style_btn.setToolTip("Switch map style (Map / Satellite / Terrain)")
+        self._style_btn.setToolTip(_msg("Switch map style (Map / Satellite / Terrain)"))
         self._style_btn.setStyleSheet(btn_qss)
         self._style_btn.clicked.connect(self._on_cycle_style)
         hdr.addWidget(self._style_btn)
@@ -1309,7 +1310,7 @@ class ImageLocationMapWidget(QWidget):
         self._recenter_btn = QPushButton("⌖", self._header)
         self._recenter_btn.setFixedSize(20, 20)
         self._recenter_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._recenter_btn.setToolTip("Recenter on photo (Shift+click: fit all album pins)")
+        self._recenter_btn.setToolTip(_msg("Recenter on photo (Shift+click: fit all album pins)"))
         self._recenter_btn.setStyleSheet(btn_qss)
         self._recenter_btn.clicked.connect(self._on_recenter_clicked)
         hdr.addWidget(self._recenter_btn)
@@ -1317,7 +1318,7 @@ class ImageLocationMapWidget(QWidget):
         self._expand_btn = QPushButton("⤢", self._header)
         self._expand_btn.setFixedSize(20, 20)
         self._expand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._expand_btn.setToolTip("Open full-window Album Location Map")
+        self._expand_btn.setToolTip(_msg("Open full-window Album Location Map"))
         self._expand_btn.setStyleSheet(btn_qss)
         self._expand_btn.clicked.connect(self.open_album_map_dialog)
         hdr.addWidget(self._expand_btn)
@@ -1325,7 +1326,7 @@ class ImageLocationMapWidget(QWidget):
         self._close_btn = QPushButton("×", self._header)
         self._close_btn.setFixedSize(20, 20)
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._close_btn.setToolTip("Hide map (M)")
+        self._close_btn.setToolTip(_msg("Hide map (M)"))
         self._close_btn.setStyleSheet(btn_qss)
         self._close_btn.clicked.connect(self._on_close_clicked)
         hdr.addWidget(self._close_btn)

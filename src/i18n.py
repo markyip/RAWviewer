@@ -90,6 +90,11 @@ _BY_KEY: Dict[str, Dict[str, str]] = {}
 _BY_EN: Dict[str, Dict[str, str]] = {}
 _BY_EN_LOWER: Dict[str, Dict[str, str]] = {}
 _CURRENT_LOCALE = "en"
+# Catalog entries with {0}, {1}… as patterns, the most specific first.
+_TEMPLATES: List[Tuple["re.Pattern[str]", Dict[str, str]]] = []
+# Text produced by translate_message -> its English source, for live switches.
+_SHOWN: Dict[str, str] = {}
+_SHOWN_MAX = 20000
 _ACTIVE_TRANSLATOR = None
 
 
@@ -130,7 +135,7 @@ def _ensure_catalog_loaded() -> None:
                         entries[str(k)] = {
                             loc: str(val)
                             for loc, val in v.items()
-                            if loc in ("en", "zh_TW", "ja") and isinstance(val, str)
+                            if loc in ("en", "zh_TW", "ja", "names") and isinstance(val, str)
                         }
     except Exception as exc:
         logger.warning("[I18N] Could not load %s: %s", path, exc)
@@ -138,9 +143,13 @@ def _ensure_catalog_loaded() -> None:
     for k, v in _EXTRA_STRINGS.items():
         entries.setdefault(k, dict(v))
 
+    _TEMPLATES.clear()
     for key, loc_map in entries.items():
         _BY_KEY[key] = loc_map
         en_val = loc_map.get("en", "")
+        if "{0}" in en_val:
+            _TEMPLATES.append((_template_pattern(en_val), loc_map))
+            continue
         if en_val and en_val not in _BY_EN:
             _BY_EN[en_val] = loc_map
         if en_val:
@@ -149,6 +158,29 @@ def _ensure_catalog_loaded() -> None:
             if amp != en_val and amp not in _BY_EN:
                 _BY_EN[amp] = loc_map
                 _BY_EN_LOWER.setdefault(amp.lower(), loc_map)
+    _TEMPLATES.sort(key=lambda t: len(t[1]["en"]), reverse=True)
+
+
+_NOUNS = "class|file|image|mask|match|photo|point|preview|result|star"
+_COUNTED_RE = re.compile(
+    rf" (?:(?:bookmarked |focus |search )?(?:{_NOUNS})|detected|failed)(?! placed| added)"
+)
+_PLURAL_RE = re.compile(rf"(?:{_NOUNS})$")
+
+
+def _template_pattern(english: str) -> "re.Pattern[str]":
+    """Regex for a ``{0}`` entry; strict where a loose one takes other text."""
+    parts = re.split(r"\{\d+\}", english)
+    out = re.escape(parts[0])
+    for before, after in zip(parts, parts[1:]):
+        if _PLURAL_RE.search(before) and not after[:1].isalpha():
+            value = r"(|s|es)"  # image{1}: the plural ending
+        elif _COUNTED_RE.match(after) or before in ("Face ", "Subject ", "Version "):
+            value = r"([\d,./]+)"
+        else:
+            value = r"(.*?)"
+        out += value + re.escape(after)
+    return re.compile(out, re.DOTALL)
 
 
 def normalize_locale(code: Optional[str]) -> str:
@@ -436,6 +468,56 @@ def translate_text(text: str, *, locale: Optional[str] = None) -> str:
     return text
 
 
+def translate_message(text: str) -> str:
+    """Translate a message that may contain names or numbers.
+
+    Pass the finished English text ("Exported a.jpg: /out/a.jpg"). It is matched
+    against the catalog's ``{0}`` entries; no match returns it unchanged. Use it
+    for messages and dialogs, not for text that is purely the user's own.
+    """
+    if not text or not isinstance(text, str):
+        return text
+    # Text that is already translated comes back in (a status shown again).
+    text = _SHOWN.get(text, text)
+    result = _translate_message(text)
+    if len(_SHOWN) >= _SHOWN_MAX:
+        for old in list(_SHOWN)[: _SHOWN_MAX // 2]:
+            del _SHOWN[old]
+    _SHOWN[result] = text
+    return result
+
+
+def english_source(text: str) -> str:
+    """The English text that ``translate_message`` turned into ``text``."""
+    return _SHOWN.get(text, text)
+
+
+def _translate_message(text: str) -> str:
+    result = translate_text(text)
+    if result == text and _CURRENT_LOCALE != "en":
+        for pattern, loc_map in _TEMPLATES:
+            match = pattern.fullmatch(text)
+            if match is None or not loc_map.get(_CURRENT_LOCALE):
+                continue
+            result = loc_map[_CURRENT_LOCALE]
+            # "names" lists the places that hold what the user typed: kept as is.
+            names = loc_map.get("names", "")
+            values = [
+                v if str(i) in names else _translate_message(v)
+                for i, v in enumerate(match.groups())
+            ]
+            return re.sub(r"\{(\d+)\}", lambda m: values[int(m.group(1))], result)
+        # Several messages in one, or one with a full stop added.
+        for joint in ("\n\n", " · "):
+            if joint in text:
+                return joint.join(_translate_message(part) for part in text.split(joint))
+        if text.endswith(".") and not text.endswith(".."):
+            body = _translate_message(text[:-1])
+            if body != text[:-1]:
+                return body if body.endswith("。") else body + "。"
+    return result
+
+
 def _make_qt_translator(locale: str):
     try:
         from PyQt6.QtCore import QTranslator
@@ -468,6 +550,13 @@ def _retranslate_prop(obj, getter_name: str, setter_name: str, prop_name: str) -
     if not callable(getter) or not callable(setter):
         return
     try:
+        shown = str(getter() or "")
+        if shown in _SHOWN:
+            # Text that changes with the state: follow it, never pin it.
+            new_text = translate_message(_SHOWN[shown])
+            if new_text != shown:
+                setter(new_text)
+            return
         saved = obj.property(prop_name)
         if saved is None:
             cur = str(getter() or "")
@@ -570,7 +659,14 @@ def retranslate_widget_tree(root) -> int:
     try:
         import sys
         from PyQt6.QtGui import QAction
-        from PyQt6.QtWidgets import QComboBox, QMenu, QTabWidget, QTableWidget, QWidget
+        from PyQt6.QtWidgets import (
+            QComboBox,
+            QLineEdit,
+            QMenu,
+            QTabWidget,
+            QTableWidget,
+            QWidget,
+        )
     except Exception:
         return 0
 
@@ -605,7 +701,8 @@ def retranslate_widget_tree(root) -> int:
                 _retranslate_prop(obj, "statusTip", "setStatusTip", "_i18n_en_statustip")
                 _retranslate_prop(obj, "toolTip", "setToolTip", "_i18n_en_tip")
             continue
-        _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
+        if not isinstance(obj, QLineEdit):  # What the user typed is theirs.
+            _retranslate_prop(obj, "text", "setText", "_i18n_en_text")
         _retranslate_prop(obj, "title", "setTitle", "_i18n_en_title")
         _retranslate_prop(obj, "windowTitle", "setWindowTitle", "_i18n_en_window_title")
         _retranslate_prop(obj, "placeholderText", "setPlaceholderText", "_i18n_en_placeholder")
@@ -615,7 +712,7 @@ def retranslate_widget_tree(root) -> int:
                 en_items = obj.property("_i18n_en_combo_items")
                 n = int(obj.count())
                 if not isinstance(en_items, list) or len(en_items) != n:
-                    en_items = [str(obj.itemText(i)) for i in range(n)]
+                    en_items = [english_source(str(obj.itemText(i))) for i in range(n)]
                     obj.setProperty("_i18n_en_combo_items", en_items)
                 current = obj.currentIndex()
                 for i, orig in enumerate(en_items):
@@ -634,7 +731,9 @@ def retranslate_widget_tree(root) -> int:
                     en_headers = []
                     for i in range(cols):
                         item = obj.horizontalHeaderItem(i)
-                        en_headers.append(str(item.text()) if item is not None else "")
+                        en_headers.append(
+                            english_source(str(item.text())) if item is not None else ""
+                        )
                     obj.setProperty("_i18n_en_table_headers", en_headers)
                 for i, orig in enumerate(en_headers):
                     new_txt = translate_text(orig)
@@ -651,7 +750,7 @@ def retranslate_widget_tree(root) -> int:
                 en_tabs = obj.property("_i18n_en_tabs")
                 n = int(obj.count())
                 if not isinstance(en_tabs, list) or len(en_tabs) != n:
-                    en_tabs = [str(obj.tabText(i)) for i in range(n)]
+                    en_tabs = [english_source(str(obj.tabText(i))) for i in range(n)]
                     obj.setProperty("_i18n_en_tabs", en_tabs)
                 for i, orig in enumerate(en_tabs):
                     lookup = orig.replace("&&", "&")

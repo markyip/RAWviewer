@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from i18n import translate_message as _msg
 
 try:
     import rawviewer_ui.theme as theme
@@ -248,7 +249,7 @@ class ColorCheckerPreviewCanvas(QWidget):
             painter.drawText(
                 self.rect(),
                 Qt.AlignmentFlag.AlignCenter,
-                "Choose a ColorChecker / studio-scene file,\nor find a DPReview sample.",
+                _msg("Choose a ColorChecker / studio-scene file,\nor find a DPReview sample."),
             )
             painter.end()
             return
@@ -279,6 +280,12 @@ class ColorCheckerPreviewCanvas(QWidget):
 
 class ColorCalibrationDialog(QDialog):
     """Interactive camera calibration dialog for adjusting ColorChecker target pins."""
+
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
+        super().showEvent(event)
 
     def __init__(
         self,
@@ -311,7 +318,7 @@ class ColorCalibrationDialog(QDialog):
         self.calibrated_profile: Optional[Dict[str, Any]] = None
 
         iso_str = f" (ISO {iso})" if iso else ""
-        self.setWindowTitle(f"Camera Color Calibration — {self.make} {self.model}{iso_str}")
+        self.setWindowTitle(_msg(f"Camera Color Calibration — {self.make} {self.model}{iso_str}"))
         self.setMinimumSize(820, 600)
         self.setStyleSheet(
             f"""
@@ -368,7 +375,7 @@ class ColorCalibrationDialog(QDialog):
 
         # Header Title
         iso_str = f" (ISO {self.iso})" if self.iso else ""
-        header_lbl = QLabel(f"🎯 Color Target Calibration — {self.make} {self.model}{iso_str}")
+        header_lbl = QLabel(_msg(f"🎯 Color Target Calibration — {self.make} {self.model}{iso_str}"))
         # Not QFont("Segoe UI", ...): naming one family gives Qt no list to
         # fall through, so on macOS it silently substitutes rather than
         # reaching the platform UI font.
@@ -377,9 +384,9 @@ class ColorCalibrationDialog(QDialog):
         layout.addWidget(header_lbl)
 
         sub_lbl = QLabel(
-            "Drag the 4 corner handles over your 24-patch ColorChecker chart, or click Auto-Detect.\n"
+            _msg("Drag the 4 corner handles over your 24-patch ColorChecker chart, or click Auto-Detect.\n"
             "The chart must be evenly lit and square-on — a shadow or falloff across the patches is "
-            "measured as camera colour error and baked into the profile."
+            "measured as camera colour error and baked into the profile.")
         )
         sub_lbl.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
         layout.addWidget(sub_lbl)
@@ -404,7 +411,7 @@ class ColorCalibrationDialog(QDialog):
                     "noticeably improve it."
                 )
                 colour = theme.INK_FAINT
-            note_lbl = QLabel(note)
+            note_lbl = QLabel(_msg(note))
             note_lbl.setWordWrap(True)
             note_lbl.setStyleSheet(f"color: {colour}; font-size: 12px;")
             layout.addWidget(note_lbl)
@@ -418,7 +425,7 @@ class ColorCalibrationDialog(QDialog):
         # Controls Row
         ctrl_box = QHBoxLayout()
         
-        auto_btn = QPushButton("🎯 Auto-Detect Chart", self)
+        auto_btn = QPushButton(_msg("🎯 Auto-Detect Chart"), self)
         auto_btn.setMinimumHeight(34)
         auto_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         auto_btn.setStyleSheet(self._secondary_button_style())
@@ -426,16 +433,16 @@ class ColorCalibrationDialog(QDialog):
         ctrl_box.addWidget(auto_btn)
 
         ctrl_box.addSpacing(16)
-        ctrl_box.addWidget(QLabel("White Balance Reference:"))
+        ctrl_box.addWidget(QLabel(_msg("White Balance Reference:")))
         self.wb_combo = QComboBox(self)
-        self.wb_combo.addItem("Auto (6-Patch Neutral Scale)", "auto")
-        self.wb_combo.addItem("Patch 19 (White .05 D)", "white_19")
-        self.wb_combo.addItem("Patch 22 (Neutral 5 / 18% Gray)", "neutral_22")
+        self.wb_combo.addItem(_msg("Auto (6-Patch Neutral Scale)"), "auto")
+        self.wb_combo.addItem(_msg("Patch 19 (White .05 D)"), "white_19")
+        self.wb_combo.addItem(_msg("Patch 22 (Neutral 5 / 18% Gray)"), "neutral_22")
         ctrl_box.addWidget(self.wb_combo)
 
         ctrl_box.addStretch()
 
-        cancel_btn = QPushButton("Cancel", self)
+        cancel_btn = QPushButton(_msg("Cancel"), self)
         cancel_btn.setMinimumHeight(34)
         cancel_btn.setMinimumWidth(80)
         cancel_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -444,7 +451,7 @@ class ColorCalibrationDialog(QDialog):
         ctrl_box.addWidget(cancel_btn)
 
         # "&&" -- a single & is a Qt mnemonic and renders as "Calibrate _Save".
-        apply_btn = QPushButton("Calibrate && Save Camera Profile", self)
+        apply_btn = QPushButton(_msg("Calibrate && Save Camera Profile"), self)
         apply_btn.setMinimumHeight(34)
         apply_btn.setMinimumWidth(230)
         apply_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -462,8 +469,8 @@ class ColorCalibrationDialog(QDialog):
         name = f"{self._exif_make} {self._exif_model}".strip()
         iso_str = f"  ·  ISO {self.iso}" if self.iso else ""
         if name:
-            return f"Camera (EXIF): {name}{iso_str}"
-        return "Camera (EXIF): unknown — DPReview will open a generic studio/cameras page."
+            return _msg(f"Camera (EXIF): {name}{iso_str}")
+        return _msg("Camera (EXIF): unknown — DPReview will open a generic studio/cameras page.")
 
     def _secondary_button_style(self) -> str:
         return theme.form_secondary_button_stylesheet()
@@ -481,7 +488,7 @@ class ColorCalibrationDialog(QDialog):
         ).exec()
 
     def _build_source_bar(self) -> QWidget:
-        box = QGroupBox("Calibration image")
+        box = QGroupBox(_msg("Calibration image"))
         col = QVBoxLayout(box)
         col.setContentsMargins(10, 14, 10, 10)
         col.setSpacing(8)
@@ -492,10 +499,10 @@ class ColorCalibrationDialog(QDialog):
         col.addWidget(self._camera_lbl)
 
         advise = QLabel(
-            "Prefer a DPReview studio or sample image when you can: those scenes are "
+            _msg("Prefer a DPReview studio or sample image when you can: those scenes are "
             "standardized, and RAWviewer's calibration was developed against them as "
             "reference. Search on DPReview, download the file yourself, then choose it "
-            "here. This does not replace the photo you were editing."
+            "here. This does not replace the photo you were editing.")
         )
         advise.setWordWrap(True)
         advise.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 11px;")
@@ -504,7 +511,7 @@ class ColorCalibrationDialog(QDialog):
         row = QHBoxLayout()
         row.setSpacing(8)
 
-        own_btn = QPushButton("Use my own file…", self)
+        own_btn = QPushButton(_msg("Use my own file…"), self)
         own_btn.setObjectName("calibrate_own_file_btn")
         own_btn.setMinimumHeight(32)
         own_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -512,7 +519,7 @@ class ColorCalibrationDialog(QDialog):
         own_btn.clicked.connect(self._on_choose_own_file)
         row.addWidget(own_btn)
 
-        dpr_btn = QPushButton("Find a DPReview sample", self)
+        dpr_btn = QPushButton(_msg("Find a DPReview sample"), self)
         dpr_btn.setObjectName("calibrate_dpreview_btn")
         dpr_btn.setMinimumHeight(32)
         dpr_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -534,13 +541,13 @@ class ColorCalibrationDialog(QDialog):
         terms = f"{self._exif_make} {self._exif_model}".strip()
         if terms:
             self._source_status.setText(
-                f"Opened DPReview search for {terms}. Download a studio/sample file, "
-                "then choose it with Use my own file."
+                _msg(f"Opened DPReview search for {terms}. Download a studio/sample file, "
+                "then choose it with Use my own file.")
             )
         else:
             self._source_status.setText(
-                "Opened DPReview's studio comparison. Pick a camera, download a "
-                "sample, then choose it with Use my own file."
+                _msg("Opened DPReview's studio comparison. Pick a camera, download a "
+                "sample, then choose it with Use my own file.")
             )
 
     def _on_choose_own_file(self) -> None:
@@ -594,14 +601,14 @@ class ColorCalibrationDialog(QDialog):
             self.iso = iso_val
             iso_str = f" (ISO {self.iso})" if self.iso else ""
             self.setWindowTitle(
-                f"Camera Color Calibration — {self.make} {self.model}{iso_str}"
+                _msg(f"Camera Color Calibration — {self.make} {self.model}{iso_str}")
             )
         self._camera_lbl.setText(self._camera_caption())
         self.canvas.set_image(self.image)
         self.canvas.auto_detect()
         self._source_status.setText(
-            f"Using {os.path.basename(path)} as the calibration reference "
-            "(the photo you were editing is unchanged)."
+            _msg(f"Using {os.path.basename(path)} as the calibration reference "
+            "(the photo you were editing is unchanged).")
         )
 
     def _on_auto_detect(self) -> None:

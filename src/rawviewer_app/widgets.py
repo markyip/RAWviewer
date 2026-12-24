@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 import theme
 from rawviewer_app.env import safe_print, _env_true
+from i18n import translate_message as _msg
 
 
 def _activate_macos_foreground_app() -> None:
@@ -45,7 +46,7 @@ class ThumbnailLabel(QLabel):
         if pixmap:
             self.setPixmap(pixmap)
         else:
-            self.setText("Loading...")  # Consistent with check in JustifiedGallery
+            self.setText(_msg("Loading..."))  # Consistent with check in JustifiedGallery
         # Use setScaledContents(False) - like reference code for JustifiedGallery
         self.setScaledContents(False)
         # Use Fixed size policy - prevents layout from resizing
@@ -554,7 +555,7 @@ class CustomConfirmDialog(QDialog):
         )
         content_layout.setSpacing(10)
 
-        self._message_label = QLabel(message)
+        self._message_label = QLabel(_msg(message))
         self._message_label.setWordWrap(True)
         self._message_label.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
@@ -575,7 +576,7 @@ class CustomConfirmDialog(QDialog):
 
         self._info_label = None
         if informative_text:
-            self._info_label = QLabel(informative_text)
+            self._info_label = QLabel(_msg(informative_text))
             self._info_label.setWordWrap(True)
             self._info_label.setAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
@@ -600,7 +601,7 @@ class CustomConfirmDialog(QDialog):
         button_layout.setSpacing(12)
         button_layout.addStretch(1)
 
-        self.cancel_btn = _ConfirmDialogButton(cancel_label or "Cancel")
+        self.cancel_btn = _ConfirmDialogButton(_msg(cancel_label or "Cancel"))
         self.cancel_btn.setObjectName("confirmCancelBtn")
         self.cancel_btn.setFixedHeight(40)
         self.cancel_btn.setMinimumWidth(108)
@@ -638,7 +639,7 @@ class CustomConfirmDialog(QDialog):
 
         action_label = (confirm_action or "Delete").strip()
         is_discard = action_label.lower() == "discard"
-        self.delete_btn = _ConfirmDialogButton(action_label)
+        self.delete_btn = _ConfirmDialogButton(_msg(action_label))
         if is_discard:
             self.delete_btn.setObjectName("confirmDiscardBtn")
             # Base rule uses chrome tokens; hover/focus/pressed keep the literal
@@ -907,7 +908,7 @@ class ExportProgressDialog(QDialog):
         )
         content_layout.setSpacing(12)
 
-        self._message_label = QLabel(message)
+        self._message_label = QLabel(_msg(message))
         self._message_label.setWordWrap(True)
         self._message_label.setStyleSheet(f"""
             QLabel {{
@@ -959,7 +960,7 @@ class ExportProgressDialog(QDialog):
         button_row = QHBoxLayout()
         button_row.setContentsMargins(0, 0, 0, 0)
         button_row.addStretch(1)
-        self.cancel_btn = _ConfirmDialogButton("Cancel")
+        self.cancel_btn = _ConfirmDialogButton(_msg("Cancel"))
         self.cancel_btn.setFixedHeight(36)
         self.cancel_btn.setMinimumWidth(96)
         self.cancel_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1012,14 +1013,14 @@ class ExportProgressDialog(QDialog):
     def _on_cancel_clicked(self) -> None:
         self._canceled = True
         self.cancel_btn.setEnabled(False)
-        self.cancel_btn.setText("Cancelling…")
+        self.cancel_btn.setText(_msg("Cancelling…"))
         self.canceled.emit()
 
     def wasCanceled(self) -> bool:
         return self._canceled
 
     def set_message(self, text: str) -> None:
-        self._message_label.setText(text)
+        self._message_label.setText(_msg(text))
 
     def set_progress(self, percent: int) -> None:
         percent = max(0, min(100, int(percent)))
@@ -1141,7 +1142,7 @@ class CustomWarningDialog(QDialog):
         )
         content_layout.setSpacing(10)
 
-        self._message_label = QLabel(message)
+        self._message_label = QLabel(_msg(message))
         self._message_label.setWordWrap(True)
         self._message_label.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
@@ -1162,7 +1163,7 @@ class CustomWarningDialog(QDialog):
 
         self._info_label = None
         if informative_text:
-            self._info_label = QLabel(informative_text)
+            self._info_label = QLabel(_msg(informative_text))
             self._info_label.setWordWrap(True)
             self._info_label.setAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
@@ -1420,12 +1421,12 @@ class SingleImageViewOverlay(QWidget):
             return
         if visible:
             if loading:
-                text = "Loading recovery preview…"
+                text = _msg("Loading recovery preview…")
             else:
-                text = "Recovery preview"
+                text = _msg("Recovery preview")
                 if detail:
                     text = f"{text}{detail}"
-                text = f"{text} · Reconstruct, not HS sliders · fit only · P to exit"
+                text = _msg(f"{text} · Reconstruct, not HS sliders · fit only · P to exit")
             badge.setText(text)
             badge.adjustSize()
             badge.show()
@@ -2018,12 +2019,12 @@ class LoadingOverlay(QWidget):
         self._message = "Loading Image..."
         
     def set_message(self, message):
-        self._message = message
+        self._message = _msg(message)
         self.update()
         
     def show_loading(self, message=None):
         if message:
-            self._message = message
+            self._message = _msg(message)
         self.setVisible(True)
         self.raise_()
         self.update()

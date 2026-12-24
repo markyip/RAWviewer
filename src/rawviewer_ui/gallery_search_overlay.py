@@ -52,6 +52,7 @@ from rawviewer_ui.animated_controls import (
     install_smooth_hover,
 )
 import theme
+from i18n import translate_message as _msg
 
 try:
     import qtawesome as qta
@@ -611,7 +612,7 @@ class GallerySearchOverlay(QWidget):
                 self._face_chips[str(cl.person_id)] = chip
             self._faces_scroll.show()
             self._set_text(self.scan_faces_btn, "Rescan Faces")
-            self._people_status_lbl.setText(f"{len(clusters)} detected")
+            self._people_status_lbl.setText(_msg(f"{len(clusters)} detected"))
 
         if self._expanded:
             self.set_expanded(True, animate=False)
@@ -701,7 +702,7 @@ class GallerySearchOverlay(QWidget):
         if chip is None:
             return
         if int(blink_photos) > 0:
-            chip.setText(f"Blinks · {int(blink_photos)}")
+            chip.setText(_msg(f"Blinks · {int(blink_photos)}"))
             chip.show()
         else:
             chip.setChecked(False)

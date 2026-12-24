@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from i18n import translate_message as _msg
 
 
 class MobileCLIPDownloadDialog(QDialog):
@@ -141,20 +142,20 @@ class MobileCLIPDownloadDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        title = QLabel("Enable Semantic Search")
+        title = QLabel(_msg("Enable Semantic Search"))
         title.setStyleSheet(self._title_style())
         layout.addWidget(title)
 
         message = QLabel(
-            f"Semantic search needs a one-time download of {self._model_label} models "
+            _msg(f"Semantic search needs a one-time download of {self._model_label} models "
             f"(~{self._size_mb} MB, internet required). Files are saved under your home folder "
-            "and used offline after that."
+            "and used offline after that.")
         )
         message.setWordWrap(True)
         message.setStyleSheet(self._body_style())
         layout.addWidget(message)
 
-        note = QLabel("You can still use EXIF-only search without downloading.")
+        note = QLabel(_msg("You can still use EXIF-only search without downloading."))
         note.setWordWrap(True)
         note.setStyleSheet(self._note_style())
         layout.addWidget(note)
@@ -164,7 +165,7 @@ class MobileCLIPDownloadDialog(QDialog):
         buttons.setSpacing(12)
         buttons.addStretch()
 
-        exif_only_btn = QPushButton("EXIF Only")
+        exif_only_btn = QPushButton(_msg("EXIF Only"))
         exif_only_btn.setFixedHeight(36)
         exif_only_btn.setMinimumWidth(110)
         exif_only_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -172,7 +173,7 @@ class MobileCLIPDownloadDialog(QDialog):
         exif_only_btn.clicked.connect(self.reject)
         buttons.addWidget(exif_only_btn)
 
-        download_btn = QPushButton("Download")
+        download_btn = QPushButton(_msg("Download"))
         download_btn.setFixedHeight(36)
         download_btn.setMinimumWidth(110)
         download_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -190,11 +191,11 @@ class MobileCLIPDownloadDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        title = QLabel("Downloading Models")
+        title = QLabel(_msg("Downloading Models"))
         title.setStyleSheet(self._title_style())
         layout.addWidget(title)
 
-        self._progress_message = QLabel("Downloading AI models…")
+        self._progress_message = QLabel(_msg("Downloading AI models…"))
         self._progress_message.setWordWrap(False)
         self._progress_message.setStyleSheet(self._body_style())
         layout.addWidget(self._progress_message)
@@ -218,7 +219,7 @@ class MobileCLIPDownloadDialog(QDialog):
         """)
         layout.addWidget(self._progress_bar)
 
-        note = QLabel("Keep RAWviewer open until the download finishes.")
+        note = QLabel(_msg("Keep RAWviewer open until the download finishes."))
         note.setWordWrap(True)
         note.setStyleSheet(self._note_style())
         layout.addWidget(note)
@@ -231,7 +232,7 @@ class MobileCLIPDownloadDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        title = QLabel("Download Failed")
+        title = QLabel(_msg("Download Failed"))
         title.setStyleSheet(self._title_style())
         layout.addWidget(title)
 
@@ -240,7 +241,7 @@ class MobileCLIPDownloadDialog(QDialog):
         self._error_message.setStyleSheet(self._body_style())
         layout.addWidget(self._error_message)
 
-        note = QLabel("EXIF-only search remains available. Try again later from Search.")
+        note = QLabel(_msg("EXIF-only search remains available. Try again later from Search."))
         note.setWordWrap(True)
         note.setStyleSheet(self._note_style())
         layout.addWidget(note)
@@ -249,7 +250,7 @@ class MobileCLIPDownloadDialog(QDialog):
         buttons.setContentsMargins(0, 10, 0, 0)
         buttons.addStretch()
 
-        close_btn = QPushButton("Close")
+        close_btn = QPushButton(_msg("Close"))
         close_btn.setFixedHeight(36)
         close_btn.setMinimumWidth(110)
         close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -286,19 +287,19 @@ class MobileCLIPDownloadDialog(QDialog):
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setValue(pct)
         self._progress_bar.setFormat("%p%")
-        self._progress_message.setText("Downloading AI models…")
+        self._progress_message.setText(_msg("Downloading AI models…"))
 
     def set_progress_message(self, message: str) -> None:
         """Legacy hook — maps to determinate progress when possible."""
         text = (message or "").strip()
         if text:
-            self._progress_message.setText("Downloading AI models…")
+            self._progress_message.setText(_msg("Downloading AI models…"))
 
     def show_download_complete(self) -> None:
         self.accept()
 
     def show_download_error(self, error: str) -> None:
-        self._error_message.setText((error or "Download failed.").strip())
+        self._error_message.setText(_msg((error or "Download failed.").strip()))
         self._stack.setCurrentIndex(2)
         self._apply_size_for_page(2)
         self._center_on_parent()

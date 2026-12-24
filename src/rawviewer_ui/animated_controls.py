@@ -27,6 +27,7 @@ from PyQt6.QtGui import QBrush, QColor, QCursor, QPainter, QPainterPath, QPen, Q
 from PyQt6.QtWidgets import QLayout, QPushButton, QSizePolicy, QWidget
 
 import theme
+from i18n import translate_message as _msg
 
 
 class SmoothHoverFilter(QObject):
@@ -244,7 +245,7 @@ class FaceAvatarChip(QPushButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFixedSize(64, 72)
-        self.setToolTip(f"{label} — {count} photo{'s' if count != 1 else ''}")
+        self.setToolTip(_msg(f"{label} — {count} photo{'s' if count != 1 else ''}"))
 
         self._anim = QVariantAnimation(self)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)

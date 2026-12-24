@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from i18n import translate_message as _msg
 
 try:
     import rawviewer_ui.theme as theme
@@ -120,7 +121,7 @@ class PeopleDialog(QDialog):
         self._signals.finished.connect(self._on_scan_finished)
         self._signals.failed.connect(self._on_scan_failed)
 
-        self.setWindowTitle("People — Familiar Face Clustering")
+        self.setWindowTitle(_msg("People — Familiar Face Clustering"))
         self.setMinimumSize(680, 500)
         self.setStyleSheet(
             f"""
@@ -159,12 +160,12 @@ class PeopleDialog(QDialog):
         lay.setSpacing(10)
 
         top = QHBoxLayout()
-        title = QLabel("Named People", self)
+        title = QLabel(_msg("Named People"), self)
         title.setFont(theme.ui_font(18, QFont.Weight.Bold))
         top.addWidget(title)
         top.addStretch()
 
-        self.scan_btn = QPushButton("Scan Folder for Faces", self)
+        self.scan_btn = QPushButton(_msg("Scan Folder for Faces"), self)
         self.scan_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.scan_btn.setStyleSheet(
             f"QPushButton {{ background-color: {theme.EMBER}; color: #FFFFFF; "
@@ -175,8 +176,8 @@ class PeopleDialog(QDialog):
         lay.addLayout(top)
 
         self.status_lbl = QLabel(
-            f"{len(self._image_paths)} photos in folder. Double-click a person to rename, "
-            "or select two people to merge.",
+            _msg(f"{len(self._image_paths)} photos in folder. Double-click a person to rename, "
+            "or select two people to merge."),
             self,
         )
         self.status_lbl.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
@@ -200,13 +201,13 @@ class PeopleDialog(QDialog):
         lay.addWidget(self.list_widget, 1)
 
         btns = QHBoxLayout()
-        self.rename_btn = QPushButton("Rename…", self)
+        self.rename_btn = QPushButton(_msg("Rename…"), self)
         self.rename_btn.clicked.connect(self._rename_selected)
-        self.merge_btn = QPushButton("Merge Selected", self)
+        self.merge_btn = QPushButton(_msg("Merge Selected"), self)
         self.merge_btn.clicked.connect(self._merge_selected)
-        self.filter_btn = QPushButton("Show Photos in Gallery", self)
+        self.filter_btn = QPushButton(_msg("Show Photos in Gallery"), self)
         self.filter_btn.clicked.connect(self._filter_selected)
-        close_btn = QPushButton("Close", self)
+        close_btn = QPushButton(_msg("Close"), self)
         close_btn.clicked.connect(self.accept)
 
         for b in (self.rename_btn, self.merge_btn, self.filter_btn, close_btn):
@@ -231,14 +232,14 @@ class PeopleDialog(QDialog):
         self.list_widget.clear()
         for c in self._clusters:
             label = f"{c.name}\n({len(c.photo_paths)} photo{'s' if len(c.photo_paths) != 1 else ''})"
-            item = QListWidgetItem(label)
+            item = QListWidgetItem(_msg(label))
             item.setData(Qt.ItemDataRole.UserRole, c.person_id)
             item.setIcon(_circular_face_icon(c.representative_photo, c.representative_bbox))
             self.list_widget.addItem(item)
         if self._clusters:
             self.status_lbl.setText(
-                f"Found {len(self._clusters)} person cluster(s). "
-                "Double-click to rename, or select two clusters to merge."
+                _msg(f"Found {len(self._clusters)} person cluster(s). "
+                "Double-click to rename, or select two clusters to merge.")
             )
         self._sync_buttons()
 
@@ -266,7 +267,7 @@ class PeopleDialog(QDialog):
         self.progress_bar.setRange(0, max(1, len(self._image_paths)))
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(True)
-        self.status_lbl.setText("Scanning folder for faces…")
+        self.status_lbl.setText(_msg("Scanning folder for faces…"))
         worker = _PeopleScanWorker(
             list(self._image_paths),
             self._store,
@@ -278,7 +279,7 @@ class PeopleDialog(QDialog):
     def _on_scan_progress(self, cur: int, total: int, label: str) -> None:
         self.progress_bar.setMaximum(max(1, total))
         self.progress_bar.setValue(min(cur, total))
-        self.status_lbl.setText(f"Scanning {cur}/{total}: {label}")
+        self.status_lbl.setText(_msg(f"Scanning {cur}/{total}: {label}"))
 
     def _on_scan_finished(self, clusters) -> None:
         self._scanning = False
@@ -287,13 +288,13 @@ class PeopleDialog(QDialog):
         self._clusters = list(clusters or [])
         self._populate_list()
         if not self._clusters:
-            self.status_lbl.setText("No faces detected in the current folder.")
+            self.status_lbl.setText(_msg("No faces detected in the current folder."))
 
     def _on_scan_failed(self, msg: str) -> None:
         self._scanning = False
         self.scan_btn.setEnabled(True)
         self.progress_bar.setVisible(False)
-        self.status_lbl.setText(f"Face scan failed: {msg}")
+        self.status_lbl.setText(_msg(f"Face scan failed: {msg}"))
 
     def _rename_selected(self) -> None:
         sel = self._selected_clusters()
@@ -301,7 +302,7 @@ class PeopleDialog(QDialog):
             return
         c = sel[0]
         new_name, ok = QInputDialog.getText(
-            self, "Rename Person", "Person name:", text=c.name
+            self, _msg("Rename Person"), _msg("Person name:"), text=c.name
         )
         if ok and new_name.strip():
             self._store.rename_person(c.person_id, new_name.strip())

@@ -77,8 +77,10 @@ def splash_show_status(splash, msg: str) -> None:
         from PyQt6.QtGui import QColor
         from PyQt6.QtWidgets import QApplication
 
+        from i18n import translate_message
+
         splash.showMessage(
-            str(msg),
+            translate_message(str(msg)),
             Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
             QColor(*theme.INK_RGB),
         )

@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 import theme
 from edit_settings import ALL_GROUPS, DEFAULT_GROUPS, SETTING_GROUPS
+from i18n import translate_message as _msg
 
 
 class CopySettingsDialog(QDialog):
@@ -43,7 +44,7 @@ class CopySettingsDialog(QDialog):
         self.name_edit = None
         if ask_name:
             self.name_edit = QLineEdit()
-            self.name_edit.setPlaceholderText("Preset name")
+            self.name_edit.setPlaceholderText(_msg("Preset name"))
             self.name_edit.textChanged.connect(lambda _t: self._sync_ok())
             layout.addWidget(self.name_edit)
 
@@ -72,7 +73,7 @@ class CopySettingsDialog(QDialog):
             layout.addWidget(box)
             self.checks[gid] = box
 
-        note = QLabel("Masks, healing and dodge/burn always stay on their own photo.")
+        note = QLabel(_msg("Masks, healing and dodge/burn always stay on their own photo."))
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
         layout.addWidget(note)

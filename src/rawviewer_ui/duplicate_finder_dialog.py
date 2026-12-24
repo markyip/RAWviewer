@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QTreeWidgetItem,
     QVBoxLayout,
 )
+from i18n import translate_message as _msg
 
 
 def _fmt_bytes(n: int) -> str:
@@ -56,6 +57,12 @@ class _Signals(QObject):
 
 
 class DuplicateFinderDialog(QDialog):
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
+        super().showEvent(event)
+
     def __init__(
         self,
         parent=None,
@@ -65,7 +72,7 @@ class DuplicateFinderDialog(QDialog):
         open_callback: Optional[Callable[[str], None]] = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Find Duplicates")
+        self.setWindowTitle(_msg("Find Duplicates"))
         self.setMinimumSize(720, 520)
         import theme
 
@@ -105,7 +112,7 @@ class DuplicateFinderDialog(QDialog):
         self.groups: list = []
 
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("Folders to compare (duplicates are found within and across them):"))
+        v.addWidget(QLabel(_msg("Folders to compare (duplicates are found within and across them):")))
         self.folder_list = QListWidget()
         self.folder_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.folder_list.setMaximumHeight(110)
@@ -114,24 +121,24 @@ class DuplicateFinderDialog(QDialog):
                 self.folder_list.addItem(f)
         v.addWidget(self.folder_list)
         row = QHBoxLayout()
-        self.add_btn = QPushButton("Add Folder…")
-        self.remove_btn = QPushButton("Remove")
+        self.add_btn = QPushButton(_msg("Add Folder…"))
+        self.remove_btn = QPushButton(_msg("Remove"))
         row.addWidget(self.add_btn)
         row.addWidget(self.remove_btn)
         row.addStretch(1)
         v.addLayout(row)
 
         opts = QHBoxLayout()
-        self.recursive_cb = QCheckBox("Include subfolders")
+        self.recursive_cb = QCheckBox(_msg("Include subfolders"))
         self.recursive_cb.setChecked(True)
-        self.visual_cb = QCheckBox("Same picture, different file")
+        self.visual_cb = QCheckBox(_msg("Same picture, different file"))
         self.visual_cb.setChecked(True)
-        self.visual_cb.setToolTip("Re-saved, resized or exported copies (perceptual hash + pixel check).")
-        self.similar_cb = QCheckBox("Near-duplicates (Smart Search index)")
+        self.visual_cb.setToolTip(_msg("Re-saved, resized or exported copies (perceptual hash + pixel check)."))
+        self.similar_cb = QCheckBox(_msg("Near-duplicates (Smart Search index)"))
         self.similar_cb.setChecked(True)
         self.similar_cb.setToolTip(
-            "Bursts and re-takes, from the image embeddings Smart Search already stored. "
-            "Only covers folders that have been indexed."
+            _msg("Bursts and re-takes, from the image embeddings Smart Search already stored. "
+            "Only covers folders that have been indexed.")
         )
         opts.setSpacing(18)
         for w in (self.recursive_cb, self.visual_cb, self.similar_cb):
@@ -140,13 +147,13 @@ class DuplicateFinderDialog(QDialog):
         v.addLayout(opts)
 
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["File", "Size", "Folder"])
+        self.tree.setHeaderLabels([_msg("File"), _msg("Size"), _msg("Folder")])
         self.tree.setColumnWidth(0, 300)
         self.tree.setColumnWidth(1, 80)
         self.tree.itemDoubleClicked.connect(self._on_item_activated)
         v.addWidget(self.tree, 1)
 
-        self.status = QLabel("Choose folders, then Find.")
+        self.status = QLabel(_msg("Choose folders, then Find."))
         self.prog = QProgressBar()
         self.prog.setRange(0, 1)
         self.prog.setValue(0)
@@ -154,12 +161,12 @@ class DuplicateFinderDialog(QDialog):
         v.addWidget(self.prog)
 
         btns = QHBoxLayout()
-        self.open_btn = QPushButton("Open")
-        self.reveal_btn = QPushButton("Reveal in Finder" if sys.platform == "darwin" else "Show in folder")
-        self.copy_btn = QPushButton("Copy List")
-        self.find_btn = QPushButton("Find")
+        self.open_btn = QPushButton(_msg("Open"))
+        self.reveal_btn = QPushButton(_msg("Reveal in Finder" if sys.platform == "darwin" else "Show in folder"))
+        self.copy_btn = QPushButton(_msg("Copy List"))
+        self.find_btn = QPushButton(_msg("Find"))
         self.find_btn.setDefault(True)
-        self.close_btn = QPushButton("Close")
+        self.close_btn = QPushButton(_msg("Close"))
         for b in (self.open_btn, self.reveal_btn, self.copy_btn):
             b.setEnabled(False)
             btns.addWidget(b)
@@ -177,7 +184,7 @@ class DuplicateFinderDialog(QDialog):
             b.setStyleSheet(theme.form_secondary_button_stylesheet())
         self.find_btn.setMinimumHeight(36)
         self.find_btn.setStyleSheet(theme.form_primary_button_stylesheet())
-        hint = QLabel("Nothing is deleted or moved: review a group, then act on files yourself.")
+        hint = QLabel(_msg("Nothing is deleted or moved: review a group, then act on files yourself."))
         hint.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
         v.addWidget(hint)
 
@@ -211,17 +218,17 @@ class DuplicateFinderDialog(QDialog):
     def _start(self) -> None:
         if self._running:
             self._cancel.set()
-            self.status.setText("Stopping…")
+            self.status.setText(_msg("Stopping…"))
             return
         folders = self.folders()
         if not folders:
-            self.status.setText("Add at least one folder.")
+            self.status.setText(_msg("Add at least one folder."))
             return
         self._cancel.clear()
         self._running = True
-        self.find_btn.setText("Stop")
+        self.find_btn.setText(_msg("Stop"))
         self.tree.clear()
-        self.status.setText("Listing files…")
+        self.status.setText(_msg("Listing files…"))
         recursive = self.recursive_cb.isChecked()
         visual = self.visual_cb.isChecked()
         similar = self.similar_cb.isChecked()
@@ -269,9 +276,9 @@ class DuplicateFinderDialog(QDialog):
                 )
                 emit("done", (groups, len(files), len(emb or {})), None)
             except InterruptedError:
-                emit("done", None, "Stopped.")
+                emit("done", None, _msg("Stopped."))
             except Exception as exc:  # pragma: no cover - surfaced in the UI
-                emit("done", None, f"Failed: {exc}")
+                emit("done", None, _msg(f"Failed: {exc}"))
 
         threading.Thread(target=work, daemon=True, name="FindDuplicates").start()
 
@@ -282,7 +289,7 @@ class DuplicateFinderDialog(QDialog):
 
     def _on_done(self, payload, error) -> None:
         self._running = False
-        self.find_btn.setText("Find")
+        self.find_btn.setText(_msg("Find"))
         self.prog.setRange(0, 1)
         self.prog.setValue(1)
         if error:
@@ -296,7 +303,7 @@ class DuplicateFinderDialog(QDialog):
         for gi, g in enumerate(groups):
             sizes = []
             top = QTreeWidgetItem(
-                [f"{KIND_LABELS.get(g.kind, g.kind)} — {len(g.paths)} files", "", ""]
+                [_msg(f"{KIND_LABELS.get(g.kind, g.kind)} — {len(g.paths)} files"), "", ""]
             )
             top.setData(0, Qt.ItemDataRole.UserRole, None)
             for p in g.paths:
@@ -313,10 +320,10 @@ class DuplicateFinderDialog(QDialog):
             top.setExpanded(gi < 50)
         msg = f"{len(groups)} group(s) in {n_files} photos"
         if reclaim:
-            msg += f"; identical copies take {_fmt_bytes(reclaim)} beyond one of each"
+            msg += f" · identical copies take {_fmt_bytes(reclaim)} beyond one of each"
         if self.similar_cb.isChecked() and n_emb == 0:
-            msg += ". Near-duplicates need a Smart Search index of these folders"
-        self.status.setText(msg + ".")
+            msg += " · Near-duplicates need a Smart Search index of these folders"
+        self.status.setText(_msg(msg))
         self.copy_btn.setEnabled(bool(groups))
 
     # -- actions ----------------------------------------------------------
@@ -350,7 +357,7 @@ class DuplicateFinderDialog(QDialog):
             lines.extend(g.paths)
             lines.append("")
         QApplication.clipboard().setText("\n".join(lines))
-        self.status.setText("Group list copied to the clipboard.")
+        self.status.setText(_msg("Group list copied to the clipboard."))
 
     def closeEvent(self, event) -> None:
         self._cancel.set()

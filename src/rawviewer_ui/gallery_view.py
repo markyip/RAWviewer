@@ -5526,6 +5526,9 @@ class JustifiedGallery(QWidget):
 
     def show_loading_message(self, message="Loading gallery..."):
         """Show loading message overlay - Simplified for better performance"""
+        from i18n import translate_message
+
+        message = translate_message(message)
         # Remove existing loading label if any
         if self._loading_label:
             # Update text if already visible
@@ -5589,6 +5592,9 @@ class JustifiedGallery(QWidget):
 
     def show_empty_message(self, message):
         """Show empty gallery message centered in the gallery frame."""
+        from i18n import translate_message
+
+        message = translate_message(message)
         self.hide_loading_message()
 
         style = """

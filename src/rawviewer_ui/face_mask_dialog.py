@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 
 from face_analysis import FACE_MASK_PARTS, FaceAnalysis
 import theme
+from i18n import translate_message as _msg
 
 
 def _face_crop_pixmap(rgb_u8: np.ndarray, bbox: Tuple[float, float, float, float], size: int = 72) -> QPixmap:
@@ -55,6 +56,12 @@ def _face_crop_pixmap(rgb_u8: np.ndarray, bbox: Tuple[float, float, float, float
 class FaceMaskPickerDialog(QDialog):
     """Choose person(s) and anatomical portrait regions to create editable masks."""
 
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
+        super().showEvent(event)
+
     def __init__(
         self,
         rgb: np.ndarray,
@@ -76,7 +83,7 @@ class FaceMaskPickerDialog(QDialog):
             arr = np.clip(arr * (255.0 if mx <= 1.5 else 1.0), 0, 255).astype(np.uint8)
         rgb_u8 = np.ascontiguousarray(arr[:, :, :3])
 
-        self.setWindowTitle("Face / Portrait Masks")
+        self.setWindowTitle(_msg("Face / Portrait Masks"))
         self.setModal(True)
         self.setMinimumSize(460, 420)
         self.setStyleSheet(theme.form_dialog_stylesheet())
@@ -125,14 +132,14 @@ class FaceMaskPickerDialog(QDialog):
                 thumb.setPixmap(pm)
             c_lay.addWidget(thumb)
 
-            cb = QCheckBox(f"Face {face.index}", card)
+            cb = QCheckBox(_msg(f"Face {face.index}"), card)
             cb.setChecked(True)
             cb.setStyleSheet("border: none;")
             c_lay.addWidget(cb)
             self._face_checks[face.index] = cb
 
             status_lbl = QLabel(
-                "Blink" if face.is_blinking else "Eyes open", card
+                _msg("Blink" if face.is_blinking else "Eyes open"), card
             )
             status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             st_col = theme.EMBER if face.is_blinking else theme.INK_MUTED
@@ -146,7 +153,7 @@ class FaceMaskPickerDialog(QDialog):
 
         # ---- Portrait regions ----
         parts_hdr = QLabel(
-            "Select facial region to mask:" if self._single_part_only else "Select facial regions to create masks for:",
+            _msg("Select facial region to mask:" if self._single_part_only else "Select facial regions to create masks for:"),
             self,
         )
         parts_hdr.setStyleSheet(f"font-weight: 600; color: {theme.INK};")
@@ -172,7 +179,7 @@ class FaceMaskPickerDialog(QDialog):
         root.addWidget(parts_card)
 
         self.starter_cb = QCheckBox(
-            "Apply subtle portrait starter adjustments (skin smoothing / eye pop / teeth whiten)",
+            _msg("Apply subtle portrait starter adjustments (skin smoothing / eye pop / teeth whiten)"),
             self,
         )
         self.starter_cb.setChecked(False)
@@ -185,14 +192,14 @@ class FaceMaskPickerDialog(QDialog):
 
         btns = QHBoxLayout()
         btns.addStretch(1)
-        cancel_btn = QPushButton("Cancel", self)
+        cancel_btn = QPushButton(_msg("Cancel"), self)
         cancel_btn.setFixedHeight(30)
         cancel_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         cancel_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(cancel_btn)
 
-        ok_btn = QPushButton("Create Mask(s)", self)
+        ok_btn = QPushButton(_msg("Create Mask(s)"), self)
         ok_btn.setFixedHeight(30)
         ok_btn.setDefault(True)
         ok_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -213,11 +220,11 @@ class FaceMaskPickerDialog(QDialog):
     def _on_accept(self) -> None:
         chosen_faces = [idx for idx, cb in self._face_checks.items() if cb.isChecked()]
         if not chosen_faces:
-            QMessageBox.warning(self, "No Face Selected", "Select at least one face.")
+            QMessageBox.warning(self, _msg("No Face Selected"), _msg("Select at least one face."))
             return
         chosen_parts = [k for k, cb in self._part_checks.items() if cb.isChecked()]
         if not chosen_parts:
-            QMessageBox.warning(self, "No Region Selected", "Select at least one facial region.")
+            QMessageBox.warning(self, _msg("No Region Selected"), _msg("Select at least one facial region."))
             return
         self._selected_indices = chosen_faces
         self._selected_parts = chosen_parts

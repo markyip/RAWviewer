@@ -65,6 +65,7 @@ from PyQt6.QtWidgets import (
 )
 
 import theme
+from i18n import translate_message as _msg
 
 
 def _ui_tr(text: str) -> str:
@@ -776,7 +777,7 @@ class _LooksRowWidget(QWidget):
             cap.addWidget(title, 1)
         else:
             title = _LooksNameEdit(name)
-            title.setToolTip(f"{name}\nDouble-click to rename")
+            title.setToolTip(_msg(f"{name}\nDouble-click to rename"))
             title.rename_committed.connect(self.rename_requested.emit)
             title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             self._title = title
@@ -812,7 +813,7 @@ class _LooksRowWidget(QWidget):
     def _show_placeholder(self) -> None:
         self._preview.clear()
         if self._kind == "xmp":
-            self._preview.setText("XMP preset")
+            self._preview.setText(_msg("XMP preset"))
         elif self._kind == _LOOKS_NONE_KIND:
             self._preview.setText("Original")
         else:
@@ -2438,7 +2439,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
 
         header = QHBoxLayout()
         self._header_row, self._header_spacing = header, header.spacing()
-        title = QLabel("Adjust")
+        title = QLabel(_msg("Adjust"))
         self._title_lbl = title
         title.setObjectName("adjust_panel_title")
         header.addWidget(title)
@@ -3616,7 +3617,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         if not lbl.isVisible():
             self._saved_fade.jump(0.0)
         if note:
-            lbl.setText(note)
+            lbl.setText(_msg(note))
         else:
             lbl.setText(_ui_tr("Cleared") if cleared else _ui_tr("Saved"))
         lbl.setVisible(True)
@@ -3939,7 +3940,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         if key not in self._global_sections:
             return
         menu = QMenu(self)
-        reset = menu.addAction("Reset Order")
+        reset = menu.addAction(_msg("Reset Order"))
         reset.setEnabled(list(self._section_order) != list(_GLOBAL_SECTION_DEFAULT_ORDER))
         reset.triggered.connect(self._reset_section_order)
         menu.exec(QCursor.pos())
@@ -4471,9 +4472,9 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.setToolTip(
-                f"Desqueeze {text} — stretch width to restore natural proportions"
+                _msg(f"Desqueeze {text} — stretch width to restore natural proportions"
                 if abs(value - 1.0) > 1e-6
-                else "No desqueeze (native capture proportions)"
+                else "No desqueeze (native capture proportions)")
             )
             btn.setProperty("anamorphic_ratio", float(value))
             btn.clicked.connect(
@@ -4885,7 +4886,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
                 if getattr(self, "_xmp_highlight_name", "") == old_name:
                     self._xmp_highlight_name = final
         except FileExistsError as exc:
-            error = f"“{exc}” already exists"
+            error = _msg(f"“{exc}” already exists")
         except (OSError, ValueError) as exc:
             error = str(exc)
 
@@ -5783,7 +5784,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         row = getattr(self, "_camera_profile_row", None)
         lbl = getattr(self, "_camera_profile_lbl", None)
         if lbl is not None:
-            lbl.setText(f"Camera profile applied — {label}" if label else "")
+            lbl.setText(_msg(f"Camera profile applied — {label}" if label else ""))
         if row is not None:
             row.setVisible(bool(label))
 
@@ -7941,9 +7942,9 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
             count = f"Loaded {loaded} masks"
         limit = f" (limit {cap})" if cap else ""
         lbl.setText(
-            f"{count}{limit}. The rest stay safe on disk — mask edits "
+            _msg(f"{count}{limit}. The rest stay safe on disk — mask edits "
             f"will not be saved until you raise the limit or keep only "
-            f"these. Set RAWVIEWER_MASK_LAYERS_MAX higher, then reopen."
+            f"these. Set RAWVIEWER_MASK_LAYERS_MAX higher, then reopen.")
         )
         banner.setVisible(True)
 
@@ -7966,8 +7967,8 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         )
         reply = QMessageBox.warning(
             self,
-            "Keep loaded masks only?",
-            detail + "\n\nThis cannot be undone from inside RAWviewer.",
+            _msg("Keep loaded masks only?"),
+            _msg(detail) + "\n\n" + _msg("This cannot be undone from inside RAWviewer."),
             QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Ok,
             QMessageBox.StandardButton.Cancel,
         )
@@ -8234,7 +8235,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
             return
         current = str(combo.currentData() or "ember") if combo is not None else "ember"
         menu = QMenu(btn)
-        menu.addSection("Overlay colour")
+        menu.addSection(_msg("Overlay colour"))
         for col_id, col_lbl in self._MASK_OVERLAY_COLORS:
             act = menu.addAction(col_lbl)
             act.setCheckable(True)
@@ -9590,7 +9591,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         btn = getattr(self, "_burst_group_btn", None)
         if btn is not None:
             if len(paths) >= 2:
-                btn.setText(f"Apply to Burst Group ({len(paths)} photos)")
+                btn.setText(_msg(f"Apply to Burst Group ({len(paths)} photos)"))
                 btn.show()
             else:
                 btn.hide()
@@ -9923,7 +9924,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
                 # DNG, edits not baked in, full RAW latitude kept.
                 ai_menu.addSeparator()
                 act = ai_menu.addAction(
-                    "Linear DNG (denoised RAW, unedited)",
+                    _msg("Linear DNG (denoised RAW, unedited)"),
                     lambda _checked=False: self._request_export("dng_linear", True, False),
                 )
                 act.setToolTip(
