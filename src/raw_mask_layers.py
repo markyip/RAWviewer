@@ -48,10 +48,9 @@ Design (mirrors raw_dodge_burn.DodgeBurnMask):
       active_index=None to get the fully-cached, fully up-to-date settle
       render once the drag ends, mirroring the app's existing
       preview_lite (drag) vs. settle split for the main pipeline.
-    - This module is the data model + compositing engine only -- it is
-      not yet wired into the XMP sidecar (see mask_layers_xmp.py for that)
-      or the Adjust panel UI. See docs/FEATURE_FEASIBILITY.md "Mask
-      Editing / Local Adjustments" for the full design.
+    - This module is the data model + compositing engine only: the sidecar is
+      in mask_layers_xmp.py. See docs/FEATURE_FEASIBILITY.md "Mask
+      Editing / Local Adjustments" for what limits the design.
 """
 
 from __future__ import annotations

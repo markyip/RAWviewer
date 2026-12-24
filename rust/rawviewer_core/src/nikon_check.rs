@@ -2,9 +2,9 @@
 //! (see `src/nikon_check.py`). Once each row's coded length is known the rows
 //! can be compared independently, so unlike decoding this uses every core.
 use super::mask_kernels::plane_len;
-use super::{dispatch, resolve_threads};
+use super::{dispatch, resolve_threads, scope};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{slice, thread};
+use std::slice;
 
 struct Photo<'a> {
     px: &'a [u16],
@@ -125,9 +125,9 @@ pub unsafe extern "C" fn rv_nikon_codes_back(
     let good = &good;
 
     let mut rows = vec![0u64; h];
-    thread::scope(|scope| {
+    scope(|jobs| {
         for (k, part) in rows.chunks_mut(per).enumerate() {
-            dispatch(scope, count, move || {
+            dispatch(jobs, count, move || {
                 for (i, bits) in part.iter_mut().enumerate() {
                     match photo.row_bits(k * per + i) {
                         Some(b) => *bits = b,
@@ -145,9 +145,9 @@ pub unsafe extern "C" fn rv_nikon_codes_back(
         good.store(false, Ordering::Relaxed);
     }
     if good.load(Ordering::Relaxed) {
-        thread::scope(|scope| {
+        scope(|jobs| {
             for (k, part) in rows.chunks(per).enumerate() {
-                dispatch(scope, count, move || {
+                dispatch(jobs, count, move || {
                     for (i, at) in part.iter().enumerate() {
                         if !good.load(Ordering::Relaxed) {
                             return;

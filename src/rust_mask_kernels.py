@@ -1,4 +1,4 @@
-"""ctypes wrappers for mask_kernels.rs and effect_kernels.rs (rust/rawviewer_core/src).
+"""ctypes wrappers for mask_kernels.rs, effect_kernels.rs and image_kernels.rs (rust/rawviewer_core/src).
 
 Kept apart from rawviewer_core_bridge.py so the kernels can be added without
 touching that file. Same contract as the bridge: every function returns
@@ -53,6 +53,8 @@ _SIGS = {
     "rv_point_colors_f32": [_F, _F, _c_sz, _F, _c_sz, _c_u],
     "rv_grain_f32": [_F, _F, _c_sz, _c_sz, _F, _c_sz, _c_sz, _c_f, _c_u],
     "rv_texture_f32": [_F, _F, _F, _c_sz, _c_f, _c_f, _c_u],
+    "rv_shrink_area_f32": [_F, _c_sz, _c_sz, _c_sz, _F, _c_sz, _c_sz, _c_u],
+    "rv_floor_zero_f32": [_F, _c_sz, _c_u],
 }
 
 _lock = threading.Lock()
@@ -365,6 +367,36 @@ def clip(a, lo=None, hi=None) -> np.ndarray:
         if rc == 0:
             return out
     return np.clip(a, lo, hi)
+
+
+def floor_zero(a: np.ndarray) -> np.ndarray:
+    """``np.maximum(a, 0.0, out=a)``: clears negatives in ``a`` itself."""
+    fn = _fn("rv_floor_zero_f32")
+    if (fn is not None and _packed(a, np.float32) and a.flags.writeable and a.size >= 4096
+            and fn(_fp(a), a.size, _effective_threads(0)) == 0):
+        return a
+    return np.maximum(a, 0.0, out=a)
+
+
+# --------------------------------------------------------------- shrinking
+def shrink_area(a: np.ndarray, size) -> np.ndarray:
+    """``cv2.resize(a, size, interpolation=cv2.INTER_AREA)``, size = (w, h).
+
+    Threaded Rust when shrinking a packed float32 image of 1 or 3 channels.
+    """
+    dw, dh = int(size[0]), int(size[1])
+    channels = a.shape[2] if a.ndim == 3 else 1
+    fn = _fn("rv_shrink_area_f32")
+    if (fn is not None and _packed(a, np.float32) and a.ndim in (2, 3) and channels in (1, 3)
+            and 0 < dw <= a.shape[1] and 0 < dh <= a.shape[0]):
+        # cv2 returns (h, w) for a one-channel image, whatever came in.
+        out = np.empty((dh, dw) if channels == 1 else (dh, dw, 3), np.float32)
+        if fn(_fp(a), a.shape[0], a.shape[1], channels, _fp(out), dh, dw,
+              _effective_threads(0)) == 0:
+            return out
+    import cv2
+
+    return cv2.resize(a, (dw, dh), interpolation=cv2.INTER_AREA)
 
 
 # --------------------------------------------------------------- clipping counts

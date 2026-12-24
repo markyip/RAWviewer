@@ -107,10 +107,11 @@ def compute_dehaze_guide(
     max_edge = 480 if preview else 720
     scale = min(1.0, float(max_edge) / float(max(h, w)))
     if scale < 0.999:
-        small = cv2.resize(
-            np.clip(img, 0.0, None).astype(np.float32, copy=False),
+        from rust_mask_kernels import clip, shrink_area
+
+        small = shrink_area(
+            clip(img, 0.0, None).astype(np.float32, copy=False),
             (max(8, int(w * scale)), max(8, int(h * scale))),
-            interpolation=cv2.INTER_AREA,
         )
     else:
         small = np.clip(img, 0.0, None).astype(np.float32, copy=False)

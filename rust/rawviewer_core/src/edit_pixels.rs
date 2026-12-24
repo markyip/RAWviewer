@@ -1,7 +1,7 @@
 //! Optional scene-linear edit kernels. Python owns every allocation. RGB is
 //! interleaved, scalar planes are packed unless row strides are supplied.
-use super::{dispatch, resolve_threads, valid_rgb_len};
-use std::{slice, thread};
+use super::{dispatch, resolve_threads, scope, valid_rgb_len};
+use std::slice;
 
 type Rgb = [f32; 3];
 
@@ -12,10 +12,10 @@ fn chunks<T: Send>(out: &mut [T], threads: u32, run: impl Fn(usize, &mut [T]) + 
         return;
     }
     let size = out.len().div_ceil(count);
-    thread::scope(|scope| {
+    scope(|jobs| {
         for (k, dst) in out.chunks_mut(size).enumerate() {
             let run = &run;
-            dispatch(scope, count, move || run(k * size, dst));
+            dispatch(jobs, count, move || run(k * size, dst));
         }
     });
 }
@@ -112,9 +112,9 @@ pub unsafe extern "C" fn rv_regional_gain_f32(
     let out = slice::from_raw_parts_mut(out.cast::<Rgb>(), n);
     let count = resolve_threads(threads, n / 65536);
     let size = n.div_ceil(count);
-    thread::scope(|scope| {
+    scope(|jobs| {
         for (k, (dst, gains)) in out.chunks_mut(size).zip(gain.chunks_mut(size)).enumerate() {
-            dispatch(scope, count, move || {
+            dispatch(jobs, count, move || {
                 for (j, (px, g)) in dst.iter_mut().zip(gains).enumerate() {
                     let i = k * size + j;
                     let [r, green, b] = rgb[i];
@@ -174,9 +174,9 @@ pub unsafe extern "C" fn rv_mask_blend_f32(
     let out = slice::from_raw_parts_mut(out.cast::<Rgb>(), h * w);
     let count = resolve_threads(threads, h * w / 65536);
     let rows = h.div_ceil(count);
-    thread::scope(|scope| {
+    scope(|jobs| {
         for (k, band) in out.chunks_mut(rows * w).enumerate() {
-            dispatch(scope, count, move || {
+            dispatch(jobs, count, move || {
                 for (j, row) in band.chunks_exact_mut(w).enumerate() {
                     let y = k * rows + j;
                     let a = &base[y * bs..y * bs + 3 * w];
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn rv_nr_split_f32(
     let cr = slice::from_raw_parts_mut(cr, n);
     let count = resolve_threads(threads, n / 65536);
     let size = n.div_ceil(count);
-    thread::scope(|scope| {
+    scope(|jobs| {
         for (k, ((ys, us), vs)) in y
             .chunks_mut(size)
             .zip(cb.chunks_mut(size))
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn rv_nr_split_f32(
             .enumerate()
         {
             let src = &rgb[k * size..k * size + ys.len()];
-            dispatch(scope, count, move || {
+            dispatch(jobs, count, move || {
                 for (i, &[r, g, b]) in src.iter().enumerate() {
                     let (r, g, b) = (r.max(0.0), g.max(0.0), b.max(0.0));
                     ys[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;

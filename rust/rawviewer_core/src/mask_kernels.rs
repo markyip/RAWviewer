@@ -6,8 +6,8 @@
 //! and NumPy's SIMD `cos` may differ in the last place). Python owns every
 //! allocation; buffers are packed C order. Every entry returns 0 on success
 //! and -1 on a rejected argument, and Python then falls back to NumPy.
-use super::{dispatch, resolve_threads};
-use std::{slice, thread};
+use super::{dispatch, resolve_threads, scope};
+use std::slice;
 
 /// Split `out` (rows of `w` elements) into row chunks across threads.
 pub(super) fn rows<T: Send>(out: &mut [T], w: usize, threads: u32, run: impl Fn(usize, &mut [T]) + Sync) {
@@ -19,10 +19,10 @@ pub(super) fn rows<T: Send>(out: &mut [T], w: usize, threads: u32, run: impl Fn(
         return;
     }
     let rows_per = h.div_ceil(count);
-    thread::scope(|scope| {
+    scope(|jobs| {
         for (k, dst) in out.chunks_mut(rows_per * w).enumerate() {
             let run = &run;
-            dispatch(scope, count, move || run(k * rows_per, dst));
+            dispatch(jobs, count, move || run(k * rows_per, dst));
         }
     });
 }

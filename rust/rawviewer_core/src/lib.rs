@@ -4,44 +4,92 @@
 //! Linux, and Android NDK, exporting a stable C ABI consumed via Python `ctypes`
 //! (automatically releasing the GIL) and reusable from Android via JNI/UniFFI.
 
+use std::cell::RefCell;
 use std::slice;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::thread;
 
 mod edit_pixels;
 mod effect_kernels;
+mod image_kernels;
 mod mask_kernels;
 mod nikon_check;
 
 const CORE_ABI_VERSION: u32 = 1;
 
+/// Pieces handed out per worker when the caller leaves the split to us.
+const PIECES_PER_WORKER: usize = 4;
+
+fn hardware_workers() -> usize {
+    thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+}
+
+/// How many pieces to cut the work into; `rows` is the most that is worthwhile.
+///
+/// More pieces than workers on purpose: Apple and recent Intel chips mix fast
+/// and slow cores, and with one equal piece each the fast ones finish early
+/// and wait. `scope` lets whoever is free take the next piece.
 #[inline]
 fn resolve_threads(requested: u32, rows: usize) -> usize {
     if requested == 1 || rows <= 1 {
         return 1;
     }
-    let hw = thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
-    let max_t = if requested == 0 {
-        hw.min(8)
+    let pieces = if requested == 0 {
+        match hardware_workers() {
+            1 => 1,
+            hw => hw * PIECES_PER_WORKER,
+        }
     } else {
         (requested as usize).min(16)
     };
-    max_t.max(1).min(rows.max(1))
+    pieces.min(rows)
+}
+
+type Job<'a> = Box<dyn FnOnce() + Send + 'a>;
+
+/// Work queued by `dispatch` for the enclosing `scope`.
+struct Jobs<'a>(RefCell<Vec<Job<'a>>>);
+
+/// Collect the pieces `fill` dispatches, then run them all before returning.
+///
+/// The calling thread works too, so a helper thread the system refuses to
+/// start (memory or thread limit) costs time, not the whole application.
+fn scope<'a>(fill: impl FnOnce(&Jobs<'a>)) {
+    let jobs = Jobs(RefCell::new(Vec::new()));
+    fill(&jobs);
+    let jobs: Vec<Mutex<Option<Job<'a>>>> =
+        jobs.0.into_inner().into_iter().map(|job| Mutex::new(Some(job))).collect();
+    let next = AtomicUsize::new(0);
+    let drain = || {
+        while let Some(slot) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let job = slot.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(job) = job {
+                job();
+            }
+        }
+    };
+    thread::scope(|threads| {
+        for _ in 1..jobs.len().min(hardware_workers()) {
+            if thread::Builder::new().spawn_scoped(threads, drain).is_err() {
+                break;
+            }
+        }
+        drain();
+    });
 }
 
 // A band is already running on the application's persistent worker pool.
-// Don't start and immediately join a new OS thread for a single chunk.
+// Don't queue a single chunk, run it here.
 #[inline]
-fn dispatch<'s, 'env: 's>(
-    scope: &'s thread::Scope<'s, 'env>,
-    threads: usize,
-    work: impl FnOnce() + Send + 's,
-) {
-    if threads == 1 {
+fn dispatch<'a>(jobs: &Jobs<'a>, pieces: usize, work: impl FnOnce() + Send + 'a) {
+    if pieces == 1 {
         work();
     } else {
-        scope.spawn(work);
+        jobs.0.borrow_mut().push(Box::new(work));
     }
 }
 
@@ -105,7 +153,7 @@ pub unsafe extern "C" fn rv_scale_bayer_u16(
     }
     let chunk_elems = rows_per_chunk * w;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (idx, dst_chunk) in dst.chunks_mut(chunk_elems).enumerate() {
             let start = idx * chunk_elems;
             let src_chunk = &src[start..start + dst_chunk.len()];
@@ -159,7 +207,7 @@ pub unsafe extern "C" fn rv_gamma_u16_to_u8(
     let threads = resolve_threads(n_threads, (count / 65536).max(1));
     let chunk = (count + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let start = i * chunk;
             let schunk = &src[start..start + dchunk.len()];
@@ -285,7 +333,7 @@ pub unsafe extern "C" fn rv_bayer_half_decode(
     if return_linear != 0 {
         let dst = slice::from_raw_parts_mut(dst_u16_ptr, h2 * w2 * 3);
         let chunk_elems = rows_per_chunk * w2 * 3;
-        thread::scope(|s| {
+        scope(|s| {
             for (ci, dchunk) in dst.chunks_mut(chunk_elems).enumerate() {
                 let y_start = ci * rows_per_chunk;
                 let y_len = dchunk.len() / (w2 * 3);
@@ -323,7 +371,7 @@ pub unsafe extern "C" fn rv_bayer_half_decode(
         let glut = slice::from_raw_parts(glut_ptr, 65536);
         let dst = slice::from_raw_parts_mut(dst_u8_ptr, h2 * w2 * 3);
         let chunk_elems = rows_per_chunk * w2 * 3;
-        thread::scope(|s| {
+        scope(|s| {
             for (ci, dchunk) in dst.chunks_mut(chunk_elems).enumerate() {
                 let y_start = ci * rows_per_chunk;
                 let y_len = dchunk.len() / (w2 * 3);
@@ -442,7 +490,7 @@ pub unsafe extern "C" fn rv_bayer_sensor_histogram(
         vec![([0u64; 256], [0u64; 256], [0u64; 256], [0u64; 9]); threads];
 
     let bin_luts_ref = &bin_luts;
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, slot) in partials.iter_mut().enumerate() {
             let p_start = ti * pairs_per_thread;
             let p_end = ((ti + 1) * pairs_per_thread).min(row_pairs);
@@ -552,7 +600,7 @@ pub unsafe extern "C" fn rv_encode_dithered_u8(
     let rows_per_chunk = (h + threads - 1) / threads;
     let chunk_elems = rows_per_chunk * w * 3;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ci, dchunk) in dst.chunks_mut(chunk_elems).enumerate() {
             let y_start = ci * rows_per_chunk;
             let y_len = dchunk.len() / (w * 3);
@@ -600,7 +648,7 @@ pub unsafe extern "C" fn rv_encode_bt709_u16(
     let threads = resolve_threads(n_threads, (count / 65536).max(1));
     let chunk = (count + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let start = i * chunk;
             let schunk = &display[start..start + dchunk.len()];
@@ -642,7 +690,7 @@ pub unsafe extern "C" fn rv_focus_peaking_rgba(
     let threads = resolve_threads(n_threads, h);
     let rows_per_chunk = (h + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ci, lchunk) in luma.chunks_mut(rows_per_chunk * w).enumerate() {
             let y_start = ci * rows_per_chunk;
             let y_len = lchunk.len() / w;
@@ -664,7 +712,7 @@ pub unsafe extern "C" fn rv_focus_peaking_rgba(
     let span = (thr * 2.0).max(1.0);
     let alpha_max_f = max_alpha as f32;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ci, dchunk) in dst.chunks_mut(rows_per_chunk * w * 4).enumerate() {
             let y_start = ci * rows_per_chunk;
             let y_len = dchunk.len() / (w * 4);
@@ -792,7 +840,7 @@ pub unsafe extern "C" fn rv_apply_u8_lut(
     let threads = resolve_threads(n_threads, (count / 65536).max(1));
     let chunk = (count + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let start = i * chunk;
             let schunk = &src[start..start + dchunk.len()];
@@ -892,7 +940,7 @@ pub unsafe extern "C" fn rv_apply_cube_lut_f32(
     let threads = resolve_threads(n_threads, (n_pixels / 16384).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let start = i * px_per_thread * 3;
             let schunk = &src[start..start + dchunk.len()];
@@ -992,7 +1040,7 @@ pub unsafe extern "C" fn rv_apply_rgb_lut_u8(
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let start = i * px_per_thread * 3;
             let schunk = &src[start..start + dchunk.len()];
@@ -1041,7 +1089,7 @@ pub unsafe extern "C" fn rv_apply_rgb_lut_u16(
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let start = i * px_per_thread * 3;
             let schunk = &src[start..start + dchunk.len()];
@@ -1080,7 +1128,7 @@ pub unsafe extern "C" fn rv_encode_bt709_u8(
     let threads = resolve_threads(n_threads, (n_vals / 65536).max(1));
     let chunk = (n_vals + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let start = i * chunk;
             let schunk = &src[start..start + dchunk.len()];
@@ -1129,7 +1177,7 @@ pub unsafe extern "C" fn rv_vignette_f32(
     let rows_per_thread = (h + threads - 1) / threads;
     let row_stride = w * 3;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(rows_per_thread * row_stride).enumerate() {
             let r0 = ti * rows_per_thread;
             let schunk = &src[r0 * row_stride..r0 * row_stride + dchunk.len()];
@@ -1190,7 +1238,7 @@ pub unsafe extern "C" fn rv_color_mixer_f32(
     let threads = resolve_threads(n_threads, (n_pixels / 16384).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let start = i * px_per_thread * 3;
             let schunk = &src[start..start + dchunk.len()];
@@ -1270,35 +1318,45 @@ pub unsafe extern "C" fn rv_sat_vibrance_f32(
     let threads = resolve_threads(n_threads, (n_pixels / 16384).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (i, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let start = i * px_per_thread * 3;
             let schunk = &src[start..start + dchunk.len()];
             dispatch(s, threads, move || {
-                let count = dchunk.len() / 3;
-                for p in 0..count {
-                    let b = p * 3;
-                    let r_idx = (unsafe { *schunk.get_unchecked(b) }.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
-                    let g_idx = (unsafe { *schunk.get_unchecked(b + 1) }.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
-                    let b_idx = (unsafe { *schunk.get_unchecked(b + 2) }.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
-
-                    let re = unsafe { *enc_lut.get_unchecked(r_idx) };
-                    let ge = unsafe { *enc_lut.get_unchecked(g_idx) };
-                    let be = unsafe { *enc_lut.get_unchecked(b_idx) };
-
-                    let (h, sv, v) = rgb_to_hsv_f32(re, ge, be);
-                    let scale = 1.0 + sat_k + vib_k * (1.0 - sv);
-                    let s2 = (sv * scale).clamp(0.0, 1.0);
-                    let (ro, go, bo) = hsv_to_rgb_f32(h, s2, v);
-
-                    let dr_idx = (ro.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
-                    let dg_idx = (go.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
-                    let db_idx = (bo.clamp(0.0, 1.0) * lut_max + 0.5) as usize;
-
-                    unsafe {
-                        *dchunk.get_unchecked_mut(b) = *dec_lut.get_unchecked(dr_idx);
-                        *dchunk.get_unchecked_mut(b + 1) = *dec_lut.get_unchecked(dg_idx);
-                        *dchunk.get_unchecked_mut(b + 2) = *dec_lut.get_unchecked(db_idx);
+                // Scaling HSV saturation keeps hue and the largest channel, so
+                // every channel just moves towards that maximum by the same
+                // factor: no hue needed. Planar blocks let it vectorise.
+                const N: usize = 256;
+                let mut enc = [[0.0f32; N]; 3];
+                let mut idx = [[0u32; N]; 3];
+                for (d, sp) in dchunk.chunks_mut(N * 3).zip(schunk.chunks(N * 3)) {
+                    let count = sp.len() / 3;
+                    for (p, px) in sp.chunks_exact(3).enumerate() {
+                        for c in 0..3 {
+                            let i = (px[c].clamp(0.0, 1.0) * lut_max + 0.5) as usize;
+                            enc[c][p] = enc_lut[i.min(lut_len - 1)];
+                        }
+                    }
+                    let [er, eg, eb] = &enc;
+                    let [ir, ig, ib] = &mut idx;
+                    for p in 0..N {
+                        let (r, g, b) = (er[p], eg[p], eb[p]);
+                        let v = r.max(g).max(b);
+                        let diff = v - r.min(g).min(b);
+                        // Placeholder divisors where v or diff is 0: nothing moves there.
+                        let sv = diff / if v > 0.0 { v } else { 1.0 };
+                        let most = v / if diff > 0.0 { diff } else { 1.0 };
+                        let scale = 1.0 + sat_k + vib_k * (1.0 - sv);
+                        let k = scale.max(0.0).min(most);
+                        let to = |c: f32| ((v - (v - c) * k).max(0.0).min(1.0) * lut_max + 0.5) as u32;
+                        ir[p] = to(r);
+                        ig[p] = to(g);
+                        ib[p] = to(b);
+                    }
+                    for (p, px) in d.chunks_exact_mut(3).enumerate().take(count) {
+                        for c in 0..3 {
+                            px[c] = dec_lut[(idx[c][p] as usize).min(lut_len - 1)];
+                        }
                     }
                 }
             });
@@ -1336,7 +1394,7 @@ pub unsafe extern "C" fn rv_chroma_blend_f32(
     if n >= 256 * 1024 {
         let threads = resolve_threads(0, (n / 131072).min(8));
         let chunk = n.div_ceil(threads);
-        thread::scope(|scope| {
+        scope(|scope| {
             for (k, band) in dst_s.chunks_mut(3 * chunk).enumerate() {
                 let p0 = k * chunk;
                 let count = band.len() / 3;
@@ -1409,7 +1467,7 @@ pub unsafe extern "C" fn rv_tone_ratio_f32(
         let threads = resolve_threads(0, (n / 131072).min(8));
         let chunk = n.div_ceil(threads);
         if ratio.is_null() {
-            thread::scope(|scope| {
+            scope(|scope| {
                 for (k, band) in dst.chunks_mut(3 * chunk).enumerate() {
                     let p0 = k * chunk;
                     dispatch(scope, threads, move || {
@@ -1423,7 +1481,7 @@ pub unsafe extern "C" fn rv_tone_ratio_f32(
             });
         } else {
             let ratio_s = slice::from_raw_parts_mut(ratio, n);
-            thread::scope(|scope| {
+            scope(|scope| {
                 for (k, (band, rband)) in dst.chunks_mut(3 * chunk).zip(ratio_s.chunks_mut(chunk)).enumerate() {
                     let p0 = k * chunk;
                     dispatch(scope, threads, move || {
@@ -1483,7 +1541,7 @@ pub unsafe extern "C" fn rv_rgb_luma_f32(
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(px_per_thread).enumerate() {
             let start = ti * px_per_thread * 3;
             let schunk = &src[start..start + dchunk.len() * 3];
@@ -1528,7 +1586,7 @@ pub unsafe extern "C" fn rv_dehaze_blend_f32(
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let p0 = ti * px_per_thread;
             let count = dchunk.len() / 3;
@@ -1606,7 +1664,7 @@ pub unsafe extern "C" fn rv_unsharp_luma_f32(
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let p0 = ti * px_per_thread;
             let count = dchunk.len() / 3;
@@ -1662,7 +1720,7 @@ pub unsafe extern "C" fn rv_defringe_f32(
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = (n_pixels + threads - 1) / threads;
 
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let p0 = ti * px_per_thread;
             let count = dchunk.len() / 3;
@@ -1718,7 +1776,7 @@ pub unsafe extern "C" fn rv_scene_to_perceptual_f32(
 
     let threads = resolve_threads(n_threads, (n / 32768).max(1));
     let chunk = n.div_ceil(threads);
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let p0 = ti * chunk;
             let lchunk = &lum[p0..p0 + dchunk.len()];
@@ -1761,7 +1819,7 @@ pub unsafe extern "C" fn rv_apply_f32_lut(
 
     let threads = resolve_threads(n_threads, (n / 32768).max(1));
     let chunk = n.div_ceil(threads);
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(chunk).enumerate() {
             let p0 = ti * chunk;
             let schunk = &src[p0..p0 + dchunk.len()];
@@ -1807,7 +1865,7 @@ pub unsafe extern "C" fn rv_wb_exposure_db_f32(
 
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = n_pixels.div_ceil(threads);
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(px_per_thread * 3).enumerate() {
             let p0 = ti * px_per_thread;
             let count = dchunk.len() / 3;
@@ -1895,7 +1953,7 @@ pub unsafe extern "C" fn rv_hdr_mertens_weight_f32(
 
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let chunk = n_pixels.div_ceil(threads);
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, ochunk) in out_w.chunks_mut(chunk).enumerate() {
             let p0 = ti * chunk;
             let count = ochunk.len();
@@ -1973,7 +2031,7 @@ pub unsafe extern "C" fn rv_pyr_accum_f32(
 
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = n_pixels.div_ceil(threads);
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(px_per_thread * channels).enumerate() {
             let p0 = ti * px_per_thread;
             let count = dchunk.len() / channels;
@@ -2020,7 +2078,7 @@ pub unsafe extern "C" fn rv_encode_edr_rgbx64(
 
     let threads = resolve_threads(n_threads, (n_pixels / 32768).max(1));
     let px_per_thread = n_pixels.div_ceil(threads);
-    thread::scope(|s| {
+    scope(|s| {
         for (ti, dchunk) in dst.chunks_mut(px_per_thread * 4).enumerate() {
             let p0 = ti * px_per_thread;
             let count = dchunk.len() / 4;

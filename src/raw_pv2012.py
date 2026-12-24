@@ -15,13 +15,11 @@ from typing import Optional
 
 import numpy as np
 
-try:  # threaded Rust np.clip for packed float32; np.clip otherwise
-    from rust_mask_kernels import clip as _fast_clip
-except Exception:  # pragma: no cover - import guard
-    _fast_clip = np.clip
-
 from raw_tone_curve import apply_tone_curve_perceptual
 from rawviewer_core_bridge import rust_chroma_blend, rust_regional_gain, rust_tone_ratio
+
+# Threaded Rust for packed float32; each falls back to NumPy / OpenCV itself.
+from rust_mask_kernels import clip as _fast_clip, floor_zero as _floor_zero, shrink_area
 
 PROCESS_VERSION = "11.0"
 TONE_CURVE_NAME_2012 = "Linear"
@@ -177,7 +175,7 @@ def _local_log_lum_base(
     """
     import cv2
 
-    L = cv2.log(np.ascontiguousarray(np.maximum(lum, 0.0), dtype=np.float32) + np.float32(1e-4))
+    L = cv2.log(np.ascontiguousarray(_fast_clip(lum, 0.0, None), dtype=np.float32) + np.float32(1e-4))
     r = _local_base_radius_px(ref_long_edge or max(L.shape[:2]))
     # Coefficients at reduced resolution (fast guided filter). Safe because
     # this always runs on a WHOLE image (the banded export precomputes it via
@@ -187,7 +185,7 @@ def _local_log_lum_base(
     if min(L.shape[:2]) < 16 * s:
         s = 1
     Ls = (
-        cv2.resize(L, (L.shape[1] // s, L.shape[0] // s), interpolation=cv2.INTER_AREA)
+        shrink_area(L, (L.shape[1] // s, L.shape[0] // s))
         if s > 1
         else L
     )
@@ -312,9 +310,7 @@ def _damp_chroma_after_lift(
     luma = luma_2d[..., np.newaxis]
     chroma = out - luma
     h, w = chroma.shape[:2]
-    ds = cv2.resize(
-        chroma, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA
-    )
+    ds = shrink_area(chroma, (max(1, w // 4), max(1, h // 4)))
     for c in range(3):
         ch = np.ascontiguousarray(ds[..., c])
         ds[..., c] = apply_guided_filter(ch, ch, 2, 0.0005)
@@ -607,7 +603,7 @@ def apply_pv2012_tone_rgb(
 
     out, ratio = _tone_ratio(img, y0, y1, not skip_chroma_damp)
     if skip_chroma_damp:
-        return np.maximum(out, 0.0, out=out)
+        return _floor_zero(out)
     return _finish_tone(out, ratio, lum, y_curve)
 
 
@@ -682,4 +678,4 @@ def _finish_tone(out, ratio, lum, y_curve):
             out, luma_2d=luma_2d, region_weight=sw, lift_frac=lift_frac
         )
 
-    return np.maximum(out, 0.0, out=out)
+    return _floor_zero(out)

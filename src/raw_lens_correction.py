@@ -5,8 +5,8 @@ driven by a lensfun camera+lens+focal-length+aperture lookup.
 This is applied once to the decoded RAW edit base -- not a per-tick pipeline
 adjustment -- because it has no continuous "amount" the way tone/color
 sliders do: the correction is either the exact profile match for this
-camera+lens+focal+aperture, or nothing. See docs/EDIT_PIPELINE.md Roadmap
-investigation F for the feasibility writeup this implements.
+camera+lens+focal+aperture, or nothing. See docs/EDIT_PIPELINE.md "Lens
+profile correction".
 
 Scope: geometric distortion only (the "aspect correction" originally asked
 about). Vignetting/TCA correction (lensfunpy also supports both) are not

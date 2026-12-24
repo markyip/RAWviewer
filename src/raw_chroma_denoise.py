@@ -138,9 +138,9 @@ def _downsample_blur_upsample(channel: np.ndarray, factor: int, blur_sigma: floa
     """
     h, w = channel.shape
     sh, sw = max(1, h // factor), max(1, w // factor)
-    small = cv2.resize(
-        np.ascontiguousarray(channel, dtype=np.float32), (sw, sh), interpolation=cv2.INTER_AREA
-    )
+    from rust_mask_kernels import shrink_area
+
+    small = shrink_area(np.ascontiguousarray(channel, dtype=np.float32), (sw, sh))
     if blur_sigma > 1e-3:
         small = cv2.GaussianBlur(small, (0, 0), blur_sigma)
     return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)

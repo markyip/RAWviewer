@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mask Editing / Local Adjustments -- Phase 0 perf spike gate.
 
-docs/FEATURE_FEASIBILITY.md: "Phases 0-1 (data model + pipeline perf) are
+The July 2026 plan: "Phases 0-1 (data model + pipeline perf) are
 the risk and the gate... build Phase 0 as a throwaway-friendly perf spike
 -- one brush-alpha mask carrying 3 sliders (exposure/contrast/temperature)
 through raw_edit_pipeline, benchmarked against the 80ms throttle on a real

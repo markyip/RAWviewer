@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import weakref
 from film_negative import NEGATIVE_KEYS, apply_film_negative
 from typing import Optional
 
@@ -667,6 +668,7 @@ class PreviewStageCache:
                 self.guide = None
                 self.guide_key = None
                 self.encode_key = None
+                self.encode_src = None
                 self.encode_out = None
                 self.preferred = "tone"
             finally:
@@ -1153,7 +1155,6 @@ def render_adjust_preview_uint8(
 
     h, w = int(display.shape[0]), int(display.shape[1])
     encode_key = (
-        id(display),
         display.shape,
         str(display.dtype),
         float(display[0, 0, 0]),
@@ -1166,9 +1167,14 @@ def render_adjust_preview_uint8(
         bool(settle_fast),
         int(output_bps),
     )
+    # The buffer itself, not its id(): once trim() drops the final stage, the
+    # next render can land at the same address, and an edit that misses the
+    # three sampled pixels would return the previous picture.
     with cache.lock:
         if (
             cache.encode_key == encode_key
+            and cache.encode_src is not None
+            and cache.encode_src() is display
             and cache.encode_out is not None
             and not cache._reset_pending
         ):
@@ -1195,6 +1201,7 @@ def render_adjust_preview_uint8(
     with cache.lock:
         if not cache._reset_pending:
             cache.encode_key = encode_key
+            cache.encode_src = weakref.ref(display)
             cache.encode_out = encoded
     return encoded
 
