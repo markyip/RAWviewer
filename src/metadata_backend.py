@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, BinaryIO, Mapping
 
@@ -51,6 +53,45 @@ def has_pyexiv2() -> bool:
     return _ensure_pyexiv2()
 
 
+@contextmanager
+def exiv2_image(path: str, *, write: bool = False):
+    """``pyexiv2.Image(path)`` that also opens names in other alphabets on Windows.
+
+    Exiv2 opens files there with the system's own code page. A name that code page
+    lacks goes through memory instead; pass ``write=True`` to have changes saved.
+    """
+    if not has_pyexiv2() or _pyexiv2 is None:
+        raise RuntimeError("pyexiv2 is unavailable")
+    path = os.fspath(path)
+    if sys.platform != "win32" or path.isascii():
+        img = _pyexiv2.Image(path)
+    else:
+        try:
+            img = _pyexiv2.Image(path, encoding="mbcs")
+        except UnicodeEncodeError:
+            with open(path, "rb") as fh:
+                img = _pyexiv2.ImageData(fh.read())
+            try:
+                yield img
+                data = img.get_bytes() if write else None
+            finally:
+                img.close()
+            if data is not None:
+                tmp = f"{path}.{os.getpid()}.tmp"
+                try:
+                    with open(tmp, "wb") as fh:
+                        fh.write(data)
+                    os.replace(tmp, path)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+            return
+    try:
+        yield img
+    finally:
+        img.close()
+
+
 def read_exif_raw_string_dict(path: str) -> dict[str, str] | None:
     """
     Full Exiv2 Exif key → string value (e.g. ``Exif.Photo.SubjectArea``,
@@ -61,7 +102,7 @@ def read_exif_raw_string_dict(path: str) -> dict[str, str] | None:
     if not has_pyexiv2() or _pyexiv2 is None:
         return None
     try:
-        with _pyexiv2.Image(path) as img:
+        with exiv2_image(path) as img:
             raw = img.read_exif()
     except Exception:
         return None
@@ -140,7 +181,7 @@ def rotate_exif_orientation_meta_cw90(path: str) -> None:
     o = read_exif_orientation(path)
     new_o = exif_orientation_after_cw90(o)
     try:
-        with _pyexiv2.Image(path) as img:
+        with exiv2_image(path, write=True) as img:
             img.modify_exif({"Exif.Image.Orientation": str(new_o)})
     except Exception as e:
         raise RuntimeError(
@@ -246,7 +287,7 @@ def _pyexiv2_tags(path: str) -> dict[str, Any] | None:
     if not has_pyexiv2() or _pyexiv2 is None:
         return None
     try:
-        with _pyexiv2.Image(path) as img:
+        with exiv2_image(path) as img:
             raw = img.read_exif()
     except Exception:
         return None

@@ -142,12 +142,10 @@ def read_ingest_info(path: str, *, with_metadata: bool = True) -> IngestFileInfo
     info.meta_read = True
     vals: dict = {}
     try:
-        from metadata_backend import has_pyexiv2
+        from metadata_backend import exiv2_image, has_pyexiv2
 
         if has_pyexiv2():
-            import pyexiv2
-
-            with pyexiv2.Image(path) as im:
+            with exiv2_image(path) as im:
                 try:
                     vals.update(im.read_exif() or {})
                 except Exception:

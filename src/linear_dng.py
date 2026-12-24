@@ -168,13 +168,11 @@ def _copy_capture_metadata(source_path: str, dng_path: str, *, strip_gps: bool =
     """Capture date, exposure, lens and (unless ``strip_gps``) GPS from the
     source RAW (best effort)."""
     try:
-        from metadata_backend import has_pyexiv2
+        from metadata_backend import exiv2_image, has_pyexiv2
 
         if not has_pyexiv2():
             return
-        import pyexiv2
-
-        with pyexiv2.Image(source_path) as src:
+        with exiv2_image(source_path) as src:
             exif = src.read_exif() or {}
         keep = {
             k: v
@@ -189,7 +187,7 @@ def _copy_capture_metadata(source_path: str, dng_path: str, *, strip_gps: bool =
             if exif.get(k):
                 keep[k] = exif[k]
         if keep:
-            with pyexiv2.Image(dng_path) as dst:
+            with exiv2_image(dng_path, write=True) as dst:
                 dst.modify_exif(keep)
     except Exception:
         pass

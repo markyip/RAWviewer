@@ -1609,6 +1609,7 @@ def _export_exif_bytes(source_path: str, *, strip_gps: bool, copy_metadata: bool
         exif = _read_source_exif(source_path)
         if exif is None:
             return None
+        exif.pop(0x0112, None)  # Orientation: the exported photo is upright already
         if strip_gps:
             strip_gps_from_pil_exif(exif)
         data = exif.tobytes() if hasattr(exif, "tobytes") else None
@@ -1633,6 +1634,75 @@ def _watermark_uint8(
         font_id=watermark_font or "",
         corner=watermark_corner or "",
     )
+
+
+# Tags about the source file's own pixels, not the baked photo's.
+_SOURCE_ONLY_EXIF = frozenset({
+    "Exif.Image.Orientation",
+    "Exif.Image.ImageWidth",
+    "Exif.Image.ImageLength",
+    "Exif.Image.BitsPerSample",
+    "Exif.Image.Compression",
+    "Exif.Image.PhotometricInterpretation",
+    "Exif.Image.SamplesPerPixel",
+    "Exif.Image.StripOffsets",
+    "Exif.Image.StripByteCounts",
+    "Exif.Image.RowsPerStrip",
+    "Exif.Image.TileOffsets",
+    "Exif.Image.TileByteCounts",
+    "Exif.Photo.PixelXDimension",
+    "Exif.Photo.PixelYDimension",
+    "Exif.Image.MakerNote",
+    "Exif.Photo.MakerNote",
+    "Exif.Image.JPEGInterchangeFormat",
+    "Exif.Image.JPEGInterchangeFormatLength",
+})
+
+# What a JPEG or WebP keeps of a RAW's main tags. The rest describes the RAW file.
+_CAMERA_EXIF = frozenset({
+    "Exif.Image.Make",
+    "Exif.Image.Model",
+    "Exif.Image.DateTime",
+    "Exif.Image.Artist",
+    "Exif.Image.Copyright",
+    "Exif.Image.ImageDescription",
+})
+
+
+def _copy_source_exif(
+    source_path: str, output_path: str, *, strip_gps: bool, camera_only: bool = False
+) -> None:
+    """Copy the source's EXIF into an exported photo (best effort).
+
+    ``camera_only`` keeps camera, exposure, lens and place; a JPEG has room for
+    64 KB of EXIF, and the export is sRGB whatever the camera was set to.
+    """
+    if not source_path or not os.path.isfile(source_path):
+        return
+    try:
+        from metadata_backend import exiv2_image
+
+        with exiv2_image(source_path) as src_meta:
+            exif = src_meta.read_exif() or {}
+        keep = {}
+        for key, value in exif.items():
+            key = str(key)
+            if key in _SOURCE_ONLY_EXIF or "Thumbnail" in key or key.endswith(".MakerNote"):
+                continue
+            if strip_gps and key.startswith("Exif.GPSInfo."):
+                continue
+            if camera_only and (
+                not (key in _CAMERA_EXIF or key.startswith(("Exif.Photo.", "Exif.GPSInfo.")))
+                or key in ("Exif.Photo.ColorSpace", "Exif.Photo.InteroperabilityTag")
+                or len(str(value)) >= 512
+            ):
+                continue
+            keep[key] = value
+        if keep:
+            with exiv2_image(output_path, write=True) as dst_meta:
+                dst_meta.modify_exif(keep)
+    except Exception:
+        logger.debug("Could not copy EXIF from %s", source_path, exc_info=True)
 
 
 def _write_16bit_rgb_tiff(
@@ -1728,47 +1798,8 @@ def export_adjusted_tiff16(
     _write_16bit_rgb_tiff(
         output_path, out, embed_xmp_path=embed_xmp_path, strip_gps=strip_gps
     )
-    if copy_metadata and source_path and os.path.isfile(source_path):
-        try:
-            import pyexiv2
-
-            with pyexiv2.Image(source_path) as src_meta:
-                exif_dict = src_meta.read_exif()
-            if exif_dict:
-                if strip_gps:
-                    exif_dict = {
-                        k: v for k, v in exif_dict.items() if not str(k).startswith("Exif.GPSInfo.")
-                    }
-                # Strip image-geometry / thumbnail tags that belong to the RAW, not the baked TIFF.
-                for _drop in (
-                    "Exif.Image.Orientation",
-                    "Exif.Image.ImageWidth",
-                    "Exif.Image.ImageLength",
-                    "Exif.Image.BitsPerSample",
-                    "Exif.Image.Compression",
-                    "Exif.Image.PhotometricInterpretation",
-                    "Exif.Image.SamplesPerPixel",
-                    "Exif.Image.StripOffsets",
-                    "Exif.Image.StripByteCounts",
-                    "Exif.Image.RowsPerStrip",
-                    "Exif.Image.TileOffsets",
-                    "Exif.Image.TileByteCounts",
-                    "Exif.Photo.PixelXDimension",
-                    "Exif.Photo.PixelYDimension",
-                    "Exif.Image.MakerNote",
-                    "Exif.Photo.MakerNote",
-                    "Exif.Image.JPEGInterchangeFormat",
-                    "Exif.Image.JPEGInterchangeFormatLength",
-                ):
-                    exif_dict.pop(_drop, None)
-                for _key in list(exif_dict):
-                    if "Thumbnail" in str(_key) or str(_key).endswith(".MakerNote"):
-                        exif_dict.pop(_key, None)
-                if exif_dict:
-                    with pyexiv2.Image(output_path) as dst_meta:
-                        dst_meta.modify_exif(exif_dict)
-        except Exception:
-            pass
+    if copy_metadata:
+        _copy_source_exif(source_path, output_path, strip_gps=strip_gps)
 
 
 def export_adjusted_jpeg(
@@ -1825,6 +1856,8 @@ def export_adjusted_jpeg(
     if exif_bytes:
         save_kw["exif"] = exif_bytes
     im.save(output_path, **save_kw)
+    if copy_metadata and not exif_bytes:  # Pillow cannot open most RAW files
+        _copy_source_exif(source_path, output_path, strip_gps=strip_gps, camera_only=True)
 
 
 def export_adjusted_webp(
@@ -1885,6 +1918,8 @@ def export_adjusted_webp(
     if exif_bytes:
         save_kw["exif"] = exif_bytes
     im.save(output_path, **save_kw)
+    if copy_metadata and not exif_bytes:  # Pillow cannot open most RAW files
+        _copy_source_exif(source_path, output_path, strip_gps=strip_gps, camera_only=True)
 
 
 EXPORT_FORMAT_TIFF16 = "tiff16"
