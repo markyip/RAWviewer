@@ -10703,7 +10703,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # which fire while entering the editor -- sharing it meant this
         # overlay was torn down within milliseconds of being shown, long
         # before the edit render it announces had finished.
-        self.edit_loading_overlay = LoadingOverlay(self)
+        self.edit_loading_overlay = LoadingOverlay(
+            self, yields_to=self.loading_overlay
+        )
         self.edit_loading_overlay.hide()
         
         central_widget = QWidget()
@@ -17731,9 +17733,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # _adjust_panel_active() gates on view_mode == "single" -- so that
         # check always evaluated False by the time it ran, silently no-op'ing
         # this entire fix (the bug it was meant to fix kept recurring).
-        # Check the underlying overlay/panel state directly instead.
-        panel = getattr(self, "single_image_adjust_panel", None)
-        if getattr(self, "_adjust_overlay_visible", False) and panel is not None and panel.isVisible():
+        # Check the underlying overlay state directly instead. Not the panel's
+        # visibility: it is hidden while the next photo loads, and the "Loading
+        # previous edit…" message then stayed over the gallery.
+        if getattr(self, "_adjust_overlay_visible", False):
             self._close_adjust_panel_from_ui()
 
         # Hide single view before touching GPU/full-res buffers (Windows GL abort otherwise).
@@ -26282,6 +26285,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._adjust_fast_skip_sample = True  # first tick on a new base is cold
         self._adjust_fast_pending_edge = None
         self._push_lut_chooser_previews()
+        # Opening another photo with Adjust open hides the panel while nothing
+        # is on screen. The render below is what puts the photo there, so bring
+        # the panel back; skipping it left the loading messages up for good.
+        if panel is not None and getattr(self, "view_mode", "single") == "single":
+            panel.setVisible(True)
         if panel is not None and panel.isVisible():
             self._pending_adjust_preview = dict(panel.get_adjustments())
             # See _sync_adjust_panel_for_current_file: skip while the mask
@@ -30891,6 +30899,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 (submitted_map or {}).get(generation)
             ):
                 self._set_edit_loading_overlay(None)
+        # Opening the editor cancels the normal load, so this render is what
+        # put the photo on screen and nothing else would dismiss its message.
+        if array is not None and getattr(self, "loading_overlay", None) is not None:
+            self.loading_overlay.hide_loading()
         if getattr(self, "_adjust_preview_dirty", False):
             self._apply_adjust_panel_preview(full_quality=dirty_full_quality)
 

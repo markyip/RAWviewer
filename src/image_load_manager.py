@@ -2555,16 +2555,20 @@ class ImageLoadManager(QObject):
                 requeue.append(task)
                 continue
             worker = ImageLoadWorker(task, self)
+            # Record it before it starts. A cancelled or cached task can finish
+            # before tryStart() returns; added afterwards, it was never removed
+            # and blocked every later full decode until the app was restarted.
+            if is_heavy:
+                with self._queue_lock:
+                    self._demosaic_in_flight.add(task)
             if not pool.tryStart(worker):
                 full_pools.add(pid)
                 if is_heavy:
                     with self._queue_lock:
+                        self._demosaic_in_flight.discard(task)
                         self._release_raw_slot_locked(task)
                 requeue.append(task)
                 continue
-            if is_heavy:
-                with self._queue_lock:
-                    self._demosaic_in_flight.add(task)
 
         if requeue:
             with self._queue_lock:

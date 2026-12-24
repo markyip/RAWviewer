@@ -75,6 +75,76 @@ def main() -> int:
     m2._begin_adjust_editing_session("")
     check("empty file_path leaves overlay untouched (early return)", m2.loading_overlay.hide_calls == 0)
 
+    # A photo with saved edits can have both overlays up at once. They share a
+    # place and are translucent, so only one of them may draw.
+    from PyQt6.QtWidgets import QWidget
+
+    from rawviewer_app.widgets import LoadingOverlay
+
+    host = QWidget()
+    host.resize(500, 300)
+    photo = LoadingOverlay(host)
+    edit = LoadingOverlay(host, yields_to=photo)
+    for overlay in (photo, edit):
+        overlay.setGeometry(host.rect())
+    host.show()
+    empty = host.grab().toImage()
+
+    photo.show_loading("Loading image...")
+    photo_alone = host.grab().toImage()
+    edit.show_loading("Loading previous edit…")  # raised above the other
+    check("two loading messages never overlap", host.grab().toImage() == photo_alone)
+    photo.hide_loading()
+    after = host.grab().toImage()
+    check("the edit message shows once the photo has loaded", after != empty)
+    edit.hide_loading()
+    edit.show_loading()
+    check("and looks the same as on its own", host.grab().toImage() == after)
+    host.close()
+
+    # Opening another photo with Adjust open: the panel is hidden while nothing
+    # is on screen, and the edit render has to happen all the same.
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    mainmod.np = np  # Imported late by the app itself.
+    viewer_class = mainmod.RAWImageViewer
+    viewer = MagicMock()
+    viewer.view_mode = "single"
+    viewer.current_file_path = "/tmp/b.CR3"
+    viewer._adjust_overlay_visible = True
+    viewer._adjust_mask_load_pending = False
+    panel = viewer.single_image_adjust_panel
+    panel.isVisible.return_value = False
+    panel.setVisible.side_effect = lambda on: setattr(panel.isVisible, "return_value", on)
+    panel.get_adjustments.return_value = {}
+    base = np.zeros((8, 8, 3), np.float32)
+    viewer_class._on_adjust_edit_base_ready(viewer, "/tmp/b.CR3", base, False, "")
+    check("a panel hidden during loading comes back", panel.isVisible())
+    check("and the saved edit is rendered", viewer._apply_adjust_panel_preview.called)
+
+    # That render is what shows the photo: the normal load was cancelled.
+    viewer._adjust_preview_gen = 1
+    viewer._adjust_preview_dirty = False
+    viewer._look_hover_gens = {}
+    viewer._upright_active.return_value = False
+    viewer.loading_overlay.reset_mock()
+    viewer_class._on_adjust_preview_ready(
+        viewer, 1, "/tmp/b.CR3", np.zeros((8, 8, 3), np.uint8)
+    )
+    check("the edit render dismisses the loading message", viewer.loading_overlay.hide_loading.called)
+
+    # Leaving for the gallery in that state must still close the editor.
+    panel.isVisible.return_value = False
+    viewer.view_mode = "gallery"
+    viewer.image_files = []
+    try:
+        viewer_class._show_gallery_view(viewer)
+    except Exception as exc:  # The stand-in does not carry the rest of the gallery.
+        print(f"      (gallery stopped at: {exc})")
+    check("the gallery closes an editor whose panel is hidden", viewer._close_adjust_panel_from_ui.called)
+
     print(f"\n{len(FAILURES)} failure(s)")
     return 1 if FAILURES else 0
 

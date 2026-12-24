@@ -2010,9 +2010,14 @@ class SingleImageViewOverlay(QWidget):
 # Loading Overlay for Single View
 # -----------------------------
 class LoadingOverlay(QWidget):
-    """Semi-transparent loading overlay with spinner-like message"""
-    def __init__(self, parent=None):
+    """Semi-transparent loading overlay with spinner-like message
+
+    ``yields_to`` is another overlay in the same place. While that one is
+    visible this one draws nothing, so their messages never overlap.
+    """
+    def __init__(self, parent=None, yields_to=None):
         super().__init__(parent)
+        self._yields_to = yields_to
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setVisible(False)
@@ -2033,6 +2038,8 @@ class LoadingOverlay(QWidget):
         self.setVisible(False)
         
     def paintEvent(self, event):
+        if self._yields_to is not None and self._yields_to.isVisible():
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         
