@@ -122,6 +122,8 @@ for folder in ("plain", "許功蓋 照片", "фото 사진", "🙂 café"):
     exif = Image.Exif()
     exif[0x0112] = 6
     exif[0x0110] = "CamX"
+    exif[0x0100], exif[0x0101] = 60, 40
+    exif.get_ifd(0x8769).update({0x9003: TAKEN, 0xA002: 60, 0xA003: 40})
     Image.new("RGB", (60, 40), (90, 120, 30)).save(photo, exif=exif)
     with exiv2_image(photo, write=True) as img:
         img.modify_xmp({"Xmp.xmp.Rating": "4"})
@@ -132,6 +134,9 @@ for folder in ("plain", "許功蓋 照片", "фото 사진", "🙂 café"):
         with Image.open(out) as im:
             got = im.getexif()
             check(f"{label}: {ext} of a portrait JPEG stays upright", got.get(0x0110) == "CamX" and got.get(0x0112, 1) == 1, dict(got))
+            shot = got.get_ifd(0x8769)
+            check(f"{label}: {ext} keeps its date", shot.get(0x9003) == TAKEN, shot)
+            check(f"{label}: {ext} does not claim the old size", not ({0x0100, 0x0101} & set(got) or {0xA002, 0xA003} & set(shot)), (dict(got), shot))
     rotate_exif_orientation_meta_cw90(photo)
     check(f"{label}: turning a photo is saved", read_exif_orientation(photo) == 3)
     check(f"{label}: no stray files", not [n for n in os.listdir(home) if n.endswith(".tmp")])
