@@ -1029,6 +1029,19 @@ class SettingsDialog(QDialog):
         sm_row.addWidget(sm_lbl)
         sm_row.addWidget(self.search_model_combo, 1)
         fc_lay.addLayout(sm_row)
+        import ai_runtime
+
+        if ai_runtime.cuda_pack_dir():
+            if ai_runtime.cuda_problem():
+                cuda_text = _msg("NVIDIA CUDA: not working, see the log")
+            elif ai_runtime.cuda_active():
+                cuda_text = _msg("NVIDIA CUDA: on")
+            else:
+                cuda_text = _msg("NVIDIA CUDA: checking…")
+            self.ai_cuda_lbl = QLabel(cuda_text, feat_card)
+            self.ai_cuda_lbl.setToolTip(ai_runtime.cuda_problem())
+            self.ai_cuda_lbl.setStyleSheet("border: none;")
+            fc_lay.addWidget(self.ai_cuda_lbl)
         lay.addWidget(feat_card)
 
         # ---- Built-in Local AI Models ----

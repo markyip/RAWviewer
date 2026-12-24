@@ -3215,15 +3215,15 @@
       "ref": ""
     },
     "tip.001": {
-      "en": "AI denoise is unavailable (edition or model).",
-      "zh_TW": "AI 雜訊減少目前無法使用（版本或模型）。",
-      "ja": "AIノイズ低減は利用できません（エディションまたはモデル）。",
+      "en": "AI denoise is unavailable (turned off in Settings).",
+      "zh_TW": "AI 雜訊減少目前無法使用（已在設定中關閉）。",
+      "ja": "AIノイズ低減は利用できません（設定でオフ）。",
       "ref": "tooltip"
     },
     "tip.002": {
-      "en": "AI upscale is unavailable (edition or model).",
-      "zh_TW": "AI 放大目前無法使用（版本或模型）。",
-      "ja": "AI超解像は利用できません（エディションまたはモデル）。",
+      "en": "AI upscale is unavailable (turned off in Settings).",
+      "zh_TW": "AI 放大目前無法使用（已在設定中關閉）。",
+      "ja": "AI超解像は利用できません（設定でオフ）。",
       "ref": "tooltip"
     },
     "tip.003": {
@@ -6382,12 +6382,6 @@
       "ja": "修復を適用しました",
       "ref": "message"
     },
-    "msg.243": {
-      "en": "AI Upscale Model Missing",
-      "zh_TW": "缺少 AI 放大模型",
-      "ja": "AI超解像モデルがありません",
-      "ref": "message"
-    },
     "msg.244": {
       "en": "Export queue finished",
       "zh_TW": "匯出佇列已完成",
@@ -8116,12 +8110,6 @@
       "ja": "バージョンを保存できませんでした：{0}",
       "ref": "message"
     },
-    "msg.532": {
-      "en": "The Real-ESRGAN 2× ONNX model is not downloaded yet (expected valid ONNX weights at:\n{0}).\n\nRun `git lfs pull` or download the model weights first, then retry AI Upscale 2× export.",
-      "zh_TW": "尚未下載 Real-ESRGAN 2× ONNX 模型（應有的模型檔位置：\n{0}）。\n\n請先執行 `git lfs pull` 或下載模型檔，再重試 AI 放大 2× 匯出。",
-      "ja": "Real-ESRGAN 2× ONNXモデルがまだダウンロードされていません（必要なモデルの場所：\n{0}）。\n\n先に`git lfs pull`を実行するかモデルをダウンロードしてから、AI超解像2×の書き出しをもう一度お試しください。",
-      "ref": "message"
-    },
     "msg.533": {
       "en": "Exported {0} to {1} (while viewing another image)",
       "zh_TW": "已將 {0} 匯出到 {1}（檢視其他照片期間）",
@@ -9155,9 +9143,9 @@
       "ref": "message"
     },
     "msg.b141": {
-      "en": "Downloading AI denoise model…",
-      "zh_TW": "正在下載 AI 降噪模型…",
-      "ja": "AIノイズ除去モデルをダウンロード中…",
+      "en": "Downloading the AI denoise model (first use, about {0} MB)…",
+      "zh_TW": "正在下載 AI 降噪模型（首次使用，約 {0} MB）…",
+      "ja": "AIノイズ除去モデルをダウンロード中（初回のみ、約{0} MB）…",
       "ref": "message"
     },
     "msg.b142": {
@@ -10759,6 +10747,60 @@
       "zh_TW": "重做 (Ctrl+Y)",
       "ja": "やり直す (Ctrl+Y)",
       "ref": ""
+    },
+    "msg.243": {
+      "en": "Downloading the AI upscale model (first use, about {0} MB)…",
+      "zh_TW": "正在下載 AI 放大模型（首次使用，約 {0} MB）…",
+      "ja": "AI超解像モデルをダウンロード中（初回のみ、約{0} MB）…",
+      "ref": "message"
+    },
+    "msg.532": {
+      "en": "Could not download the AI upscale model. Check your internet connection or use standard export.",
+      "zh_TW": "無法下載 AI 放大模型。請檢查網路連線，或使用標準匯出。",
+      "ja": "AI超解像モデルをダウンロードできませんでした。インターネット接続を確認するか、標準の書き出しを使ってください。",
+      "ref": "message"
+    },
+    "ai_cuda.stopped": {
+      "en": "CUDA stopped working, so AI features may be much slower. Restart RAWviewer to try CUDA again.",
+      "zh_TW": "CUDA 已停止運作，AI 功能可能會慢很多。請重新啟動 RAWviewer 再試一次 CUDA。",
+      "ja": "CUDAが停止したため、AI機能がかなり遅くなる場合があります。RAWviewerを再起動してCUDAをもう一度お試しください。",
+      "ref": "message"
+    },
+    "ai_cuda.failed": {
+      "en": "CUDA could not start, so AI features are using DirectML instead. They still work, but some are slower. Updating your NVIDIA driver or running setup again may fix this.",
+      "zh_TW": "CUDA 無法啟動，AI 功能改用 DirectML。功能仍可使用，但部分會較慢。更新 NVIDIA 驅動程式或重新執行安裝程式或許能解決問題。",
+      "ja": "CUDAを起動できなかったため、AI機能はDirectMLを使用しています。引き続き使えますが、一部は遅くなります。NVIDIAドライバーを更新するか、セットアップを再実行すると解決する場合があります。",
+      "ref": "message"
+    },
+    "ai_cuda.title": {
+      "en": "CUDA for AI features",
+      "zh_TW": "AI 功能的 CUDA 加速",
+      "ja": "AI機能のCUDA",
+      "ref": "message"
+    },
+    "ai_cuda.details": {
+      "en": "Details: {0}",
+      "zh_TW": "詳細資訊：{0}",
+      "ja": "詳細: {0}",
+      "ref": "message"
+    },
+    "ai_cuda.bad": {
+      "en": "NVIDIA CUDA: not working, see the log",
+      "zh_TW": "NVIDIA CUDA：無法運作，請查看記錄檔",
+      "ja": "NVIDIA CUDA: 動作していません（ログを確認）",
+      "ref": "message"
+    },
+    "ai_cuda.on": {
+      "en": "NVIDIA CUDA: on",
+      "zh_TW": "NVIDIA CUDA：已啟用",
+      "ja": "NVIDIA CUDA: オン",
+      "ref": "message"
+    },
+    "ai_cuda.checking": {
+      "en": "NVIDIA CUDA: checking…",
+      "zh_TW": "NVIDIA CUDA：檢查中…",
+      "ja": "NVIDIA CUDA: 確認中…",
+      "ref": "message"
     }
   }
 }

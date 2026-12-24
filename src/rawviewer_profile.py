@@ -255,6 +255,22 @@ def ai_export_enabled() -> bool:
         return True
 
 
+def ai_export_available() -> bool:
+    """True when AI denoise / upscale can be offered.
+
+    Does not depend on the models being on disk: the export downloads the one
+    it needs on first use.
+    """
+    if not ai_export_enabled():
+        return False
+    try:
+        from importlib.util import find_spec
+
+        return find_spec("onnxruntime") is not None
+    except Exception:
+        return False
+
+
 _USER_RAWVIEWER_ENV: frozenset[str] | None = None
 
 

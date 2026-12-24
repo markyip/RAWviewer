@@ -497,7 +497,9 @@ def _save_semantic_batch_cache(cache: Dict[str, int]) -> None:
 def _import_onnxruntime():
     """Return onnxruntime module, or None if missing or broken (e.g. partial install)."""
     try:
-        import onnxruntime as ort
+        from ai_runtime import import_onnxruntime
+
+        ort = import_onnxruntime()
     except ImportError:
         return None
     if not callable(getattr(ort, "InferenceSession", None)):
@@ -506,6 +508,10 @@ def _import_onnxruntime():
 
 
 def _onnxruntime_availability_error() -> str:
+    import ai_runtime
+
+    if ai_runtime.check_running():
+        return ""  # Called from the UI: do not wait for the CUDA check.
     ort = _import_onnxruntime()
     if ort is None:
         return (
@@ -539,7 +545,7 @@ def resolve_onnx_execution_providers(
 ) -> List[str]:
     """Pick ONNX Runtime EPs for the current OS and GPU vendor.
 
-    Windows: CUDA / TensorRT first when installed (NVIDIA); DirectML next for
+    Windows: CUDA first when installed (NVIDIA); DirectML next for
     AMD / Intel or when CUDA is unavailable (default pixi build uses DirectML only).
     macOS: Core ML EP when using ONNX fallback; otherwise app uses native Core ML.
     Other Unix (no official Linux release): CUDA / ROCm / OpenVINO when present in a
@@ -558,7 +564,6 @@ def resolve_onnx_execution_providers(
     if sys.platform == "win32":
         preferred = [
             "CUDAExecutionProvider",
-            "TensorrtExecutionProvider",
             "DmlExecutionProvider",
             "OpenVINOExecutionProvider",
             "CPUExecutionProvider",
@@ -2155,8 +2160,9 @@ class MobileCLIPONNXBackend:
         err = _onnxruntime_availability_error()
         if err:
             raise RuntimeError(err)
-        import onnxruntime as ort
+        from ai_runtime import create_session, import_onnxruntime
 
+        ort = import_onnxruntime()
         available = _ort_get_available_providers(ort)
         selected_providers = resolve_onnx_execution_providers(available)
 
@@ -2168,10 +2174,10 @@ class MobileCLIPONNXBackend:
             selected_providers,
         )
 
-        self._image_session = ort.InferenceSession(
+        self._image_session = create_session(
             self.image_model_path, providers=selected_providers
         )
-        self._text_session = ort.InferenceSession(
+        self._text_session = create_session(
             self.text_model_path, providers=selected_providers
         )
 
@@ -3155,15 +3161,6 @@ class SemanticImageIndex:
             backend = self._mobileclip_backend or resolve_mobileclip_backend()
             path = backend.download_assets(progress_callback=progress_callback)
             self._mobileclip_backend = backend
-            # Best-effort: also close the gap on the AI denoise model, which
-            # this path previously never fetched -- see
-            # onnx_scunet.ensure_scunet_model_downloaded for why.
-            try:
-                from onnx_scunet import ensure_scunet_model_downloaded
-
-                ensure_scunet_model_downloaded()
-            except Exception:
-                pass
             return path
         raise RuntimeError("This semantic backend has no downloadable assets")
 

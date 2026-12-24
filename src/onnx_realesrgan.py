@@ -23,6 +23,7 @@ import numpy as np
 UPSCALE_MODEL_URL = "https://github.com/markyip/RAWviewer/raw/main/models/realesrgan_x2.onnx"
 UPSCALE_MODEL_SHA256 = "35fa2e6f2b44bf72afa79c1281b47d6cfc9ec093ad109742ba4c80e1c4fe06d2"
 UPSCALE_MODEL_NAME = "realesrgan_x2.onnx"
+UPSCALE_DOWNLOAD_MB = 69
 
 # The graph's fixed input tile. Kept small deliberately -- output is 4x the
 # pixels of input, so peak memory scales with the square of this.
@@ -95,7 +96,7 @@ def realesrgan_model_available() -> bool:
         return os.path.exists(path) and os.path.getsize(path) > 1024
 
 
-def ensure_realesrgan_model_downloaded() -> bool:
+def ensure_realesrgan_model_downloaded(cancel_check=None, progress=None) -> bool:
     """Best-effort fetch of the upscale model if missing.
 
     Mirrors onnx_scunet.ensure_scunet_model_downloaded: download to a temp
@@ -109,12 +110,20 @@ def ensure_realesrgan_model_downloaded() -> bool:
     try:
         from ssl_certs import urlretrieve
 
-        urlretrieve(UPSCALE_MODEL_URL, tmp_path, timeout=600)
+        def _on_data(done, total):
+            if cancel_check is not None and cancel_check():
+                raise InterruptedError("download cancelled")
+            if progress is not None:
+                progress(done, total)
+
+        urlretrieve(UPSCALE_MODEL_URL, tmp_path, timeout=600, progress=_on_data)
         if _sha256_of_file(tmp_path).lower() != UPSCALE_MODEL_SHA256.lower():
             logger.warning("[UPSCALE] Model download from %s failed SHA-256 verification", UPSCALE_MODEL_URL)
             return False
         os.replace(tmp_path, model_path)
         return True
+    except InterruptedError:
+        return False
     except Exception:
         logger.warning("[UPSCALE] Failed to download upscale model from %s", UPSCALE_MODEL_URL, exc_info=True)
         return False
@@ -136,7 +145,9 @@ class RealESRGANONNX:
         self._output_name = None
 
     def _init_session(self):
-        import onnxruntime as ort
+        from ai_runtime import create_session, import_onnxruntime
+
+        ort = import_onnxruntime()
 
         key = _session_key(self.model_path)
         with _SESSION_LOCK:
@@ -166,7 +177,7 @@ class RealESRGANONNX:
         options = ort.SessionOptions()
         options.log_severity_level = 3
 
-        session = ort.InferenceSession(self.model_path, sess_options=options, providers=providers)
+        session = create_session(self.model_path, options, providers)
         names = (session.get_inputs()[0].name, session.get_outputs()[0].name)
         with _SESSION_LOCK:
             _SHARED_SESSIONS[key] = session

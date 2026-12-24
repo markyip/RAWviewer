@@ -1,4 +1,5 @@
 import errno
+import glob
 import hashlib
 import os
 import re
@@ -26,41 +27,31 @@ PIXI_DOWNLOAD_URL = (
 PIXI_DOWNLOAD_SHA256 = "d9044186bfea9771b8e35b0ed032352b557a82528cd5165db6b8ad137c7a873c"
 DOWNLOAD_RETRIES = 3
 RETRY_DELAY_SEC = 3
-MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024  # ~2 GiB for pixi env + models (Plus)
-MIN_FREE_BYTES_LITE = 1024 * 1024 * 1024  # ~1 GiB for lite (no AI models)
-INSTALLER_PROGRESS_PREFIX = "@RAWVIEWER_PROGRESS"
-MODEL_DOWNLOAD_PROGRESS_START = 5
-MODEL_DOWNLOAD_PROGRESS_END = 100
+MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024  # ~2 GiB for the pixi env and its download cache
+
+# Oldest NVIDIA driver interface the bundled CUDA 12 runtime works with.
+MIN_CUDA_DRIVER_VERSION = 12000
 
 
-def _is_lite_installer() -> bool:
+def _nvidia_gpu_available() -> bool:
+    """True when an NVIDIA GPU and a CUDA 12 capable driver are present."""
+    if sys.platform != "win32":
+        return False
     try:
-        from build_profile import PROFILE
+        import ctypes
 
-        return str(PROFILE).strip().lower() == "lite"
+        cuda = ctypes.WinDLL("nvcuda.dll")  # Installed with the NVIDIA driver.
+        version = ctypes.c_int(0)
+        count = ctypes.c_int(0)
+        return (
+            cuda.cuInit(0) == 0
+            and cuda.cuDriverGetVersion(ctypes.byref(version)) == 0
+            and version.value >= MIN_CUDA_DRIVER_VERSION
+            and cuda.cuDeviceGetCount(ctypes.byref(count)) == 0
+            and count.value > 0
+        )
     except Exception:
         return False
-
-
-def _min_free_bytes_for_install() -> int:
-    return MIN_FREE_BYTES_LITE if _is_lite_installer() else MIN_FREE_BYTES
-
-
-def _parse_installer_progress_line(line: str) -> tuple[int, str] | None:
-    """Parse @RAWVIEWER_PROGRESS pct=N message=... from child download scripts."""
-    idx = line.find(INSTALLER_PROGRESS_PREFIX)
-    if idx < 0:
-        return None
-    payload = line[idx:]
-    match = re.search(r"pct=(\d+)\s+message=(.*)", payload)
-    if not match:
-        return None
-    return int(match.group(1)), match.group(2).strip()
-
-
-def _map_model_download_progress(pct: int) -> int:
-    span = MODEL_DOWNLOAD_PROGRESS_END - MODEL_DOWNLOAD_PROGRESS_START
-    return MODEL_DOWNLOAD_PROGRESS_START + int(max(0, min(100, pct)) * span / 100)
 
 
 def _human_bytes(num_bytes: int) -> str:
@@ -89,6 +80,78 @@ def _directory_size_bytes(root: str) -> int:
 def _estimated_size_kb(root: str) -> int:
     """Windows Apps list ``EstimatedSize`` is a DWORD of kilobytes."""
     return max(1, int(_directory_size_bytes(root) // 1024))
+
+
+# Qt modules the app imports, or that those need. The rest (3D, QML, video,
+# Designer...) is removed after installing.
+QT_MODULES_KEPT = (
+    "Core", "Gui", "Widgets", "OpenGL", "OpenGLWidgets", "Svg", "SvgWidgets", "Network", "PrintSupport", "DBus",
+)
+_QT_PLUGINS_KEPT = (
+    "generic", "iconengines", "imageformats", "networkinformation", "platforms", "platforminputcontexts",
+    "platformthemes", "printsupport", "styles", "tls",
+)
+
+
+def _remove_unused_files(target_dir: str, log) -> None:
+    """Delete installed files the app never uses (about 260 MB). Runs last: it removes pip."""
+    env = os.path.join(target_dir, ".pixi", "envs", "default")
+    site = os.path.join(env, "Lib", "site-packages")
+    qt = os.path.join(site, "PyQt6", "Qt6")
+
+    def find(folder: str, *pattern: str) -> list[str]:
+        return glob.glob(os.path.join(glob.escape(folder), *pattern), recursive=True)
+
+    unused = [
+        *find(env, "**", "*.pdb"),
+        *find(env, "**", "*.lib"),
+        os.path.join(env, "include"),
+        os.path.join(env, "Library", "include"),
+        # Python tools and Tk
+        *(os.path.join(env, "Lib", name) for name in ("ensurepip", "idlelib", "test", "tkinter")),
+        os.path.join(env, "DLLs", "_tkinter.pyd"),
+        *find(env, "Library", "lib", "tcl8*"),
+        *find(env, "Library", "lib", "tk8*"),
+        *find(env, "Library", "bin", "t[ck]*86t.dll"),
+        *(os.path.join(site, name) for name in ("pip", "setuptools", "pythonwin", "PyWin32.chm")),
+        # ONNX Runtime lists SymPy as a dependency, but only its model tools use it.
+        os.path.join(site, "sympy"),
+        os.path.join(site, "mpmath"),
+        # A second copy of NVIDIA's compiler, for a feature CuPy does not use.
+        *find(site, "nvidia", "cuda_nvrtc", "bin", "*.alt.dll"),
+        # Qt
+        *(
+            path
+            for path in find(qt, "bin", "Qt6*.dll")
+            if os.path.basename(path)[3:-4] not in QT_MODULES_KEPT
+        ),
+        *find(qt, "bin", "av*.dll"),
+        *find(qt, "bin", "sw*.dll"),
+        os.path.join(qt, "qml"),
+        os.path.join(qt, "qsci"),
+        *(p for p in find(qt, "plugins", "*") if os.path.basename(p) not in _QT_PLUGINS_KEPT),
+        *(
+            path
+            for path in find(site, "PyQt6", "Qt*.pyd") + find(site, "PyQt6", "Qt*.pyi")
+            if os.path.basename(path).split(".")[0][2:] not in QT_MODULES_KEPT
+        ),
+        os.path.join(site, "PyQt6", "bindings"),
+    ]
+    freed = 0
+    for path in unused:
+        try:
+            if os.path.isdir(path):
+                size = sum(os.path.getsize(os.path.join(d, f)) for d, _, names in os.walk(path) for f in names)
+                shutil.rmtree(path)
+            elif os.path.isfile(path):
+                size = os.path.getsize(path)
+                os.remove(path)
+            else:
+                continue
+            freed += size
+        except OSError as exc:
+            log(f"Could not remove {os.path.basename(path)}: {exc}")  # Harmless: only takes space.
+    log(f"Removed files RAWviewer does not use ({_human_bytes(freed)}).")
 
 
 def _prune_torch_link_libs(target_dir: str, log) -> None:
@@ -180,6 +243,135 @@ def _patch_python_exe_branding(target_dir: str, log) -> None:
         log(f"Rebranded {patched} interpreter executable(s) for Task Manager display.")
 
 
+# CUDA build of the AI engine, installed beside the normal one (src/ai_runtime.py).
+# Exact versions: these were tested together, without the files removed below.
+AI_CUDA_ENGINE = ("onnxruntime-gpu==1.24.4",)
+AI_CUDA_LIBS = (
+    "nvidia-cuda-runtime-cu12==12.9.79",
+    "nvidia-cublas-cu12==12.9.2.10",
+    "nvidia-cufft-cu12==11.4.1.4",  # The engine does not load without it.
+    "nvidia-cudnn-cu12==9.29.0.40",
+)
+# Not used by any of the app's AI models; saves about 0.2 GB.
+_AI_CUDA_UNUSED = ("*.lib", "cudnn_adv64_9.dll", "cufftw64_11.dll", "nvblas64_12.dll")
+AI_CUDA_PACKAGES = AI_CUDA_ENGINE + AI_CUDA_LIBS
+AI_CUDA_FREE_BYTES = 6 * 1024 * 1024 * 1024  # Downloads, unpacking and the result
+
+
+def _nvidia_library_sets() -> list[list[str]]:
+    """[cuDNN 9 folder, CUDA 12 folder] pairs installed on this PC, newest first.
+
+    Only NVIDIA's own installers' folders: copies inside Conda or other programs
+    can change or disappear at any time.
+    """
+
+    def newest_first(paths):
+        return sorted(set(paths), key=lambda p: [int(n) for n in re.findall(r"\d+", p)], reverse=True)
+
+    program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+    toolkits = glob.glob(os.path.join(program_files, "NVIDIA GPU Computing Toolkit", "CUDA", "v12.*", "bin"))
+    toolkits += [
+        os.path.join(value, "bin")
+        for name, value in os.environ.items()
+        if name.upper().startswith("CUDA_PATH_V12_")
+    ]
+    toolkits = newest_first(
+        os.path.normpath(p) for p in toolkits if os.path.isfile(os.path.join(p, "cublas64_12.dll"))
+    )
+    cudnn = glob.glob(os.path.join(program_files, "NVIDIA", "CUDNN", "v9.*", "bin", "12.*"))
+    cudnn = newest_first(p for p in cudnn if os.path.isfile(os.path.join(p, "cudnn64_9.dll")))
+    return [[d, t] for d in cudnn for t in toolkits][:3]  # Each one takes seconds to test.
+
+
+def _ai_cuda_installed(target_dir: str) -> bool:
+    """True when target_dir already has exactly this CUDA build."""
+    try:
+        with open(os.path.join(target_dir, "ai_cuda", "packages.txt"), encoding="utf-8") as f:
+            if f.read().split() != list(AI_CUDA_PACKAGES):
+                return False
+    except OSError:
+        return False
+    # Libraries from elsewhere on the PC may be gone by now: look again.
+    return not os.path.exists(os.path.join(target_dir, "ai_cuda", "system_libs.txt"))
+
+
+def _use_nvidia_libraries_on_pc(target_dir: str, files: str, log, cancelled) -> bool:
+    """Point the engine at NVIDIA libraries already on the PC, if they really work."""
+    python = os.path.join(target_dir, ".pixi", "envs", "default", "python.exe")
+    marker = os.path.join(files, "system_libs.txt")
+    for dirs in _nvidia_library_sets():
+        if cancelled():
+            return False
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write("\n".join(dirs))
+        log("Testing the NVIDIA libraries already on this PC...")
+        try:
+            result = subprocess.run(
+                [python, "-s", os.path.join(target_dir, "src", "ai_runtime.py"), files],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=90,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if result.returncode == 0 and result.stdout.strip().endswith(b"CUDA OK"):
+                log("They work, so they do not need to be downloaded: " + "; ".join(dirs))
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        log("They do not work with RAWviewer: " + "; ".join(dirs))
+    if os.path.exists(marker):
+        os.remove(marker)
+    return False
+
+
+def _install_ai_cuda(target_dir: str, log, cancelled) -> bool | None:
+    """Install the CUDA build. None if cancelled, False if it failed."""
+    final = os.path.join(target_dir, "ai_cuda")
+    part = os.path.join(target_dir, "ai_cuda.part")
+    if _ai_cuda_installed(target_dir):
+        log("CUDA for AI features is already installed.")
+        return True
+    for path in (final, part):
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+    files, temp = os.path.join(part, "files"), os.path.join(part, "tmp")
+    os.makedirs(temp)
+
+    def quiet_log(msg: str) -> None:
+        if not msg.startswith("Progress "):
+            log(msg)
+
+    def pip_install(packages) -> int | None:
+        # "raw" progress prints often, which keeps Cancel responsive.
+        return _run_subprocess_with_retry(
+            [
+                os.path.join(target_dir, ".pixi", "envs", "default", "python.exe"),
+                "-s", "-m", "pip", "install", "--target", files, "--upgrade", "--no-deps",
+                "--only-binary", ":all:", "--no-cache-dir", "--no-input",
+                "--disable-pip-version-check", "--progress-bar", "raw", *packages,
+            ],
+            target_dir,
+            quiet_log,
+            "CUDA for AI features",
+            cancelled,
+            {"TEMP": temp, "TMP": temp},
+        )
+
+    code = pip_install(AI_CUDA_ENGINE)
+    if code == 0 and not _use_nvidia_libraries_on_pc(target_dir, files, log, cancelled):
+        code = pip_install(AI_CUDA_LIBS)
+    if code == 0:
+        for pattern in _AI_CUDA_UNUSED:
+            for path in glob.glob(os.path.join(glob.escape(files), "**", pattern), recursive=True):
+                os.remove(path)
+        with open(os.path.join(files, "packages.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(AI_CUDA_PACKAGES))
+        os.replace(files, final)
+    shutil.rmtree(part, ignore_errors=True)
+    return None if code is None else code == 0
+
+
 def _check_disk_space(path: str, min_bytes: int = MIN_FREE_BYTES) -> str | None:
     """Return a user-facing error when the target drive is too full."""
     try:
@@ -233,7 +425,7 @@ def _download_file_with_retry(url: str, dest_path: str, log) -> bool:
     req = urllib.request.Request(url, headers={"User-Agent": "RAWviewer-Setup/1.0"})
     tmp_path = dest_path + ".part"
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
-        disk_err = _check_disk_space(dest_path, _min_free_bytes_for_install())
+        disk_err = _check_disk_space(dest_path)
         if disk_err:
             log(disk_err)
             return False
@@ -262,10 +454,11 @@ def _download_file_with_retry(url: str, dest_path: str, log) -> bool:
     return False
 
 
-def _run_logged_subprocess(cmd, cwd, log, cancelled, progress_hook=None) -> int | None:
+def _run_logged_subprocess(cmd, cwd, log, cancelled, extra_env=None) -> int | None:
     """Run a subprocess, streaming stdout. Returns None if cancelled."""
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
+    env.update(extra_env or {})
     process = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -289,13 +482,7 @@ def _run_logged_subprocess(cmd, cwd, log, cancelled, progress_hook=None) -> int 
             msg = line.strip()
             if not msg:
                 continue
-            parsed = _parse_installer_progress_line(msg)
-            if parsed is not None:
-                pct, progress_msg = parsed
-                if progress_hook is not None:
-                    progress_hook(pct, progress_msg)
-                continue
-            # Skip leaked tqdm bar lines (progress uses @RAWVIEWER_PROGRESS only).
+            # Skip progress-bar lines.
             if re.search(r"\d+%\|", msg) or re.search(r"\|\s*\d+%", msg):
                 continue
             log(msg)
@@ -306,13 +493,13 @@ def _run_logged_subprocess(cmd, cwd, log, cancelled, progress_hook=None) -> int 
             process.stdout.close()
 
 
-def _run_subprocess_with_retry(cmd, cwd, log, label, cancelled, progress_hook=None) -> int | None:
+def _run_subprocess_with_retry(cmd, cwd, log, label, cancelled, extra_env=None) -> int | None:
     last_code = 1
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
         if cancelled():
             return None
         log(f"{label} (attempt {attempt}/{DOWNLOAD_RETRIES})...")
-        code = _run_logged_subprocess(cmd, cwd, log, cancelled, progress_hook)
+        code = _run_logged_subprocess(cmd, cwd, log, cancelled, extra_env)
         if code is None:
             return None
         if code == 0:
@@ -435,18 +622,54 @@ def _register_file_associations(target_exe: str, log) -> None:
         log(f"Failed to register file associations: {exc}")
 
 
+# Everything setup writes. Downloaded AI models (models/) and anything else in
+# the folder belong to the user and survive a cancelled or failed upgrade.
+_INSTALLED_ITEMS = (
+    ".pixi",
+    ".setup_cache",
+    "ai_cuda",
+    "ai_cuda.part",
+    "_internal",
+    "_launcher",
+    "i18n",
+    "icons",
+    "scripts",
+    "src",
+    "wheels",
+    "RAWviewer.exe",
+    "RAWviewer_Setup.exe",
+    "clear_cache.bat",
+    "create_shortcuts.vbs",
+    "launcher.vbs",
+    "pixi.lock",
+    "pixi.toml",
+    "run_with_debug_log.bat",
+    "uninstall.bat",
+)
+
+
 def _cleanup_partial_install(target_dir: str, log=None) -> None:
-    if not target_dir:
+    if not target_dir or not os.path.isdir(target_dir):
         return
-    if not os.path.isdir(target_dir):
-        return
+    failed = None
+    for name in _INSTALLED_ITEMS:
+        path = os.path.join(target_dir, name)
+        try:
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            elif os.path.exists(path):
+                os.remove(path)
+        except OSError as exc:
+            failed = exc
     try:
-        shutil.rmtree(target_dir)
-        if log:
-            log("Removed incomplete installation folder.")
-    except Exception as exc:
-        if log:
-            log(f"Could not fully remove incomplete installation: {exc}")
+        os.rmdir(target_dir)  # Only succeeds when nothing of the user's is left.
+    except OSError:
+        pass
+    if log:
+        if failed is None:
+            log("Removed incomplete installation files.")
+        else:
+            log(f"Could not fully remove incomplete installation: {failed}")
 
 
 # IMPORTANT: Keep PyInstaller bundle dir
@@ -479,7 +702,7 @@ def _installed_app_icon_path(install_dir: str) -> str | None:
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QProgressBar, QPlainTextEdit,
-    QStackedWidget, QFileDialog, QFrame, QDialog, QRadioButton, QCheckBox
+    QStackedWidget, QFileDialog, QFrame, QDialog, QCheckBox
 )
 from PyQt6.QtGui import QIcon, QFont, QColor, QPalette
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QThread
@@ -626,10 +849,11 @@ class InstallWorker(QObject):
     progress_signal = pyqtSignal(int)
     progress_label_signal = pyqtSignal(str)
 
-    def __init__(self, target_dir, install_mode, clear_cache: bool = False):
+    def __init__(self, target_dir, install_mode, clear_cache: bool = False, ai_cuda: bool = False):
         super().__init__()
         self.target_dir = os.path.normpath(target_dir)
         self.install_mode = install_mode
+        self.ai_cuda = ai_cuda
         self.clear_cache = bool(clear_cache)
         self.cancelled = False
 
@@ -662,12 +886,12 @@ class InstallWorker(QObject):
                     self._abort_cancelled()
                     return
 
-            # Full (DirectML / CUDA+CuPy) needs headroom for pixi + ~700 MB models;
-            # CUDA no longer downloads a multi-GB torch wheel.
-            min_bytes = MIN_FREE_BYTES_LITE if self.install_mode == "lite" else MIN_FREE_BYTES
             effective_mode = self.install_mode
 
-            disk_err = _check_disk_space(target_dir, min_bytes)
+            needs_cuda = self.ai_cuda and not _ai_cuda_installed(target_dir)
+            disk_err = _check_disk_space(
+                target_dir, MIN_FREE_BYTES + (AI_CUDA_FREE_BYTES if needs_cuda else 0)
+            )
             if disk_err:
                 self.log_signal.emit(disk_err)
                 self.finished.emit(False, "")
@@ -729,15 +953,20 @@ class InstallWorker(QObject):
                 ignore=shutil.ignore_patterns("logs", "*.log"),
             )
 
-            # Dynamically configure build_profile.py based on install mode
-            profile_val = "lite" if self.install_mode == "lite" else "full"
+            # One edition: an older Standard install becomes the full app.
             build_profile_path = os.path.join(src_dir, "build_profile.py")
             try:
                 with open(build_profile_path, "w", encoding="utf-8") as f:
-                    f.write(f'PROFILE = "{profile_val}"\n')
-                self.log_signal.emit(f"Configured build profile: {profile_val}")
+                    f.write('PROFILE = "full"\n')
             except Exception as exc:
                 self.log_signal.emit(f"Warning: could not write build_profile.py: {exc}")
+
+            # The app reads its translations from here.
+            i18n_dir = os.path.join(target_dir, "i18n")
+            if os.path.isdir(os.path.join(BUNDLE_DIR, "i18n")):
+                shutil.copytree(
+                    os.path.join(BUNDLE_DIR, "i18n"), i18n_dir, dirs_exist_ok=True
+                )
 
             assets_dir = os.path.join(target_dir, "icons")
             if os.path.exists(assets_dir):
@@ -853,20 +1082,28 @@ class InstallWorker(QObject):
 
             self.progress_signal.emit(5)
 
+            # pixi reports no percentage, so show activity instead of a stuck bar.
+            self.progress_label_signal.emit("Downloading components...")
+            self.progress_signal.emit(-1)
             if effective_mode == "cuda":
                 self.log_signal.emit(
-                    "Downloading Python dependencies (CuPy CUDA demosaic, no PyTorch)..."
+                    "Downloading components, including NVIDIA GPU support. "
+                    "This may take several minutes..."
                 )
             else:
                 self.log_signal.emit(
-                    "Downloading Python dependencies. This may take several minutes..."
+                    "Downloading components. This may take several minutes..."
                 )
+            setup_cache = os.path.join(target_dir, ".setup_cache")
             pixi_code = _run_subprocess_with_retry(
                 [pixi_exe, "install", "-v"],
                 target_dir,
                 self.log_signal.emit,
                 "Dependency install",
                 self._is_cancelled,
+                # Installed files are hard links into this cache, so they only free
+                # space (and leave no hidden copy) once it is deleted too.
+                {"PIXI_CACHE_DIR": setup_cache},
             )
             if pixi_code is None:
                 self._abort_cancelled()
@@ -881,52 +1118,30 @@ class InstallWorker(QObject):
 
             _patch_python_exe_branding(target_dir, self.log_signal.emit)
 
-            self.progress_signal.emit(MODEL_DOWNLOAD_PROGRESS_START)
-
+            # AI models are not part of setup: each feature downloads its own the
+            # first time it is used.
             success_note = ""
-            if self.install_mode == "lite":
-                self.log_signal.emit(
-                    "Standard install: skipping AI models (no semantic search or face detection)."
+            if self.ai_cuda:
+                self.progress_label_signal.emit("Downloading CUDA for AI features...")
+                installed = _install_ai_cuda(
+                    target_dir, self.log_signal.emit, self._is_cancelled
                 )
-                self.progress_label_signal.emit("Finishing setup...")
-                self.progress_signal.emit(100)
-            else:
-                self.log_signal.emit(
-                    "Downloading AI models (~700 MB). This may take several minutes..."
-                )
-                self.progress_label_signal.emit("Downloading... 0%")
-                self._model_download_log_pct = -1
-
-                def _on_model_download_progress(pct: int, message: str) -> None:
-                    self.progress_signal.emit(_map_model_download_progress(pct))
-                    label = (message or "").strip() or f"Downloading... {pct}%"
-                    self.progress_label_signal.emit(label)
-                    last_logged = getattr(self, "_model_download_log_pct", -1)
-                    if pct >= 100 or pct <= 0 or pct >= last_logged + 5:
-                        self._model_download_log_pct = pct
-                        self.log_signal.emit(label)
-
-                models_code = _run_subprocess_with_retry(
-                    [pixi_exe, "run", "python", "-u", "scripts/models/download_mobileclip_onnx.py"],
-                    target_dir,
-                    self.log_signal.emit,
-                    "AI model download",
-                    self._is_cancelled,
-                    progress_hook=_on_model_download_progress,
-                )
-                if models_code is None:
+                if installed is None:
                     self._abort_cancelled()
                     return
-
-                if models_code != 0:
-                    self.log_signal.emit(
-                        "Warning: AI search models were not downloaded. "
-                        "Photo browsing will work; open Search in the gallery to download them later."
-                    )
+                if not installed:
+                    # The app works without it, so setup still succeeds.
                     success_note = (
-                        "AI search models were not downloaded (network, proxy, or disk issue). "
-                        "Browsing works normally — open Search in the gallery to download them later."
+                        "CUDA for AI features could not be downloaded, so AI features will "
+                        "use DirectML. Run setup again to retry."
                     )
+            else:
+                for name in ("ai_cuda", "ai_cuda.part"):
+                    shutil.rmtree(os.path.join(target_dir, name), ignore_errors=True)
+            self.progress_label_signal.emit("Finishing setup...")
+            shutil.rmtree(setup_cache, ignore_errors=True)
+            _remove_unused_files(target_dir, self.log_signal.emit)
+            self.progress_signal.emit(100)
 
             if self._is_cancelled():
                 self._abort_cancelled()
@@ -1222,24 +1437,6 @@ class InstallerGUI(QMainWindow):
                 font-family: Consolas, monospace;
                 padding: 10px;
             }}
-            QRadioButton {{
-                color: {_INK};
-                font-family: 'Segoe UI', Arial;
-                font-size: 13px;
-                min-height: 22px;
-            }}
-            QRadioButton::indicator {{
-                width: 16px;
-                height: 16px;
-                border-radius: 8px;
-                border: 1px solid {_LINE};
-                background: {_SURFACE};
-            }}
-            QRadioButton::indicator:checked {{
-                border-radius: 8px;
-                border: 1px solid {_EMBER};
-                background: {_EMBER};
-            }}
             QCheckBox {{
                 color: {_INK};
                 font-family: 'Segoe UI', Arial;
@@ -1269,37 +1466,35 @@ class InstallerGUI(QMainWindow):
         
         desc_text = (
             "RAWviewer helps you review and cull RAW and JPEG photos quickly.\n\n"
-            "Choose your edition below. "
-            "Plus editions require internet access to download dependencies and AI models."
+            "Setup needs internet access to download components. AI models are optional: "
+            "each AI feature downloads its own the first time you use it."
         )
         desc = QLabel(desc_text)
         desc.setObjectName("desc")
         desc.setWordWrap(True)
         layout.addWidget(desc)
 
-        options_label = QLabel("Edition:")
-        options_label.setStyleSheet(f"color: {_INK_MUTED}; font-weight: bold; margin-top: 15px;")
-        layout.addWidget(options_label)
+        # AI features run on DirectML with any GPU; CUDA adds faster RAW
+        # processing and only works with an NVIDIA card, so only offer it there.
+        self.gpu_cb = QCheckBox("Use NVIDIA GPU for faster RAW processing (about 350 MB more)")
+        has_nvidia = _nvidia_gpu_available()
+        self.gpu_cb.setChecked(has_nvidia)
+        self.gpu_cb.setVisible(has_nvidia)
+        layout.addSpacing(12)
+        layout.addWidget(self.gpu_cb)
 
-        self.radio_lite = QRadioButton(
-            "Standard — Browse + Basic Adjustment; CPU RAW processing"
+        # Large, and DirectML already runs every AI feature, so it is opt-in.
+        reusable = has_nvidia and bool(_nvidia_library_sets())
+        size = "0.4 to 2.2 GB" if reusable else "about 2.2 GB"
+        self.ai_cuda_cb = QCheckBox(f"Use CUDA for faster AI masks and denoise ({size} more)")
+        self.ai_cuda_cb.setToolTip(
+            ("Setup uses the NVIDIA libraries already on this PC if they work.\n" if reusable else "")
+            + "Without this, AI features use DirectML, which works on any modern graphics card.\n"
+            "AI upscale is slower with CUDA."
         )
-        self.radio_directml = QRadioButton(
-            "Plus — DirectML (AI search + denoise; CPU RAW processing)"
-        )
-        self.radio_cuda = QRadioButton(
-            "Plus — NVIDIA CUDA (AI search + denoise; GPU RAW processing)"
-        )
-
-        # Default Standard: lean install for most users.
-        self.radio_lite.setChecked(True)
-
-        options_layout = QVBoxLayout()
-        options_layout.setSpacing(6)
-        options_layout.addWidget(self.radio_lite)
-        options_layout.addWidget(self.radio_directml)
-        options_layout.addWidget(self.radio_cuda)
-        layout.addLayout(options_layout)
+        self.ai_cuda_cb.setChecked(False)
+        self.ai_cuda_cb.setVisible(has_nvidia)
+        layout.addWidget(self.ai_cuda_cb)
 
         self.clear_cache_cb = QCheckBox(
             "Clear existing cache (recommended when upgrading from an older version)"
@@ -1308,7 +1503,7 @@ class InstallerGUI(QMainWindow):
             "Removes the local photo cache (~/.rawviewer_cache) and session settings "
             "so v3 can use faster search/index defaults.\n"
             "Does not delete your photos or XMP sidecars.\n"
-            "Plus builds may re-download AI models on first search."
+            "The multilingual search model is stored there too and downloads again when needed."
         )
         self.clear_cache_cb.setChecked(False)
         layout.addWidget(self.clear_cache_cb)
@@ -1378,13 +1573,9 @@ class InstallerGUI(QMainWindow):
         if not target_dir:
             return
             
-        if self.radio_cuda.isChecked():
-            mode = "cuda"
-        elif self.radio_lite.isChecked():
-            mode = "lite"
-        else:
-            mode = "directml"
-            
+        # directml: the same app without the CUDA components.
+        mode = "cuda" if self.gpu_cb.isChecked() else "directml"
+
         self._install_in_progress = True
         self._awaiting_cancel = False
         self.stack.setCurrentIndex(1)
@@ -1396,15 +1587,24 @@ class InstallerGUI(QMainWindow):
  
         self.thread = QThread()
         self.worker = InstallWorker(
-            target_dir, mode, clear_cache=self.clear_cache_cb.isChecked()
+            target_dir,
+            mode,
+            clear_cache=self.clear_cache_cb.isChecked(),
+            ai_cuda=self.ai_cuda_cb.isChecked(),
         )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self.on_finished)
         self.worker.log_signal.connect(self.log_box.appendPlainText)
-        self.worker.progress_signal.connect(self.progress_bar.setValue)
+        self.worker.progress_signal.connect(self._on_progress)
         self.worker.progress_label_signal.connect(self.install_step_label.setText)
         self.thread.start()
+
+    def _on_progress(self, value: int) -> None:
+        """A negative value means "working, no percentage available"."""
+        self.progress_bar.setRange(0, 0 if value < 0 else 100)
+        if value >= 0:
+            self.progress_bar.setValue(value)
 
     def request_close(self):
         if self._install_in_progress:
@@ -1467,7 +1667,7 @@ class InstallerGUI(QMainWindow):
         except TypeError:
             pass
         self.btn_next.clicked.connect(self.start_install)
-        self.progress_bar.setValue(0)
+        self._on_progress(0)
 
     def closeEvent(self, event):
         if self._install_in_progress:

@@ -77,6 +77,7 @@ _WINDOWS_LITE_PIXI_SKIP = (
     "kornia",
     # CuPy GPU demosaic is CUDA-edition-only; Standard keeps CPU Fast RAW.
     "cupy-cuda12x",
+    "nvidia-cuda",
 )
 # opencv-python-headless was in this skip list -- correct while cv2 was only
 # used by the (Lite-excluded) semantic search preprocessing, but the
@@ -585,7 +586,7 @@ def _prepare_windows_pixi_manifest(
         raw = raw.replace("onnxruntime-gpu", "onnxruntime-directml")
         raw = raw.replace(
             "Professional RAW Image Viewer with Semantic Search",
-            "Professional RAW Image Viewer (Plus CUDA — AI search + CuPy GPU demosaic)",
+            "Professional RAW Image Viewer (NVIDIA GPU demosaic)",
         )
     elif accel == "directml":
         # Semantic search on DirectML; demosaic stays CPU Fast RAW (no CuPy).
@@ -595,6 +596,7 @@ def _prepare_windows_pixi_manifest(
             "torchvision",
             "kornia",
             "cupy-cuda12x",
+            "nvidia-cuda",
         )
         kept_lines = []
         for line in raw.splitlines():
@@ -604,7 +606,7 @@ def _prepare_windows_pixi_manifest(
         raw = "\n".join(kept_lines) + "\n"
         raw = raw.replace(
             "Professional RAW Image Viewer with Semantic Search",
-            "Professional RAW Image Viewer (Plus DirectML — AI search; CPU demosaic)",
+            "Professional RAW Image Viewer (CPU demosaic)",
         )
     else:
         raise ValueError(f"Unsupported Windows acceleration backend: {accel}")
@@ -1679,7 +1681,7 @@ def main():
         # Before src/ is bundled: the share helper lives inside it.
         build_windows_share_helper()
         
-        # Prepare installer pixi.toml variants (CUDA+CuPy, DirectML, Lite).
+        # One edition; the manifests differ only in the NVIDIA (CuPy) packages.
         wheel = None if _env_flag("RAWVIEWER_LIBRAW_SKIP") else packaged_rawpy_wheel()
         if wheel is not None:
             wheel_str = str(wheel).replace("\\", "/")
@@ -1687,15 +1689,12 @@ def main():
             print(f"[INFO] Bundling rawpy with the pinned LibRaw: {wheel.name}")
         cuda_manifest = _prepare_windows_pixi_manifest("cuda", profile="full", rawpy_wheel=wheel)
         dml_manifest = _prepare_windows_pixi_manifest("directml", profile="full", rawpy_wheel=wheel)
-        lite_manifest = _prepare_windows_pixi_manifest("directml", profile="lite", rawpy_wheel=wheel)
         
         cuda_str = str(cuda_manifest).replace("\\", "/")
         dml_str = str(dml_manifest).replace("\\", "/")
-        lite_str = str(lite_manifest).replace("\\", "/")
         
         add_data_args.append(f'--add-data "{cuda_str};."')
         add_data_args.append(f'--add-data "{dml_str};."')
-        add_data_args.append(f'--add-data "{lite_str};."')
         
         app_bundle_name = "RAWviewer_Setup"
         launcher_exe, launcher_runtime = build_windows_launcher_stub(
@@ -1704,7 +1703,7 @@ def main():
         add_data_args.append(f'--add-data "{launcher_exe.resolve()};."')
         add_data_args.append(f'--add-data "{launcher_runtime.resolve()};_launcher"')
         print(f"[INFO] Windows installer output: dist\\{app_bundle_name}.exe")
-        print("[INFO] Bundling Windows manifests (CUDA+CuPy, DirectML, Lite).")
+        print("[INFO] Bundling Windows manifests (CUDA+CuPy, DirectML).")
     add_data_arg_str = " ".join(add_data_args)
 
     src_path = os.path.abspath('src')

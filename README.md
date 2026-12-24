@@ -84,7 +84,7 @@ See [Looking ahead](#looking-ahead) for remaining future roadmap items. Generati
 ### Windows
 
 1. Download **`RAWviewer_Setup.exe`** from [Releases](https://github.com/markyip/RAWviewer/releases/latest).
-2. Complete the installer — RAWviewer now ships as **one unified edition**, with every AI feature optional and toggleable/removable in **Settings → AI & Models** (`Ctrl+,`). See [Unified RAWviewer & Modular AI Models](#unified-rawviewer--modular-ai-models) below.
+2. Complete the installer. There is **one edition**; setup detects an NVIDIA card and offers GPU RAW processing when it finds one. AI models are not part of setup: each AI feature downloads its own the first time you use it, and you can turn features off or remove models in **Settings → AI & Models** (`Ctrl+,`). See [Unified RAWviewer & Modular AI Models](#unified-rawviewer--modular-ai-models) below.
 3. **Upgrading from an older version?** Optionally check **Clear existing cache** in the installer. That unlocks faster search/index defaults without deleting your photos or XMP files.
 4. Launch **RAWviewer** from the Desktop shortcut.
 
@@ -272,7 +272,7 @@ To map an entire album at once, or add locations to photos that don't have GPS, 
 
 ## Your photos stay yours
 
-RAWviewer never uploads anything. Search, maps, and AI features all run on your computer. The only network use is optional: the one-time AI model download (Plus edition) and fetching map tiles when you open the map. A local thumbnail cache speeds up the gallery; it stays on your machine and cleans itself up after 30 days of inactivity.
+RAWviewer never uploads anything. Search, maps, and AI features all run on your computer. The only network use is optional: one-time AI model downloads and fetching map tiles when you open the map. A local thumbnail cache speeds up the gallery; it stays on your machine and cleans itself up after 30 days of inactivity.
 
 ### Upgrading from an older version
 
@@ -291,7 +291,7 @@ This clears local cache and session state only — **not** your photos or XMP si
 
 ## Troubleshooting
 
-**Requirements:** Windows 10+ · macOS 15+ · 8 GB RAM (16 GB+ recommended for Plus with large folders).
+**Requirements:** Windows 10+ · macOS 15+ · 8 GB RAM (16 GB+ recommended for AI search in large folders).
 
 <details>
 <summary><strong>All platforms</strong></summary>
@@ -314,15 +314,16 @@ To clear cache: **`scripts\Launch\windows\clear_cache.bat`** (Windows) · **`scr
 | Problem | What to do |
 |---------|------------|
 | SmartScreen warning | More info → Run anyway |
-| Slow AI search (**Plus**) | AI search already uses DirectML on both Plus editions — edition choice does not speed up search. For RAW HQ browse speed on NVIDIA, try **Plus (CUDA)** (~1.25–1.4× demosaic vs CPU) |
-| Installer stuck on "Downloading models" (**Plus**) | Models (~700 MB) can take several minutes. Check firewall, VPN, or proxy if it fails — browsing still works; open gallery **Search** later to retry |
+| Slow AI search | On Windows, AI features run on any modern GPU through DirectML, NVIDIA cards included. The installer's **NVIDIA GPU** option speeds up RAW processing (~1.25–1.4× demosaic vs CPU), not search; its **CUDA for AI** option also helps search a little |
+| "CUDA could not start" | AI features keep working on DirectML. Update the NVIDIA driver, or run setup again with the **CUDA for AI** option ticked |
+| Installer stays on "Downloading components" | This can take several minutes. Check firewall, VPN, or proxy if it fails |
 | Opened Setup again instead of the app | Launch **RAWviewer** from the Desktop shortcut — not **`RAWviewer_Setup.exe`** |
-| AI search missing after install (**Plus**) | Open gallery **Search** → accept the download prompt |
+| AI search missing after install | Open gallery **Search** → accept the download prompt |
 | RAWviewer not in Open with | **Settings → General → Explorer → Repair "Open with"**, or re-run the installer |
 | Gallery stutters while Defender scans | Add a Defender exclusion for the cache folder `%USERPROFILE%\.rawviewer_cache` (Windows Security → Virus & threat protection → Manage settings → Exclusions). It holds only thumbnails and the search index; your photos stay scanned |
 | Leftover cache after uninstall | Run **`uninstall.bat`** again, or delete `%USERPROFILE%\.rawviewer_cache` manually |
-| Out of memory during AI indexing | Use **Standard** on 8 GB PCs, or see [memory tuning](docs/DEVELOPING.md#automatic-memory-tuning) |
-| Low-RAM PC OOMs when relaunch restores the last folder | Restoring the last folder/file is **intentional**. On 8 GB PCs under pressure, use **Standard**, or opt out with `RAWVIEWER_DISABLE_SESSION_RESTORE=1` |
+| Out of memory during AI indexing | On 8 GB PCs, turn off **Semantic Search** in **Settings → AI & Models**, or see [memory tuning](docs/DEVELOPING.md#automatic-memory-tuning) |
+| Low-RAM PC OOMs when relaunch restores the last folder | Restoring the last folder/file is **intentional**. On 8 GB PCs under pressure, opt out with `RAWVIEWER_DISABLE_SESSION_RESTORE=1` |
 | RAW always shows demosaic, not embedded JPEG | Switch to **Embedded JPEG workflow** |
 | Crash | Normal runs do **not** write session logs. Enable file logging with `RAWVIEWER_FILE_LOG=1` or **`run_with_debug_log.bat`**, then check `%LOCALAPPDATA%\RAWviewer\logs\` |
 | Need a freeze / gallery log from the **installed** app | Double-click **`run_with_debug_log.bat`** next to `RAWviewer.exe` (or from the repo root). Reproduce the issue, quit, then send `%LOCALAPPDATA%\RAWviewer\logs\rawviewer_latest.log` |
@@ -337,13 +338,13 @@ To clear cache: **`scripts\Launch\windows\clear_cache.bat`** (Windows) · **`scr
 | macOS blocks the app ("damaged" / won't open) | In the extracted folder, run `bash install_macos_app.sh` (see install steps above) |
 | `bash: command not found` | Type `cd `, drag the extracted folder onto Terminal, press Return, then run the command again |
 | Can't read Desktop/Documents | System Settings → Privacy → **Full Disk Access** → add RAWviewer |
-| Search says models missing (**Plus**) | Open gallery search and click **Download** when prompted (needs internet once) |
-| No **AI denoise** in Export menu | Ensure you are running **Plus** (Standard omits AI denoise). On first AI Denoise export, RAWviewer downloads the NAFNet ONNX model automatically (needs internet once and `onnxruntime`). |
+| Search says models missing | Open gallery search and click **Download** when prompted (needs internet once) |
+| No **AI denoise** in Export menu | Turn on **AI Export Enhance** in **Settings → AI & Models**. The first AI denoise or upscale export downloads its model (about 70–120 MB, needs internet once) |
 | Download failed (SSL / certificate error) | On a corporate VPN or proxy, add your organization's root certificate to **Keychain Access** and set it to **Always Trust** |
 | Need to uninstall completely | Use **`Uninstall RAWviewer.command`** from the release zip — not Trash alone |
 | Uninstall scripts missing | Re-download the release zip from [Releases](https://github.com/markyip/RAWviewer/releases/latest); scripts are inside the extracted folder |
-| "Out of memory" / heavy swap during indexing | On 8 GB Macs, prefer **Lite** or wait for indexing to finish; see [memory tuning](docs/DEVELOPING.md#automatic-memory-tuning) |
-| Killed on relaunch (`Killed: 9` in Terminal) | Session restore (reopen last folder) is **by design**. On 8 GB Macs under jetsam pressure, try **Standard**, `RAWVIEWER_DISABLE_SESSION_RESTORE=1` (opt-out), or `RAWVIEWER_ENABLE_SEMANTIC_SEARCH=0` |
+| "Out of memory" / heavy swap during indexing | On 8 GB Macs, turn off **Semantic Search** in **Settings → AI & Models** or wait for indexing to finish; see [memory tuning](docs/DEVELOPING.md#automatic-memory-tuning) |
+| Killed on relaunch (`Killed: 9` in Terminal) | Session restore (reopen last folder) is **by design**. On 8 GB Macs under jetsam pressure, try `RAWVIEWER_DISABLE_SESSION_RESTORE=1` (opt-out), or `RAWVIEWER_ENABLE_SEMANTIC_SEARCH=0` |
 | Gallery still stutters on a huge folder | Run **`clear_cache.sh`** and reopen the folder |
 
 </details>
@@ -395,13 +396,13 @@ Build scripts, environment variables, memory tuning, and architecture notes: **[
 
 | Platform | Command | Output |
 |----------|---------|--------|
-| **Windows** | `scripts\Launch\windows\build_windows.bat` | `dist/RAWviewer_Setup.exe` (wizard: Standard / Plus DirectML / Plus CUDA) |
+| **Windows** | `scripts\Launch\windows\build_windows.bat` | `dist/RAWviewer_Setup.exe` (one edition; NVIDIA GPU support detected at install) |
 | **macOS Plus** | `./scripts/Launch/macos/build_macos_full.sh` | `dist/RAWviewer.app` + release zip |
 | **macOS Standard** | `./scripts/Launch/macos/build_macos_lite.sh` | `dist/RAWviewer_Lite.app` + release zip |
 
 Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run start` (running from source works without the Rust hybrid core, only slower; `build.py` requires an up-to-date one), or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
 
-**Plus (CUDA)** installs `cupy-cuda12x` for GPU demosaic (serialized, typically ~1.25–1.4× vs CPU Fast RAW; no multi-GB PyTorch). **Plus (DirectML)** and **Standard** use CPU Fast RAW. On Windows, AI search uses ONNX DirectML in both Plus editions; macOS Plus uses Core ML.
+With an NVIDIA card, the Windows installer adds `cupy-cuda12x` and the NVIDIA files it needs (about 350 MB, no CUDA toolkit required) for GPU demosaic (serialized, typically ~1.25–1.4× vs CPU Fast RAW; no multi-GB PyTorch); other PCs use CPU Fast RAW. AI features use ONNX DirectML on Windows, falling back to the CPU, and Core ML search on macOS. On NVIDIA PCs, setup can also add **CUDA for AI features** (unticked, about 2.2 GB, or 0.4 GB when the CUDA 12 toolkit and cuDNN 9 already on the PC work with it): much faster AI masks and AI denoise, slower AI upscale. If CUDA cannot start, RAWviewer warns you and uses DirectML.
 
 ## Support
 
@@ -414,10 +415,10 @@ Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run s
 RAWviewer stands on excellent open-source work, including:
 
 - **[LibRaw](https://www.libraw.org/)** / **[rawpy](https://github.com/letmaik/rawpy)** — RAW decoding
-- **[MobileCLIP](https://github.com/apple/ml-mobileclip)** (Apple) — on-device photo-description search (Plus edition)
+- **[MobileCLIP](https://github.com/apple/ml-mobileclip)** (Apple) — on-device photo-description search
 - **[Qt / PyQt6](https://www.riverbankcomputing.com/software/pyqt/)** — application framework
-- **[CuPy](https://cupy.dev/)** — optional NVIDIA GPU demosaic on Windows Plus (CUDA)
-- **[onnxruntime](https://onnxruntime.ai/)** — MobileCLIP ONNX inference (Windows Plus)
+- **[CuPy](https://cupy.dev/)** — optional NVIDIA GPU demosaic on Windows
+- **[onnxruntime](https://onnxruntime.ai/)** — AI model inference
 
 ## License
 

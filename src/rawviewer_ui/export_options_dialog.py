@@ -139,9 +139,9 @@ class ExportOptionsForm(QWidget):
             self.ai_denoise.setEnabled(denoise_ready)
             self.ai_upscale.setEnabled(upscale_ready)
             if not denoise_ready:
-                self.ai_denoise.setToolTip(_msg("AI denoise is unavailable (edition or model)."))
+                self.ai_denoise.setToolTip(_msg("AI denoise is unavailable (turned off in Settings)."))
             if not upscale_ready:
-                self.ai_upscale.setToolTip(_msg("AI upscale is unavailable (edition or model)."))
+                self.ai_upscale.setToolTip(_msg("AI upscale is unavailable (turned off in Settings)."))
             if denoise_ready or upscale_ready:
                 layout.addRow(self.ai_denoise)
                 layout.addRow(self.ai_upscale)

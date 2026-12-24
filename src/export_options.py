@@ -515,30 +515,14 @@ def load_export_prefs(settings) -> dict[str, Any]:
 
 
 def queue_ai_export_availability() -> tuple[bool, bool]:
-    """(denoise_ready, upscale_ready) for queue checkboxes. Same edition+model gate as Adjust."""
+    """(denoise, upscale) for queue checkboxes. Same gate as the Export menu."""
     try:
-        from rawviewer_profile import ai_export_enabled
+        from rawviewer_profile import ai_export_available
 
-        ai_allowed = ai_export_enabled()
+        available = ai_export_available()
     except Exception:
-        ai_allowed = False
-    denoise_ready = False
-    upscale_ready = False
-    if not ai_allowed:
-        return False, False
-    try:
-        from onnx_scunet import scunet_model_path
-
-        denoise_ready = os.path.exists(scunet_model_path())
-    except Exception:
-        denoise_ready = False
-    try:
-        from onnx_realesrgan import realesrgan_model_available
-
-        upscale_ready = realesrgan_model_available()
-    except Exception:
-        upscale_ready = False
-    return bool(denoise_ready), bool(upscale_ready)
+        available = False
+    return available, available
 
 
 def watermark_kwargs_from_prefs(prefs: dict[str, Any]) -> dict[str, str]:

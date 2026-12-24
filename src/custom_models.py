@@ -402,8 +402,9 @@ def _pick_onnx_in_dir(folder: Path) -> Optional[Path]:
 def _inspect_onnx_shapes(onnx_path: Path) -> Tuple[Optional[int], Optional[int]]:
     """Return (input_size, num_classes) by inspecting ONNX session metadata."""
     try:
-        import onnxruntime as ort
+        from ai_runtime import import_onnxruntime
 
+        ort = import_onnxruntime()
         sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
         inp = sess.get_inputs()[0]
         out = sess.get_outputs()[0]
@@ -738,8 +739,9 @@ def _get_onnx_session(spec: CustomModelSpec):
     if not onnx_p.is_file():
         raise FileNotFoundError(f"Custom model ONNX missing: {onnx_p}")
 
-    import onnxruntime as ort
+    from ai_runtime import create_session, import_onnxruntime
 
+    ort = import_onnxruntime()
     avail = set(ort.get_available_providers())
     providers: List[str] = []
     for p in ("CoreMLExecutionProvider", "DmlExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"):
@@ -749,7 +751,7 @@ def _get_onnx_session(spec: CustomModelSpec):
         providers = ["CPUExecutionProvider"]
 
     try:
-        sess = ort.InferenceSession(str(onnx_p), providers=providers)
+        sess = create_session(str(onnx_p), providers=providers)
     except Exception:
         sess = ort.InferenceSession(str(onnx_p), providers=["CPUExecutionProvider"])
 

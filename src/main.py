@@ -68,6 +68,12 @@ def _bootstrap_multiprocessing_gui_main() -> bool:
 
 _IS_GUI_MAIN_PROCESS = _bootstrap_multiprocessing_gui_main()
 
+if _IS_GUI_MAIN_PROCESS:
+    # Before anything imports CuPy. Worker processes inherit it.
+    from ai_runtime import prepare_dll_path as _prepare_dll_path
+
+    _prepare_dll_path()
+
 
 try:
     from rawviewer_app.env import configure_gui_process
@@ -3344,31 +3350,73 @@ class _AdjustExportWorker(QRunnable):
                     "If the app vanished mid-export, the Mac may have run out of memory "
                     "on a large full-res demosaic."
                 )
+            def download_progress(message: str):
+                """First-use model download shown on the export's own bar."""
+                last = [-1]
+                emit_progress(20, message)
+
+                def _on_data(done: int, total: int) -> None:
+                    pct = 20 + int(18 * done / total) if total else 20
+                    if pct != last[0]:
+                        last[0] = pct
+                        emit_progress(pct, message)
+
+                return _on_data
+
             if self.use_ai_denoise:
                 if self.cancel_event.is_set():
                     raise ExportCancelled()
                 try:
-                    import onnxruntime  # noqa: F401
+                    from ai_runtime import import_onnxruntime
+
+                    import_onnxruntime()
                 except ImportError as exc:
                     raise RuntimeError(
                         "AI Denoise requires onnxruntime, which is not installed in this environment."
                     ) from exc
                 from onnx_scunet import (
+                    denoise_download_mb,
                     ensure_scunet_model_downloaded,
                     is_valid_onnx_model_file,
                     scunet_model_path,
                 )
 
                 if not is_valid_onnx_model_file(scunet_model_path()):
-                    emit_progress(20, "Downloading AI denoise model…")
                     ok = ensure_scunet_model_downloaded(
-                        cancel_check=self.cancel_event.is_set
+                        cancel_check=self.cancel_event.is_set,
+                        progress=download_progress(
+                            f"Downloading the AI denoise model (first use, about {denoise_download_mb()} MB)…"
+                        ),
                     )
                     if self.cancel_event.is_set():
                         raise ExportCancelled()
                     if not ok or not is_valid_onnx_model_file(scunet_model_path()):
                         raise RuntimeError(
                             "Could not download the AI denoise model. "
+                            "Check your internet connection or use standard export."
+                        )
+
+            if self.use_ai_upscale:
+                if self.cancel_event.is_set():
+                    raise ExportCancelled()
+                from onnx_realesrgan import (
+                    UPSCALE_DOWNLOAD_MB,
+                    ensure_realesrgan_model_downloaded,
+                    realesrgan_model_available,
+                )
+
+                if not realesrgan_model_available():
+                    ok = ensure_realesrgan_model_downloaded(
+                        cancel_check=self.cancel_event.is_set,
+                        progress=download_progress(
+                            f"Downloading the AI upscale model (first use, about {UPSCALE_DOWNLOAD_MB} MB)…"
+                        ),
+                    )
+                    if self.cancel_event.is_set():
+                        raise ExportCancelled()
+                    if not ok:
+                        raise RuntimeError(
+                            "Could not download the AI upscale model. "
                             "Check your internet connection or use standard export."
                         )
 
@@ -3500,6 +3548,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     # been resolved (off the main thread). Carries the file path; the slot refreshes the
     # status bar if that file is still current.
     _sensor_dims_resolved = pyqtSignal(str)
+    # CUDA for AI features is installed but failed; carries the technical reason.
+    _ai_cuda_problem = pyqtSignal(str)
 
     status_bar: QStatusBar
     image_label: QLabel
@@ -16219,6 +16269,37 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def get_settings(self):
         return QSettings("RAWviewer", "RAWviewer")
+
+    def _start_ai_cuda_check(self) -> None:
+        """Check the optional CUDA build in the background and warn if it fails."""
+        import ai_runtime
+
+        if not ai_runtime.cuda_pack_dir():
+            return
+        self._ai_cuda_problem.connect(self._warn_ai_cuda_problem)
+        ai_runtime.set_problem_listener(self._ai_cuda_problem.emit)
+        ai_runtime.start_check()
+
+    def _warn_ai_cuda_problem(self, reason: str) -> None:
+        if getattr(self, "_ai_cuda_warned", False):
+            return  # Once per run; Settings keeps showing it.
+        self._ai_cuda_warned = True
+        import ai_runtime
+
+        if ai_runtime.cuda_active():
+            text = _msg(
+                "CUDA stopped working, so AI features may be much slower. "
+                "Restart RAWviewer to try CUDA again."
+            )
+        else:
+            text = _msg(
+                "CUDA could not start, so AI features are using DirectML instead. "
+                "They still work, but some are slower. Updating your NVIDIA driver or running setup again may fix this."
+            )
+        box = QMessageBox(QMessageBox.Icon.Warning, _msg("CUDA for AI features"), text, parent=self)
+        box.setInformativeText(_msg(f"Details: {reason}"))
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
 
     def _load_persisted_visual_rotations(self) -> None:
         """Restore non-destructive visual rotations from QSettings (cross-session)."""
@@ -33436,22 +33517,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         )
         from rawviewer_ui.export_options_dialog import ExportOptionsDialog
 
-        if use_ai_upscale:
-            try:
-                from onnx_realesrgan import realesrgan_model_available, realesrgan_model_path
-
-                if not realesrgan_model_available():
-                    QMessageBox.information(
-                        self,
-                        _msg("AI Upscale Model Missing"),
-                        _msg("The Real-ESRGAN 2× ONNX model is not downloaded yet "
-                        f"(expected valid ONNX weights at:\n{realesrgan_model_path()}).\n\n"
-                        "Run `git lfs pull` or download the model weights first, then retry AI Upscale 2× export."),
-                    )
-                    return
-            except Exception:
-                pass
-
         prefs = load_export_prefs(self.get_settings())
         opt_dlg = ExportOptionsDialog(
             self, prefs=prefs, queue_mode=False, use_ai_upscale=bool(use_ai_upscale)
@@ -46915,6 +46980,8 @@ def main():
             except Exception:
                 pass
             QTimer.singleShot(0, viewer._restore_keyboard_focus)
+            # After the first photos have had the disk and processor to themselves.
+            QTimer.singleShot(3000, viewer._start_ai_cuda_check)
             _schedule_startup_splash_dismiss(app, viewer, splash)
             safe_print("Splash screen closed, main window displayed", flush=True)
 

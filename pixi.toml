@@ -79,6 +79,10 @@ pillow-heif = ">=1.4.0"
 # CUDA demosaic without torch: CuPy + the CUDA 12 runtime component wheels
 # (~100 MB + runtime libs vs ~2.4 GB for the cu124 torch wheel).
 cupy-cuda12x = ">=13.0"
+# CuPy compiles its kernels on first use and needs these; without them it only
+# works on PCs that have the CUDA toolkit installed.
+nvidia-cuda-nvrtc-cu12 = ">=12.4,<13"
+nvidia-cuda-runtime-cu12 = ">=12.4,<13"
 # Prefer DirectML for MobileCLIP ONNX — do NOT also install onnxruntime-gpu
 # (a second CUDA stack, often +0.5–1.5 GB on top of torch).
 onnxruntime-directml = ">=1.18.0"

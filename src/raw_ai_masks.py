@@ -434,7 +434,9 @@ def _make_session(path: str):
     reports, so a CPU-only wheel doesn't raise on a missing CUDA/DirectML
     EP -- the same guard onnx_scunet uses.
     """
-    import onnxruntime as ort
+    from ai_runtime import create_session, import_onnxruntime
+
+    ort = import_onnxruntime()
 
     requested = []
     if sys.platform.startswith("win"):
@@ -447,7 +449,7 @@ def _make_session(path: str):
     options = ort.SessionOptions()
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     options.log_severity_level = 3  # silence provider chatter (see commit 64c3090)
-    return ort.InferenceSession(path, sess_options=options, providers=providers)
+    return create_session(path, options, providers)
 
 
 def _get_session(kind: str):

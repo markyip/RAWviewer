@@ -100,7 +100,12 @@ def scunet_model_path() -> str:
     return first_missing
 
 
-def ensure_scunet_model_downloaded(cancel_check=None) -> bool:
+def denoise_download_mb() -> int:
+    """Approximate size of the model a first use downloads."""
+    return 103 if _preferred_model_name() == "scunet.onnx" else 118
+
+
+def ensure_scunet_model_downloaded(cancel_check=None, progress=None) -> bool:
     """Best-effort fetch of the platform-preferred denoise model if missing/LFS pointer."""
     logger = logging.getLogger(__name__)
     if is_valid_onnx_model_file(scunet_model_path()):
@@ -109,6 +114,12 @@ def ensure_scunet_model_downloaded(cancel_check=None) -> bool:
         return False
     try:
         from ssl_certs import urlretrieve
+
+        def _on_data(done, total):
+            if cancel_check is not None and cancel_check():
+                raise InterruptedError("download cancelled")
+            if progress is not None:
+                progress(done, total)
 
         os.makedirs(_models_dir(), exist_ok=True)
         # Download to a temp file and verify integrity before moving into place,
@@ -119,7 +130,7 @@ def ensure_scunet_model_downloaded(cancel_check=None) -> bool:
             model_path = os.path.join(_models_dir(), name)
             tmp_path = model_path + ".part"
             try:
-                urlretrieve(url, tmp_path, timeout=300)
+                urlretrieve(url, tmp_path, timeout=300, progress=_on_data)
                 if cancel_check is not None and cancel_check():
                     return False
                 if not is_valid_onnx_model_file(tmp_path):
@@ -130,6 +141,8 @@ def ensure_scunet_model_downloaded(cancel_check=None) -> bool:
                     continue
                 os.replace(tmp_path, model_path)
                 return True
+            except InterruptedError:
+                return False
             except Exception:
                 logger.warning("[DENOISE] Failed to download denoise model from %s", url, exc_info=True)
             finally:
@@ -179,7 +192,9 @@ class SCUNetONNX:
         self._session = None
 
     def _init_session(self):
-        import onnxruntime as ort
+        from ai_runtime import create_session, import_onnxruntime
+
+        ort = import_onnxruntime()
 
         key = _session_key(self.model_path)
         with _SESSION_LOCK:
@@ -207,7 +222,7 @@ class SCUNetONNX:
         options = ort.SessionOptions()
         options.log_severity_level = 3
 
-        session = ort.InferenceSession(self.model_path, sess_options=options, providers=providers)
+        session = create_session(self.model_path, options, providers)
         names = (session.get_inputs()[0].name, session.get_outputs()[0].name)
         with _SESSION_LOCK:
             _SHARED_SESSIONS[key] = session

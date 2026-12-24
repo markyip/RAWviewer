@@ -474,8 +474,8 @@ def _process_linear_edit_tail(
         elif not scunet_model_present:
             logger.warning(
                 "[DENOISE] AI denoise model not found at %s -- falling back to legacy chroma/luma "
-                "noise reduction. Run scripts/models/download_mobileclip_onnx.py (Plus install step) "
-                "to fetch it.",
+                "noise reduction. It downloads the first time "
+                "AI denoise is used for an export.",
                 model_path,
             )
         else:

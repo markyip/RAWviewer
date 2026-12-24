@@ -75,6 +75,10 @@ run "gallery hover prefetch" testplan/auto/t_gallery_hover_prefetch.py
 run "editor skip unsupported" testplan/auto/t_editor_skip_unsupported.py
 run "adjust loading overlay" testplan/auto/t_adjust_loading_overlay.py
 run "full decode slot leak" testplan/auto/t_full_decode_slot_leak.py
+run "AI models on demand" testplan/auto/t_ai_models_on_demand.py
+run "Windows installer" testplan/auto/t_windows_installer.py
+run "AI CUDA runtime" testplan/auto/t_ai_cuda_runtime.py
+run "GPU RAW without toolkit" testplan/auto/t_gpu_raw_no_toolkit.py
 run "adjust copy paste shortcuts" testplan/auto/t_adjust_copy_paste_shortcuts.py
 run "paste edits to several photos" testplan/auto/t_batch_paste_settings.py
 run "crop swap, ratios, Space pan" testplan/auto/t_crop_controls.py

@@ -833,8 +833,13 @@ def gpu_demosaic_cupy_unpacked(unpacked, cancel_check: Optional[Callable[[], boo
     _abort_if_cancelled()
 
     # Apply Color Matrix Multiplication
-    m_color_gpu = cupy.array(unpacked.rgb_cam, dtype=cupy.float32)
-    rgb_srgb = cupy.dot(rgb_gpu, m_color_gpu.T)
+    # Written out because cupy.dot needs cuBLAS, a 550 MB download that is only
+    # present on PCs with the CUDA toolkit.
+    rgb_srgb = cupy.empty_like(rgb_gpu)
+    for c, (from_r, from_g, from_b) in enumerate(np.asarray(unpacked.rgb_cam, dtype=np.float32).tolist()):
+        rgb_srgb[..., c] = (
+            rgb_gpu[..., 0] * from_r + rgb_gpu[..., 1] * from_g + rgb_gpu[..., 2] * from_b
+        )
 
     # Clamp to [0, 1]
     rgb_srgb = cupy.clip(rgb_srgb, 0.0, 1.0)

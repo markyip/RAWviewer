@@ -38,8 +38,13 @@ def urlretrieve(
     *,
     timeout: int = 120,
     user_agent: str = "RAWviewer",
+    progress=None,
 ) -> None:
-    """Download *url* to *dest_path* using certifi when available."""
+    """Download *url* to *dest_path* using certifi when available.
+
+    ``progress(done_bytes, total_bytes)`` is called as data arrives (total is 0
+    when unknown); raising from it stops the download.
+    """
     configure_ssl_certificates()
     parent = os.path.dirname(dest_path)
     if parent:
@@ -54,4 +59,12 @@ def urlretrieve(
         pass
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
         with open(dest_path, "wb") as out:
-            shutil.copyfileobj(resp, out)
+            if progress is None:
+                shutil.copyfileobj(resp, out)
+                return
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while chunk := resp.read(256 * 1024):
+                out.write(chunk)
+                done += len(chunk)
+                progress(done, total)

@@ -172,10 +172,14 @@ class SigLIP2ONNXBackend:
 
     # -- availability / download -----------------------------------------
     def availability_error(self) -> str:
-        try:
-            import onnxruntime  # noqa: F401
-        except Exception as exc:
-            return f"onnxruntime unavailable: {exc}"
+        import ai_runtime
+
+        # Called from the UI: do not wait for the CUDA check.
+        if not ai_runtime.check_running():
+            try:
+                ai_runtime.import_onnxruntime()
+            except Exception as exc:
+                return f"onnxruntime unavailable: {exc}"
         for p in (self.image_model_path, self.text_model_path, self.tokenizer_path):
             if not _file_complete(p):
                 return f"Missing SigLIP 2 file: {os.path.basename(p)} (Settings → AI & Models → Search model)"
@@ -264,15 +268,17 @@ class SigLIP2ONNXBackend:
             err = self.availability_error()
             if err:
                 raise RuntimeError(err)
-            import onnxruntime as ort
+            from ai_runtime import create_session, import_onnxruntime
+
+            ort = import_onnxruntime()
 
             from semantic_search import _ort_get_available_providers, resolve_onnx_execution_providers
 
             providers = resolve_onnx_execution_providers(_ort_get_available_providers(ort))
             opts = ort.SessionOptions()
             opts.log_severity_level = 3
-            self._image_session = ort.InferenceSession(self.image_model_path, opts, providers=providers)
-            self._text_session = ort.InferenceSession(self.text_model_path, opts, providers=providers)
+            self._image_session = create_session(self.image_model_path, opts, providers)
+            self._text_session = create_session(self.text_model_path, opts, providers)
             logger.info("[SemanticSearch] SigLIP 2 ONNX loaded (providers=%s)", providers)
 
     def _require_sessions(self):

@@ -9864,45 +9864,28 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         # Then presence: a menu entry that silently exports an ordinary file
         # is worse than no entry at all.
         try:
-            from rawviewer_profile import ai_export_enabled
+            from rawviewer_profile import ai_export_available
 
-            ai_allowed = ai_export_enabled()
+            ai_ready = ai_export_available()
         except Exception:
-            # Fail closed: an import/profile error must not surface Plus-only
-            # export entries on Standard. ai_export_enabled itself already
-            # treats an unknown profile as Plus for dev checkouts.
-            ai_allowed = False
-        try:
-            from onnx_scunet import scunet_model_path
-
-            denoise_ready = ai_allowed and os.path.exists(scunet_model_path())
-        except Exception:
-            denoise_ready = False
-        try:
-            from onnx_realesrgan import realesrgan_model_available, realesrgan_model_path
-
-            upscale_ready = ai_allowed and (
-                realesrgan_model_available() or os.path.exists(realesrgan_model_path())
-            )
-        except Exception:
-            upscale_ready = False
+            ai_ready = False
 
         ai_variants = []
-        if denoise_ready:
+        if ai_ready:
             ai_variants.append((
                 "AI Denoise (SCUNet)",
                 True,
                 False,
                 "Uses AI (SCUNet) instead of the Chroma NR method above, for this export only.",
             ))
-        if upscale_ready:
+        if ai_ready:
             ai_variants.append((
                 "AI Upscale 2× (Real-ESRGAN)",
                 False,
                 True,
                 "Exports at double the width and height, for this export only.",
             ))
-        if denoise_ready and upscale_ready:
+        if ai_ready:
             ai_variants.append((
                 "AI Denoise + Upscale 2×",
                 True,
