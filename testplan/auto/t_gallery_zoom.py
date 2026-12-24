@@ -34,21 +34,21 @@ class _FakeSettings:
 
 def main() -> int:
     from rawviewer_ui import gallery_zoom as Z
-    from rawviewer_ui.gallery_view import justified_row_overflows
+    from rawviewer_ui.gallery_view import justified_row_is_full
 
     def height(slider, width):
         return Z.gallery_row_height_for_zoom(Z.gallery_zoom_t_from_slider(slider), width)
 
     def columns(slider, width):
         n = 1
-        while not justified_row_overflows(
-            [1.5] * (n + 1), Z.gallery_net_width(width), height(slider, width), Z.MIN_SPACING
+        while not justified_row_is_full(
+            n, 1.5 * n, 1.5, Z.gallery_net_width(width), height(slider, width), Z.MIN_SPACING
         ):
             n += 1
         return n
 
-    steps = range(Z.SLIDER_MIN, Z.SLIDER_MAX + 1, Z.SLIDER_STEP)
     for width in (700, 1100, 1400, 1600, 2400, 3800):
+        steps = [value for value, _n in Z.gallery_zoom_stops(width)]
         heights = [height(s, width) for s in steps]
         cols = [columns(s, width) for s in steps]
         check(
@@ -101,7 +101,10 @@ def main() -> int:
     check("nothing saved gives the default", load(_FakeSettings({})) == Z.SLIDER_DEFAULT)
     for old in (220, 300, 380):
         new = height(load(_FakeSettings({"gallery_row_height": old})), Z.LEGACY_REFERENCE_VIEWPORT)
-        check(f"an old {old}px setting keeps its size", abs(new - old) <= 0.05 * old, str(new))
+        sizes = [height(v, Z.LEGACY_REFERENCE_VIEWPORT)
+                 for v, _n in Z.gallery_zoom_stops(Z.LEGACY_REFERENCE_VIEWPORT)]
+        nearest = min(sizes, key=lambda h: max(h / old, old / h))
+        check(f"an old {old}px setting opens at the nearest size", new == nearest, str(new))
 
     print(f"\n{len(FAILURES)} failure(s)")
     return 1 if FAILURES else 0

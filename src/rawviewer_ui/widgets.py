@@ -477,6 +477,46 @@ class GalleryZoomSlider(QSlider):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSingleStep(self.ZOOM_STEP)
         self.setPageStep(self.ZOOM_STEP)
+        self._stops = None
+        self._wheel = 0
+
+    def set_stops(self, values):
+        """Values the slider can rest at. The current one stays until it is moved."""
+        self._stops = sorted(set(values))
+
+    def _steps(self):
+        if self._stops:
+            return self._stops
+        steps = list(range(self.minimum(), self.maximum() + 1, self.ZOOM_STEP))
+        return steps if steps[-1] == self.maximum() else steps + [self.maximum()]
+
+    def step_by(self, count):
+        """Move ``count`` stops, as a press and release of its own."""
+        steps = self._steps()
+        at = min(range(len(steps)), key=lambda i: abs(steps[i] - self.value()))
+        to = steps[max(0, min(len(steps) - 1, at + count))]
+        if to != self.value():
+            self.sliderPressed.emit()
+            self.setValue(to)
+            self.sliderReleased.emit()
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta()
+        self._wheel += delta.y() or delta.x()
+        notches = int(self._wheel / 120)
+        self._wheel -= notches * 120
+        if notches:
+            self.step_by(notches)
+        event.accept()
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_PageUp):
+            self.step_by(1)
+        elif key in (Qt.Key.Key_Left, Qt.Key.Key_Down, Qt.Key.Key_PageDown):
+            self.step_by(-1)
+        else:
+            super().keyPressEvent(event)
 
     def _track_bounds(self):
         """Horizontal track inset so the thumb circle is never clipped at the edges."""
@@ -504,16 +544,8 @@ class GalleryZoomSlider(QSlider):
         return int(self.minimum() + fraction * (self.maximum() - self.minimum()))
 
     def setValue(self, val):
-        min_val = self.minimum()
-        max_val = self.maximum()
-        
-        # Calculate possible step values
-        steps = list(range(min_val, max_val + 1, self.ZOOM_STEP))
-        if not steps or steps[-1] != max_val:
-            steps.append(max_val)
-            
         # Find closest step. QSlider.setValue already emits valueChanged.
-        snapped = min(steps, key=lambda x: abs(x - val))
+        snapped = min(self._steps(), key=lambda x: abs(x - val))
         super().setValue(snapped)
 
     def mousePressEvent(self, event):

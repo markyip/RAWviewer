@@ -258,6 +258,28 @@ def test_search_pill_floats_over_first_row():
     print("  OK   search pill floats over the first row")
 
 
+def test_overlay_is_built_in_the_active_language():
+    import i18n
+    from rawviewer_ui.gallery_search_overlay import GallerySearchOverlay
+
+    english = "Scan Faces in Folder"
+    try:
+        i18n.set_language("zh_TW")
+        host = QWidget()
+        pill = GallerySearchOverlay(host)
+        for widget_text in (pill.search_input.placeholderText(), pill.scan_faces_btn.text(),
+                            pill._people_title.text(), pill._quick_chips["rated"].text()):
+            assert any("\u4e00" <= c <= "\u9fff" for c in widget_text), widget_text
+        pill.set_scanning_faces(True)
+        assert pill.scan_faces_btn.text() != "Scanning…"
+        pill.set_scanning_faces(False)
+        i18n.set_language("en", root_widget=pill)
+        assert pill.scan_faces_btn.text() == english, pill.scan_faces_btn.text()
+    finally:
+        i18n.set_language("en")
+    print("  OK   search pill is built in the active language")
+
+
 def test_facet_counts_for_paths_private_connection():
     """facet_counts_for_paths: place, label & blink totals on a private connection."""
     import sqlite3
@@ -300,5 +322,6 @@ if __name__ == "__main__":
     test_animated_controls_and_theme_tokens()
     test_gallery_search_overlay_facets_and_expansion()
     test_search_pill_floats_over_first_row()
+    test_overlay_is_built_in_the_active_language()
     test_facet_counts_for_paths_private_connection()
     print("ALL GALLERY SEARCH OVERLAY TESTS PASSED")

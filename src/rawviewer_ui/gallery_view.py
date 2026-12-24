@@ -24,10 +24,13 @@ except ModuleNotFoundError:
     import theme as theme
 from rawviewer_ui.gallery_zoom import (
     LAYOUT_LEFT_MARGIN,
+    MEAN_ASPECT,
     MIN_SPACING as GALLERY_MIN_SPACING,
     SLIDER_DEFAULT as GALLERY_ZOOM_DEFAULT,
     gallery_row_height_for_zoom,
+    gallery_zoom_stops,
     gallery_zoom_t_from_slider,
+    typical_aspect,
 )
 from rawviewer_ui.widgets import ThumbnailLabel
 from image_cache import LRUCache
@@ -397,15 +400,33 @@ def _rotate_pixmap_cw(pixmap: QPixmap, degrees: int) -> QPixmap:
     return pixmap.transformed(transform, Qt.TransformationMode.SmoothTransformation)
 
 
-def justified_row_overflows(
-    aspects: List[float], net_width: int, target_height: int, spacing: int
+# A row grows at most this much over the zoom's height before it takes another photo.
+ROW_MAX_GROWTH = 1.5
+# A last row this close to full is filled up like the others.
+LAST_ROW_MAX_GROWTH = 1.15
+
+
+def justified_row_is_full(
+    count: int,
+    aspect_sum: float,
+    next_aspect: float,
+    net_width: int,
+    target_height: int,
+    spacing: int,
 ) -> bool:
-    """True when another tile would push this row past the gallery width."""
-    if len(aspects) <= 1:
+    """True when the row comes closer to the target height without the next photo."""
+    if count <= 0 or aspect_sum <= 0:
         return False
-    natural = sum(float(target_height) * float(a) for a in aspects)
-    natural += float(spacing) * (len(aspects) - 1)
-    return natural > float(net_width)
+    without = (net_width - spacing * (count - 1)) / aspect_sum
+    if without <= target_height:
+        return True
+    with_next = (net_width - spacing * count) / (aspect_sum + next_aspect)
+    if with_next <= 0:
+        return True
+    return (
+        without <= target_height * ROW_MAX_GROWTH
+        and without * with_next <= target_height * target_height
+    )
 
 
 def justified_row_geometry(
@@ -415,43 +436,32 @@ def justified_row_geometry(
     spacing: int,
     justify: bool,
 ) -> tuple[int, List[int], List[int]]:
-    """Size one gallery row so its height follows the zoom target.
+    """Size one gallery row: height, tile widths and the gaps between them.
 
-    Full rows used to be rescaled to the viewport width. That kept the edges
-    aligned, but the displayed tile size then stayed constant until a zoom step
-    changed how many photos fit in the row. Height now follows ``target_height``,
-    and leftover width is spread across the gaps so a full row still spans the
-    gallery. Tiles keep their aspect ratio.
+    A full row is as high as it takes to fill the width with even gaps. Zooming
+    still changes every size, because the slider only stops where another number
+    of photos fits (``gallery_zoom_stops``). The last row keeps the target
+    height, unless it is nearly full or too wide. Tiles keep their aspect ratio.
     """
     cleaned = [max(0.05, float(a)) for a in aspects]
     count = len(cleaned)
     if count == 0:
         return 0, [], []
     target_height = max(1, int(target_height))
-    net_width = max(1, int(net_width))
     spacing = max(0, int(spacing))
-    gap_count = count - 1
-    natural = sum(target_height * a for a in cleaned) + spacing * gap_count
-    row_h = target_height
-    if natural > net_width:
-        # A single panorama, or rounding, can be wider than the row. Scale just
-        # enough to fit; normal zoom steps stay on the target height.
-        fit_w = max(1, net_width - spacing * gap_count)
-        row_h = max(1, int(fit_w / sum(cleaned)))
-    widths = [max(1, int(round(row_h * a))) for a in cleaned]
-    gaps = [spacing] * gap_count
-    overflow = sum(widths) + spacing * gap_count - net_width
-    while overflow > 0 and widths:
-        widest = max(range(count), key=lambda i: widths[i])
-        if widths[widest] <= 1:
-            break
-        widths[widest] -= 1
-        overflow -= 1
-    extra = net_width - (sum(widths) + spacing * gap_count)
-    if justify and gap_count and extra > 0:
-        for i in range(extra):
-            gaps[i % gap_count] += 1
-    return row_h, widths, gaps
+    gaps = [spacing] * (count - 1)
+    room = max(count, int(net_width) - sum(gaps))
+    height = room / sum(cleaned)
+    if not justify and height > target_height * LAST_ROW_MAX_GROWTH:
+        height = target_height
+    # Rounding the edges, not the widths, makes the row end exactly at the width.
+    edges = [0]
+    total = 0.0
+    for aspect in cleaned:
+        total += aspect
+        edges.append(max(edges[-1] + 1, int(round(height * total))))
+    widths = [b - a for a, b in zip(edges, edges[1:])]
+    return max(1, int(round(height))), widths, gaps
 
 
 class JustifiedGallery(QWidget):
@@ -487,6 +497,7 @@ class JustifiedGallery(QWidget):
 
         self.TARGET_ROW_HEIGHT = 220
         self._gallery_zoom_t = gallery_zoom_t_from_slider(GALLERY_ZOOM_DEFAULT)
+        self._zoom_aspect = MEAN_ASPECT
 
         # Virtualization Data
         self._gallery_layout_items = []  # List of {rect, file_path, aspect}
@@ -1510,6 +1521,17 @@ class JustifiedGallery(QWidget):
         inset = overlay.top_inset() if overlay is not None else 0
         return self.TOP_MARGIN + inset
 
+    def _pill_clearance(self) -> int:
+        """Height at the top of the view that the search pill covers."""
+        return self.SEARCH_PILL_CLEARANCE + self._layout_top() - self.TOP_MARGIN
+
+    def _typical_aspect(self) -> float:
+        """The folder's usual photo shape, from a few hundred spread over it."""
+        paths = self.images[:: max(1, len(self.images) // 200)]
+        return typical_aspect(
+            self._layout_aspect_for_path(p) for p in paths if isinstance(p, str)
+        )
+
     def _append_justified_row(
         self,
         row,
@@ -1993,7 +2015,7 @@ class JustifiedGallery(QWidget):
         sa = self._scroll_area
         if sa is None or sa.viewport() is None:
             return False
-        top_pad = self.SEARCH_PILL_CLEARANCE
+        top_pad = self._pill_clearance()
         scroll_y = int(sa.verticalScrollBar().value())
         vh = int(sa.viewport().height())
         # Intersect the viewport. Requiring the whole tile to fit treated a
@@ -2006,7 +2028,7 @@ class JustifiedGallery(QWidget):
         """Scroll so file_path is visible below the floating search pill after layout is built."""
         if not file_path:
             return
-        top_offset = self.SEARCH_PILL_CLEARANCE + 12
+        top_offset = self._pill_clearance() + 12
         self._pending_scroll_to_path = file_path
         self._pending_scroll_anchor_state = {
             "file_path": file_path,
@@ -3687,9 +3709,6 @@ class JustifiedGallery(QWidget):
             self._resize_timer.stop()
         self._last_layout_viewport_width = viewport_width
         self._built_viewport_width = viewport_width
-        self.TARGET_ROW_HEIGHT = gallery_row_height_for_zoom(
-            self._gallery_zoom_t, viewport_width
-        )
         should_load_visible = False
         try:
 
@@ -3726,24 +3745,34 @@ class JustifiedGallery(QWidget):
                     if bulk_fetched:
                         self._metadata_cache.update(bulk_fetched)
 
+            self._zoom_aspect = self._typical_aspect()
+            self.TARGET_ROW_HEIGHT = gallery_row_height_for_zoom(
+                self._gallery_zoom_t, viewport_width, self._zoom_aspect
+            )
+            slider = getattr(self.parent_viewer, "size_slider", None)
+            if hasattr(slider, "set_stops"):
+                slider.set_stops(v for v, _n in gallery_zoom_stops(viewport_width))
+
             current_y = self._layout_top()
             left_margin = LAYOUT_LEFT_MARGIN
             row = []
+            row_aspects = 0.0
 
             for item in self.images:
                 aspect = 1.5
                 if isinstance(item, str):
                     aspect = self._layout_aspect_for_path(item)
 
-                trial = [a for _item, a in row] + [aspect]
-                if row and justified_row_overflows(
-                    trial, net_width, self.TARGET_ROW_HEIGHT, self.MIN_SPACING
+                if justified_row_is_full(
+                    len(row), row_aspects, aspect, net_width, self.TARGET_ROW_HEIGHT, self.MIN_SPACING
                 ):
                     current_y = self._append_justified_row(
                         row, net_width, left_margin, current_y, False, False
                     )
                     row = []
+                    row_aspects = 0.0
                 row.append((item, aspect))
+                row_aspects += aspect
 
             if row:
                 current_y = self._append_justified_row(
@@ -5355,7 +5384,13 @@ class JustifiedGallery(QWidget):
         layout_indices = self._path_to_indices.get(start_path) or []
         if not layout_indices:
             return False
-        row_start_layout = self._layout_row_start_index(min(layout_indices))
+        # Other shapes can move the zoom's sizes too: that takes a full build.
+        if abs(self._typical_aspect() - self._zoom_aspect) > 0.02:
+            return False
+        # The row before ended where it did because of this row's first photo.
+        row_start_layout = self._layout_row_start_index(
+            self._layout_row_start_index(min(layout_indices)) - 1
+        )
         row_path = self._gallery_layout_items[row_start_layout].get("file_path")
         rebuild_from = start_image_idx
         if isinstance(row_path, str):
@@ -5384,20 +5419,22 @@ class JustifiedGallery(QWidget):
         self._gallery_layout_items = self._gallery_layout_items[:row_start_layout]
 
         row: list = []
+        row_aspects = 0.0
 
         for item in self.images[rebuild_from:]:
             aspect = 1.5
             if isinstance(item, str):
                 aspect = self._layout_aspect_for_path(item)
-            trial = [a for _item, a in row] + [aspect]
-            if row and justified_row_overflows(
-                trial, net_width, self.TARGET_ROW_HEIGHT, self.MIN_SPACING
+            if justified_row_is_full(
+                len(row), row_aspects, aspect, net_width, self.TARGET_ROW_HEIGHT, self.MIN_SPACING
             ):
                 current_y = self._append_justified_row(
                     row, net_width, left_margin, current_y, False, True
                 )
                 row = []
+                row_aspects = 0.0
             row.append((item, aspect))
+            row_aspects += aspect
 
         if row:
             current_y = self._append_justified_row(

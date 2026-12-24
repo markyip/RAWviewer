@@ -192,16 +192,11 @@ class AnimatedFilterChip(QPushButton):
         if checked:
             bg = QColor(*self._accent_rgb, int(58 + 26 * self._hover_t))
             border = QColor(*self._accent_rgb, int(190 + 50 * self._hover_t))
-            fg = QColor(*theme.INK_RGB)
         else:
-            bg_a = int(175 + 55 * self._hover_t)
-            bg = QColor(*theme.RAISED_RGB, bg_a)
-            border = QColor(*theme.INK_RGB, int(26 + 44 * self._hover_t))
-            fg = QColor(
-                int(theme.INK_MUTED_RGB[0] + (theme.INK_RGB[0] - theme.INK_MUTED_RGB[0]) * self._hover_t),
-                int(theme.INK_MUTED_RGB[1] + (theme.INK_RGB[1] - theme.INK_MUTED_RGB[1]) * self._hover_t),
-                int(theme.INK_MUTED_RGB[2] + (theme.INK_RGB[2] - theme.INK_MUTED_RGB[2]) * self._hover_t),
-            )
+            bg = QColor(*theme.VOID_RGB, int(24 + 22 * self._hover_t))
+            border = QColor(*theme.VOID_RGB, int(40 + 50 * self._hover_t))
+        # The chips sit on the pale frosted search pill.
+        fg = QColor(theme.GLASS_INK)
 
         p.setBrush(QBrush(bg))
         p.setPen(QPen(border, 1.0))

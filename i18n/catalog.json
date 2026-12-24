@@ -4876,6 +4876,72 @@
       "ja": "顔や主役が中央に来るよう切り抜きます",
       "ref": "src/rawviewer_ui/adjust_panel.py"
     },
+    "gallery.search.hint": {
+      "en": "Search photos, people, places, camera…",
+      "zh_TW": "搜尋照片、人物、地點、相機…",
+      "ja": "写真、人物、場所、カメラを検索…",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.people": {
+      "en": "PEOPLE",
+      "zh_TW": "人物",
+      "ja": "人物",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.places": {
+      "en": "PLACES",
+      "zh_TW": "地點",
+      "ja": "場所",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.colors": {
+      "en": "COLOR LABELS",
+      "zh_TW": "顏色標籤",
+      "ja": "カラーラベル",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.custom": {
+      "en": "CUSTOM MODEL LABELS",
+      "zh_TW": "自訂模型標籤",
+      "ja": "カスタムモデルのラベル",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.quick": {
+      "en": "QUICK FILTERS",
+      "zh_TW": "快速篩選",
+      "ja": "クイックフィルター",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.scan": {
+      "en": "Scan Faces in Folder",
+      "zh_TW": "掃描資料夾中的臉孔",
+      "ja": "フォルダー内の顔をスキャン",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.rescan": {
+      "en": "Rescan Faces",
+      "zh_TW": "重新掃描臉孔",
+      "ja": "顔を再スキャン",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.scanning": {
+      "en": "Scanning…",
+      "zh_TW": "掃描中…",
+      "ja": "スキャン中…",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.rated": {
+      "en": "★ Rated",
+      "zh_TW": "★ 已評分",
+      "ja": "★ 評価あり",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
+    "gallery.search.gps": {
+      "en": "With GPS",
+      "zh_TW": "有 GPS",
+      "ja": "GPS あり",
+      "ref": "src/rawviewer_ui/gallery_search_overlay.py"
+    },
     "crop.suggest_none": {
       "en": "This photo is too even to suggest a crop",
       "zh_TW": "這張照片過於平均，無法建議裁切",

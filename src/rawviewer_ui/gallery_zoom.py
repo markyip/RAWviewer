@@ -6,10 +6,9 @@ are useful on narrow and wide windows alike, and resizing the window keeps the
 same relative size. An absolute range (it was 220-380px) covered only a few
 column counts on a wide window and could not go small on a narrow one.
 
-Tiles per row is fractional on the way, because rows keep the target height
-and spread leftover width over the gaps (``justified_row_geometry``): each
-slider step then changes the thumbnail size. Only the last step goes below two
-per row, since a lone tile has no gap to take up the space beside it.
+The slider stops where a whole number of typical photos fills the row. Rows are
+stretched to the width (``justified_row_geometry``), so between two such sizes
+the slider would move without the thumbnails changing.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ SLIDER_DEFAULT = 75  # about 220px rows at LEGACY_REFERENCE_VIEWPORT
 LAYOUT_LEFT_MARGIN = 24
 MIN_SPACING = 6
 MEAN_ASPECT = 1.5  # typical 3:2 landscape tile
+MAX_TYPICAL_ASPECT = 2.4
 MIN_TILE_WIDTH = 120
 MIN_COLUMNS = 1
 MAX_COLUMNS = 14
@@ -63,23 +63,40 @@ def gallery_slider_from_zoom_t(
 _TWO_COLUMNS_T = 1.0 - SLIDER_STEP / (SLIDER_MAX - SLIDER_MIN)
 
 
-def gallery_target_columns(t: float, viewport_width: int) -> float:
-    """Tiles per row (3:2 landscape) for relative zoom ``t`` in [0, 1]."""
-    min_cols, max_cols = gallery_column_range(viewport_width)
-    t = max(0.0, min(1.0, float(t)))
-    if max_cols <= 2:
-        return max_cols + t * (min_cols - max_cols)
-    if t > _TWO_COLUMNS_T + 1e-9:
-        return float(min_cols)
-    return max_cols + (t / _TWO_COLUMNS_T) * (2 - max_cols)
+def gallery_zoom_stops(viewport_width: int) -> list[tuple[int, int]]:
+    """``(slider value, tiles per row)`` for every size there is at this width."""
+    _, max_cols = gallery_column_range(viewport_width)
+    stops = [
+        (gallery_slider_from_zoom_t(_TWO_COLUMNS_T * (max_cols - n) / max(1, max_cols - 2)), n)
+        for n in range(max_cols, 1, -1)
+    ]
+    return stops + [(SLIDER_MAX, MIN_COLUMNS)]
 
 
-def gallery_row_height_for_zoom(t: float, viewport_width: int) -> int:
+def gallery_target_columns(t: float, viewport_width: int) -> int:
+    """Typical photos per row for relative zoom ``t``: those of the nearest stop."""
+    value = max(0.0, min(1.0, float(t))) * (SLIDER_MAX - SLIDER_MIN) + SLIDER_MIN
+    return min(gallery_zoom_stops(viewport_width), key=lambda stop: abs(stop[0] - value))[1]
+
+
+def typical_aspect(aspects) -> float:
+    """The shape a zoom stop is measured in: the folder's own, if wider than 3:2.
+
+    With 3:2 for 16:9 photos, two stops could round to the same number per row.
+    Narrower photos have no such trouble, and would fill the screen too early.
+    """
+    known = sorted(aspects)
+    middle = known[len(known) // 2] if known else MEAN_ASPECT
+    return max(MEAN_ASPECT, min(MAX_TYPICAL_ASPECT, middle))
+
+
+def gallery_row_height_for_zoom(
+    t: float, viewport_width: int, aspect: float = MEAN_ASPECT
+) -> int:
     """Row height at which ``gallery_target_columns`` tiles fit the width."""
     net = gallery_net_width(viewport_width)
     n = gallery_target_columns(t, viewport_width)
-    # Round down: a pixel too many would push the last tile to the next row.
-    return max(48, int((net - (n - 1) * MIN_SPACING) / (n * MEAN_ASPECT) + 1e-9))
+    return max(48, int((net - (n - 1) * MIN_SPACING) / (n * aspect) + 1e-9))
 
 
 def gallery_zoom_t_from_legacy_row_height(

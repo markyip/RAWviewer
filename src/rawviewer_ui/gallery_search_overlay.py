@@ -375,6 +375,10 @@ class GallerySearchOverlay(QWidget):
 
         outer.addWidget(self._drawer_wrap)
         self.setFixedHeight(self._PILL_H)
+        # Built with the gallery, after the app has applied its language.
+        from i18n import retranslate_widget_tree
+
+        retranslate_widget_tree(self)
 
     # ------------------------------------------------------------ painting
 
@@ -533,44 +537,26 @@ class GallerySearchOverlay(QWidget):
         handle = win.windowHandle()
         if handle is not None:
             chrome = max(chrome, int(handle.safeAreaMargins().top()))
-        chrome = max(chrome, int(win.geometry().top() - win.frameGeometry().top()))
         if sys.platform == "darwin":
             chrome = max(chrome, self._macos_chrome_overlap(win))
         parent_y = parent.mapTo(win, QPoint(0, 0)).y()
         return max(0, chrome - parent_y)
 
     def _macos_chrome_overlap(self, win) -> int:
-        """Return how far the native title bar and menu bar cover the Qt client area."""
+        """Return how far the native title bar covers the Qt client area."""
         try:
             from ctypes import c_void_p
 
             import objc
-            from AppKit import NSStatusBar, NSWindowCloseButton
-        except Exception:
-            return 0
-        try:
-            view = objc.objc_object(c_void_p=c_void_p(int(win.winId())))
-            nswin = view.window()
+
+            nswin = objc.objc_object(c_void_p=c_void_p(int(win.winId()))).window()
             if nswin is None:
                 return 0
-            overlap = 0
-            btn = nswin.standardWindowButton_(NSWindowCloseButton)
-            if btn is not None and btn.superview() is not None:
-                # The title-bar view height is the covered strip, independent of
-                # whether AppKit reports bottom-left or flipped coordinates.
-                title_h = float(btn.superview().frame().size.height)
-                if title_h < 8:
-                    title_h = float(btn.frame().origin.y + btn.frame().size.height + 6)
-                overlap = max(overlap, int(round(title_h)))
-            frame = nswin.frame()
-            screen = nswin.screen()
-            if screen is not None:
-                screen_frame = screen.frame()
-                win_top = float(frame.origin.y + frame.size.height)
-                screen_top = float(screen_frame.origin.y + screen_frame.size.height)
-                if win_top >= screen_top - 1.0:
-                    overlap += int(round(float(NSStatusBar.systemStatusBar().thickness())))
-            return max(0, overlap)
+            # What AppKit leaves uncovered. The whole of it, unless the content
+            # is set to run under the title bar.
+            free = nswin.contentLayoutRect()
+            height = nswin.contentView().frame().size.height
+            return max(0, int(round(height - free.origin.y - free.size.height)))
         except Exception:
             return 0
 
@@ -604,7 +590,7 @@ class GallerySearchOverlay(QWidget):
 
         if not clusters:
             self._faces_scroll.hide()
-            self.scan_faces_btn.setText("Scan Faces in Folder")
+            self._set_text(self.scan_faces_btn, "Scan Faces in Folder")
             self._people_status_lbl.setText("")
         else:
             for cl in clusters[:30]:
@@ -624,7 +610,7 @@ class GallerySearchOverlay(QWidget):
                 self._faces_row.insertWidget(self._faces_row.count() - 1, chip)
                 self._face_chips[str(cl.person_id)] = chip
             self._faces_scroll.show()
-            self.scan_faces_btn.setText("Rescan Faces")
+            self._set_text(self.scan_faces_btn, "Rescan Faces")
             self._people_status_lbl.setText(f"{len(clusters)} detected")
 
         if self._expanded:
@@ -633,11 +619,11 @@ class GallerySearchOverlay(QWidget):
     def set_scanning_faces(self, scanning: bool, status_text: str = "") -> None:
         self.scan_faces_btn.setEnabled(not scanning)
         if scanning:
-            self.scan_faces_btn.setText("Scanning…")
+            self._set_text(self.scan_faces_btn, "Scanning…")
         elif not self._face_chips:
-            self.scan_faces_btn.setText("Scan Faces in Folder")
+            self._set_text(self.scan_faces_btn, "Scan Faces in Folder")
         else:
-            self.scan_faces_btn.setText("Rescan Faces")
+            self._set_text(self.scan_faces_btn, "Rescan Faces")
         self._people_status_lbl.setText(status_text)
 
     def set_places(self, place_counts: Sequence[Tuple[str, int]]) -> None:
@@ -743,6 +729,14 @@ class GallerySearchOverlay(QWidget):
             self.clear_all_requested.emit()
 
     # ------------------------------------------------------------ internals
+
+    @staticmethod
+    def _set_text(widget, english: str) -> None:
+        """Show an English UI string in the active language, also after a switch."""
+        from i18n import translate_text
+
+        widget.setProperty("_i18n_en_text", english)
+        widget.setText(translate_text(english))
 
     def _has_any_filter(self) -> bool:
         return bool(
