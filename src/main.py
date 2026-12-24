@@ -3136,6 +3136,43 @@ class _AdjustEditBaseWorker(QRunnable):
         self.signals.finished.emit(self.file_path, base, has_lens_profile, lens_profile_name)
 
 
+class _PrepareNextEditWorker(QRunnable):
+    """Decode the photo the user will most likely edit next, so it opens at once.
+
+    Fills the same cache the editor reads; a request for the photo while this is
+    still running waits for this decode instead of starting its own.
+    """
+
+    def __init__(self, file_path: str, process_pool: Any, still_wanted: Any, editing: Any):
+        super().__init__()
+        self.file_path = file_path
+        self.process_pool = process_pool
+        self.still_wanted = still_wanted
+        self.editing = editing
+
+    def run(self) -> None:
+        try:
+            if not self.still_wanted():
+                return
+            from raw_adjustments import load_adjustments_for_file
+            from unified_image_processor import UnifiedImageProcessor, forget_edit_base
+
+            adj = load_adjustments_for_file(self.file_path)
+            UnifiedImageProcessor().decode_raw_edit_base(
+                self.file_path,
+                executor=self.process_pool,
+                apply_lens_correction=float(adj.get("LensCorrectionEnabled", 0.0) or 0.0) > 0.5,
+                keep_extra=True,
+            )
+            if not self.editing():
+                # Closing the editor emptied the cache; do not refill it.
+                forget_edit_base(self.file_path)
+        except Exception:
+            logging.getLogger(__name__).debug(
+                "[ADJUST] Could not prepare %s", self.file_path, exc_info=True
+            )
+
+
 class _AdjustExportSignals(QObject):
     # source, output, format, error|None, xmp_warning|None
     finished = pyqtSignal(str, str, str, object, object)
@@ -25573,6 +25610,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         Keeps stepping in the same direction (with wraparound) until a
         supported file is found; if every file is unsupported, stays put.
         """
+        self._adjust_nav_step = step  # which neighbour to decode ahead
         if not self._adjust_panel_active():
             return
         n = len(self.image_files or [])
@@ -26375,6 +26413,50 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         _get_bg_thread_pool().start(worker)
         self._show_loading_if_blank()
 
+    def _next_photo_to_edit(self) -> str | None:
+        """The RAW that the last used arrow key would open next in the editor."""
+        files = self.image_files or []
+        n = len(files)
+        index = self.current_file_index
+        if n <= 1 or not 0 <= index < n:
+            return None
+        step = getattr(self, "_adjust_nav_step", 1)
+        for i in range(1, min(n, 20)):
+            path = files[(index + i * step) % n]
+            if self._editing_supported_for_file(path):
+                return path if is_raw_file(path) else None
+        return None
+
+    def _prepare_next_photo_to_edit(self, norm: str) -> None:
+        """Decode the next photo while this one (``norm``) is being edited."""
+        def _here() -> bool:
+            return norm == _norm_path(getattr(self, "current_file_path", "") or "")
+
+        def _editing() -> bool:
+            return bool(getattr(self, "_adjust_overlay_visible", False))
+
+        if not (_here() and self._adjust_panel_active()):
+            return
+        if getattr(self, "_adjust_export_in_progress", False):
+            return
+        from unified_image_processor import _edit_base_lru_max
+
+        # One slot: little memory, or running low. Two photos would not fit.
+        if _edit_base_lru_max() < 2:
+            return
+        if getattr(self, "_adjust_preview_busy", False):
+            # This photo comes first.
+            QTimer.singleShot(300, lambda: self._prepare_next_photo_to_edit(norm))
+            return
+        path = self._next_photo_to_edit()
+        if not path or _norm_path(path) == norm:
+            return
+        pool = getattr(getattr(self, "image_manager", None), "_process_pool", None)
+        worker = _PrepareNextEditWorker(
+            path, pool, lambda: _here() and _editing(), _editing
+        )
+        _get_bg_thread_pool().start(worker, -1)
+
     def _on_adjust_edit_base_ready(self, file_path: str, base, has_lens_profile: bool, lens_profile_name: str) -> None:
         norm = _norm_path(file_path)
         # Only clear the in-flight guard when it belongs to THIS completion:
@@ -26479,6 +26561,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 file_path, base, self._adjust_compare_original_signals, geometry_adj=geo
             )
             _get_bg_thread_pool().start(worker)
+            QTimer.singleShot(400, lambda: self._prepare_next_photo_to_edit(norm))
         if hasattr(self, "status_bar"):
             h, w = base.shape[0], base.shape[1]
             import numpy as _np

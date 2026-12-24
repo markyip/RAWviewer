@@ -68,6 +68,7 @@ run "raw jpeg pairing" testplan/auto/t_raw_jpeg_pairing.py
 run "export options" testplan/auto/t_export_options.py
 run "exported photos keep the camera information" testplan/auto/t_export_metadata.py
 run "saved edits survive what goes on around them" testplan/auto/t_edit_storage.py
+run "next RAW decoded while editing" testplan/auto/t_edit_next_photo_ready.py
 run "slider specs" testplan/auto/t_slider_specs.py
 run "cache semantics" testplan/auto/t_cache_semantics.py
 run "dodge & burn" testplan/auto/t_dodge_burn.py

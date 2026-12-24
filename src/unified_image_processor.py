@@ -139,6 +139,14 @@ def release_edit_base_cache() -> int:
     return freed
 
 
+def forget_edit_base(file_path: str) -> None:
+    """Drop one photo's half-size edit base."""
+    skip_key = os.path.normcase(os.path.abspath(file_path))
+    with _EDIT_BASE_LRU_LOCK:
+        for key in [k for k in _EDIT_BASE_LRU if k[0] == skip_key]:
+            del _EDIT_BASE_LRU[key]
+
+
 def trim_edit_base_lru(max_items: int = 1) -> int:
     """Cap the edit-base LRU (session memory-pressure backoff). Returns items kept."""
     keep = max(0, int(max_items))
@@ -796,6 +804,7 @@ class UnifiedImageProcessor:
         executor: Optional[Any] = None,
         use_full_resolution: bool = False,
         apply_lens_correction: bool = False,
+        keep_extra: bool = False,
     ) -> Optional[np.ndarray]:
         """
         Demosaic from RAW sensor data for the adjust panel.
@@ -806,6 +815,9 @@ class UnifiedImageProcessor:
         matched from this file's EXIF (see raw_lens_correction.py) -- applied
         once here, after orientation correction (so the Modifier sees the
         buffer's final width/height), not as a per-tick pipeline adjustment.
+
+        ``keep_extra``: this is the next photo, decoded ahead. It may take the
+        cache to three, so the photo just left stays ready to go back to.
         """
         skip_key = os.path.normcase(os.path.abspath(file_path))
         # Half-size only: full-res export bases are too large to keep around.
@@ -882,7 +894,10 @@ class UnifiedImageProcessor:
                 with _EDIT_BASE_LRU_LOCK:
                     _EDIT_BASE_LRU[cache_key] = result
                     _EDIT_BASE_LRU.move_to_end(cache_key)
-                    while len(_EDIT_BASE_LRU) > _edit_base_lru_max():
+                    limit = _edit_base_lru_max()
+                    if keep_extra and limit > 1:
+                        limit = max(3, limit)
+                    while len(_EDIT_BASE_LRU) > limit:
                         _EDIT_BASE_LRU.popitem(last=False)
             slot["result"] = result
             return result
