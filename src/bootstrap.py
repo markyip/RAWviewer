@@ -531,7 +531,9 @@ def _file_association_extensions() -> list[str]:
         return [
             ".cr2",
             ".cr3",
+            ".crn",
             ".nef",
+            ".nefx",
             ".arw",
             ".dng",
             ".orf",
@@ -553,9 +555,11 @@ def _file_association_extensions() -> list[str]:
             ".jpeg",
             ".jpg",
             ".png",
+            ".gif",
             ".webp",
             ".heif",
             ".heic",
+            ".avif",
             ".tif",
             ".tiff",
         ]
@@ -645,7 +649,29 @@ _INSTALLED_ITEMS = (
     "pixi.toml",
     "run_with_debug_log.bat",
     "uninstall.bat",
-)
+)  # uninstall.bat deletes the same names: keep them in sync.
+
+
+def _resolve_install_dir(chosen: str) -> str:
+    """The folder setup may own, given the one the user picked.
+
+    Setup replaces ``src``, ``scripts`` and so on inside it, so a general folder
+    (D:\\Photos) gets a RAWviewer folder of its own. Existing installs stay put.
+    """
+    path = chosen.strip().strip('"')
+    if not path:
+        return ""
+    if len(path) == 2 and path[1] == ":":
+        path += "\\"  # "D:" alone means the current folder on that drive.
+    path = os.path.normpath(path)
+    if not os.path.exists(os.path.join(path, ".git")):  # Never a source checkout.
+        if os.path.basename(path).lower() == "rawviewer":
+            return path
+        if os.path.isfile(os.path.join(path, "uninstall.bat")) and os.path.isfile(
+            os.path.join(path, "pixi.toml")
+        ):
+            return path
+    return os.path.join(path, "RAWviewer")
 
 
 def _cleanup_partial_install(target_dir: str, log=None) -> None:
@@ -733,10 +759,15 @@ def _user_cache_dir() -> str:
     return os.path.join(os.path.expanduser("~"), ".rawviewer_cache")
 
 
+# In the cache folder, but made by the user: names given to people, signature.
+_USER_FILES_IN_CACHE = ("people_clusters.sqlite3", "export_signature.png")
+
+
 def _clear_existing_user_cache(log) -> None:
     """Wipe photo cache + session so upgrades unlock perf-v2 defaults.
 
-    Does not delete photos, XMP sidecars, or the install directory.
+    Does not delete photos, XMP sidecars, the install directory or
+    ``_USER_FILES_IN_CACHE``.
     """
     removed_any = False
 
@@ -758,7 +789,11 @@ def _clear_existing_user_cache(log) -> None:
             log(f"  Warning: could not remove {path}: {exc}")
 
     log("Clearing existing cache (upgrade / performance reset)...")
-    _rm_tree(_user_cache_dir(), "image/EXIF/semantic/thumbnail cache")
+    cache_dir = _user_cache_dir()
+    if os.path.isdir(cache_dir):
+        for name in os.listdir(cache_dir):
+            if not name.startswith(_USER_FILES_IN_CACHE):
+                _rm_tree(os.path.join(cache_dir, name), "cache")
     local = os.environ.get("LOCALAPPDATA") or ""
     roaming = os.environ.get("APPDATA") or ""
     if local:
@@ -1215,15 +1250,17 @@ oLink2.Save
                 )
                 install_date = time.strftime("%Y%m%d")
                 uninst_path = os.path.join(target_dir, "uninstall.bat")
-                silent_cmd = f'"{uninst_path}"'
+                uninstall_cmd = f'"{uninst_path}"'
                 # Settings → Apps shows blank size without EstimatedSize (KB).
                 est_kb = _estimated_size_kb(target_dir)
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
                     winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "RAWviewer")
                     winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, icon_path)
                     winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, APP_VERSION)
-                    winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, silent_cmd)
-                    winreg.SetValueEx(key, "QuietUninstallString", 0, winreg.REG_SZ, silent_cmd)
+                    winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, uninstall_cmd)
+                    winreg.SetValueEx(
+                        key, "QuietUninstallString", 0, winreg.REG_SZ, f"{uninstall_cmd} /quiet"
+                    )
                     winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, target_dir)
                     winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, "Mark Yip")
                     winreg.SetValueEx(key, "InstallDate", 0, winreg.REG_SZ, install_date)
@@ -1497,12 +1534,12 @@ class InstallerGUI(QMainWindow):
         layout.addWidget(self.ai_cuda_cb)
 
         self.clear_cache_cb = QCheckBox(
-            "Clear existing cache (recommended when upgrading from an older version)"
+            "Clear existing cache and settings (recommended when upgrading from an older version)"
         )
         self.clear_cache_cb.setToolTip(
-            "Removes the local photo cache (~/.rawviewer_cache) and session settings "
-            "so v3 can use faster search/index defaults.\n"
-            "Does not delete your photos or XMP sidecars.\n"
+            "Removes thumbnails, the search index and app settings so v3 can use faster "
+            "search/index defaults.\n"
+            "Keeps your photos, XMP sidecars, looks, presets and names given to people.\n"
             "The multilingual search model is stored there too and downloads again when needed."
         )
         self.clear_cache_cb.setChecked(False)
@@ -1530,7 +1567,7 @@ class InstallerGUI(QMainWindow):
 
     def browse_path(self):
         path = QFileDialog.getExistingDirectory(self, "Select Folder", self.path_edit.text())
-        if path: self.path_edit.setText(os.path.normpath(path))
+        if path: self.path_edit.setText(_resolve_install_dir(path))
 
     def init_progress_page(self):
         layout = QVBoxLayout(self.page_progress)
@@ -1569,10 +1606,11 @@ class InstallerGUI(QMainWindow):
         layout.addWidget(desc, alignment=Qt.AlignmentFlag.AlignCenter)
 
     def start_install(self):
-        target_dir = self.path_edit.text().strip()
+        target_dir = _resolve_install_dir(self.path_edit.text())
         if not target_dir:
             return
-            
+        self.path_edit.setText(target_dir)  # Launch reads it from here.
+
         # directml: the same app without the CUDA components.
         mode = "cuda" if self.gpu_cb.isChecked() else "directml"
 

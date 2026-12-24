@@ -30,8 +30,13 @@ upgrade. It does **not** delete your photos, XMP sidecars, or the app
 in Applications.
 
 What it removes:
-  • Photo cache (~/.rawviewer_cache)
-  • App logs and saved window/session preferences
+  • Thumbnails, the search index and downloaded search models (these
+    download again when needed)
+  • App logs, map tiles and all preferences
+
+What it keeps:
+  • Your looks (LUTs), presets, names given to people and the export
+    signature picture
 
 Steps:
 
@@ -48,16 +53,22 @@ Steps:
    rebuild thumbnails — that is normal.
 
 
-UNINSTALL (remove the app and all local data)
----------------------------------------------
+UNINSTALL
+---------
 
 Dragging RAWviewer to the Trash alone is **not** enough — cache and
 preferences stay on your Mac. Use the uninstall script below.
 
 What it removes:
   • RAWviewer.app / RAWviewer_Lite.app from Applications
-  • Photo cache (~/.rawviewer_cache)
-  • Map tiles, logs, optional AI models, and app preferences
+  • Thumbnails, the search index, downloaded AI models, map tiles and logs
+
+It then asks whether to delete your own content too (the answer is Keep
+unless you choose Delete):
+  • Looks (LUTs) and presets you imported or saved
+  • AI models you added and saved camera profiles
+  • Names given to people and the export signature picture
+  • Your settings
 
 Keep this extracted folder (or re-download the zip from GitHub Releases)
 so you can uninstall later.
@@ -73,32 +84,29 @@ Steps:
 
    bash uninstall_macos_app.sh
 
-3. Confirm **Uninstall** in the dialog.
+3. Click **Uninstall**, then **Keep** or **Delete** for your own content.
 
-4. Done — the app and local cache/preferences are removed.
+4. A message says what was removed, and names anything that could not be.
    Your photo files are never deleted.
 
 Optional: if you already dragged the app to Trash, still run the
-uninstall script once to clear leftover cache and preferences.
+uninstall script once to clear leftover caches.
 
 
 CLEAR CACHE vs UNINSTALL
 ------------------------
 
-  Clear Cache     Keep app; wipe cache/preferences only
-  Uninstall       Remove app + cache + preferences
+  Clear Cache     Keep app, looks and presets; wipe cache and preferences
+  Uninstall       Remove app and cache; you choose about looks, presets
+                  and preferences
 
 
-SEMANTIC SEARCH (Full builds — first use)
----------------------------------------
+SEARCHING PHOTOS BY WHAT THEY SHOW (first use)
+----------------------------------------------
 
-**Lite** builds skip this — they use metadata search only.
-
-When you open gallery search for the first time on a **Full** build,
-RAWviewer may ask to download the offline AI models
-(~150 MB, one-time, needs internet). Click Download. Official **Full**
-release zips built with build_macos.sh already include these models;
-older or custom builds may need this step.
+The first time you use gallery search, RAWviewer asks to download the AI
+model it needs (~150 MB, once, needs internet). After that, searching works
+offline and your photos stay on your Mac.
 
 
 RUN FROM THIS FOLDER (no Applications copy)

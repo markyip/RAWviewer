@@ -1,7 +1,9 @@
 #!/bin/bash
 # End-user cache wipe for installed / release-zip RAWviewer (macOS).
-# Removes: ~/.rawviewer_cache, logs, QSettings preference plists.
-# Does NOT remove: Applications/RAWviewer.app, photos, or XMP sidecars.
+# Removes: thumbnails, search index and models in ~/.rawviewer_cache, logs,
+# map tiles, QSettings preference plists.
+# Keeps: the app, photos, XMP sidecars, looks, presets, names given to people and
+# the export signature picture.
 #
 # Usage (from this folder):
 #   bash clear_macos_cache.sh
@@ -23,9 +25,9 @@ echo "========================================"
 echo " RAWviewer — clear cache and session"
 echo "========================================"
 echo
-echo "This removes local photo cache and app preferences so upgrades"
-echo "can use the newer, faster search/index defaults."
-echo "Your photos and XMP sidecars are NOT deleted."
+echo "This removes thumbnails, the search index, downloaded search models"
+echo "(they download again when needed) and app preferences."
+echo "Your photos, XMP sidecars, looks, presets and people names are kept."
 echo
 
 kill_app() {
@@ -57,6 +59,19 @@ remove_tree() {
     FAILED=1
 }
 
+# The cache folder also holds names given to people and the signature picture.
+clear_photo_cache() {
+    local item
+    shopt -s nullglob dotglob
+    for item in "${HOME}/.rawviewer_cache/"*; do
+        case "${item##*/}" in
+            people_clusters.sqlite3*|export_signature.png) continue ;;
+        esac
+        remove_tree "$item" "${item##*/}"
+    done
+    shopt -u nullglob dotglob
+}
+
 clear_qsettings() {
     echo "Clearing app preferences (window, last folder, bookmarks flags)..."
     local removed=0
@@ -64,20 +79,15 @@ clear_qsettings() {
         "${HOME}/Library/Preferences/com.RAWviewer.RAWviewer.plist"
         "${HOME}/Library/Preferences/RAWviewer.plist"
         "${HOME}/Library/Preferences/com.rawviewer.RAWviewer.plist"
+        "${HOME}/Library/Preferences/com.markyip.rawviewer.plist"
+        "${HOME}/Library/Preferences/com.markyip.rawviewer.lite.plist"
     )
     for plist in "${plists[@]}"; do
         if [ -f "$plist" ]; then
             rm -f "$plist" && removed=1 && echo "  Removed ${plist}"
         fi
     done
-    shopt -s nullglob
-    for plist in "${HOME}/Library/Preferences/"*[Rr][Aa][Ww]viewer*.plist; do
-        if [ -f "$plist" ]; then
-            rm -f "$plist" && removed=1 && echo "  Removed ${plist}"
-        fi
-    done
-    shopt -u nullglob
-    for domain in com.RAWviewer.RAWviewer RAWviewer com.rawviewer.RAWviewer; do
+    for domain in com.RAWviewer.RAWviewer RAWviewer com.rawviewer.RAWviewer com.markyip.rawviewer com.markyip.rawviewer.lite; do
         if defaults read "$domain" &>/dev/null; then
             if defaults delete "$domain" 2>/dev/null; then
                 removed=1
@@ -96,7 +106,7 @@ clear_qsettings() {
 }
 
 kill_app
-remove_tree "${HOME}/.rawviewer_cache" "image / EXIF / semantic / thumbnail cache"
+clear_photo_cache
 remove_tree "${HOME}/Library/Application Support/RAWviewer/logs" "runtime logs"
 remove_tree "${HOME}/Library/Logs/RAWviewer" "system logs"
 remove_tree "${HOME}/Library/Caches/RAWviewer" "map tiles / app caches"

@@ -1,111 +1,155 @@
 #!/bin/bash
-# Uninstall RAWviewer.app / RAWviewer_Lite.app and clear macOS caches/preferences.
+# Uninstall RAWviewer.app / RAWviewer_Lite.app with its caches and logs.
+# Asks first, and asks separately before deleting the user's own looks, presets,
+# AI models, people names, signature and settings.
 # End users: open Terminal in the extracted zip folder and run: bash uninstall_macos_app.sh
 # Or double-click "Uninstall RAWviewer.command"
 
-set -euo pipefail
+set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+
+# Every path below is built from HOME.
+if [ -z "${HOME:-}" ] || [ "${HOME}" = "/" ] || [ ! -d "${HOME}" ]; then
+    echo "Could not find your home folder. Nothing was removed."
+    exit 1
+fi
 
 # Allow running from quarantined folders
 xattr -cr "${SCRIPT_DIR}" 2>/dev/null || true
 
 confirm_uninstall() {
     if command -v osascript >/dev/null 2>&1; then
-        osascript <<EOF
-display dialog "Are you sure you want to uninstall RAWviewer?
+        osascript >/dev/null <<'EOF'
+display dialog "Remove RAWviewer from this Mac?
 
-This will:
-• Close RAWviewer if running
-• Remove RAWviewer from your Applications folder
-• Delete your photo cache (~/.rawviewer_cache)
-• Delete map tiles (~/Library/Caches/RAWviewer)
-• Delete app logs, models, and preferences" with title "RAWviewer Uninstaller" buttons {"Cancel", "Uninstall"} default button "Uninstall" with icon caution
+This removes the app, downloaded AI models, thumbnails, the search index and map tiles. Your photos and their XMP files are not touched." with title "RAWviewer Uninstaller" buttons {"Cancel", "Uninstall"} default button "Uninstall" cancel button "Cancel" with icon caution
 EOF
         return $?
     fi
-    echo "Are you sure you want to uninstall RAWviewer? [y/N]"
+    echo "Remove RAWviewer from this Mac? Your photos are not touched. [y/N]"
     read -r ans
     [[ "${ans}" =~ ^[yY] ]]
 }
 
-show_success() {
-    local msg="$1"
-    echo "${msg}"
+# Succeeds only for a clear yes; anything else keeps the files.
+confirm_delete_personal() {
     if command -v osascript >/dev/null 2>&1; then
-        osascript -e "display dialog \"${msg}\" with title \"RAWviewer Uninstaller\" buttons {\"OK\"} default button \"OK\" with icon note" 2>/dev/null || true
+        local answer
+        answer="$(osascript <<'EOF'
+display dialog "Also delete your own content?
+
+Looks and presets you imported or saved, AI models you added, camera profiles, names given to people, your signature picture and your settings. This cannot be undone.
+
+Choose Keep if you may install RAWviewer again." with title "RAWviewer Uninstaller" buttons {"Delete", "Keep"} default button "Keep" with icon caution
+EOF
+)" || return 1
+        [ "${answer}" = "button returned:Delete" ]
+        return $?
+    fi
+    echo "Also delete your looks, presets, own AI models, people names, signature and settings? [y/N]"
+    read -r ans
+    [[ "${ans}" =~ ^[yY] ]]
+}
+
+show_message() {
+    echo "$1"
+    if command -v osascript >/dev/null 2>&1; then
+        osascript - "$1" >/dev/null 2>&1 <<'EOF' || true
+on run argv
+    display dialog (item 1 of argv) with title "RAWviewer Uninstaller" buttons {"OK"} default button "OK" with icon note
+end run
+EOF
     fi
 }
 
-# 1. Confirm with user
-confirm_uninstall || { echo "Uninstallation cancelled."; exit 0; }
+NOT_REMOVED=()
+remove() {
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    rm -rf "$1" 2>/dev/null
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        NOT_REMOVED+=("$1")
+        return 1
+    fi
+}
+
+confirm_uninstall || { echo "Uninstall cancelled. Nothing was removed."; exit 0; }
+PERSONAL=0
+if confirm_delete_personal; then PERSONAL=1; fi
 
 echo "Closing RAWviewer if running..."
 killall RAWviewer 2>/dev/null || true
 killall RAWviewer_Lite 2>/dev/null || true
-pkill -f "[p]ython.*main\.py" 2>/dev/null || true
-pkill -f "[p]ython.*RAWviewer" 2>/dev/null || true
 sleep 1
 
-echo "Removing applications..."
-REMOVED_APPS=()
-if [ -d "/Applications/RAWviewer.app" ]; then
-    rm -rf "/Applications/RAWviewer.app"
-    REMOVED_APPS+=("RAWviewer.app")
+echo "Removing the app..."
+APPS_REMOVED=0
+for folder in "/Applications" "${HOME}/Applications"; do
+    for name in RAWviewer.app RAWviewer_Lite.app; do
+        [ -d "${folder}/${name}" ] || continue
+        if remove "${folder}/${name}"; then APPS_REMOVED=$((APPS_REMOVED + 1)); fi
+    done
+done
+
+echo "Removing thumbnails, search index and downloaded models..."
+CACHE_DIR="${HOME}/.rawviewer_cache"
+if [ "${PERSONAL}" -eq 1 ]; then
+    remove "${CACHE_DIR}"
+elif [ -d "${CACHE_DIR}" ]; then
+    # Names given to people and the signature picture live in the same folder.
+    find "${CACHE_DIR}/" -mindepth 1 -maxdepth 1 \
+        ! -name 'people_clusters.sqlite3*' ! -name 'export_signature.png' \
+        -exec rm -rf {} + 2>/dev/null
+    rmdir "${CACHE_DIR}" 2>/dev/null || true
 fi
-if [ -d "/Applications/RAWviewer_Lite.app" ]; then
-    rm -rf "/Applications/RAWviewer_Lite.app"
-    REMOVED_APPS+=("RAWviewer_Lite.app")
+remove "${HOME}/.cache/rawviewer"
+# Search models left by the Hugging Face downloader of older versions
+remove "${HOME}/.cache/huggingface/hub/models--plhery--mobileclip2-onnx"
+remove "${HOME}/.cache/huggingface/hub/models--apple--coreml-mobileclip"
+
+echo "Removing map tiles, logs and temporary files..."
+SUPPORT_DIR="${HOME}/Library/Application Support/RAWviewer"
+remove "${HOME}/Library/Caches/RAWviewer"
+remove "${HOME}/Library/Logs/RAWviewer"
+remove "${SUPPORT_DIR}/logs"
+for id in com.markyip.rawviewer com.markyip.rawviewer.lite; do
+    remove "${HOME}/Library/Caches/${id}"
+    remove "${HOME}/Library/HTTPStorages/${id}"
+    remove "${HOME}/Library/Saved Application State/${id}.savedState"
+done
+remove "${TMPDIR:-/tmp}/rawviewer_ai_share"
+# A source checkout may have the same name.
+if [ ! -e "${HOME}/RAWviewer/.git" ]; then
+    remove "${HOME}/RAWviewer/logs"
+    rmdir "${HOME}/RAWviewer" 2>/dev/null || true
 fi
 
-echo "Removing photo cache (~/.rawviewer_cache)..."
-rm -rf "${HOME}/.rawviewer_cache" 2>/dev/null || true
-
-echo "Removing map tiles and app caches..."
-rm -rf "${HOME}/Library/Caches/RAWviewer" 2>/dev/null || true
-rm -rf "${HOME}/.cache/rawviewer" 2>/dev/null || true
-
-# Optional Hugging Face hub leftovers from MobileCLIP downloads (best-effort)
-rm -rf "${HOME}/.cache/huggingface/hub/models--plhery--mobileclip2-onnx" 2>/dev/null || true
-rm -rf "${HOME}/.cache/huggingface/hub/models--apple--coreml-mobileclip" 2>/dev/null || true
-
-echo "Removing application support and logs..."
-rm -rf "${HOME}/Library/Application Support/RAWviewer" 2>/dev/null || true
-rm -rf "${HOME}/Library/Logs/RAWviewer" 2>/dev/null || true
-# Saved Application State / crash reports (best-effort)
-rm -rf "${HOME}/Library/Saved Application State/"*[Rr][Aa][Ww]viewer*.savedState 2>/dev/null || true
-
-echo "Removing preferences plists..."
-plists=(
-    "${HOME}/Library/Preferences/com.RAWviewer.RAWviewer.plist"
-    "${HOME}/Library/Preferences/RAWviewer.plist"
-    "${HOME}/Library/Preferences/com.rawviewer.RAWviewer.plist"
-)
-for plist in "${plists[@]}"; do
-    if [ -f "$plist" ]; then
-        rm -f "$plist"
-    fi
-done
-
-# Any other wildcard casing preferences
-shopt -s nullglob
-for plist in "${HOME}/Library/Preferences/"*[Rr][Aa][Ww]viewer*.plist; do
-    if [ -f "$plist" ]; then
-        rm -f "$plist"
-    fi
-done
-shopt -u nullglob
-
-# Delete defaults domain
-for domain in com.RAWviewer.RAWviewer RAWviewer com.rawviewer.RAWviewer; do
-    if defaults read "$domain" &>/dev/null; then
-        defaults delete "$domain" 2>/dev/null || true
-    fi
-done
-
-# Prepare success message
-if [ ${#REMOVED_APPS[@]} -gt 0 ]; then
-    show_success "RAWviewer has been successfully uninstalled. All application bundles, logs, cache, models, and preferences have been removed."
+if [ "${PERSONAL}" -eq 1 ]; then
+    echo "Removing looks, presets, own models and settings..."
+    remove "${SUPPORT_DIR}"
+    remove "${HOME}/.rawviewer"
+    for domain in com.rawviewer.RAWviewer com.RAWviewer.RAWviewer RAWviewer \
+        com.markyip.rawviewer com.markyip.rawviewer.lite; do
+        defaults delete "${domain}" >/dev/null 2>&1 || true
+        remove "${HOME}/Library/Preferences/${domain}.plist"
+    done
 else
-    show_success "Caches and preferences were removed, but no RAWviewer app bundle was found in /Applications."
+    rmdir "${SUPPORT_DIR}" 2>/dev/null || true
 fi
+
+if [ "${#NOT_REMOVED[@]}" -gt 0 ]; then
+    show_message "Some items could not be removed. Quit RAWviewer, then move these to the Trash in Finder:
+
+$(printf '%s\n' "${NOT_REMOVED[@]}")"
+    exit 1
+fi
+MESSAGE="RAWviewer has been removed."
+if [ "${APPS_REMOVED}" -eq 0 ]; then
+    MESSAGE="RAWviewer was not in the Applications folder. Its caches and logs were removed."
+fi
+if [ "${PERSONAL}" -eq 1 ]; then
+    MESSAGE="${MESSAGE} Your looks, presets and settings were deleted too."
+else
+    MESSAGE="${MESSAGE} Your looks, presets and settings were kept."
+fi
+show_message "${MESSAGE}"
