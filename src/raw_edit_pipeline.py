@@ -1886,8 +1886,8 @@ def export_adjusted_webp(
 ) -> None:
     """Bake adjustments to 8-bit WebP.
 
-    Default quality 95 + method 6: at q88/method 4 lossy WebP flattens smooth
-    denoised gradients into visible 16x16 macroblock grid banding.
+    Default quality 95: at q88 lossy WebP flattens smooth denoised gradients into
+    visible 16x16 macroblock grid banding. The encoder's speed setting does not matter.
     """
     processed = _process_for_export(
         rgb_linear, adj, use_ai_denoise=use_ai_denoise, use_ai_upscale=use_ai_upscale,
