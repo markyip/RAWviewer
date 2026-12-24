@@ -791,7 +791,8 @@ def _open_in_terminal(program: str, args: Sequence[str], share_dir: str) -> bool
             fh.write(f'@echo off\ncall "%RAWVIEWER_AGENT%" {quoted}\n')
         env = dict(os.environ, RAWVIEWER_AGENT=program)
         return _run(
-            [os.environ.get("ComSpec", "cmd.exe"), "/k", "start.cmd"],
+            # ".\\": some PCs are set not to look for programs in the current folder.
+            [os.environ.get("ComSpec", "cmd.exe"), "/k", ".\\start.cmd"],
             console=True,
             cwd=share_dir,
             env=env,

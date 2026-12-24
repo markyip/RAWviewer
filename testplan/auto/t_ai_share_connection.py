@@ -173,8 +173,20 @@ started.clear()
 agent.launch_agent(share, "claude")
 cmd, kw = started[0]
 text = open(os.path.join(share, "start.cmd"), "rb").read()
-check("Windows: opens a console in the share folder", cmd[1:] == ["/k", "start.cmd"] and kw["console"] and kw["cwd"] == share)
+check("Windows: opens a console in the share folder", cmd[1:] == ["/k", ".\\start.cmd"] and kw["console"] and kw["cwd"] == share)
 check("Windows: the program comes from the environment", kw["env"]["RAWVIEWER_AGENT"] == "/opt/my tools/claude" and b'call "%RAWVIEWER_AGENT%"' in text and b"INJECTED" not in text)
+if real_platform == "win32":
+    # A stand-in assistant, really started, on a PC that does not look for programs
+    # in the current folder.
+    tools = os.path.join(tmp, "工具 a&b")
+    os.makedirs(tools)
+    with open(os.path.join(tools, "claude.cmd"), "w", newline="\r\n") as f:
+        f.write('@echo off\n(echo %~1\necho %~2\necho %~3)> "%~dp0got.txt"\nexit\n')
+    env = dict(kw["env"], RAWVIEWER_AGENT=os.path.join(tools, "claude.cmd"), NoDefaultCurrentDirectoryInExePath="1")
+    subprocess.run(cmd, cwd=share, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+    got = os.path.join(tools, "got.txt")
+    got = open(got).read().splitlines() if os.path.exists(got) else None
+    check("Windows: the assistant starts with its arguments whole", got == [agent._READ_PROMPT, "--mcp-config", "mcp.json"], got)
 agent.sys.platform = real_platform
 
 started.clear()

@@ -26418,9 +26418,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if norm == getattr(self, "_adjust_loading_edit_norm", None):
                 self._set_edit_loading_overlay(None)
             # (norm already matches current_file_path -- checked above.)
-            if self._adjust_panel_active() and self.image_files and len(self.image_files) > 1:
-                self.navigate_to_next_image()
+            # When every photo fails, moving on would go round the folder forever.
+            failed = getattr(self, "_adjust_failed_norms", None)
+            if failed is None:
+                failed = self._adjust_failed_norms = set()
+            been_here = norm in failed
+            failed.add(norm)
+            if self._adjust_panel_active():
+                if self.image_files and len(self.image_files) > 1 and not been_here:
+                    self.navigate_to_next_image()
+                elif been_here:
+                    failed.clear()
+                    self._close_adjust_panel_from_ui()
             return
+        self._adjust_failed_norms = set()
         # Editor closed while this decode was in flight: don't retain the large
         # base buffer (and its fast-preview downsample) for a session that is
         # gone -- it would sit resident until the next edit. Navigate-away is
@@ -32377,6 +32388,36 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     self._xmp_watched_folder = parent_dir
                     self._snapshot_folder_xmp_sigs(parent_dir)
 
+    def _watch_folder_of_photo_on_screen(self) -> None:
+        """Notice outside edits in single view too, not only once the gallery or
+        Adjust has been opened. A moment later, to keep the disk free for the photo."""
+
+        def watch() -> None:
+            path = getattr(self, "current_file_path", None)
+            if path and getattr(self, "view_mode", "") == "single":
+                self._update_xmp_watcher_targets(folder=os.path.dirname(path))
+
+        try:
+            path = getattr(self, "current_file_path", None)
+            if path and _norm_path(os.path.dirname(path)) != getattr(
+                self, "_xmp_watched_folder_norm", None
+            ):
+                QTimer.singleShot(1000, watch)
+        except Exception:
+            pass
+
+    def _note_own_catalog_write(self, photo_path: str) -> None:
+        """Stars, labels and keywords set here are no outside edit. Any thread."""
+        try:
+            from raw_adjustments import resolve_xmp_path
+
+            sigs = getattr(self, "_xmp_watcher_sigs", None)
+            if sigs is not None:
+                xmp_path = resolve_xmp_path(photo_path)
+                sigs[_norm_path(xmp_path)] = self._xmp_stat_signature(xmp_path)
+        except Exception:
+            pass
+
     def _mark_self_xmp_write(self, photo_path: Optional[str]) -> None:
         """Record RAWviewer's own XMP write so the watcher ignores it."""
         if not photo_path:
@@ -32484,6 +32525,33 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self._refresh_gallery_search_facets_and_timeline(facets_only=True)
             self._refresh_edited_tiles(matched_photos, bake_all=True)
 
+    def _open_adjust_for_ai_edit(self, photo_path: str) -> bool:
+        """Open Adjust when an AI assistant has edited the photo on screen.
+
+        With Adjust closed the single view shows the original (see
+        sidecar_adjustments_enabled), so the user would see nothing happen. Once
+        per photo and share: closing Adjust while the assistant works is respected.
+        """
+        try:
+            from ai_edit_runs import run_that_wrote
+            from share_payload import has_active_xmp_edits
+
+            run = run_that_wrote(photo_path)
+            if run is None or not has_active_xmp_edits(photo_path):
+                return False
+            shown = getattr(self, "_ai_edits_shown", None)
+            if shown is None:
+                shown = self._ai_edits_shown = set()
+            key = (run.folder, _norm_path(photo_path))
+            if key in shown or not self._editing_supported_for_file(photo_path):
+                return False
+            shown.add(key)
+            self._toggle_adjust_panel()
+            return bool(getattr(self, "_adjust_overlay_visible", False))
+        except Exception:
+            logging.getLogger(__name__).debug("could not show the AI edit", exc_info=True)
+            return False
+
     def _reload_externally_edited_photo(
         self, photo_path: str, *, is_current: bool = False, one_of_many: bool = False
     ) -> None:
@@ -32531,7 +32599,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     self._sync_mask_layer_overlay()
                     if getattr(self, "_adjust_overlay_visible", False):
                         self._apply_adjust_panel_preview(full_quality=True)
-                    else:
+                    elif not self._open_adjust_for_ai_edit(photo_path):
                         self.load_raw_image(photo_path, force_reload=True)
             finally:
                 self._disable_undo_tracking = False
@@ -35869,7 +35937,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             tmp_path = out_path[:-4] + ".partial.tif"
             ok_write = False
             try:
-                ok_write = bool(_cv2.imwrite(tmp_path, save_img))
+                from common_image_loader import cv2_imwrite
+
+                ok_write = cv2_imwrite(tmp_path, save_img)
                 if ok_write and os.path.getsize(tmp_path) > 0:
                     os.replace(tmp_path, out_path)
                 else:
@@ -39589,6 +39659,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         Triggers deferred background indexing prep.
         """
         self._hide_loading_unless_blank()
+        self._watch_folder_of_photo_on_screen()
         try:
             import logging
             logger = logging.getLogger(__name__)
@@ -40865,6 +40936,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             from raw_adjustments import write_rating_for_file
 
             write_rating_for_file(path, rating)
+            RAWImageViewer._note_own_catalog_write(self, path)
             return True
         except Exception:
             logging.getLogger(__name__).warning(
@@ -41002,6 +41074,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             from raw_adjustments import write_label_for_file
 
             write_label_for_file(path, label)
+            RAWImageViewer._note_own_catalog_write(self, path)
             return True
         except Exception:
             logging.getLogger(__name__).warning(
@@ -41137,6 +41210,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from raw_adjustments import write_keywords_for_file
 
         write_keywords_for_file(path, words)
+        RAWImageViewer._note_own_catalog_write(self, path)
         exif_data = self.image_cache.get_exif(path)
         if exif_data is None:
             exif_data = {

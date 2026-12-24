@@ -345,5 +345,47 @@ for language in ("en", "zh_TW", "ja"):
 i18n.set_language("en")
 
 check("no photo was touched", before_photos == {n: hashlib.md5(open(p, "rb").read()).hexdigest() for n, p in path.items()})
+# --- the photo on screen while Adjust is closed --------------------------------
+one = RawviewerMcpService(photos)
+one.run = ai_edit_runs.EditRun.open("on_screen")
+target = path["b03.jpg"]
+opened = []
+viewer.view_mode = "single"
+viewer._adjust_overlay_visible = False
+viewer._editing_supported_for_file = lambda p: True
+viewer._toggle_adjust_panel = lambda: (opened.append(1), setattr(viewer, "_adjust_overlay_visible", True))
+viewer._open_adjust_for_ai_edit = V._open_adjust_for_ai_edit.__get__(viewer)
+write_xmp_adjustments_for_file(target, dict(load_adjustments_for_file(target), Exposure2012=0.5))
+check("another program's edit does not open Adjust", viewer._open_adjust_for_ai_edit(target) is False and not opened)
+one.set_adjustments("b03.jpg", {"Contrast2012": 12})
+check("the assistant's edit does", viewer._open_adjust_for_ai_edit(target) is True and len(opened) == 1)
+viewer._adjust_overlay_visible = False  # The user closes it.
+one.set_adjustments("b03.jpg", {"Contrast2012": 14})
+check("but not again after the user closed it", viewer._open_adjust_for_ai_edit(target) is False and len(opened) == 1)
+one.set_catalog("b04.jpg", rating=3)
+check("stars alone do not open it", viewer._open_adjust_for_ai_edit(path["b04.jpg"]) is False and len(opened) == 1)
+one.undo_changes()
+check("nor does undo", ai_edit_runs.run_that_wrote(target) is None)
+
+# The app must notice the edit even when neither the gallery nor Adjust was opened.
+import time
+
+watched = []
+viewer.current_file_path = target
+viewer._update_xmp_watcher_targets = lambda **kw: watched.append(kw)
+V._watch_folder_of_photo_on_screen(viewer)
+end = time.time() + 5
+while not watched and time.time() < end:
+    qt.processEvents()
+    time.sleep(0.01)
+check("single view watches the photo's folder", watched == [{"folder": os.path.dirname(target)}], watched)
+viewer._xmp_watcher_sigs = {}
+viewer._xmp_stat_signature = V._xmp_stat_signature.__get__(viewer)
+viewer.image_cache = type("C", (), {"__getattr__": lambda self, name: lambda *a, **k: None})()
+viewer._filmstrip_bar = lambda: None
+V._apply_rating_to_path(viewer, target, 2)
+known = viewer._xmp_watcher_sigs.get(mainmod._norm_path(resolve_xmp_path(target)))
+check("the app's own stars are no outside edit", known is not None and known == viewer._xmp_stat_signature(resolve_xmp_path(target)))
+
 print(f"\n{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

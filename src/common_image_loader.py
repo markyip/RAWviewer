@@ -14,6 +14,37 @@ from typing import Any, Dict, Optional, Tuple
 
 _io_pressure_until = 0.0
 
+
+def cv2_imread(path: str, flags: int):
+    """``cv2.imread`` that also opens names in other alphabets.
+
+    On Windows OpenCV cannot open a path such as ``D:\\照片\\a.jpg``, so the file is
+    read here and only decoded there. None when it is not a readable picture.
+    """
+    import cv2
+
+    if os.name != "nt" or str(path).isascii():
+        return cv2.imread(path, flags)
+    import numpy as np
+
+    try:
+        data = np.fromfile(path, dtype=np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, flags) if data.size else None
+
+
+def cv2_imwrite(path: str, image) -> bool:
+    """``cv2.imwrite`` that also saves to names in other alphabets (see above)."""
+    import cv2
+
+    if os.name != "nt" or str(path).isascii():
+        return bool(cv2.imwrite(path, image))
+    ok, data = cv2.imencode(os.path.splitext(path)[1], image)
+    if ok:
+        data.tofile(path)
+    return bool(ok)
+
 # One-shot per-volume read-speed probe cache: {volume_root: mbps_or_-1.0}.
 # Populated lazily by probe_volume_speed() so we only measure each mount once.
 _volume_speed_cache: Dict[str, float] = {}
@@ -2455,7 +2486,7 @@ def try_load_hdr_image_pixmap(file_path: str, max_edge: int = 0) -> Optional[QPi
                 w, h = pil_img.size
                 
             import cv2
-            arr = cv2.imread(file_path, cv2.IMREAD_UNCHANGED)
+            arr = cv2_imread(file_path, cv2.IMREAD_UNCHANGED)
             if arr is None:
                 return None
             bit_depth = 16

@@ -105,6 +105,7 @@ run "share to AI agent" testplan/auto/t_share_agent.py
 run "share to AI agent: server and launching" testplan/auto/t_ai_share_connection.py
 run "AI edit of a whole folder" testplan/auto/t_ai_folder_edit.py
 run "uninstall and clear cache" testplan/auto/t_uninstallers.py
+run "photos in folders named in other alphabets" testplan/auto/t_folder_names.py
 run "memory tier overlay" testplan/auto/t_memory_tier_overlay.py
 run "half decode return_linear" testplan/auto/t_half_decode_return_linear.py
 run "shadow edge-aware damp" testplan/auto/t_shadow_edge_aware_damp.py

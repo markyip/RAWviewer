@@ -171,6 +171,25 @@ def latest_run(folder: str) -> Optional[EditRun]:
     return None
 
 
+def run_that_wrote(photo: str) -> Optional[EditRun]:
+    """The run whose edit is what ``photo``'s sidecar holds now, or None."""
+    from raw_adjustments import resolve_xmp_path
+
+    sidecar = os.path.realpath(resolve_xmp_path(photo))
+    try:
+        digest = _digest(sidecar)
+    except OSError:
+        return None
+    if not digest:
+        return None
+    wanted = os.path.normcase(sidecar)
+    for run in all_runs():
+        for path, entry in run.sidecars.items():
+            if entry.get("after") == digest and os.path.normcase(os.path.realpath(path)) == wanted:
+                return run
+    return None
+
+
 def prune(keep: str = "") -> None:
     """Drop the oldest runs beyond ``RUNS_KEPT``."""
     for run in all_runs()[RUNS_KEPT:]:

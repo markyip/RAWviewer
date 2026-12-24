@@ -32,6 +32,7 @@ from enhanced_raw_processor import (
     OptimizedRAWProcessor
 )
 from common_image_loader import (
+    cv2_imread,
     array_matches_exif_display,
     image_covers_sensor_resolution,
     is_raw_file,
@@ -940,13 +941,13 @@ class UnifiedImageProcessor:
                         # Upright already (libheif applies irot/imir): skip
                         # the EXIF rotation below, which would turn it twice.
                         return heif
-                    raw_img = cv2.imread(file_path, cv2.IMREAD_UNCHANGED)
+                    raw_img = cv2_imread(file_path, cv2.IMREAD_UNCHANGED)
                     img = _normalise_raster_edit_base(raw_img)
                     if img is None:
                         # Unreadable that way, or a depth this cannot place
                         # (int32, and so on). An 8-bit read is worse than the
                         # file but far better than refusing to open it.
-                        img = cv2.imread(file_path, cv2.IMREAD_COLOR)
+                        img = cv2_imread(file_path, cv2.IMREAD_COLOR)
                         if img is not None:
                             img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                     if img is not None:
