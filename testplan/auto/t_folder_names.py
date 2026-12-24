@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Photos in folders named in other alphabets can be edited and saved, and Adjust does
-not go round a folder forever when none of its photos can be opened."""
+"""Photos in folders named in other alphabets can be edited and saved, faces are found
+when the user name is in another alphabet, and Adjust does not go round a folder forever when none of its photos can be opened."""
 import os
 import sys
 import tempfile
@@ -55,6 +55,94 @@ open(broken, "wb").write(b"not a picture")
 empty = os.path.join(tmp, "照片", "empty.jpg")
 open(empty, "wb").close()
 check("unreadable, empty and missing files give None", all(cv2_imread(p, cv2.IMREAD_COLOR) is None for p in (broken, empty, broken + "x")))
+
+# --- Face models under a user name in another alphabet --------------------------
+# OpenCV on Windows cannot open such a path, so it must never be given one.
+import shutil
+import types
+
+import face_analysis
+import people_clustering as people
+import semantic_search as search
+from common_image_loader import cv2_cascade
+
+
+def field(number, value):
+    """One protobuf field: a number, or anything with a length."""
+    if isinstance(value, int):
+        return bytes([number << 3, value])
+    value = value.encode() if isinstance(value, str) else value
+    return bytes([number << 3 | 2, len(value)]) + value
+
+
+def tiny_model():
+    """The smallest ONNX file: one picture in, the same picture out."""
+    shape = b"".join(field(1, field(1, n)) for n in (1, 3, 32, 32))
+    value = lambda name: field(1, name) + field(2, field(1, field(1, 1) + field(2, shape)))
+    node = field(1, "x") + field(2, "y") + field(4, "Identity")
+    graph = field(1, node) + field(2, "g") + field(11, value("x")) + field(12, value("y"))
+    return field(1, 8) + field(7, graph) + field(8, field(2, 13))
+
+
+home = os.path.join(tmp, "使用者")
+os.makedirs(home)
+model = os.path.join(home, "model.onnx")
+open(model, "wb").write(tiny_model())
+xml = os.path.join(home, "haar.xml")
+bundled = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+shutil.copyfile(bundled, xml)
+
+opened = []
+real = {name: getattr(cv2, name) for name in ("FaceDetectorYN", "FaceRecognizerSF", "CascadeClassifier")}
+
+
+def like_windows(name):
+    def create(*args, **kwargs):
+        paths = [a for a in (*args, *kwargs.values()) if isinstance(a, str) and a != "onnx"]
+        opened.append((name, paths))
+        if paths:
+            raise cv2.error(f"cannot open {paths}")
+        return getattr(real[name], "create", real[name])(*args, **kwargs)
+
+    return create
+
+
+cv2.FaceDetectorYN = types.SimpleNamespace(create=like_windows("FaceDetectorYN"))
+cv2.FaceRecognizerSF = types.SimpleNamespace(create=like_windows("FaceRecognizerSF"))
+cv2.CascadeClassifier = like_windows("CascadeClassifier")
+search._yunet_model_path = lambda: model
+people._sface_model_path = lambda: model
+people._detect_faces_vision_macos = lambda rgb: None
+size, os.path.getsize = os.path.getsize, lambda p: 1 << 20 if p == model else size(p)
+face = np.full((160, 160, 3), 128, np.uint8)
+
+
+def loads(name, run):
+    """``run`` gets as far as a working ``name``. The tiny model finds no faces, so
+    what happens after loading does not matter."""
+    del opened[:]
+    try:
+        run()
+    except Exception:
+        pass
+    return any(n == name for n, _ in opened) and not any(paths for _, paths in opened)
+
+
+check("search loads its face finder", loads("FaceDetectorYN", lambda: search._yunet_detect_faces_bgr(face)) and search._YUNET_SINGLETON is not None, opened)
+check("people grouping loads its face finder", loads("FaceDetectorYN", lambda: people.detect_faces_in_rgb(face)), opened)
+check("face masks load their face finder", loads("FaceDetectorYN", lambda: face_analysis._detect_with_opencv_fallback(face)), opened)
+check("face recognition loads", loads("FaceRecognizerSF", people._get_sface_recognizer) and people._SFACE_REC is not None, opened)
+people._HAAR_CASCADE = None
+check("the backup face finder loads", loads("CascadeClassifier", people._get_haar_cascade) and people._HAAR_CASCADE is not None, opened)
+os.path.getsize = size
+for name, value in real.items():
+    setattr(cv2, name, value)
+
+rng = np.random.default_rng(3)
+grey = cv2.GaussianBlur(rng.integers(0, 255, (400, 600), np.uint8), (0, 0), 6)
+grey = cv2.equalizeHist(grey)
+ours, theirs = (sorted(c.detectMultiScale(grey, scaleFactor=1.05, minNeighbors=0).tolist()) for c in (cv2_cascade(xml), cv2.CascadeClassifier(bundled)))
+check("and finds the same as when OpenCV opens it", len(theirs) > 0 and ours == theirs, (len(ours), len(theirs)))
 
 # --- Adjust on photos that cannot be opened -----------------------------------
 import main as mainmod

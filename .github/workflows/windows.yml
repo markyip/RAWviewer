@@ -43,6 +43,9 @@ jobs:
       - name: Share to AI agent (server and launching; no assistant is started)
         shell: bash
         run: pixi run python testplan/auto/t_ai_share_connection.py
+      - name: Folders and user names in other alphabets
+        shell: bash
+        run: pixi run python testplan/auto/t_folder_names.py
       - name: AI edit of a whole folder (no assistant is started)
         shell: bash
         run: pixi run python testplan/auto/t_ai_folder_edit.py

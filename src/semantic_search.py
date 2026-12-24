@@ -680,6 +680,8 @@ def _yunet_detect_faces_bgr(img_bgr) -> int:
     import cv2
     import logging
 
+    from common_image_loader import cv2_onnx_model
+
     model_path = _yunet_model_path()
     h, w = img_bgr.shape[:2]
     with _YUNET_INFER_LOCK:
@@ -688,9 +690,9 @@ def _yunet_detect_faces_bgr(img_bgr) -> int:
             logger = logging.getLogger(__name__)
             logger.info("[VISION] Initializing OpenCV YuNet (singleton)...")
             try:
-                _YUNET_SINGLETON = cv2.FaceDetectorYN.create(
-                    model=model_path,
-                    config="",
+                _YUNET_SINGLETON = cv2_onnx_model(
+                    cv2.FaceDetectorYN,
+                    model_path,
                     input_size=(w, h),
                     score_threshold=0.85,
                     nms_threshold=0.3,
@@ -699,9 +701,9 @@ def _yunet_detect_faces_bgr(img_bgr) -> int:
                     target_id=target_id,
                 )
             except Exception:
-                _YUNET_SINGLETON = cv2.FaceDetectorYN.create(
-                    model=model_path,
-                    config="",
+                _YUNET_SINGLETON = cv2_onnx_model(
+                    cv2.FaceDetectorYN,
+                    model_path,
                     input_size=(w, h),
                     score_threshold=0.85,
                     nms_threshold=0.3,

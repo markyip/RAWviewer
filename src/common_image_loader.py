@@ -45,6 +45,28 @@ def cv2_imwrite(path: str, image) -> bool:
         data.tofile(path)
     return bool(ok)
 
+
+def cv2_onnx_model(factory, path: str, *args, **kwargs):
+    """``factory.create(path, "", ...)`` for OpenCV's face models, given the file's
+    content: with a user name in another alphabet, OpenCV on Windows cannot open the
+    path. The same way everywhere, so that every platform tests it."""
+    import numpy as np
+
+    data = np.fromfile(path, dtype=np.uint8)
+    return factory.create("onnx", data, np.empty(0, dtype=np.uint8), *args, **kwargs)
+
+
+def cv2_cascade(path: str):
+    """``cv2.CascadeClassifier(path)``, read here for the same reason."""
+    import cv2
+
+    with open(path, encoding="utf-8") as fh:
+        store = cv2.FileStorage(fh.read(), cv2.FILE_STORAGE_READ | cv2.FILE_STORAGE_MEMORY)
+    cascade = cv2.CascadeClassifier()
+    cascade.read(store.getFirstTopLevelNode())
+    store.release()
+    return cascade
+
 # One-shot per-volume read-speed probe cache: {volume_root: mbps_or_-1.0}.
 # Populated lazily by probe_volume_speed() so we only measure each mount once.
 _volume_speed_cache: Dict[str, float] = {}

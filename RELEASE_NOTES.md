@@ -54,6 +54,7 @@
 - Mac menus show again in Traditional Chinese and Japanese.
 - Purple highlights on Sony water sparkles are neutral, and pins on the map open their photos in the gallery.
 - **Uninstalling** removes only RAWviewer's own files and asks before deleting your looks, presets and settings. Windows used to delete the whole install folder. Setup now makes a `RAWviewer` folder inside the one you choose.
+- **Windows:** faces are found and recognised when your Windows user name has non-English letters.
 - **Clear Cache** keeps names given to people and the export signature picture.
 - RAW photos edited outside the Adjust panel no longer turn too dark in the gallery, and AI assistants now see them as bright as you do. A "Loading Image…" message no longer sticks over the gallery after such an edit.
 

@@ -111,7 +111,9 @@ def _get_sface_recognizer():
                 and os.path.isfile(path)
                 and os.path.getsize(path) > 1024 * 100
             ):
-                _SFACE_REC = cv2.FaceRecognizerSF.create(path, "")
+                from common_image_loader import cv2_onnx_model
+
+                _SFACE_REC = cv2_onnx_model(cv2.FaceRecognizerSF, path)
         except Exception as exc:
             logger.debug("[PEOPLE] SFace init skipped: %s", exc)
             _SFACE_REC = None
@@ -128,7 +130,9 @@ def _get_haar_cascade():
         try:
             xml = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
             if os.path.isfile(xml):
-                c = cv2.CascadeClassifier(xml)
+                from common_image_loader import cv2_cascade
+
+                c = cv2_cascade(xml)
                 if not c.empty():
                     _HAAR_CASCADE = c
         except Exception:
@@ -229,7 +233,9 @@ def detect_faces_in_rgb(
 
         model_path = _yunet_model_path()
         if model_path and os.path.isfile(model_path) and hasattr(cv2, "FaceDetectorYN"):
-            det = cv2.FaceDetectorYN.create(model_path, "", (dw, dh), 0.6, 0.3, 50)
+            from common_image_loader import cv2_onnx_model
+
+            det = cv2_onnx_model(cv2.FaceDetectorYN, model_path, (dw, dh), 0.6, 0.3, 50)
             bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
             _ok, faces = det.detect(bgr)
             if faces is not None and len(faces) > 0:

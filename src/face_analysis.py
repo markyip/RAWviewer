@@ -530,7 +530,9 @@ def _detect_with_opencv_fallback(
                 cv2.resize(rgb_u8, (sw, sh), interpolation=cv2.INTER_AREA),
                 cv2.COLOR_RGB2BGR,
             )
-            det = cv2.FaceDetectorYN.create(model_path, "", (sw, sh), 0.72, 0.3, 50)
+            from common_image_loader import cv2_onnx_model
+
+            det = cv2_onnx_model(cv2.FaceDetectorYN, model_path, (sw, sh), 0.72, 0.3, 50)
             _, faces = det.detect(small_bgr)
             if faces is not None:
                 for row in faces:
