@@ -9493,6 +9493,28 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         else:
             self._filmstrip_prefetch_draining = False
 
+    def _show_loading_if_blank(self) -> None:
+        """Say that a photo is loading while the single view shows nothing at all.
+
+        Not while the previous photo is still up: a message flashing at every
+        step through a folder is worse than none.
+        """
+        overlay = getattr(self, "loading_overlay", None)
+        if (
+            overlay is None
+            or getattr(self, "view_mode", "single") != "single"
+            or not getattr(self, "current_file_path", None)
+        ):
+            return
+        gv = getattr(self, "gpu_view", None)
+        if self._uses_gpu_single_view() and gv is not None:
+            width, height = gv.image_size()
+            blank = width <= 1 or height <= 1
+        else:
+            blank = not self._single_view_pixels_on_screen()
+        if blank:
+            overlay.show_loading("Loading Image...")
+
     def _hide_all_loading_indicators(self):
         """Helper to hide all loading indicators across modes"""
         # Always clear gallery toast if the widget exists — view_mode may have
@@ -22763,6 +22785,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         logger = logging.getLogger(__name__)
         if self._raw_recovery_preview_active():
             return True
+        if getattr(self, "_painting_cached_full", False):
+            return True
         if not self._needs_full_resolution_upgrade():
             return True
         fp = getattr(self, "current_file_path", None)
@@ -22794,7 +22818,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             "[ZOOM] Upgrading to cached full resolution before 100%% zoom (%s)",
             os.path.basename(fp),
         )
-        self.display_numpy_image(cached_full)
+        # The view reports a zoom change while it paints, before current_pixmap
+        # is the full one. Without this the report starts the same paint again.
+        self._painting_cached_full = True
+        try:
+            self.display_numpy_image(cached_full)
+        finally:
+            self._painting_cached_full = False
         self._is_half_size_displayed = False
         self._smooth_zoom_full_request_sent = False
         if old_size is not None and self.current_pixmap is not None and getattr(self, "zoom_center_point", None) is not None:
@@ -26297,6 +26327,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             apply_lens_correction=lens_correction_on,
         )
         _get_bg_thread_pool().start(worker)
+        self._show_loading_if_blank()
 
     def _on_adjust_edit_base_ready(self, file_path: str, base, has_lens_profile: bool, lens_profile_name: str) -> None:
         norm = _norm_path(file_path)
@@ -26341,7 +26372,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     f"Skipped {os.path.basename(file_path)} (not editable)", 3000
                 )
             # No render will follow for this file, so nothing else would ever
-            # dismiss an "applying saved edit" overlay raised for it.
+            # dismiss the loading messages raised for it.
+            if getattr(self, "loading_overlay", None) is not None:
+                self.loading_overlay.hide_loading()
             if norm == getattr(self, "_adjust_loading_edit_norm", None):
                 self._set_edit_loading_overlay(None)
             # (norm already matches current_file_path -- checked above.)
@@ -30981,8 +31014,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             ):
                 self._set_edit_loading_overlay(None)
         # Opening the editor cancels the normal load, so this render is what
-        # put the photo on screen and nothing else would dismiss its message.
-        if array is not None and getattr(self, "loading_overlay", None) is not None:
+        # put the photo on screen (or failed to) and nothing else would dismiss
+        # its message.
+        if getattr(self, "loading_overlay", None) is not None:
             self.loading_overlay.hide_loading()
         if getattr(self, "_adjust_preview_dirty", False):
             self._apply_adjust_panel_preview(full_quality=dirty_full_quality)
@@ -46442,6 +46476,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 sort_time,
             )
             self._hide_all_loading_indicators()
+            self._show_loading_if_blank()  # The first photo may still be decoding.
             self.save_session_state()
             self._maybe_resume_semantic_indexing()
         except Exception as e:

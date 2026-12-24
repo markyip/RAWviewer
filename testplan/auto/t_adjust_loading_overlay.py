@@ -75,6 +75,23 @@ def main() -> int:
     m2._begin_adjust_editing_session("")
     check("empty file_path leaves overlay untouched (early return)", m2.loading_overlay.hide_calls == 0)
 
+    # Another folder with Adjust open: nothing is on screen until the first photo
+    # is decoded, so say that it is loading. Over a visible photo, stay quiet.
+    def blank_case(size, **over):
+        m = make_mock()
+        m.view_mode, m.current_file_path = "single", "/tmp/a.CR3"
+        m._uses_gpu_single_view = lambda: True
+        m.gpu_view = type("G", (), {"image_size": lambda self: size})()
+        for key, value in over.items():
+            setattr(m, key, value)
+        mainmod.RAWImageViewer._show_loading_if_blank(m)
+        return m.loading_overlay.visible
+
+    check("empty view: message shown", blank_case((0, 0)))
+    check("photo on screen: no message", not blank_case((6000, 4000)))
+    check("gallery: no message", not blank_case((0, 0), view_mode="gallery"))
+    check("no photo open: no message", not blank_case((0, 0), current_file_path=None))
+
     # A photo with saved edits can have both overlays up at once. They share a
     # place and are translucent, so only one of them may draw.
     from PyQt6.QtWidgets import QWidget

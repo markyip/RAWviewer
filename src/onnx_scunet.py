@@ -35,6 +35,14 @@ def _sha256_of_file(path: str) -> str:
 
 
 def _models_dir() -> str:
+    """Folder of the AI models the app downloads.
+
+    The packaged Mac app keeps them with the search models in the user's
+    folder. Inside the app they would go with every update, and could not be
+    saved at all when it runs from its disk image.
+    """
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        return os.path.join(os.path.expanduser("~"), ".rawviewer_cache", "models")
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
 

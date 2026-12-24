@@ -49,6 +49,20 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{server.server_port}/"
 digest = hashlib.sha256(MODEL).hexdigest()
 
+# The packaged Mac app must not keep them inside itself: an update would delete them.
+import people_clustering
+import raw_ai_masks
+
+was = sys.platform
+sys.frozen, sys.platform = True, "darwin"
+home = os.path.join(os.path.expanduser("~"), ".rawviewer_cache", "models")
+folders = [dn.scunet_model_path(), up.realesrgan_model_path(), raw_ai_masks.model_path("sky"), people_clustering._sface_model_path()]
+check("Mac app: models live in the user's folder", {os.path.dirname(p) for p in folders} == {home})
+sys.platform = "win32"
+check("Windows: models stay in the install folder", os.path.abspath(dn._models_dir()) == os.path.abspath(os.path.join(ROOT, "models")))
+del sys.frozen
+sys.platform = was
+
 with tempfile.TemporaryDirectory() as tmp:
     models = os.path.join(tmp, "models")  # Setup no longer creates this folder.
     dn._models_dir = lambda: models

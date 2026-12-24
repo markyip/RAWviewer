@@ -1704,6 +1704,12 @@ class GpuImageView(QGraphicsView):
         """Align ``_fit_mode`` with the live transform (fixes stale-flag toggle bugs)."""
         if not self._has_pixmap:
             return
+        # Coming back from the gallery, the view is painted before it has been
+        # laid out. Nothing can be fitted into no space, so the scale stays 1.0,
+        # which is not the user zooming to 100%. resizeEvent fits it next.
+        viewport = self.viewport()
+        if min(viewport.width(), viewport.height()) < 16:
+            return
         if self.is_at_fit_scale() and not getattr(self, "_zoom_intent_100", False):
             self._fit_mode = True
         elif self.current_scale() >= 1.0 - 1e-4:

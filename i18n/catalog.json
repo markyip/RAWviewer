@@ -9324,6 +9324,24 @@
       "ja": "RAW写真の処理エラー：{0}",
       "ref": "message"
     },
+    "msg.export_decoding": {
+      "en": "Decoding…",
+      "zh_TW": "正在解碼…",
+      "ja": "デコード中…",
+      "ref": "message"
+    },
+    "msg.export_encoding": {
+      "en": "Encoding…",
+      "zh_TW": "正在編碼…",
+      "ja": "エンコード中…",
+      "ref": "message"
+    },
+    "msg.export_denoising": {
+      "en": "Denoising…",
+      "zh_TW": "正在降噪…",
+      "ja": "ノイズを低減中…",
+      "ref": "message"
+    },
     "msg.b171": {
       "en": "Encoding {0}…",
       "zh_TW": "正在編碼 {0}…",
