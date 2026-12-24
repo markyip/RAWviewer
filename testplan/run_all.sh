@@ -74,6 +74,7 @@ run "gallery closes editor" testplan/auto/t_gallery_closes_editor.py
 run "gallery hover prefetch" testplan/auto/t_gallery_hover_prefetch.py
 run "editor skip unsupported" testplan/auto/t_editor_skip_unsupported.py
 run "adjust loading overlay" testplan/auto/t_adjust_loading_overlay.py
+run "gallery return keeps fit" testplan/auto/t_gallery_return_keeps_fit.py
 run "full decode slot leak" testplan/auto/t_full_decode_slot_leak.py
 run "AI models on demand" testplan/auto/t_ai_models_on_demand.py
 run "Windows installer" testplan/auto/t_windows_installer.py
@@ -173,6 +174,7 @@ run "Rust edit kernels parity & stage cache" testplan/auto/t_rust_edit_kernels.p
 run "Gallery navigation & queue scheduling" testplan/auto/t_gallery_navigation_improvements.py
 run "Gallery zoom steps" testplan/auto/t_gallery_zoom_steps.py testplan/auto/t_gallery_zoom.py
 run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_pixels.py
+run "Rust kernel setup race" testplan/auto/t_rust_kernel_setup_race.py
 run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
 run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py
 run "build refuses a missing or outdated Rust core" testplan/auto/t_build_rust_core.py

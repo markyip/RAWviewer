@@ -9500,20 +9500,31 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         step through a folder is worse than none.
         """
         overlay = getattr(self, "loading_overlay", None)
-        if (
-            overlay is None
-            or getattr(self, "view_mode", "single") != "single"
-            or not getattr(self, "current_file_path", None)
+        if overlay is not None and self._single_view_waits_for_photo():
+            overlay.show_loading("Loading Image...")
+
+    def _hide_loading_unless_blank(self) -> None:
+        """Hide the loading message, but not while there is no photo to see yet.
+
+        Results that never reach the screen (another file's, or a preview too
+        small to show) also end up here. The photo itself hides the message
+        when it is painted.
+        """
+        overlay = getattr(self, "loading_overlay", None)
+        if overlay is not None and not self._single_view_waits_for_photo():
+            overlay.hide_loading()
+
+    def _single_view_waits_for_photo(self) -> bool:
+        """A photo is open in the single view, but nothing at all is on screen."""
+        if getattr(self, "view_mode", "single") != "single" or not getattr(
+            self, "current_file_path", None
         ):
-            return
+            return False
         gv = getattr(self, "gpu_view", None)
         if self._uses_gpu_single_view() and gv is not None:
             width, height = gv.image_size()
-            blank = width <= 1 or height <= 1
-        else:
-            blank = not self._single_view_pixels_on_screen()
-        if blank:
-            overlay.show_loading("Loading Image...")
+            return width <= 1 or height <= 1
+        return not self._single_view_pixels_on_screen()
 
     def _hide_all_loading_indicators(self):
         """Helper to hide all loading indicators across modes"""
@@ -9548,8 +9559,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._manager_displayed_max_dim = max(
                 getattr(self, "_manager_displayed_max_dim", 0), max_dim
             )
-            if hasattr(self, "loading_overlay"):
-                self.loading_overlay.hide_loading()
+            self._hide_loading_unless_blank()
             self.status_bar.showMessage(
                 f"Low-res preview ({max_dim}px) — loading higher quality…"
             )
@@ -9837,9 +9847,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         if getattr(self, "view_mode", "single") != "single":
             return
-        if hasattr(self, 'loading_overlay'):
-            self.loading_overlay.hide_loading()
-            
+        self._hide_loading_unless_blank()
+
         import logging
         logger = logging.getLogger(__name__)
         
@@ -9852,6 +9861,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         
         if image is None:
             logger.error(f"[MANAGER] image is None in on_manager_image_ready for {file_path}")
+            if hasattr(self, "loading_overlay"):
+                self.loading_overlay.hide_loading()
             return
 
         if self._should_hold_full_until_preview_paint(file_path):
@@ -9875,6 +9886,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             channels = 3 # Assume RGB
         else:
             logger.error(f"[MANAGER] Invalid image object type: {type(image)}")
+            if hasattr(self, "loading_overlay"):
+                self.loading_overlay.hide_loading()
             return
 
         max_dim = max(height, width)
@@ -10304,9 +10317,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def on_manager_error(self, file_path: str, error_message: str):
         """處理 ImageLoadManager 的錯誤信號"""
-        if hasattr(self, 'loading_overlay'):
-            self.loading_overlay.hide_loading()
-            
+        self._hide_loading_unless_blank()
+
         import logging
         logger = logging.getLogger(__name__)
 
@@ -10330,6 +10342,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if _norm_path(file_path) != _norm_path(getattr(self, "current_file_path", None)):
             logger.debug(f"[MANAGER] Error for different file: {os.path.basename(file_path)}")
             return
+        if hasattr(self, "loading_overlay"):
+            self.loading_overlay.hide_loading()
         
         logger.error(f"[MANAGER] Error loading {os.path.basename(file_path)}: {error_message}")
         if "too many open files" in (error_message or "").lower():
@@ -38094,6 +38108,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             prev_displayed_path = getattr(self, "_displayed_content_path", None)
             self.current_pixmap = pixmap
             self._displayed_content_path = cur_path
+            if getattr(self, "loading_overlay", None) is not None:
+                self.loading_overlay.hide_loading()
             if getattr(self, "_focus_subject_outline_active", False):
                 self._focus_subject_rect_image = None
                 self._focus_rect_source = None
@@ -39459,6 +39475,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """Called when a single-view image or preview is successfully painted on screen.
         Triggers deferred background indexing prep.
         """
+        self._hide_loading_unless_blank()
         try:
             import logging
             logger = logging.getLogger(__name__)

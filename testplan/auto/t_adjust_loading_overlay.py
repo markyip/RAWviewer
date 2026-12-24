@@ -84,6 +84,7 @@ def main() -> int:
         m.gpu_view = type("G", (), {"image_size": lambda self: size})()
         for key, value in over.items():
             setattr(m, key, value)
+        m._single_view_waits_for_photo = mainmod.RAWImageViewer._single_view_waits_for_photo.__get__(m)
         mainmod.RAWImageViewer._show_loading_if_blank(m)
         return m.loading_overlay.visible
 
@@ -91,6 +92,36 @@ def main() -> int:
     check("photo on screen: no message", not blank_case((6000, 4000)))
     check("gallery: no message", not blank_case((0, 0), view_mode="gallery"))
     check("no photo open: no message", not blank_case((0, 0), current_file_path=None))
+
+    # Until that photo is painted, results that never reach the screen must not
+    # take the message away: the view would be blank with nothing said.
+    def message_after(size, event, **over):
+        m = make_mock()
+        m.view_mode, m.current_file_path = "single", "/tmp/a.CR3"
+        m._uses_gpu_single_view = lambda: True
+        m.gpu_view = type("G", (), {"image_size": lambda self: size})()
+        m._adjust_panel_blocks_display_refresh = lambda: False
+        for name in ("_single_view_waits_for_photo", "_hide_loading_unless_blank",
+                     "on_manager_image_ready", "on_manager_error"):
+            setattr(m, name, getattr(mainmod.RAWImageViewer, name).__get__(m))
+        for key, value in over.items():
+            setattr(m, key, value)
+        m.loading_overlay.show_loading("Loading Image...")
+        try:
+            event(m)
+        except AttributeError as exc:  # The stand-in stops where the real loading goes on.
+            print(f"      (stopped at: {exc})")
+        return m.loading_overlay.visible
+
+    other_photo = lambda m: m.on_manager_image_ready("/tmp/b.CR3", object())  # noqa: E731
+    check("another photo's result keeps the message", message_after((0, 0), other_photo))
+    check("another photo's error keeps the message",
+          message_after((0, 0), lambda m: m.on_manager_error("/tmp/b.CR3", "bad file")))
+    check("over a visible photo it still goes", not message_after((6000, 4000), other_photo))
+    check("this photo's error dismisses it",
+          not message_after((0, 0), lambda m: m.on_manager_error("/tmp/a.CR3", "bad file")))
+    check("an empty result dismisses it",
+          not message_after((0, 0), lambda m: m.on_manager_image_ready("/tmp/a.CR3", None)))
 
     # A photo with saved edits can have both overlays up at once. They share a
     # place and are translucent, so only one of them may draw.

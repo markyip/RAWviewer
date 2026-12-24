@@ -56,21 +56,27 @@ _SIGS = {
 }
 
 _lock = threading.Lock()
-_configured: set = set()
+_ready: dict = {}  # name -> function with its signature set
 
 
 def _fn(name: str):
     lib = get_rust_core()
     if lib is None:
         return None
-    fn = getattr(lib, name, None)
-    if fn is None:
-        return None
-    if name not in _configured:
-        with _lock:
-            fn.argtypes = _SIGS[name]
-            fn.restype = ctypes.c_int32
-            _configured.add(name)
+    fn = _ready.get(name)
+    if fn is not None:
+        return fn
+    # Look the function up inside the lock and hand out only this one. ctypes
+    # makes a new object for every first lookup, so two threads could each get
+    # their own, and the one kept for later calls had no signature.
+    with _lock:
+        fn = _ready.get(name)
+        if fn is None:
+            fn = getattr(lib, name, None)
+            if fn is not None:
+                fn.argtypes = _SIGS[name]
+                fn.restype = ctypes.c_int32
+                _ready[name] = fn
     return fn
 
 
