@@ -25765,10 +25765,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         heal_serial = ""
         has_edit = False
         try:
-            from raw_adjustments import is_default_adjustments, load_adjustments_for_file
+            from raw_adjustments import (
+                is_default_adjustments,
+                load_adjustments_for_file,
+                sidecar_unreadable,
+            )
             from raw_dodge_burn import MASK_KEY
             from raw_spot_heal import MASK_KEY as HEAL_MASK_KEY
 
+            # The sliders then show defaults, not this photo's edit.
+            self._adjust_unread_norm = norm if sidecar_unreadable(path) else None
             # XML parse only -- cheap. The mask blobs (base64 + PNG, at edit
             # base resolution, can be multi-MB) are decoded further below on
             # a worker thread. That decode alone isn't the reason opening an
@@ -31709,9 +31715,27 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         return _clean(a) == _clean(b)
 
+    def _reload_edit_that_was_unreadable(self, path: str) -> bool:
+        """True if the panel shows defaults because the sidecar could not be read when
+        the photo was opened, and it can be now: load it instead of saving over it."""
+        if getattr(self, "_adjust_unread_norm", None) != _norm_path(path):
+            return False
+        from raw_adjustments import resolve_xmp_path, sidecar_has_edits, sidecar_unreadable
+
+        if sidecar_unreadable(path):
+            return False  # damaged: saving keeps a copy of it
+        self._adjust_unread_norm = None
+        if not sidecar_has_edits(resolve_xmp_path(path)):
+            return False
+        self._reload_externally_edited_photo(path, is_current=True)
+        self._show_status("Your earlier edit has just loaded. Please try that again.", 6000)
+        return True
+
     def _on_adjust_panel_editing_finished(self, adj: dict) -> None:
         path = getattr(self, "current_file_path", None)
         if not path:
+            return
+        if self._reload_edit_that_was_unreadable(path):
             return
         # The drag/click gesture just settled -- snap the preview to full
         # quality (undoes the fast/downsampled base used while it was still
@@ -33654,6 +33678,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 os.path.basename(path),
             )
             return
+        if self._reload_edit_that_was_unreadable(path):
+            return
         logger.info(
             "[EXPORT] Requested format=%s for %s (ai_denoise=%s, ai_upscale=%s)",
             export_format, os.path.basename(path), use_ai_denoise, use_ai_upscale,
@@ -35342,15 +35368,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """Show the panel banner when a saved profile is auto-applied to this file.
 
         Mirrors load_adjustments_for_file's own condition: the profile is
-        only applied when the image has no XMP sidecar, so a file the user has
+        only applied when the photo has no saved edits, so a file the user has
         already edited must not claim a profile is in effect.
         """
         try:
             from color_calibration import describe_camera_profile
-            from raw_adjustments import resolve_xmp_path
+            from raw_adjustments import resolve_xmp_path, sidecar_has_edits
 
-            xmp = resolve_xmp_path(path)
-            if xmp and os.path.isfile(xmp):
+            if sidecar_has_edits(resolve_xmp_path(path)):
                 panel.set_camera_profile_active("")
                 return
             make, model, iso_val = self._camera_identity_for_file(path)

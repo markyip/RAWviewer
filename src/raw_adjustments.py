@@ -12,6 +12,8 @@ from rawpy_gil import rawpy_imread_warm
 import tempfile
 import time
 import threading
+import unicodedata
+import zlib
 from contextlib import contextmanager
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
@@ -34,17 +36,76 @@ logger = logging.getLogger(__name__)
 # hold a reference to it would defeat the whole point -- a second thread
 # creating a fresh Lock for the same path after eviction would no longer be
 # synchronized with the first.
-_xmp_write_locks: Dict[str, threading.Lock] = {}
+_xmp_write_locks: Dict[str, "_SidecarLock"] = {}
 _xmp_write_locks_guard = threading.Lock()
 
+# The AI editing server is a program of its own, so a lock in this one is not enough.
+_LOCK_SLOTS = 64
+_LOCK_WAIT_SECONDS = 5.0
 
-def _xmp_write_lock(xmp_path: str) -> threading.Lock:
-    key = os.path.normcase(os.path.abspath(xmp_path)) if xmp_path else ""
+
+def _open_lock_file(slot: int):
+    """Wait for and take lock file ``slot``; None if it cannot be had (then go on without)."""
+    fh = None
+    try:
+        folder = os.path.join(os.path.expanduser("~"), ".rawviewer", "locks")
+        os.makedirs(folder, exist_ok=True)
+        fh = open(os.path.join(folder, f"{slot:02d}.lock"), "ab")
+        deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fh
+            except OSError:
+                if time.monotonic() >= deadline:
+                    logger.warning("Sidecar lock %02d is still taken; going on without it", slot)
+                    break
+                time.sleep(0.003)
+    except OSError as exc:
+        logger.debug("No sidecar lock file: %s", exc)
+    if fh is not None:
+        fh.close()
+    return None
+
+
+class _SidecarLock:
+    """One sidecar's lock, across threads and programs. The holder may take it again."""
+
+    def __init__(self, key: str) -> None:
+        self._slot = zlib.crc32(unicodedata.normalize("NFC", key).casefold().encode("utf-8", "replace")) % _LOCK_SLOTS
+        self._threads = threading.RLock()
+        self._depth = 0
+        self._file = None
+
+    def __enter__(self):
+        self._threads.acquire()
+        self._depth += 1
+        if self._depth == 1:
+            self._file = _open_lock_file(self._slot)
+        return self
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        if self._depth == 0 and self._file is not None:
+            self._file.close()  # lets go of the lock, as does the program ending
+            self._file = None
+        self._threads.release()
+
+
+def _xmp_write_lock(xmp_path: str) -> _SidecarLock:
+    key = os.path.normcase(os.path.realpath(xmp_path)) if xmp_path else ""
     with _xmp_write_locks_guard:
         lock = _xmp_write_locks.get(key)
         if lock is None:
-            lock = threading.Lock()
-            _xmp_write_locks[key] = lock
+            lock = _xmp_write_locks[key] = _SidecarLock(key)
         return lock
 
 
@@ -635,9 +696,10 @@ def _parse_rating_value(raw: object) -> int:
         return 0
 
 
-_XMP_ROOT_CACHE: "OrderedDict[str, tuple[tuple[int, int], object]]" = OrderedDict()
+_XMP_ROOT_CACHE: "OrderedDict[str, tuple[tuple[int, int, int], object]]" = OrderedDict()
 _XMP_ROOT_CACHE_MAX = 8
 _XMP_ROOT_CACHE_LOCK = threading.Lock()
+_XMP_ROOT_CACHE_GEN = 0  # counts writes, so a read overtaken by one is not kept
 
 
 _OLD_CRS_FLAG = "rawviewer-old-crs"  # on a cached (never written) root only
@@ -707,8 +769,22 @@ def _normalize_crs_namespace(root) -> bool:
     return True
 
 
+def forget_cached_sidecar(xmp_path: str) -> None:
+    """Drop the parsed copy of a sidecar that was just written.
+
+    Its time and size are not enough to notice: memory cards (FAT32) count time in
+    steps of two seconds, and +0.50 is as long as +0.60.
+    """
+    global _XMP_ROOT_CACHE_GEN
+    wanted = os.path.normcase(os.path.abspath(xmp_path))
+    with _XMP_ROOT_CACHE_LOCK:
+        _XMP_ROOT_CACHE_GEN += 1
+        for key in [k for k in _XMP_ROOT_CACHE if os.path.normcase(os.path.abspath(k)) == wanted]:
+            del _XMP_ROOT_CACHE[key]
+
+
 def _cached_xmp_root(xmp_path: str):
-    """Parsed root element for a sidecar, memoised on (mtime_ns, size).
+    """Parsed root element for a sidecar, memoised on (mtime_ns, size, file id).
 
     A single ``load_adjustments_for_file`` calls ~11 different parse helpers,
     each of which used to re-read and re-parse the whole sidecar.  On a mask-
@@ -721,11 +797,12 @@ def _cached_xmp_root(xmp_path: str):
     """
     if not xmp_path:
         return None
+    generation = _XMP_ROOT_CACHE_GEN
     try:
         st = os.stat(xmp_path)
     except OSError:
         return None
-    sig = (st.st_mtime_ns, st.st_size)
+    sig = (st.st_mtime_ns, st.st_size, st.st_ino)
     with _XMP_ROOT_CACHE_LOCK:
         hit = _XMP_ROOT_CACHE.get(xmp_path)
         if hit is not None and hit[0] == sig:
@@ -738,6 +815,8 @@ def _cached_xmp_root(xmp_path: str):
     except Exception:
         return None
     with _XMP_ROOT_CACHE_LOCK:
+        if generation != _XMP_ROOT_CACHE_GEN:
+            return root
         _XMP_ROOT_CACHE[xmp_path] = (sig, root)
         _XMP_ROOT_CACHE.move_to_end(xmp_path)
         while len(_XMP_ROOT_CACHE) > _XMP_ROOT_CACHE_MAX:
@@ -1464,6 +1543,51 @@ def _warn_if_profile_decode_stale(prof, make, model, iso_val, image_path) -> Non
         pass
 
 
+# Sidecars found damaged, as they were then: not waited for again until they change.
+_DAMAGED_SIDECARS: Dict[str, tuple] = {}
+
+
+def _sidecar_unreadable(xmp_path: str) -> bool:
+    """Whether the sidecar exists but cannot be read, after giving a program that
+    is half way through saving it a moment to finish."""
+    if not xmp_path or _cached_xmp_root(xmp_path) is not None:
+        return False
+    for wait in (0.05, 0.1, None):
+        try:
+            st = os.stat(xmp_path)
+        except OSError:
+            return False
+        sig = (st.st_mtime_ns, st.st_size)
+        if _DAMAGED_SIDECARS.get(xmp_path) == sig:
+            return True
+        if wait is None:
+            _DAMAGED_SIDECARS[xmp_path] = sig
+            return True
+        time.sleep(wait)
+        if _cached_xmp_root(xmp_path) is not None:
+            _DAMAGED_SIDECARS.pop(xmp_path, None)
+            return False
+    return True
+
+
+def sidecar_unreadable(image_path: str) -> bool:
+    """Whether ``image_path`` has a sidecar whose edits cannot be read right now.
+    What was loaded for it are defaults, and must not be saved over the real edit."""
+    return _sidecar_unreadable(resolve_xmp_path(image_path))
+
+
+def sidecar_has_edits(xmp_path: str) -> bool:
+    """Whether the sidecar holds develop settings, not just stars, labels, keywords
+    or saved versions. One that cannot be read counts: there may be an edit in it."""
+    if not xmp_path or not os.path.isfile(xmp_path):
+        return False
+    return (
+        _sidecar_unreadable(xmp_path)
+        or bool(parse_xmp_adjustments(xmp_path))
+        or not is_default_adjustments_for_sidecar(load_adjustments_from_xmp(xmp_path))
+    )
+
+
 def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
     adj = dict(DEFAULT_ADJUSTMENTS)
     as_shot = read_as_shot_temperature(image_path)
@@ -1471,6 +1595,7 @@ def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
     xmp_path = resolve_xmp_path(image_path)
     has_xmp_temp = False
     if xmp_path and os.path.isfile(xmp_path):
+        _sidecar_unreadable(xmp_path)  # waits for one that is being written
         # Only crs:Temperature present in the file counts — defaults from
         # load_adjustments_from_xmp must not fake an authored WB.
         has_xmp_temp = "Temperature" in parse_xmp_adjustments(xmp_path)
@@ -1495,7 +1620,7 @@ def load_adjustments_for_file(image_path: str) -> Dict[str, float]:
             adj["CameraMatch"] = 0.0
     if not has_xmp_temp:
         adj["Temperature"] = as_shot
-    if not (xmp_path and os.path.isfile(xmp_path)):
+    if not sidecar_has_edits(xmp_path):
         try:
             from color_calibration import camera_identity_for_file, get_camera_profile
 
@@ -1875,7 +2000,9 @@ def parse_xmp_adjustments(xmp_path: str) -> dict[str, float]:
                             continue
                     elif want_prefix != 'crs':
                         continue
-                    if child.text and child.text.strip():
+                    # Painted masks are megabytes of text; just failing to read one
+                    # as a number took 10 ms, several times per photo.
+                    if child.text and len(child.text) <= 256 and child.text.strip():
                         if want_prefix == 'rv':
                             strings[local_key] = child.text.strip()
                         else:
@@ -2109,6 +2236,7 @@ def _replace_with_retry(src: str, dst: str, attempts: int = 8) -> None:
     for i in range(attempts):
         try:
             os.replace(src, dst)
+            forget_cached_sidecar(dst)
             return
         except PermissionError:
             if os.name != "nt" or i == attempts - 1:

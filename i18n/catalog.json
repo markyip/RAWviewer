@@ -5668,6 +5668,12 @@
       "ja": "外部で変更されたXMPを読み込み直しました",
       "ref": "message"
     },
+    "msg.122b": {
+      "en": "Your earlier edit has just loaded. Please try that again.",
+      "zh_TW": "先前的編修剛剛載入，請再試一次。",
+      "ja": "以前の編集を読み込みました。もう一度お試しください。",
+      "ref": "message"
+    },
     "msg.123": {
       "en": "Recovery look on — Shadows/Highlights readouts updated; tweak Exposure / Sat / HSL from here",
       "zh_TW": "復原外觀已開啟 — 陰影／高光數值已更新，可由此微調曝光／飽和度／HSL",

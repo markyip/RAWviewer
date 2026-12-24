@@ -77,10 +77,11 @@ def has_active_xmp_edits(path: str) -> bool:
             is_default_adjustments,
             load_adjustments_for_file,
             resolve_xmp_path,
+            sidecar_has_edits,
         )
 
         xmp_path = resolve_xmp_path(path)
-        if not xmp_path or not os.path.isfile(xmp_path):
+        if not sidecar_has_edits(xmp_path):
             return False
         adj = load_adjustments_for_file(path)
         return not is_default_adjustments(adj)

@@ -42,6 +42,9 @@ def _replace(path: str, data: bytes) -> None:
     with open(tmp, "wb") as fh:
         fh.write(data)
     os.replace(tmp, path)
+    from raw_adjustments import forget_cached_sidecar
+
+    forget_cached_sidecar(path)
 
 
 class EditRun:
@@ -96,10 +99,16 @@ class EditRun:
     @contextlib.contextmanager
     def writing(self, photo: str):
         """Wrap a sidecar write. If the copy cannot be made, nothing is written."""
-        from raw_adjustments import resolve_xmp_path
+        from raw_adjustments import _xmp_write_lock, resolve_xmp_path
 
-        self._load()
         sidecar = os.path.abspath(resolve_xmp_path(photo))
+        # Held throughout, or a star given meanwhile would count as the assistant's.
+        with _xmp_write_lock(sidecar), self._recorded(photo, sidecar):
+            yield
+
+    @contextlib.contextmanager
+    def _recorded(self, photo: str, sidecar: str):
+        self._load()
         digest = _digest(sidecar)
         entry = self.sidecars.get(sidecar)
         if entry is None:
@@ -117,6 +126,8 @@ class EditRun:
 
     def undo(self, photos: Optional[Iterable[str]] = None) -> dict:
         """Put sidecars back. Returns photos ``restored``, ``kept`` (changed since) and ``failed``."""
+        from raw_adjustments import _xmp_write_lock
+
         wanted = None if photos is None else {os.path.normcase(os.path.realpath(p)) for p in photos}
         out: dict = {"restored": [], "kept": [], "failed": []}
         self._load()
@@ -125,18 +136,19 @@ class EditRun:
             if wanted is not None and os.path.normcase(os.path.realpath(photo)) not in wanted:
                 continue
             try:
-                now = _digest(sidecar)
-                if now == entry["before"]:
-                    pass
-                elif now != entry["after"]:
-                    out["kept"].append(photo)
-                elif entry["before"]:
-                    with open(os.path.join(self.folder, entry["copy"]), "rb") as fh:
-                        _replace(sidecar, fh.read())
-                    out["restored"].append(photo)
-                else:
-                    os.remove(sidecar)
-                    out["restored"].append(photo)
+                with _xmp_write_lock(sidecar):
+                    now = _digest(sidecar)
+                    if now == entry["before"]:
+                        pass
+                    elif now != entry["after"]:
+                        out["kept"].append(photo)
+                    elif entry["before"]:
+                        with open(os.path.join(self.folder, entry["copy"]), "rb") as fh:
+                            _replace(sidecar, fh.read())
+                        out["restored"].append(photo)
+                    else:
+                        os.remove(sidecar)
+                        out["restored"].append(photo)
             except OSError:
                 out["failed"].append(photo)
                 continue
