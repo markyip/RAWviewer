@@ -26,8 +26,15 @@ class Interest(NamedTuple):
     bottom: float
 
 
+# How far from the middle things still count, as a share of the picture.
+_CENTRE_REACH = 0.28
+
+
 def interest_map(rgb: np.ndarray) -> np.ndarray:
-    """How much each pixel differs from the picture as a whole."""
+    """Where the eye goes: what differs from the rest AND has detail in it.
+
+    A bright sky differs too, but is empty. The middle counts more than the edges.
+    """
     import cv2
 
     img = rgb[..., :3].astype(np.float32)
@@ -36,39 +43,57 @@ def interest_map(rgb: np.ndarray) -> np.ndarray:
     elif rgb.dtype == np.uint16:
         img /= 65535.0
     r, g, b = img[..., 0], img[..., 1], img[..., 2]
-    total = np.zeros(img.shape[:2], np.float32)
+    h, w = img.shape[:2]
+    edge = float(max(h, w))
+
+    def blur(c, sigma):
+        return cv2.GaussianBlur(c, (0, 0), sigma, borderType=cv2.BORDER_REPLICATE)
+
+    differs = np.zeros((h, w), np.float32)
+    detail = np.zeros((h, w), np.float32)
     # Opponent colour, so a red coat on grey rock counts as much as a bright one.
     for c in ((r + g + b) / 3.0, r - g, (r + g) / 2.0 - b):
-        c = cv2.GaussianBlur(c, (0, 0), max(img.shape[:2]) / 48.0,
-                             borderType=cv2.BORDER_REPLICATE)
-        total += (c - c.mean()) ** 2
-    return np.sqrt(total)
+        soft = blur(c, edge / 48.0)
+        differs += (soft - soft.mean()) ** 2
+        detail += np.abs(blur(c, 1.0) - blur(c, edge / 64.0))
+    x = (np.arange(w, dtype=np.float32) + 0.5) / w - 0.5
+    y = (np.arange(h, dtype=np.float32) + 0.5) / h - 0.5
+    middle = np.exp(-(x[None, :] ** 2 + y[:, None] ** 2) / (2 * _CENTRE_REACH ** 2))
+    return np.sqrt(np.sqrt(differs) * blur(detail, edge / 32.0)) * middle
 
 
 def find_interest(weights: np.ndarray) -> Optional[Interest]:
-    """What stands out, or None: an even texture has no subject to place."""
-    top, mean = float(weights.max()), float(weights.mean())
-    if top < 0.04 or mean <= 0:
-        return None
-    over = np.maximum(weights - max(top * 0.5, mean * 1.5), 0.0)
-    count = int(np.count_nonzero(over))
-    if count == 0 or count > 0.35 * weights.size:
+    """The one thing that stands out most, or None in an even texture."""
+    import cv2
+
+    top = float(weights.max())
+    if top < 0.02:
         return None
     h, w = weights.shape
-    cols, rows, total = over.sum(axis=0), over.sum(axis=1), float(over.sum())
+    found = None
+    # Narrows down while what it finds is too much of the picture to be a subject.
+    for share in (0.5, 0.6, 0.7, 0.8):
+        over = np.maximum(weights - top * share, 0.0).astype(np.float64)
+        _, parts = cv2.connectedComponents((over > 0).astype(np.uint8), connectivity=4)
+        sums = np.bincount(parts.ravel(), weights=over.ravel())
+        sums[0] = 0.0
+        over = np.where(parts == int(sums.argmax()), over, 0.0)
+        cols, rows, total = over.sum(axis=0), over.sum(axis=1), float(over.sum())
+        if total <= 0:
+            return found
 
-    def at(a: np.ndarray, share: float) -> int:
-        return min(len(a) - 1, int(np.searchsorted(np.cumsum(a), share * total)))
+        def at(a: np.ndarray, part: float) -> int:
+            return min(len(a) - 1, int(np.searchsorted(np.cumsum(a), part * total)))
 
-    found = Interest(
-        float(((np.arange(w) + 0.5) * cols).sum()) / total / w,
-        float(((np.arange(h) + 0.5) * rows).sum()) / total / h,
-        at(cols, 0.05) / w, at(rows, 0.05) / h,
-        (at(cols, 0.95) + 1) / w, (at(rows, 0.95) + 1) / h,
-    )
-    # Spread over most of the picture means several things, not one subject.
-    area = (found.right - found.left) * (found.bottom - found.top)
-    return found if area < 0.5 else None
+        found = Interest(
+            float(((np.arange(w) + 0.5) * cols).sum()) / total / w,
+            float(((np.arange(h) + 0.5) * rows).sum()) / total / h,
+            at(cols, 0.05) / w, at(rows, 0.05) / h,
+            (at(cols, 0.95) + 1) / w, (at(rows, 0.95) + 1) / h,
+        )
+        if (found.right - found.left) * (found.bottom - found.top) < 0.25:
+            break
+    return found
 
 
 def face_interest(faces) -> Optional[Interest]:
@@ -84,39 +109,38 @@ def face_interest(faces) -> Optional[Interest]:
 
 
 def suggest_crop(s: Interest, rule: str, ratio: float = 1.0):
-    """Largest crop with ``s`` on the rule's lines, as (left, right, top, bottom).
+    """Largest crop with ``s`` whole and on the rule's lines, or as nearly as
+    the picture allows, as (left, right, top, bottom).
 
     ``ratio`` is the crop's width/height over the picture's (1 keeps its shape).
-    None when the subject cannot be put there without cutting into it.
+    None when the subject is too near an edge for the rule.
     """
     line = CROP_RULES[rule]
     lines = (0.5,) if rule == "centre" else (line, 1.0 - line)
-    best, best_score = None, float("inf")
-    margin = 0.02
+    best, best_score, fit = None, float("inf"), None
+    area = max((s.right - s.left) * (s.bottom - s.top), 1e-6)
+
+    def start(at: float, on: float, size: float) -> float:
+        # No side may lose more than the crop tool allows.
+        return min(max(at - on * size, 0.0, 1.0 - size - _MAX_INSET), 1.0 - size, _MAX_INSET)
+
     for step in range(26):
         size = 1.0 - 0.02 * step
         cw = size if ratio >= 1 else size * ratio
         ch = size / ratio if ratio >= 1 else size
+        if min(cw, ch) < 1.0 - 2 * _MAX_INSET:
+            continue
         for lx in lines:
             for ly in lines:
-                left = min(max(s.x - lx * cw, 0.0), 1.0 - cw)
-                top = min(max(s.y - ly * ch, 0.0), 1.0 - ch)
-                right, bottom = 1.0 - left - cw, 1.0 - top - ch
-                inside = (
-                    (s.left - margin >= left or left == 0)
-                    and (s.top - margin >= top or top == 0)
-                    and (s.right + margin <= left + cw or right <= 1e-4)
-                    and (s.bottom + margin <= top + ch or bottom <= 1e-4)
-                )
-                if not inside or max(left, right, top, bottom) > _MAX_INSET:
-                    continue
-                miss = float(np.hypot((s.x - left) / cw - lx, (s.y - top) / ch - ly))
-                score = miss * 4.0 + (1.0 - size)
+                left, top = start(s.x, lx, cw), start(s.y, ly, ch)
+                keep_x = max(0.0, min(s.right, left + cw) - max(s.left, left))
+                keep_y = max(0.0, min(s.bottom, top + ch) - max(s.top, top))
+                cut = 1.0 - keep_x * keep_y / area
+                dx, dy = abs((s.x - left) / cw - lx), abs((s.y - top) / ch - ly)
+                score = float(np.hypot(dx, dy)) * 4.0 + (1.0 - size) + 3.0 * cut
                 if score < best_score - 1e-5:
-                    best_score, best = score, (left, max(0.0, right), top, max(0.0, bottom))
-    if best is None:
+                    best_score, fit = score, (min(dx, dy), max(dx, dy), cut)
+                    best = (left, max(0.0, 1.0 - left - cw), top, max(0.0, 1.0 - top - ch))
+    if best is None or fit[0] >= 0.06 or fit[1] >= 0.2 or fit[2] >= 0.35:
         return None
-    left, right, top, bottom = best
-    off_x = min(abs((s.x - left) / (1 - left - right) - v) for v in lines)
-    off_y = min(abs((s.y - top) / (1 - top - bottom) - v) for v in lines)
-    return best if off_x < 0.06 and off_y < 0.12 else None
+    return best

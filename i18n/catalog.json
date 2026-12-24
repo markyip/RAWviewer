@@ -4877,9 +4877,15 @@
       "ref": "src/rawviewer_ui/adjust_panel.py"
     },
     "crop.suggest_none": {
-      "en": "Nothing stands out clearly enough to suggest this crop",
-      "zh_TW": "沒有足夠突出的主體，無法建議此裁切",
-      "ja": "はっきりした主役が見つからないため、この切り抜きを提案できません",
+      "en": "This photo is too even to suggest a crop",
+      "zh_TW": "這張照片過於平均，無法建議裁切",
+      "ja": "変化が少ない写真のため、切り抜きを提案できません",
+      "ref": "src/main.py"
+    },
+    "crop.suggest_none_edge": {
+      "en": "The subject is too near the edge for this crop",
+      "zh_TW": "主體太靠近邊緣，無法套用這種裁切",
+      "ja": "被写体が端に近すぎるため、この切り抜きはできません",
       "ref": "src/main.py"
     },
     "gallery.eyes_closed": {

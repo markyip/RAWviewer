@@ -29908,7 +29908,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ratio = aspect * h / w if aspect else 1.0
         insets = crop_suggest.suggest_crop(interest, rule, ratio) if interest else None
         if insets is None:
-            self._show_status("Nothing stands out clearly enough to suggest this crop", 3500)
+            self._show_status(
+                "This photo is too even to suggest a crop" if interest is None
+                else "The subject is too near the edge for this crop", 3500)
             return
         gv.set_crop_guide_line(crop_suggest.CROP_RULES[rule])
         gv.set_crop_insets(*insets)

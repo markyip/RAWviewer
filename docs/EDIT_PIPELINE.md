@@ -29,7 +29,7 @@ Replace **8-bit sRGB / gamma-space** adjust preview with a **scene-linear** pipe
 | Creative LUT (.cube, .3dl, HaldCLUT .png) | Done | Managed library + amount; display-stage apply (`raw_lut.py`). Other formats are converted to `.cube` on import |
 | Color Grading / Point Color / Texture / Grain | Done | `raw_color_grade.py`, `raw_detail_enhance.py`, `raw_effects.py`; Rust kernels with NumPy fallback (`t_rust_effect_kernels.py`) |
 | Film negative | Done | Per-channel density between two measured ends, stored with the photo (`film_negative.py`) |
-| Crop suggestions | Done | Thirds / golden / centre on a face or the most prominent area; no model (`crop_suggest.py`) |
+| Crop suggestions | Done | Thirds / golden / centre on a face or the part with the most contrast and detail; no model (`crop_suggest.py`) |
 | Guided Upright, Find Dust, Versions | Done | `raw_upright.py`, `raw_dust.py`, `raw_versions.py` |
 | Detail (Sharpness / Clarity / Defringe) | Done | Display-linear, after tone map |
 | Chroma / Luma NR | Done | Both bilateral filter, no NLM/uint8 quantization; Luma NR is new (see Performance review #11/#12). Chroma NR also gets a downsample/blur/upsample coarse pass for blotchy noise a bilateral kernel can't reach (see Performance review #20) |
