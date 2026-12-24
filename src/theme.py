@@ -113,6 +113,24 @@ GLASS_BLUR_RADIUS = 22
 # is correct rather than inconsistent.
 FONT_FAMILIES = (".AppleSystemUIFont", "Segoe UI", "Helvetica Neue", "Arial")
 
+
+def font_families() -> list:
+    """FONT_FAMILIES, plus Windows' own fonts for Chinese and Japanese.
+
+    Segoe UI has neither, and left to itself Qt takes PMingLiU: jagged at these
+    sizes, with the left edge of each label cut off. macOS chooses well by itself.
+    """
+    import sys
+
+    names = list(FONT_FAMILIES)
+    if sys.platform == "win32":
+        from i18n import get_language
+
+        cjk = ["Microsoft JhengHei UI", "Yu Gothic UI"]
+        names += cjk[::-1] if get_language() == "ja" else cjk
+    return names
+
+
 # How much bigger than the platform default the base UI font runs, in points.
 # A delta rather than an absolute size: macOS defaults to 13pt and Windows to
 # 9pt, and pinning one number makes the app correct on one platform and wrong
@@ -156,7 +174,7 @@ def ui_font(size_px: int, weight=None):
     from PyQt6.QtGui import QFont
 
     f = QFont()
-    f.setFamilies(list(FONT_FAMILIES))
+    f.setFamilies(font_families())
     f.setPixelSize(int(size_px))
     if weight is not None:
         f.setWeight(weight)

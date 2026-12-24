@@ -273,6 +273,17 @@ def set_language(code: Optional[str], *, app=None, root_widget=None) -> str:
                     _ACTIVE_TRANSLATOR = trans
         except Exception as exc:
             logger.debug("[I18N] QTranslator install skipped: %s", exc)
+        try:
+            # Chinese and Japanese want different fonts; only once the app has its own.
+            import theme
+
+            font = app.font()
+            names = theme.font_families()
+            if font.families() != names and set(theme.FONT_FAMILIES) <= set(font.families()):
+                font.setFamilies(names)
+                app.setFont(font)
+        except Exception as exc:
+            logger.debug("[I18N] Font not changed: %s", exc)
 
     if root_widget is not None:
         retranslate_widget_tree(root_widget)

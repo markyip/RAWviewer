@@ -3652,7 +3652,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             _app = _qt_app()
             if _app is not None:
                 _f = _app.font()
-                _f.setFamilies(list(_theme.FONT_FAMILIES))
+                _f.setFamilies(_theme.font_families())
                 # Slightly larger base, as requested. Applied as a delta to the
                 # platform default so both platforms move by the same visible
                 # amount from their own comfortable starting point.
