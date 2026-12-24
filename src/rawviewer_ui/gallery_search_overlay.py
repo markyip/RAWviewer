@@ -29,6 +29,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QColor,
     QCursor,
+    QGuiApplication,
     QPainter,
     QPainterPath,
     QPen,
@@ -545,6 +546,9 @@ class GallerySearchOverlay(QWidget):
 
     def _macos_chrome_overlap(self, win) -> int:
         """Return how far the native title bar covers the Qt client area."""
+        # Only there is winId() an NSView; anywhere else (tests) this crashes.
+        if QGuiApplication.platformName() != "cocoa":
+            return 0
         try:
             from ctypes import c_void_p
 

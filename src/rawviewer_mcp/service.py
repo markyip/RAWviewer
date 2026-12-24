@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import math
 import os
+import time
+from fractions import Fraction
 from typing import Any, Callable
 
 from raw_adjustments import (
@@ -14,10 +18,13 @@ from raw_adjustments import (
     write_rating_for_file,
     write_xmp_adjustments_for_file,
 )
+from ai_edit_runs import EditRun
 from xmp_catalog import COLOR_LABELS, normalize_color_label
 
 from .adjustments import clamp_adjustment_value, clamp_patch, public_adjustments
 from .paths import (
+    ENV_SHARE_DIR,
+    SHARED_PHOTOS_FILENAME,
     PathSandboxError,
     ensure_parent_under_root,
     list_photo_files,
@@ -91,6 +98,23 @@ def _exif_summary(path: str) -> dict[str, Any]:
     return {k: v for k, v in out.items() if v}
 
 
+def _number(text: str) -> float:
+    """An EXIF value such as "14/5", "2.8" or "[100]"; 0 when it is not a number."""
+    try:
+        return float(Fraction(text.strip("[] ").split(",")[0]))
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def _camera_exposure(path: str) -> float | None:
+    """How much light the camera's settings let in, in stops. None if not recorded."""
+    exif = _exif_summary(path)
+    shutter, aperture, iso = (_number(exif.get(k, "")) for k in ("shutter", "aperture", "iso"))
+    if min(shutter, aperture, iso) <= 0:
+        return None
+    return math.log2(shutter * iso / aperture**2)
+
+
 def _require_file(root: str, path: str) -> str:
     resolved = resolve_under_root(root, path, must_exist=True)
     if not os.path.isfile(resolved):
@@ -109,9 +133,161 @@ class RawviewerMcpService:
         self.root = root
         self.decode_fn = decode_fn
         self.cache = LinearBaseCache()
+        share_dir = os.environ.get(ENV_SHARE_DIR, "")
+        self.shared = self._read_shared(share_dir)
+        name = os.path.basename(share_dir.rstrip("/\\")) or time.strftime(f"server_%Y%m%d_%H%M%S_{os.getpid()}")
+        self.run = EditRun.open(name)
+        self._numbers: list[str] | None = None
+
+    def _read_shared(self, share_dir: str) -> list[str] | None:
+        """Full paths of the photos of this share, or None when the whole root is open."""
+        path = os.path.join(share_dir, SHARED_PHOTOS_FILENAME) if share_dir else ""
+        if not path or not os.path.isfile(path):
+            return None
+        with open(path, encoding="utf-8") as fh:
+            names = json.load(fh)
+        # Photos removed since then, and anything outside the root, are left out.
+        found = []
+        for name in names:
+            try:
+                resolved = resolve_under_root(self.root, name, must_exist=True)
+            except PathSandboxError:
+                continue
+            found.append(resolved)
+        return found
 
     def _photo(self, path: str) -> str:
-        return _require_file(self.root, path)
+        photo = _require_file(self.root, path)
+        if self.shared is not None and photo not in self.shared:
+            raise PathSandboxError(f"Not one of the photos shared: {path}")
+        return photo
+
+    def _rel(self, photo: str) -> str:
+        return os.path.relpath(photo, self.root)
+
+    def _numbered(self) -> list[str]:
+        """Photos in sheet order. Fixed for the session, so numbers keep their meaning."""
+        if self._numbers is None:
+            from common_image_loader import is_raw_file
+            from edit_settings import drop_companion_duplicates
+            from raw_adjustments import resolve_xmp_path
+
+            photos = self.shared if self.shared is not None else list_photo_files(self.root)
+            self._numbers = drop_companion_duplicates(photos, is_raw_file, resolve_xmp_path)
+        return self._numbers
+
+    def _by_reference(self, ref: Any) -> str:
+        """A photo by its sheet number or path."""
+        text = str(ref).strip()
+        if text.isdigit():
+            photos = self._numbered()
+            if not 1 <= int(text) <= len(photos):
+                raise McpToolError(f"There is no photo {text}; the last one is {len(photos)}")
+            return self._photo(photos[int(text) - 1])
+        return self._photo(text)
+
+    def contact_sheet(
+        self, page: int | None = None, photos: list[Any] | None = None
+    ) -> dict[str, Any]:
+        """Numbered thumbnails, in pages, or of the photos asked for."""
+        from . import batch
+
+        everything = self._numbered()
+        if photos:
+            chosen = list(dict.fromkeys(self._by_reference(p) for p in photos))
+            if len(chosen) > batch.PHOTOS_PER_SHEET:
+                raise McpToolError(f"At most {batch.PHOTOS_PER_SHEET} photos per sheet")
+            page = pages = 1
+        else:
+            pages = max(1, -(-len(everything) // batch.PHOTOS_PER_SHEET))
+            page = int(page or 1)
+            if not 1 <= page <= pages:
+                raise McpToolError(f"page must be 1 to {pages}")
+            start = (page - 1) * batch.PHOTOS_PER_SHEET
+            chosen = everything[start : start + batch.PHOTOS_PER_SHEET]
+        order = {p: i for i, p in enumerate(everything, start=1)}
+        numbered = [(order[p], p) for p in chosen if p in order]
+        from share_payload import has_active_xmp_edits
+
+        edited = {p for p in chosen if has_active_xmp_edits(p)}
+        jpeg = batch.contact_sheet(
+            numbered, edited, lambda p: self._render(p, long_edge=2 * batch._TILE_W)[0]
+        )
+        lines = []
+        for n, photo in numbered:
+            exif = _exif_summary(photo)
+            facts = [str(n), self._rel(photo), exif.get("datetime", "")]
+            if exif.get("shutter"):
+                facts.append(
+                    f"{exif['shutter']}s f/{_number(exif.get('aperture', '')):g} ISO {exif.get('iso', '?')}"
+                )
+            if photo in edited:
+                facts.append("edited")
+            lines.append(" | ".join(f for f in facts if f))
+        return {
+            "total_photos": len(everything),
+            "page": page,
+            "pages": pages,
+            "photos": lines,
+            "jpeg_bytes": jpeg,
+        }
+
+    def copy_adjustments(
+        self, source: Any, targets: list[Any], *, match_exposure: bool = True
+    ) -> dict[str, Any]:
+        """The look of one photo on others. Crop, masks and retouching stay as they are."""
+        from edit_settings import capture_settings, merge_settings
+        from raw_adjustments import RECOVERY_BASELINE_KEY
+
+        from . import batch
+
+        src = self._by_reference(source)
+        photos = [p for p in dict.fromkeys(self._by_reference(t) for t in targets or []) if p != src]
+        if not photos:
+            raise McpToolError("targets must name at least one other photo")
+        if len(photos) > batch.MAX_COPIES:
+            raise McpToolError(f"At most {batch.MAX_COPIES} targets per call; send the rest in another")
+        clip = capture_settings(self._adj(src))
+        source_exposure = _camera_exposure(src) if match_exposure else None
+
+        def exposure_difference(photo: str) -> float:
+            # The camera's settings are exact. Measured brightness also changes with
+            # the framing, so it is only for photos without them.
+            own = _camera_exposure(photo)
+            if source_exposure is not None and own is not None:
+                return source_exposure - own
+            return batch.scene_brightness(self._base(src)) - batch.scene_brightness(self._base(photo))
+
+        changed: dict[str, str] = {}
+        failed: dict[str, str] = {}
+        for photo in photos:
+            name = self._rel(photo)
+            try:
+                after = merge_settings(self._adj(photo), clip)
+                after.pop(RECOVERY_BASELINE_KEY, None)
+                note = "copied"
+                if match_exposure:
+                    limit = batch.MAX_EXPOSURE_MATCH
+                    wanted = exposure_difference(photo)
+                    shift = max(-limit, min(limit, wanted))
+                    after["Exposure2012"] = clamp_adjustment_value(
+                        "Exposure2012", round(float(after.get("Exposure2012", 0.0)) + shift, 2)
+                    )
+                    note = f"exposure {after['Exposure2012']:+.2f}"
+                    if abs(wanted) > limit:
+                        note += f" (taken {wanted:+.1f} stops apart: check it)"
+                with self.run.writing(photo):
+                    write_xmp_adjustments_for_file(photo, after)
+                changed[name] = note
+            except Exception as exc:
+                failed[name] = str(exc)
+        return {"source": self._rel(src), "changed": changed, "failed": failed}
+
+    def undo_changes(self, photos: list[Any] | None = None) -> dict[str, Any]:
+        """Return photos to how they were before this run."""
+        chosen = [self._by_reference(p) for p in photos] if photos else None
+        result = self.run.undo(chosen)
+        return {k: [self._rel(p) for p in v] for k, v in result.items()}
 
     def _adj(self, path: str) -> dict:
         return load_adjustments_for_file(path)
@@ -146,7 +322,10 @@ class RawviewerMcpService:
         glob: str | None = None,
         limit: int | None = None,
     ) -> dict[str, Any]:
-        files = list_photo_files(self.root, pattern=glob, limit=limit)
+        files = list_photo_files(self.root, pattern=glob, limit=None if self.shared is not None else limit)
+        if self.shared is not None:
+            shared = set(self.shared)
+            files = [f for f in files if f in shared][: limit or None]
         rel = [os.path.relpath(p, self.root) for p in files]
         return {"root": self.root, "count": len(rel), "photos": rel}
 
@@ -162,6 +341,14 @@ class RawviewerMcpService:
         out.update(self._catalog_dict(photo))
         return out
 
+    def _render(self, photo: str, *, long_edge: int) -> tuple[bytes, int, int]:
+        adj = self._adj(photo)
+        base = self._base(photo, full=False, adj=adj)
+        # The decode fitted the curve; without it a RAW is much darker than in the app.
+        from camera_match import with_camera_match
+
+        return render_preview_jpeg(base, with_camera_match(adj, photo), long_edge=long_edge)
+
     def get_preview(
         self,
         path: str,
@@ -169,9 +356,7 @@ class RawviewerMcpService:
         long_edge: int = 1000,
     ) -> dict[str, Any]:
         photo = self._photo(path)
-        adj = self._adj(photo)
-        base = self._base(photo, full=False, adj=adj)
-        jpeg, w, h = render_preview_jpeg(base, adj, long_edge=int(long_edge or 1000))
+        jpeg, w, h = self._render(photo, long_edge=int(long_edge or 1000))
         return {
             "path": os.path.relpath(photo, self.root),
             "width": w,
@@ -185,10 +370,15 @@ class RawviewerMcpService:
         patch = clamp_patch(adjustments or {})
         merged = dict(self._adj(photo))
         merged.update(patch)
-        write_xmp_adjustments_for_file(photo, merged)
+        with self.run.writing(photo):
+            write_xmp_adjustments_for_file(photo, merged)
+        # Only what is set: the full list is long, and get_photo has it.
+        saved = public_adjustments(self._adj(photo))
         return {
             "path": os.path.relpath(photo, self.root),
-            "adjustments": public_adjustments(self._adj(photo)),
+            "adjustments": {
+                k: v for k, v in saved.items() if k in patch or v != DEFAULT_ADJUSTMENTS.get(k)
+            },
         }
 
     def auto_adjust(self, path: str) -> dict[str, Any]:
@@ -252,7 +442,8 @@ class RawviewerMcpService:
 
         if updates:
             adj.update(updates)
-            write_xmp_adjustments_for_file(photo, adj)
+            with self.run.writing(photo):
+                write_xmp_adjustments_for_file(photo, adj)
         return {
             "path": os.path.relpath(photo, self.root),
             "applied": parts,
@@ -268,7 +459,8 @@ class RawviewerMcpService:
         reset = dict(DEFAULT_ADJUSTMENTS)
         if AS_SHOT_TEMP_KEY in current:
             reset[AS_SHOT_TEMP_KEY] = current[AS_SHOT_TEMP_KEY]
-        write_xmp_adjustments_for_file(photo, reset)
+        with self.run.writing(photo):
+            write_xmp_adjustments_for_file(photo, reset)
         out: dict[str, Any] = {
             "path": os.path.relpath(photo, self.root),
             "adjustments": public_adjustments(self._adj(photo)),
@@ -294,7 +486,8 @@ class RawviewerMcpService:
                 merged[key] = clamp_adjustment_value(key, merged[key])
             except ValueError:
                 merged[key] = DEFAULT_ADJUSTMENTS[key]
-        write_xmp_adjustments_for_file(photo, merged)
+        with self.run.writing(photo):
+            write_xmp_adjustments_for_file(photo, merged)
         return {
             "path": os.path.relpath(photo, self.root),
             "preset": os.path.basename(str(name)),
@@ -314,7 +507,8 @@ class RawviewerMcpService:
             r = int(rating)
             if r < 0 or r > 5:
                 raise McpToolError("rating must be 0–5")
-            write_rating_for_file(photo, r)
+            with self.run.writing(photo):
+                write_rating_for_file(photo, r)
         if label is not None:
             text = str(label).strip()
             if text:
@@ -323,15 +517,18 @@ class RawviewerMcpService:
                     raise McpToolError(
                         "label must be one of: " + ", ".join(COLOR_LABELS) + " (or empty)"
                     )
-                write_label_for_file(photo, norm)
+                with self.run.writing(photo):
+                    write_label_for_file(photo, norm)
             else:
-                write_label_for_file(photo, "")
+                with self.run.writing(photo):
+                    write_label_for_file(photo, "")
         if keywords is not None:
             if isinstance(keywords, str):
                 words = [w.strip() for w in keywords.split(",") if w.strip()]
             else:
                 words = [str(w).strip() for w in keywords if str(w).strip()]
-            write_keywords_for_file(photo, words)
+            with self.run.writing(photo):
+                write_keywords_for_file(photo, words)
         out: dict[str, Any] = {"path": os.path.relpath(photo, self.root)}
         out.update(self._catalog_dict(photo))
         return out
@@ -375,12 +572,35 @@ class RawviewerMcpService:
             "strip_gps": bool(strip_gps),
         }
 
+    def _share_folder_image(self, image_file: str, ext: str) -> bytes:
+        """A picture the agent saved in the share folder, as JPEG or WebP bytes."""
+        share_dir = os.environ.get(ENV_SHARE_DIR, "")
+        if not share_dir or not os.path.isdir(share_dir):
+            raise McpToolError("image_file works only for a share from RAWviewer; use image_base64")
+        path = resolve_under_root(share_dir, image_file, must_exist=True)
+        import io
+
+        from PIL import Image
+
+        wanted = "WEBP" if ext == ".webp" else "JPEG"
+        try:
+            with Image.open(path) as im:
+                if im.format == wanted:
+                    with open(path, "rb") as fh:
+                        return fh.read()
+                out = io.BytesIO()
+                im.convert("RGB").save(out, format=wanted, quality=95)
+                return out.getvalue()
+        except OSError as exc:
+            raise McpToolError(f"image_file is not a readable picture: {exc}") from exc
+
     def save_derivative(
         self,
         dest: str,
         image_base64: str,
         *,
         source: str = "",
+        image_file: str = "",
     ) -> dict[str, Any]:
         """Write a new JPEG/WebP under the root. Never overwrites the source/RAW."""
         import base64
@@ -398,13 +618,16 @@ class RawviewerMcpService:
         dest_path = ensure_parent_under_root(self.root, dest_text)
         _assert_safe_image_dest(dest_path, source_photo=source_photo)
         ext = os.path.splitext(dest_path)[1].lower()
-        raw = str(image_base64 or "").strip()
-        if raw.startswith("data:") and "," in raw:
-            raw = raw.split(",", 1)[1]
-        try:
-            data = base64.b64decode(raw)
-        except Exception as exc:
-            raise McpToolError(f"image_base64 is not valid base64: {exc}") from exc
+        if image_file:
+            data = self._share_folder_image(image_file, ext)
+        else:
+            raw = str(image_base64 or "").strip()
+            if raw.startswith("data:") and "," in raw:
+                raw = raw.split(",", 1)[1]
+            try:
+                data = base64.b64decode(raw)
+            except Exception as exc:
+                raise McpToolError(f"image_base64 is not valid base64: {exc}") from exc
         if not data:
             raise McpToolError("image data is empty")
         max_bytes = 25 * 1024 * 1024

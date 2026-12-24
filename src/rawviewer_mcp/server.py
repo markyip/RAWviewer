@@ -1,9 +1,10 @@
-"""MCP over stdio. Prefers the official SDK; otherwise a minimal JSON-RPC server."""
+"""MCP over stdio: one JSON message per line (specification 2025-06-18, transports)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import traceback
@@ -12,6 +13,7 @@ from typing import Any
 from . import __version__
 from .paths import ENV_ROOT, PathSandboxError, resolve_root
 from .service import McpToolError, RawviewerMcpService
+from .stdio_guard import claim_stdout
 
 # Stdio MCP must not write logs to stdout.
 def _log(msg: str) -> None:
@@ -19,7 +21,65 @@ def _log(msg: str) -> None:
     sys.stderr.flush()
 
 
+_PHOTO_REFS = {
+    "type": "array",
+    "items": {"type": ["string", "integer"]},
+}
+
 TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "name": "contact_sheet",
+        "description": (
+            "Start here with more than a few photos. One picture with up to 24 small numbered "
+            "thumbnails, plus each number's file, time and exposure. Edited photos show "
+            "their edits. Pass page for the next ones, or photos for chosen ones. The "
+            "numbers stay the same during this conversation."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "page": {"type": "integer", "description": "1 for the first (default)"},
+                "photos": dict(_PHOTO_REFS, description="Sheet numbers or paths, at most 24"),
+            },
+        },
+    },
+    {
+        "name": "copy_adjustments",
+        "description": (
+            "Copy one photo's edits to others of the same scene and light, and even out their "
+            "exposure (up to 1 stop) from the camera settings, or measured brightness if there are "
+            "none. Crop, straightening, masks and retouching of the others stay as "
+            "they are. Far quicker than editing each photo. At most 40 targets per call."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": ["string", "integer"],
+                    "description": "Sheet number or path of the edited photo",
+                },
+                "targets": dict(_PHOTO_REFS, description="Sheet numbers or paths to change"),
+                "match_exposure": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "False keeps the source's exposure value for all, "
+                    "e.g. when some are meant to be darker",
+                },
+            },
+            "required": ["source", "targets"],
+        },
+    },
+    {
+        "name": "undo_changes",
+        "description": (
+            "Return photos to exactly how they were before this conversation, including "
+            "the user's earlier edits. Leave photos out to undo everything."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"photos": dict(_PHOTO_REFS, description="Sheet numbers or paths")},
+        },
+    },
     {
         "name": "list_photos",
         "description": (
@@ -167,7 +227,9 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "description": (
             "Save a generated JPEG/WebP as a NEW file under the folder root "
             "(e.g. {name}_gen.jpg). Never overwrites the RAW/source. Size cap 25 MB. "
-            "Pass dest, or source to default to {name}_gen.jpg next to the photo."
+            "Pass the picture as image_file (a file in the RAWviewer share folder; other "
+            "formats are converted) or image_base64. Pass dest, or source to default to "
+            "{name}_gen.jpg next to the photo."
         ),
         "inputSchema": {
             "type": "object",
@@ -175,6 +237,10 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "dest": {
                     "type": "string",
                     "description": "Destination path relative to the folder root (.jpg/.webp)",
+                },
+                "image_file": {
+                    "type": "string",
+                    "description": "Picture file inside the share folder, e.g. generated.png",
                 },
                 "image_base64": {
                     "type": "string",
@@ -185,7 +251,6 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "description": "Original photo; used to refuse overwrite and default dest",
                 },
             },
-            "required": ["image_base64"],
         },
     },
 ]
@@ -198,6 +263,8 @@ def _json_safe(obj: Any) -> Any:
         return [_json_safe(v) for v in obj]
     if isinstance(obj, bytes):
         return None
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None  # JSON has no NaN or infinity.
     if isinstance(obj, (str, int, float, bool)) or obj is None:
         return obj
     return str(obj)
@@ -205,6 +272,17 @@ def _json_safe(obj: Any) -> Any:
 
 def dispatch_tool(svc: RawviewerMcpService, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     args = arguments or {}
+    if name == "contact_sheet":
+        return svc.contact_sheet(page=args.get("page"), photos=args.get("photos"))
+    if name == "copy_adjustments":
+        match = args.get("match_exposure")
+        return svc.copy_adjustments(
+            args.get("source", ""),
+            args.get("targets") or [],
+            match_exposure=match is None or bool(match),
+        )
+    if name == "undo_changes":
+        return svc.undo_changes(args.get("photos"))
     if name == "list_photos":
         return svc.list_photos(glob=args.get("glob"), limit=args.get("limit"))
     if name == "get_photo":
@@ -236,6 +314,7 @@ def dispatch_tool(svc: RawviewerMcpService, name: str, arguments: dict[str, Any]
             str(args.get("dest") or ""),
             str(args.get("image_base64") or ""),
             source=str(args.get("source") or ""),
+            image_file=str(args.get("image_file") or ""),
         )
     raise McpToolError(f"Unknown tool: {name}")
 
@@ -269,7 +348,7 @@ def tool_call_result(svc: RawviewerMcpService, name: str, arguments: dict[str, A
             "content": [{"type": "text", "text": f"Internal error: {exc}"}],
             "isError": True,
         }
-    if name == "get_preview":
+    if name in ("get_preview", "contact_sheet"):
         return {"content": _preview_content(result), "isError": False}
     return {
         "content": [{"type": "text", "text": json.dumps(_json_safe(result), ensure_ascii=False)}],
@@ -277,153 +356,100 @@ def tool_call_result(svc: RawviewerMcpService, name: str, arguments: dict[str, A
     }
 
 
-def _try_run_sdk(svc: RawviewerMcpService) -> bool:
-    try:
-        from mcp.server.fastmcp import FastMCP
-    except Exception:
-        return False
-
-    mcp = FastMCP("rawviewer")
-
-    @mcp.tool(name="list_photos", description=TOOL_SCHEMAS[0]["description"])
-    def list_photos(glob: str | None = None, limit: int | None = None) -> dict:
-        return svc.list_photos(glob=glob, limit=limit)
-
-    @mcp.tool(name="get_photo", description=TOOL_SCHEMAS[1]["description"])
-    def get_photo(path: str) -> dict:
-        return svc.get_photo(path)
-
-    @mcp.tool(name="get_preview", description=TOOL_SCHEMAS[2]["description"])
-    def get_preview(path: str, long_edge: int = 1000):
-        result = svc.get_preview(path, long_edge=long_edge)
-        jpeg = result.get("jpeg_bytes") or b""
-        meta = _json_safe(result)
-        try:
-            from mcp.server.fastmcp import Image
-
-            return [meta, Image(data=jpeg, format="jpeg")]
-        except Exception:
-            return _preview_content(result)
-
-    @mcp.tool(name="set_adjustments", description=TOOL_SCHEMAS[3]["description"])
-    def set_adjustments(path: str, adjustments: dict) -> dict:
-        return svc.set_adjustments(path, adjustments)
-
-    @mcp.tool(name="auto_adjust", description=TOOL_SCHEMAS[4]["description"])
-    def auto_adjust(path: str) -> dict:
-        return svc.auto_adjust(path)
-
-    @mcp.tool(name="reset_adjustments", description=TOOL_SCHEMAS[5]["description"])
-    def reset_adjustments(path: str) -> dict:
-        return svc.reset_adjustments(path)
-
-    @mcp.tool(name="apply_preset", description=TOOL_SCHEMAS[6]["description"])
-    def apply_preset(path: str, name: str) -> dict:
-        return svc.apply_preset(path, name)
-
-    @mcp.tool(name="set_catalog", description=TOOL_SCHEMAS[7]["description"])
-    def set_catalog(
-        path: str,
-        rating: int | None = None,
-        label: str | None = None,
-        keywords: list[str] | None = None,
-    ) -> dict:
-        return svc.set_catalog(path, rating=rating, label=label, keywords=keywords)
-
-    @mcp.tool(name="export_jpeg", description=TOOL_SCHEMAS[8]["description"])
-    def export_jpeg(path: str, dest: str, strip_gps: bool = True) -> dict:
-        return svc.export_jpeg(path, dest, strip_gps=strip_gps)
-
-    @mcp.tool(name="save_derivative", description=TOOL_SCHEMAS[9]["description"])
-    def save_derivative(
-        image_base64: str, dest: str = "", source: str = ""
-    ) -> dict:
-        return svc.save_derivative(dest, image_base64, source=source)
-
-    _log("rawviewer MCP: using official Python MCP SDK (FastMCP stdio)")
-    mcp.run(transport="stdio")
-    return True
+# Newest first. A client asking for anything else is offered the first.
+PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 
-def _read_stdio_message(stdin) -> dict[str, Any] | None:
-    headers: dict[str, str] = {}
+def _read_message(stdin) -> tuple[bytes | None, bool]:
+    """Next raw message and whether it came with a ``Content-Length`` header.
+
+    The specification uses one message per line. Earlier RAWviewer versions
+    expected headers, so clients written for those still work.
+    """
     while True:
         line = stdin.readline()
         if not line:
-            return None
-        if line in (b"\r\n", b"\n"):
-            break
-        try:
-            text = line.decode("utf-8")
-        except UnicodeDecodeError:
-            text = line.decode("latin-1")
-        if ":" not in text:
+            return None, False
+        if not line.strip():
             continue
-        key, _, val = text.partition(":")
-        headers[key.strip().lower()] = val.strip()
-    n = int(headers.get("content-length") or "0")
-    if n <= 0:
-        return None
-    body = stdin.read(n)
-    if not body:
-        return None
-    return json.loads(body.decode("utf-8"))
+        if not line.lower().startswith(b"content-"):
+            return line, False
+        length = 0
+        while line.strip():
+            key, _, value = line.partition(b":")
+            if key.strip().lower() == b"content-length":
+                length = int(value.strip() or b"0")
+            line = stdin.readline()
+        return stdin.read(length), True
 
 
-def _write_stdio_message(stdout, payload: dict[str, Any]) -> None:
+def _write_message(stdout, payload: Any, *, headers: bool = False) -> None:
+    # json.dumps escapes line breaks, so a message is always a single line.
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    header = f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii")
-    stdout.write(header + raw)
+    if headers:
+        stdout.write(f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii") + raw)
+    else:
+        stdout.write(raw + b"\n")
     stdout.flush()
 
 
-def _run_jsonrpc(svc: RawviewerMcpService) -> None:
-    _log("rawviewer MCP: JSON-RPC stdio (mcp package not installed)")
-    stdin = sys.stdin.buffer
-    stdout = sys.stdout.buffer
-    while True:
-        try:
-            msg = _read_stdio_message(stdin)
-        except Exception:
-            _log(traceback.format_exc())
-            continue
-        if msg is None:
-            break
-        method = msg.get("method")
-        msg_id = msg.get("id")
-        if method is None or method.startswith("notifications/"):
-            continue
-        result: Any = None
-        error: dict[str, Any] | None = None
-        try:
-            if method == "initialize":
-                result = {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "rawviewer", "version": __version__},
-                }
-            elif method == "ping":
-                result = {}
-            elif method == "tools/list":
-                result = {"tools": TOOL_SCHEMAS}
-            elif method == "tools/call":
-                params = msg.get("params") or {}
-                result = tool_call_result(
-                    svc,
-                    str(params.get("name") or ""),
-                    params.get("arguments") or {},
-                )
-            else:
-                error = {"code": -32601, "message": f"Method not found: {method}"}
-        except Exception as exc:
-            _log(traceback.format_exc())
-            error = {"code": -32603, "message": str(exc)}
-        if msg_id is None:
-            continue
-        if error is not None:
-            _write_stdio_message(stdout, {"jsonrpc": "2.0", "id": msg_id, "error": error})
+def _error(msg_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
+def handle_message(svc: RawviewerMcpService, msg: Any) -> dict[str, Any] | None:
+    """Answer one request. Notifications and responses get no answer."""
+    if not isinstance(msg, dict):
+        return _error(None, -32600, "Invalid request")
+    method = msg.get("method")
+    if not isinstance(method, str) or "id" not in msg:
+        return None
+    msg_id = msg["id"]
+    params = msg.get("params") or {}
+    if not isinstance(params, dict):
+        return _error(msg_id, -32602, "params must be an object")
+    try:
+        if method == "initialize":
+            wanted = params.get("protocolVersion")
+            result: dict[str, Any] = {
+                "protocolVersion": wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "rawviewer", "version": __version__},
+            }
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": TOOL_SCHEMAS}
+        elif method == "tools/call":
+            arguments = params.get("arguments") or {}
+            if not isinstance(arguments, dict):
+                return _error(msg_id, -32602, "arguments must be an object")
+            result = tool_call_result(svc, str(params.get("name") or ""), arguments)
         else:
-            _write_stdio_message(stdout, {"jsonrpc": "2.0", "id": msg_id, "result": result})
+            return _error(msg_id, -32601, f"Method not found: {method}")
+    except Exception as exc:
+        _log(traceback.format_exc())
+        return _error(msg_id, -32603, str(exc))
+    return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+
+def serve(svc: RawviewerMcpService, stdin, stdout) -> None:
+    while True:
+        headers = False
+        try:
+            raw, headers = _read_message(stdin)
+            if raw is None:
+                return
+            msg = json.loads(raw)
+        except ValueError:
+            _write_message(stdout, _error(None, -32700, "Parse error"), headers=headers)
+            continue
+        if isinstance(msg, list):  # 2025-03-26 allows batches.
+            reply: Any = [r for r in (handle_message(svc, m) for m in msg) if r is not None]
+        else:
+            reply = handle_message(svc, msg)
+        if reply:
+            _write_message(stdout, reply, headers=headers)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -438,7 +464,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--jsonrpc",
         action="store_true",
-        help="Force the built-in JSON-RPC stdio server (skip FastMCP even if installed)",
+        help=argparse.SUPPRESS,  # Accepted for configurations written for 3.2.
     )
     return p.parse_args(argv)
 
@@ -450,18 +476,21 @@ def main(argv: list[str] | None = None) -> int:
     except PathSandboxError as exc:
         _log(str(exc))
         return 2
+    stdout = claim_stdout()
     os.environ[ENV_ROOT] = root
     os.environ.setdefault("RAWVIEWER_ENABLE_EDITING", "1")
-    svc = RawviewerMcpService(root)
     _log(f"rawviewer MCP root={root}")
-    if not args.jsonrpc:
-        try:
-            if _try_run_sdk(svc):
-                return 0
-        except Exception:
-            _log("FastMCP failed; falling back to JSON-RPC")
-            _log(traceback.format_exc())
-    _run_jsonrpc(svc)
+    try:
+        # Presets are looked up under the application name, as in the app.
+        from PyQt6.QtCore import QCoreApplication
+
+        QCoreApplication.setApplicationName("RAWviewer")
+    except Exception:
+        pass
+    try:
+        serve(RawviewerMcpService(root), sys.stdin.buffer, stdout)
+    except BrokenPipeError:
+        pass  # The assistant closed the connection.
     return 0
 
 

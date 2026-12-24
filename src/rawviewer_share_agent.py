@@ -34,7 +34,7 @@ MODE_GENERATE = "generate"
 SHARE_MODES = (MODE_MCP_EDIT, MODE_GENERATE)
 
 INSTRUCTIONS_MCP_EDIT = (
-    "Mode: mcp_edit. Use RAWviewer MCP only: get_photo, get_preview, "
+    "Mode: mcp_edit. Use the rawviewer MCP server only: get_photo, get_preview, "
     "set_adjustments, auto_adjust, export_jpeg. Non-destructive XMP. "
     "Follow the description for this photo or group (how to grade). "
     "Do not generate pixels, delete files, or overwrite the RAW."
@@ -43,13 +43,31 @@ INSTRUCTIONS_GENERATE = (
     "Mode: generate. Use the attached/preview JPEG plus the description as "
     "the brief. You (the model) generate a NEW derivative image — RAWviewer "
     "is not running a generative model. Save as a new JPEG next to the source "
-    "(e.g. {name}_gen.jpg) via MCP save_derivative, or write JPEG/WebP under "
-    "the folder root. Do not overwrite the RAW."
+    "(e.g. {name}_gen.jpg) with the rawviewer MCP tool save_derivative: "
+    "write the picture into this share folder and pass its name as image_file. "
+    "Do not overwrite the RAW."
 )
 DEFAULT_INSTRUCTIONS = INSTRUCTIONS_MCP_EDIT
 
 TICKET_FILENAME = "ticket.json"
 PROMPT_FILENAME = "prompt.md"
+MCP_CONFIG_FILENAME = "mcp.json"
+MCP_SERVER_NAME = "rawviewer"
+SHARED_PHOTOS_FILENAME = "photos.json"  # As in rawviewer_mcp.paths.
+
+# With more photos than this the assistant works from thumbnail sheets, and no
+# preview files are made.
+BATCH_ABOVE = 8
+
+# Where a share can go, in the order offered.
+AGENT_CLAUDE = "claude"
+AGENT_CURSOR_CLI = "cursor-agent"
+AGENT_CURSOR = "cursor"
+AGENT_GEMINI = "gemini"
+AGENT_COPY = "copy"
+SETTINGS_AGENT_KEY = "ai_share/agent"
+
+PREVIEW_LONG_EDGE = 2048
 
 # Back-compat aliases (template clamp / old call sites).
 STYLE_BRIEF_MAX = DESCRIPTION_MAX
@@ -135,15 +153,6 @@ def suggested_derivative_path(source_path: str) -> str:
         raw = _norm_real(raw)
     stem, _ext = os.path.splitext(raw)
     return stem + "_gen.jpg"
-
-
-def generate_hook_status() -> tuple[bool, str]:
-    """Generate is the agent's job; we only need a Cursor/agent handoff."""
-    if find_cursor_agent() or find_cursor_bin():
-        return True, ""
-    if sys.platform == "darwin" and os.path.isdir("/Applications/Cursor.app"):
-        return True, ""
-    return False, "No Cursor / agent hook on this Mac"
 
 
 def clamp_style_brief(text: str | None) -> str:
@@ -287,23 +296,46 @@ def mcp_module_available() -> bool:
         return os.path.isdir(os.path.join(repo_root(), "src", "rawviewer_mcp"))
 
 
-def mcp_launch_command(folder_root: str) -> str:
-    """Documented stdio launch; Cursor should spawn this, not a detached orphan."""
-    root = repo_root()
+def _python_executable() -> str:
+    """The interpreter running RAWviewer, in its form that has stdin and stdout."""
+    exe = sys.executable or "python3"
+    folder, name = os.path.split(exe)
+    if name.lower() == "pythonw.exe":
+        console = os.path.join(folder, "python.exe")
+        if os.path.isfile(console):
+            return console
+    return exe
+
+
+def mcp_server_config(folder_root: str, share_dir: str = "") -> dict[str, Any]:
+    """How an assistant starts RAWviewer's editing server: command, args, env."""
     folder = os.path.abspath(folder_root)
-    q_root = shlex.quote(root)
-    q_folder = shlex.quote(folder)
-    pixi = shutil.which("pixi")
-    if pixi and os.path.isfile(os.path.join(root, "pixi.toml")):
-        return (
-            f"cd {q_root} && PYTHONPATH=src RAWVIEWER_MCP_ROOT={q_folder} "
-            f"pixi run python3 -m rawviewer_mcp --root {q_folder}"
-        )
-    py = shlex.quote(sys.executable or "python3")
-    return (
-        f"cd {q_root} && PYTHONPATH=src RAWVIEWER_MCP_ROOT={q_folder} "
-        f"{py} -m rawviewer_mcp --root {q_folder}"
-    )
+    env: dict[str, str] = {}
+    if share_dir:
+        env["RAWVIEWER_MCP_SHARE_DIR"] = os.path.abspath(share_dir)
+    if getattr(sys, "frozen", False):
+        return {
+            "command": sys.executable,
+            "args": ["--mcp-server", "--root", folder],
+            "env": env,
+        }
+    if sys.platform == "win32":
+        # The environment's DLL folders, which activation put on PATH.
+        env["PATH"] = os.environ.get("PATH", "")
+    return {
+        "command": _python_executable(),
+        # Not "-m rawviewer_mcp": that needs PYTHONPATH, which Gemini CLI refuses to set.
+        "args": [
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py"),
+            "--mcp-server", "--root", folder,
+        ],
+        "env": env,
+    }
+
+
+def mcp_config(folder_root: str, share_dir: str = "") -> dict[str, Any]:
+    """The file format Cursor and Claude Code share."""
+    return {"mcpServers": {MCP_SERVER_NAME: mcp_server_config(folder_root, share_dir)}}
 
 
 def cache_dir() -> str:
@@ -340,22 +372,32 @@ def new_share_dir(stem: str = "photo") -> str:
     return path
 
 
-def strip_jpeg_gps(path: str) -> None:
-    """Re-encode JPEG without EXIF so GPS is not attached to the agent preview."""
-    if not path or not os.path.isfile(path):
-        return
+def write_clean_preview(src_path: str, dest_path: str) -> bool:
+    """Write a preview-size JPEG holding pixels and color profile only.
+
+    No EXIF or XMP is copied, so the place a photo was taken never reaches the
+    assistant. On any failure ``dest_path`` is removed: nothing is shared.
+    """
     try:
         from PIL import Image, ImageOps
 
-        with Image.open(path) as im:
+        with Image.open(src_path) as im:
+            profile = im.info.get("icc_profile")
             im = ImageOps.exif_transpose(im)
-            if im.mode not in ("RGB", "L"):
+            if im.mode != "RGB":
                 im = im.convert("RGB")
-            elif im.mode == "L":
-                im = im.convert("RGB")
-            im.save(path, format="JPEG", quality=90, optimize=True)
+            im.thumbnail((PREVIEW_LONG_EDGE, PREVIEW_LONG_EDGE), Image.Resampling.LANCZOS)
+            clean = Image.new("RGB", im.size)
+            clean.paste(im)
+        extra = {"icc_profile": profile} if profile else {}
+        clean.save(dest_path, format="JPEG", quality=90, optimize=True, **extra)
+        return is_jpeg_file(dest_path)
     except Exception:
-        pass
+        try:
+            os.remove(dest_path)
+        except OSError:
+            pass
+        return False
 
 
 def bake_preview_jpeg(src_path: str, dest_path: str) -> bool:
@@ -369,31 +411,12 @@ def bake_preview_jpeg(src_path: str, dest_path: str) -> bool:
         from share_payload import needs_jpeg_proxy, write_jpeg_proxy
 
         if needs_jpeg_proxy(src_path):
-            ok = bool(write_jpeg_proxy(src_path, dest_path))
-        else:
-            ok = _reencode_image_jpeg(src_path, dest_path)
-        if not ok or not os.path.isfile(dest_path) or os.path.getsize(dest_path) <= 0:
-            return False
-        strip_jpeg_gps(dest_path)
-        return is_jpeg_file(dest_path)
+            if not write_jpeg_proxy(src_path, dest_path):
+                return False
+            src_path = dest_path
     except Exception:
         return False
-
-
-def _reencode_image_jpeg(src_path: str, dest_path: str) -> bool:
-    try:
-        from PIL import Image, ImageOps
-
-        with Image.open(src_path) as im:
-            im = ImageOps.exif_transpose(im)
-            if im.mode not in ("RGB", "L"):
-                im = im.convert("RGB")
-            elif im.mode == "L":
-                im = im.convert("RGB")
-            im.save(dest_path, format="JPEG", quality=90, optimize=True)
-        return os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0
-    except Exception:
-        return False
+    return write_clean_preview(src_path, dest_path)
 
 
 def is_jpeg_file(path: str) -> bool:
@@ -453,7 +476,6 @@ def build_ticket(
         "instructions": instr,
         "derivative_path": suggested_derivative_path(source),
         "source_relpath": _relpath_under(source, folder),
-        "mcp_command": mcp_launch_command(folder),
         "mcp_available": mcp_module_available(),
     }
 
@@ -502,7 +524,6 @@ def build_batch_ticket(tickets: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "folder_root": folder,
         "mode": share_mode,
         "instructions": first.get("instructions") or instructions_for_mode(share_mode),
-        "mcp_command": first.get("mcp_command") or mcp_launch_command(folder),
         "mcp_available": bool(first.get("mcp_available")),
         "photos": [dict(t) for t in tickets],
     }
@@ -514,15 +535,13 @@ def render_prompt_markdown(ticket: Mapping[str, Any]) -> str:
     if not isinstance(photos, list) or not photos:
         photos = [ticket]
     share_mode = normalize_share_mode(ticket.get("mode"))
-    mcp = str(
-        ticket.get("mcp_command")
-        or mcp_launch_command(str(ticket.get("folder_root") or ""))
-    )
+    share_dir = str(ticket.get("share_dir") or "")
     if share_mode == MODE_GENERATE:
         loop = (
             "Use the preview JPEG(s) below as image input. Follow the "
-            "description. Write a new JPEG/WebP with MCP `save_derivative` "
-            "(suggested `{name}_gen.jpg` next to each source). Do not "
+            f"description. Write the new picture into the share folder `{share_dir}`, "
+            "then copy it next to the photo with the MCP tool `save_derivative` "
+            "(`source` = the photo, `image_file` = the picture's name). Do not "
             "overwrite the RAW. RAWviewer is not running a generative model."
         )
         title = "# RAWviewer — generate a new image\n"
@@ -531,8 +550,7 @@ def render_prompt_markdown(ticket: Mapping[str, Any]) -> str:
             "Typical loop: `get_photo` → `get_preview` → `set_adjustments` or "
             "`auto_adjust` → `get_preview`. Optional `export_jpeg` (new file, "
             "do not replace the original). No generative pixels; sliders via XMP only.\n"
-            "The GUI does not live-reload sidecars. The user re-opens the photo "
-            "to see agent edits."
+            "RAWviewer shows each change on the open photo within a moment."
         )
         title = "# RAWviewer — edit this photo (MCP)\n"
     lines = [
@@ -560,15 +578,89 @@ def render_prompt_markdown(ticket: Mapping[str, Any]) -> str:
     lines.extend(
         [
             f"- folder root (`RAWVIEWER_MCP_ROOT`): `{ticket.get('folder_root')}`\n",
-            "## MCP launch\n",
-            f"```\n{mcp}\n```\n",
+            f"## The `{MCP_SERVER_NAME}` MCP server\n",
+            "It is already set up when RAWviewer opened this conversation. If its "
+            "tools are missing, ask the user to add the configuration in "
+            f"`{os.path.join(share_dir, MCP_CONFIG_FILENAME)}`; do not edit the photo "
+            "files directly.\n",
         ]
     )
     return "\n".join(lines)
 
 
+def write_connection_files(folder_root: str, share_dir: str, photos: Sequence[str]) -> None:
+    """How each assistant finds the server, and the only photos it may open."""
+    config = mcp_config(folder_root, share_dir)
+    # Claude Code gets the first by name; the others read theirs in the folder they open.
+    for name in (
+        MCP_CONFIG_FILENAME,
+        os.path.join(".cursor", MCP_CONFIG_FILENAME),
+        os.path.join(".gemini", "settings.json"),
+    ):
+        path = os.path.join(share_dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(config, fh, indent=2)
+            fh.write("\n")
+    with open(os.path.join(share_dir, SHARED_PHOTOS_FILENAME), "w", encoding="utf-8") as fh:
+        root = _norm_real(folder_root)
+        json.dump([_relpath_under(_norm_real(p), root) for p in photos], fh, ensure_ascii=False)
+
+
+def write_folder_share(
+    photos: Sequence[str], folder_root: str, share_dir: str, description: str
+) -> int:
+    """A share of many photos: instructions only, the assistant asks for thumbnails.
+
+    Returns how many photos are in it; those outside ``folder_root`` are left out.
+    """
+    inside = [p for p in photos if is_within_root(folder_root, p)]
+    if not inside:
+        raise SharePathError("No photos to share")
+    write_connection_files(folder_root, share_dir, inside)
+    desc = clamp_description(description) or (
+        "(none: ask the user what look they want before changing anything)"
+    )
+    text = f"""# RAWviewer: edit {len(inside)} photos
+
+Use only the `{MCP_SERVER_NAME}` MCP tools. They change XMP files, never the photos.
+
+## What the user wants
+
+{desc}
+
+## How to work
+
+1. Look at every page of `contact_sheet`. Group the photos by scene and light.
+2. In each group pick one typical, well exposed photo. Edit it with `set_adjustments`
+   (or start with `auto_adjust`) and check it with `get_preview` until it is right.
+3. Give that look to the rest of the group with `copy_adjustments`. It evens out the
+   exposure. Photos taken in different light are separate groups. Do not edit similar photos one by one.
+4. Check the results with `contact_sheet`. Compare groups too, so the set belongs
+   together. Correct only the photos that stand out.
+5. Tell the user in a few lines what you did and which photos deserve a look.
+
+- Leave ratings, labels and keywords alone, and do not export, unless the user asks.
+- Photos marked "edited" already have the user's edits. Copying replaces their color
+  and light. If many are, ask the user first whether to include them.
+- `undo_changes` returns photos to how they were, and so does Tools > Undo AI edits
+  in RAWviewer. Photos the user changed in the meantime stay as they are.
+- If the tools are missing, ask the user to add the server in
+  `{os.path.join(share_dir, MCP_CONFIG_FILENAME)}`. Do not edit the files directly.
+"""
+    with open(os.path.join(share_dir, PROMPT_FILENAME), "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return len(inside)
+
+
 def write_ticket_sidecars(ticket: Mapping[str, Any], dest_dir: str) -> dict[str, str]:
     os.makedirs(dest_dir, exist_ok=True)
+    ticket = dict(ticket)
+    ticket["share_dir"] = os.path.abspath(dest_dir)
+    members = ticket.get("photos") or [ticket]
+    write_connection_files(
+        str(ticket.get("folder_root") or ""), dest_dir, [str(m["source_path"]) for m in members]
+    )
     ticket_path = os.path.join(dest_dir, TICKET_FILENAME)
     prompt_path = os.path.join(dest_dir, PROMPT_FILENAME)
     with open(ticket_path, "w", encoding="utf-8") as fh:
@@ -602,126 +694,151 @@ def persist_share_descriptions(
             save_photo_description(path, text)
 
 
-def find_cursor_bin() -> Optional[str]:
-    found = shutil.which("cursor")
+def _find_program(name: str, *extras: str) -> Optional[str]:
+    """Look on PATH, then in the usual places: apps opened from the Dock or
+    Start menu do not get the PATH a terminal has."""
+    found = shutil.which(name)
     if found:
         return found
-    extras = [
-        "/usr/local/bin/cursor",
-        os.path.expanduser("~/.local/bin/cursor"),
-        "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+    home = os.path.expanduser("~")
+    candidates = [
+        os.path.join(home, ".local", "bin", name),
+        os.path.join("/usr/local/bin", name),
+        os.path.join("/opt/homebrew/bin", name),
+        *extras,
     ]
-    for path in extras:
+    if sys.platform == "win32":
+        candidates = [
+            os.path.join(home, ".local", "bin", name + ".exe"),
+            os.path.join(os.environ.get("APPDATA", ""), "npm", name + ".cmd"),
+            *extras,
+        ]
+    for path in candidates:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     return None
+
+
+def find_claude() -> Optional[str]:
+    return _find_program("claude", os.path.expanduser("~/.claude/local/claude"))
 
 
 def find_cursor_agent() -> Optional[str]:
-    found = shutil.which("cursor-agent")
-    if found:
-        return found
-    extras = [
-        os.path.expanduser("~/.local/bin/cursor-agent"),
-        "/usr/local/bin/cursor-agent",
-    ]
-    for path in extras:
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    return None
+    return _find_program("cursor-agent")
 
 
-def _agent_prompt_arg(ticket: Mapping[str, Any], prompt_path: str) -> str:
-    desc = clamp_description(ticket.get("description"))
-    share_mode = normalize_share_mode(ticket.get("mode"))
-    parts = [
-        instructions_for_mode(share_mode),
-        f"Read {prompt_path} and the preview JPEG(s).",
-        f"Folder root: {ticket.get('folder_root')}.",
-        f"mode: {share_mode}.",
-    ]
-    if desc:
-        parts.append(f"Description: {desc}")
-    photos = ticket.get("photos")
-    if isinstance(photos, list) and photos:
-        parts.append(f"{len(photos)} photos in this share.")
-        parts.append(f"First source: {photos[0].get('source_path')}.")
-    elif ticket.get("source_path"):
-        parts.append(f"Source photo: {ticket.get('source_path')}.")
-    return " ".join(parts)
+def find_gemini() -> Optional[str]:
+    return _find_program("gemini")
 
 
-def _spawn(cmd: list[str], *, cwd: str | None, env: dict[str, str]) -> bool:
+def find_cursor() -> Optional[str]:
+    if sys.platform == "win32":
+        return _find_program(
+            "cursor",
+            os.path.join(
+                os.environ.get("LOCALAPPDATA", ""),
+                "Programs", "cursor", "resources", "app", "bin", "cursor.cmd",
+            ),
+        )
+    return _find_program("cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/cursor")
+
+
+def available_agents() -> list[tuple[str, str]]:
+    """(id, name) of the assistants on this computer, then copying by hand."""
+    out: list[tuple[str, str]] = []
+    if find_claude():
+        out.append((AGENT_CLAUDE, "Claude Code"))
+    if find_gemini():
+        out.append((AGENT_GEMINI, "Gemini CLI"))
+    if find_cursor():
+        out.append((AGENT_CURSOR, "Cursor"))
+    if find_cursor_agent():
+        out.append((AGENT_CURSOR_CLI, "Cursor Agent"))
+    out.append((AGENT_COPY, "Copy the instructions"))
+    return out
+
+
+# Constant on purpose: the user's description stays in prompt.md, so nothing they
+# type is ever part of a command line.
+_READ_PROMPT = f"Read {PROMPT_FILENAME} in this folder and do what it says."
+
+
+def _run(cmd: Sequence[str], *, console: bool = False, **kwargs: Any) -> bool:
+    """Start a program without waiting for it. Tests replace this."""
+    if sys.platform == "win32":
+        flag = "CREATE_NEW_CONSOLE" if console else "CREATE_NO_WINDOW"
+        kwargs["creationflags"] = getattr(subprocess, flag, 0)
+    else:
+        kwargs["start_new_session"] = True  # It outlives RAWviewer.
+    if not console:
+        for stream in ("stdin", "stdout", "stderr"):
+            kwargs[stream] = subprocess.DEVNULL
     try:
-        kwargs: dict[str, Any] = {
-            "cwd": cwd,
-            "env": env,
-            "stdout": subprocess.DEVNULL,
-            "stderr": subprocess.DEVNULL,
-            "start_new_session": True,
-        }
-        if sys.platform == "win32":
-            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-                subprocess, "CREATE_NEW_PROCESS_GROUP", 0
-            )
-            kwargs["creationflags"] = flags
-            kwargs.pop("start_new_session", None)
-        subprocess.Popen(cmd, **kwargs)
+        subprocess.Popen(list(cmd), **kwargs)
         return True
-    except Exception:
+    except OSError:
         return False
 
 
-def launch_agent(
-    ticket: Mapping[str, Any],
-    *,
-    prompt_path: str,
-    preview_path: str | Sequence[str] = "",
-) -> dict[str, Any]:
-    """Open Cursor / cursor-agent with preview + prompt. Clipboard is last resort."""
-    folder = str(ticket.get("folder_root") or "")
-    env = os.environ.copy()
-    if folder:
-        env["RAWVIEWER_MCP_ROOT"] = folder
-    env.setdefault("RAWVIEWER_ENABLE_EDITING", "1")
-    prompt_arg = _agent_prompt_arg(ticket, prompt_path)
-    if isinstance(preview_path, str):
-        previews = [preview_path] if preview_path else []
-    else:
-        previews = [p for p in preview_path if p]
-    if not previews:
-        photos = ticket.get("photos")
-        if isinstance(photos, list):
-            previews = [str(p.get("preview_path") or "") for p in photos if p.get("preview_path")]
-        elif ticket.get("preview_path"):
-            previews = [str(ticket.get("preview_path"))]
-    open_files = [prompt_path] + previews[:8]
-
-    agent = find_cursor_agent()
-    if agent and _spawn([agent, "-b", prompt_arg], cwd=folder or None, env=env):
-        cursor = find_cursor_bin()
-        if cursor:
-            _spawn(
-                [cursor, "--new-window", *open_files],
-                cwd=folder or None,
-                env=env,
-            )
-        return {"ok": True, "method": "cursor-agent", "prompt": prompt_arg}
-
-    cursor = find_cursor_bin()
-    if cursor and _spawn(
-        [cursor, "--new-window", *open_files],
-        cwd=folder or None,
-        env=env,
-    ):
-        return {"ok": True, "method": "cursor", "prompt": prompt_arg}
-
-    if sys.platform == "darwin" and os.path.isdir("/Applications/Cursor.app"):
-        if _spawn(
-            ["open", "-n", "-a", "Cursor", *open_files],
-            cwd=folder or None,
+def _open_in_terminal(program: str, args: Sequence[str], share_dir: str) -> bool:
+    """Run an assistant in a terminal window the user sees and can answer."""
+    if sys.platform == "win32":
+        script = os.path.join(share_dir, "start.cmd")
+        # The program's path comes from the environment: batch files cannot
+        # reliably hold folder names in other alphabets.
+        with open(script, "w", encoding="ascii", newline="\r\n") as fh:
+            quoted = " ".join(f'"{a}"' for a in args)
+            fh.write(f'@echo off\ncall "%RAWVIEWER_AGENT%" {quoted}\n')
+        env = dict(os.environ, RAWVIEWER_AGENT=program)
+        return _run(
+            [os.environ.get("ComSpec", "cmd.exe"), "/k", "start.cmd"],
+            console=True,
+            cwd=share_dir,
             env=env,
-        ):
-            return {"ok": True, "method": "open-cursor", "prompt": prompt_arg}
+        )
+    script = os.path.join(share_dir, "start.command")
+    with open(script, "w", encoding="utf-8") as fh:
+        fh.write(
+            "#!/bin/bash\n"
+            f"cd {shlex.quote(share_dir)} || exit 1\n"
+            f"exec {shlex.join([program, *args])}\n"
+        )
+    os.chmod(script, 0o700)
+    if sys.platform == "darwin":
+        return _run(["/usr/bin/open", "-a", "Terminal", script])
+    terminal = shutil.which("x-terminal-emulator")
+    return bool(terminal) and _run([terminal, "-e", script], cwd=share_dir)
 
-    return {"ok": False, "method": "clipboard", "prompt": render_prompt_markdown(ticket)}
+
+def launch_agent(share_dir: str, agent: str = "") -> dict[str, Any]:
+    """Open the chosen assistant on ``share_dir``.
+
+    ``method`` is where the share really went (``copy`` when nothing could be
+    opened). ``clipboard`` is text the caller must put on the clipboard.
+    """
+    agents = [a for a, _name in available_agents()]
+    if agent not in agents:
+        agent = agents[0]
+    if agent == AGENT_CLAUDE:
+        program = find_claude()
+        # The prompt goes first: --mcp-config takes every argument after it.
+        args = [_READ_PROMPT, "--mcp-config", MCP_CONFIG_FILENAME]
+        if program and _open_in_terminal(program, args, share_dir):
+            return {"method": agent, "clipboard": ""}
+    elif agent == AGENT_GEMINI:
+        program = find_gemini()
+        # -i starts with the prompt and stays open for the user's answers.
+        if program and _open_in_terminal(program, ["-i", _READ_PROMPT], share_dir):
+            return {"method": agent, "clipboard": ""}
+    elif agent == AGENT_CURSOR_CLI:
+        program = find_cursor_agent()
+        if program and _open_in_terminal(program, [_READ_PROMPT], share_dir):
+            return {"method": agent, "clipboard": ""}
+    elif agent == AGENT_CURSOR:
+        program = find_cursor()
+        prompt_path = os.path.join(share_dir, PROMPT_FILENAME)
+        if program and _run([program, "--new-window", share_dir, prompt_path]):
+            # Cursor cannot be handed a message, so the user pastes it.
+            return {"method": agent, "clipboard": _READ_PROMPT}
+    with open(os.path.join(share_dir, PROMPT_FILENAME), encoding="utf-8") as fh:
+        return {"method": AGENT_COPY, "clipboard": fh.read()}

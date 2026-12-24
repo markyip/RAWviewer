@@ -8,6 +8,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 os.environ["RAWVIEWER_ENABLE_EDITING"] = "1"
+# The server records what it changes under the home folder: not the real one.
+os.environ["HOME"] = os.environ["USERPROFILE"] = tempfile.mkdtemp(prefix="rv_home_")
 
 FAILURES = []
 
@@ -46,7 +48,7 @@ def main() -> int:
     from rawviewer_mcp.adjustments import clamp_adjustment_value, clamp_patch
     from rawviewer_mcp.paths import PathSandboxError, list_photo_files, resolve_root, resolve_under_root
     from rawviewer_mcp.preview import render_preview_jpeg
-    from rawviewer_mcp.service import RawviewerMcpService
+    from rawviewer_mcp.service import McpToolError, RawviewerMcpService
 
     tmp = tempfile.mkdtemp(prefix="rawviewer_mcp_")
     inside = os.path.join(tmp, "photos")
@@ -281,10 +283,27 @@ def main() -> int:
     lru2.get(jpeg_path, decode_fn=counting)
     check("lru evicted the oldest base", n["c"] == 4, str(n["c"]))
 
-    from rawviewer_share_agent import mcp_launch_command
+    # A picture the agent saved in the share folder.
+    share = os.path.join(tmp, "share")
+    os.makedirs(share)
+    from PIL import Image
 
-    quoted = mcp_launch_command(os.path.join(inside, 'quote"me'))
-    check("mcp launch command quotes the folder", "quote" in quoted and "RAWVIEWER_MCP_ROOT=" in quoted)
+    Image.new("RGB", (6, 4), (200, 10, 10)).save(os.path.join(share, "new.png"))
+    try:
+        svc.save_derivative("p_gen.jpg", "", image_file="new.png")
+        check("image_file needs a share folder", False)
+    except McpToolError:
+        check("image_file needs a share folder", True)
+    os.environ["RAWVIEWER_MCP_SHARE_DIR"] = share
+    svc.save_derivative("p_gen.jpg", "", image_file="new.png")
+    with Image.open(os.path.join(inside, "p_gen.jpg")) as im:
+        check("image_file is converted to JPEG", im.format == "JPEG" and im.size == (6, 4))
+    try:
+        svc.save_derivative("q_gen.jpg", "", image_file="../photos/a.jpg")
+        check("image_file cannot leave the share folder", False)
+    except PathSandboxError:
+        check("image_file cannot leave the share folder", True)
+    del os.environ["RAWVIEWER_MCP_SHARE_DIR"]
 
     if FAILURES:
         print(f"\n{len(FAILURES)} failed")

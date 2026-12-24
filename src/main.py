@@ -74,6 +74,16 @@ if _IS_GUI_MAIN_PROCESS:
 
     _prepare_dll_path()
 
+    if sys.argv[1:2] == ["--mcp-server"]:
+        # The packaged app has no separate Python, so an AI assistant starts the
+        # app itself as its (window-less) editing server. Before any Qt import.
+        from rawviewer_mcp.stdio_guard import claim_stdout as _claim_stdout
+
+        _claim_stdout()
+        from rawviewer_mcp.server import main as _mcp_main
+
+        sys.exit(_mcp_main(sys.argv[2:]))
+
 
 try:
     from rawviewer_app.env import configure_gui_process
@@ -12623,6 +12633,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         share_ai_action.triggered.connect(self._share_current_to_ai_agent)
         tools_menu.addAction(share_ai_action)
         self._share_ai_action = share_ai_action
+
+        folder_ai_action = QAction(tr("Edit this folder with AI…"), self)
+        folder_ai_action.setStatusTip(
+            tr("Let an AI assistant edit all the photos shown, scene by scene")
+        )
+        folder_ai_action.triggered.connect(self._share_folder_to_ai_agent)
+        tools_menu.addAction(folder_ai_action)
+        self._folder_ai_action = folder_ai_action
+
+        undo_ai_action = QAction(tr("Undo AI edits…"), self)
+        undo_ai_action.setStatusTip(
+            tr("Return photos to how they were before the last AI edit of this folder")
+        )
+        undo_ai_action.triggered.connect(self._undo_ai_edits)
+        tools_menu.addAction(undo_ai_action)
+        self._undo_ai_action = undo_ai_action
 
         style_brief_action = QAction(tr("AI description template…"), self)
         style_brief_action.setStatusTip(
@@ -32133,8 +32159,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._refresh_edited_tiles(undone)
         return True
 
-    def _refresh_edited_tiles(self, paths: List[str]) -> None:
-        """Repaint tiles whose edits changed; RAW ones are re-rendered first."""
+    def _refresh_edited_tiles(self, paths: List[str], *, bake_all: bool = False) -> None:
+        """Repaint tiles whose edits changed; RAW ones (or all) are re-rendered first."""
         if not paths:
             return
         self._refresh_gallery_bookmark_visuals()
@@ -32144,7 +32170,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             from common_image_loader import is_raw_file
             from cold_edited_tile_regen import cold_edited_tiles_enabled
 
-            raws = [p for p in paths if is_raw_file(p)]
+            raws = [p for p in paths if bake_all or is_raw_file(p)]
             if not raws or not cold_edited_tiles_enabled():
                 return
             from rawviewer_ui.batch_paste import TileBakeSignals, TileBakeWorker
@@ -32445,10 +32471,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
 
         cur_norm = _norm_path(cur) if cur else None
+        # An assistant or an undo can change a whole folder at once: then the search
+        # facets are refreshed once and the tiles baked one after another.
+        many = len(matched_photos) > 4
         for fp in matched_photos:
-            self._reload_externally_edited_photo(fp, is_current=(_norm_path(fp) == cur_norm))
+            extra = {"one_of_many": True} if many else {}
+            self._reload_externally_edited_photo(
+                fp, is_current=(_norm_path(fp) == cur_norm), **extra
+            )
+        if many:
+            if getattr(self, "view_mode", "") == "gallery":
+                self._refresh_gallery_search_facets_and_timeline(facets_only=True)
+            self._refresh_edited_tiles(matched_photos, bake_all=True)
 
-    def _reload_externally_edited_photo(self, photo_path: str, *, is_current: bool = False) -> None:
+    def _reload_externally_edited_photo(
+        self, photo_path: str, *, is_current: bool = False, one_of_many: bool = False
+    ) -> None:
         """Invalidate caches, live-reload active Adjust sliders/preview, and rebake tile."""
         try:
             from image_cache import get_image_cache
@@ -32478,7 +32516,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if is_current:
                 self._set_rating_stars_display(ext_r)
                 self._set_color_label_display(ext_lbl)
-            if getattr(self, "view_mode", "") == "gallery":
+            if getattr(self, "view_mode", "") == "gallery" and not one_of_many:
                 self._refresh_gallery_search_facets_and_timeline(facets_only=True)
         except Exception:
             pass
@@ -32487,15 +32525,20 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._disable_undo_tracking = True
             try:
                 self._sync_adjust_panel_for_current_file(force=True)
-                self._sync_mask_layer_overlay()
-                if getattr(self, "_adjust_overlay_visible", False):
-                    self._apply_adjust_panel_preview(full_quality=True)
-                elif hasattr(self, "load_raw_image"):
-                    self.load_raw_image(photo_path, force_reload=True)
+                # In the gallery the photo is loaded when it is opened. Loading it
+                # now left "Loading Image…" over the tiles.
+                if getattr(self, "view_mode", "") == "single":
+                    self._sync_mask_layer_overlay()
+                    if getattr(self, "_adjust_overlay_visible", False):
+                        self._apply_adjust_panel_preview(full_quality=True)
+                    else:
+                        self.load_raw_image(photo_path, force_reload=True)
             finally:
                 self._disable_undo_tracking = False
             self._show_status("Reloaded external XMP edits", 2500)
 
+        if one_of_many:
+            return
         # Bake updated edited tile in the background and refresh gallery/filmstrip.
         gen = int(getattr(self, "_cold_tile_regen_gen", 0))
         try:
@@ -34738,6 +34781,46 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             paths = [p] if p and os.path.isfile(p) else []
         self._share_paths_to_ai_agent(paths)
 
+    def _share_folder_to_ai_agent(self) -> None:
+        """Every photo of the open folder, or those the gallery is narrowed to."""
+        self._share_paths_to_ai_agent(self._gallery_files_for_display())
+
+    def _tell_ai_result(self, text: str, ms: int) -> None:
+        """A message the user must see: the gallery has no room for status messages."""
+        self.status_bar.showMessage(text, ms)
+        if getattr(self, "view_mode", "") == "gallery":
+            QMessageBox.information(self, _msg("AI edits"), text)
+
+    def _undo_ai_edits(self) -> None:
+        from ai_edit_runs import latest_run
+
+        folder = getattr(self, "current_folder", None)
+        run = latest_run(folder) if folder else None
+        if run is None:
+            self._tell_ai_result(_msg("No AI edits to undo in this folder"), 4000)
+            return
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(run.data.get("started", 0)))
+        reply = QMessageBox.question(
+            self,
+            _msg("Undo AI edits"),
+            _msg(
+                f"Return {len(run.changed)} photo(s) to how they were before the AI edits "
+                f"that started {when}? Photos changed since then stay as they are. "
+                "If the assistant is still working, stop it first."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        result = run.undo()
+        self._handle_external_xmp_changes()
+        text = _msg(f"AI edits undone on {len(result['restored'])} photo(s)")
+        left = len(result["kept"]) + len(result["failed"])
+        if left:
+            text += "  ·  " + _msg(f"{left} left as they are")
+        self._tell_ai_result(text, 8000)
+
     def _edit_ai_style_brief(self) -> None:
         from rawviewer_share_agent import (
             description_template_from_store,
@@ -34766,7 +34849,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         fall back to a real decode (bake_preview_jpeg), which is safe to
         run on a worker thread.
         """
-        from rawviewer_share_agent import is_jpeg_file, strip_jpeg_gps
+        from rawviewer_share_agent import PREVIEW_LONG_EDGE, write_clean_preview
 
         current = getattr(self, "current_file_path", None)
         pixmap = getattr(self, "current_pixmap", None)
@@ -34778,10 +34861,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ):
             return False
         try:
-            if pixmap.save(dest_path, "JPEG", 90):
-                strip_jpeg_gps(dest_path)
-                if is_jpeg_file(dest_path):
-                    return True
+            if max(pixmap.width(), pixmap.height()) > PREVIEW_LONG_EDGE:
+                pixmap = pixmap.scaled(
+                    PREVIEW_LONG_EDGE,
+                    PREVIEW_LONG_EDGE,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            if pixmap.save(dest_path, "JPEG", 95):
+                return write_clean_preview(dest_path, dest_path)
         except Exception:
             pass
         return False
@@ -34794,7 +34882,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             SharePathError,
             build_batch_ticket,
             build_share_tickets,
-            launch_agent,
             persist_share_descriptions,
             write_ticket_sidecars,
         )
@@ -34813,7 +34900,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 mode=ctx["share_mode"],
             )
             batch = tickets[0] if len(tickets) == 1 else build_batch_ticket(tickets)
-            paths_written = write_ticket_sidecars(batch, ctx["dest"])
+            write_ticket_sidecars(batch, ctx["dest"])
         except SharePathError as exc:
             if hasattr(self, "status_bar") and self.status_bar:
                 self.status_bar.showMessage(str(exc), 4000)
@@ -34823,31 +34910,43 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             ctx["description"],
             save_on_photos=ctx["save_on"],
         )
-        launched = launch_agent(
-            batch,
-            prompt_path=paths_written["prompt_path"],
-            preview_path=[p for _s, p in items],
+        self._open_ai_share(ctx, shared=len(items))
+
+    def _open_ai_share(self, ctx: dict, *, shared: int) -> None:
+        """Start the chosen assistant on a finished share and say what happened."""
+        from rawviewer_share_agent import (
+            AGENT_COPY,
+            AGENT_CURSOR,
+            available_agents,
+            launch_agent,
         )
-        if launched.get("ok"):
-            n = len(items)
-            msg = (
-                f"Shared {n} photo{'s' if n != 1 else ''} to AI agent"
-                if launched.get("method") != "clipboard"
-                else "Shared to AI agent"
-            )
-            if hasattr(self, "status_bar") and self.status_bar:
-                self.status_bar.showMessage(msg, 4000)
+
+        launched = launch_agent(ctx["dest"], ctx.get("agent") or "")
+        method = launched["method"]
+        if launched["clipboard"]:
+            QApplication.clipboard().setText(launched["clipboard"])
+        if not (hasattr(self, "status_bar") and self.status_bar):
             return
-        prompt_text = str(launched.get("prompt") or "")
-        try:
-            QApplication.clipboard().setText(prompt_text)
-        except Exception:
-            pass
-        if hasattr(self, "status_bar") and self.status_bar:
-            self.status_bar.showMessage(
-                "Preview saved — description and paths copied for the agent",
-                5000,
+        # Say what happened, not more: opening the assistant is as far as we can see.
+        if method == AGENT_COPY:
+            text, ms = "Instructions copied. Paste them into your AI assistant.", 8000
+        elif method == AGENT_CURSOR:
+            text, ms = (
+                "Opening Cursor. Turn on the rawviewer server if asked, then paste into its chat.",
+                12000,
             )
+        else:
+            name = dict(available_agents()).get(method, method)
+            text, ms = f"Opening {name} in a terminal window", 6000
+        text = _msg(text)
+        failed = int(ctx.get("failed") or 0)
+        if failed:
+            skipped = _msg(f"Shared {shared} of {shared + failed} photos: the others gave no preview")
+            text, ms = f"{text}  ·  {skipped}", 12000
+        if method in (AGENT_COPY, AGENT_CURSOR):  # The user has to paste something.
+            self._tell_ai_result(text, ms)
+        else:
+            self.status_bar.showMessage(text, ms)
 
     def _on_ai_share_previews_ready(self, new_items: List[tuple], failed: int) -> None:
         self._ai_share_signals = None
@@ -34856,14 +34955,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if ctx is None:
             return
         items = list(ctx.get("items") or []) + list(new_items)
+        ctx["failed"] = failed
         self._finish_ai_share(items, ctx)
 
     def _share_paths_to_ai_agent(self, paths: List[str]) -> None:
         from rawviewer_share_agent import (
+            BATCH_ABOVE,
             SharePathError,
             description_template_from_store,
             folder_root_for_photos,
             new_share_dir,
+            write_folder_share,
         )
         from rawviewer_ui.share_agent_dialog import ShareToAgentDialog
 
@@ -34903,6 +35005,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         description = dlg.description()
         save_on = dlg.save_on_photos()
         share_mode = dlg.mode()
+        agent = dlg.agent()
         folder = getattr(self, "current_folder", None)
         try:
             root = folder_root_for_photos(valid, folder)
@@ -34911,6 +35014,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self.status_bar.showMessage(str(exc), 4000)
             return
         dest = new_share_dir(os.path.splitext(os.path.basename(valid[0]))[0])
+
+        if len(valid) > BATCH_ABOVE:
+            try:
+                shared = write_folder_share(valid, root, dest, description)
+            except (SharePathError, OSError) as exc:
+                self.status_bar.showMessage(str(exc), 4000)
+                return
+            self._open_ai_share({"dest": dest, "agent": agent}, shared=shared)
+            return
 
         # Split: the (at most one) src matching the already-displayed
         # QPixmap bakes instantly right here on the GUI thread (in-memory
@@ -34933,6 +35045,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             "description": description,
             "root": root,
             "share_mode": share_mode,
+            "agent": agent,
             "save_on": save_on,
             "items": items,
         }

@@ -5716,12 +5716,6 @@
       "ja": "AI説明テンプレートを保存しました（共有時に挿入できます）",
       "ref": "message"
     },
-    "msg.131": {
-      "en": "Preview saved — description and paths copied for the agent",
-      "zh_TW": "預覽已儲存 — 已為代理複製描述與路徑",
-      "ja": "プレビューを保存しました — エージェント用に説明とパスをコピーしました",
-      "ref": "message"
-    },
     "msg.132": {
       "en": "🌄 Standard Panorama...",
       "zh_TW": "🌄 標準全景…",
@@ -7282,12 +7276,6 @@
       "ja": "例：肌は自然に、黒つぶれは避ける",
       "ref": "message"
     },
-    "msg.394": {
-      "en": "Sends preview JPEG(s) plus paths. The agent edits via MCP (XMP), not by overwriting the RAW. Instructions are for this photo or selection — not an app-wide preset.",
-      "zh_TW": "傳送預覽 JPEG 與路徑。代理透過 MCP（XMP）編修，不會覆寫 RAW。指示只適用於這張照片或這次選取，不是整個軟體的預設。",
-      "ja": "プレビューJPEGとパスを送ります。エージェントはMCP（XMP）で編集し、RAWは上書きしません。指示はこの写真または選択だけに適用され、アプリ全体の設定にはなりません。",
-      "ref": "message"
-    },
     "msg.395": {
       "en": "What should the agent do?",
       "zh_TW": "代理應該做什麼？",
@@ -8786,18 +8774,6 @@
       "en": "{0}\n\nThe export folder may be read-only (SD card / camera volume / network share). Choose Desktop, Pictures, or Downloads and try again.",
       "zh_TW": "{0}\n\n匯出資料夾可能是唯讀（SD 卡／相機磁碟／網路共用）。請選擇桌面、圖片或下載後再試一次。",
       "ja": "{0}\n\n書き出し先が読み取り専用の可能性があります（SDカード / カメラ / ネットワーク共有）。デスクトップ、ピクチャ、ダウンロードを選んでもう一度お試しください。",
-      "ref": "message"
-    },
-    "msg.b077": {
-      "en": "Shared {0} photo{1} to AI agent",
-      "zh_TW": "已將 {0} 張照片分享給 AI 代理",
-      "ja": "{0}枚の写真をAIエージェントと共有しました",
-      "ref": "message"
-    },
-    "msg.b078": {
-      "en": "Shared to AI agent",
-      "zh_TW": "已分享給 AI 代理",
-      "ja": "AIエージェントと共有しました",
       "ref": "message"
     },
     "msg.b079": {
@@ -10818,6 +10794,114 @@
       "en": "NVIDIA CUDA: checking…",
       "zh_TW": "NVIDIA CUDA：檢查中…",
       "ja": "NVIDIA CUDA: 確認中…",
+      "ref": "message"
+    },
+    "msg.394": {
+      "en": "The assistant gets a small preview without location data, plus the file path. It edits through RAWviewer: changes go to the XMP file, never the RAW.",
+      "zh_TW": "助理會收到不含位置資料的小型預覽和檔案路徑，並透過 RAWviewer 編修：變更會寫入 XMP 檔，絕不更動 RAW。",
+      "ja": "アシスタントには位置情報を含まない小さなプレビューとファイルパスを渡します。編集はRAWviewer経由で行われ、変更はXMPファイルに保存されます。RAWは変更しません。",
+      "ref": "message"
+    },
+    "msg.ai02": {
+      "en": "Copy the instructions",
+      "zh_TW": "複製指示",
+      "ja": "指示をコピー",
+      "ref": "message"
+    },
+    "msg.ai03": {
+      "en": "Instructions copied. Paste them into your AI assistant.",
+      "zh_TW": "已複製指示，請貼到你的 AI 助理。",
+      "ja": "指示をコピーしました。AIアシスタントに貼り付けてください。",
+      "ref": "message"
+    },
+    "msg.ai04": {
+      "en": "Opening Cursor. Turn on the rawviewer server if asked, then paste into its chat.",
+      "zh_TW": "正在開啟 Cursor。若出現詢問，請啟用 rawviewer 伺服器，再貼到聊天室。",
+      "ja": "Cursorを開いています。確認が出たらrawviewerサーバーを有効にし、チャットに貼り付けてください。",
+      "ref": "message"
+    },
+    "msg.ai05": {
+      "en": "Opening {0} in a terminal window",
+      "zh_TW": "正在終端機視窗中開啟 {0}",
+      "ja": "ターミナルウインドウで{0}を開いています",
+      "ref": "message"
+    },
+    "msg.ai06": {
+      "en": "Shared {0} of {1} photos: the others gave no preview",
+      "zh_TW": "已分享 {1} 張照片中的 {0} 張：其餘無法產生預覽",
+      "ja": "{1}枚中{0}枚を共有しました。残りはプレビューを作成できませんでした",
+      "ref": "message"
+    },
+    "msg.ai07": {
+      "en": "Edit this folder with AI…",
+      "zh_TW": "用 AI 編修此資料夾…",
+      "ja": "このフォルダーをAIで編集…",
+      "ref": "message"
+    },
+    "msg.ai08": {
+      "en": "Let an AI assistant edit all the photos shown, scene by scene",
+      "zh_TW": "讓 AI 助理依場景編修目前顯示的所有照片",
+      "ja": "表示中のすべての写真をAIアシスタントがシーンごとに編集します",
+      "ref": "message"
+    },
+    "msg.ai09": {
+      "en": "Undo AI edits…",
+      "zh_TW": "還原 AI 編修…",
+      "ja": "AIの編集を元に戻す…",
+      "ref": "message"
+    },
+    "msg.ai10": {
+      "en": "Undo AI edits",
+      "zh_TW": "還原 AI 編修",
+      "ja": "AIの編集を元に戻す",
+      "ref": "message"
+    },
+    "msg.ai11": {
+      "en": "Return photos to how they were before the last AI edit of this folder",
+      "zh_TW": "將照片還原到此資料夾上次 AI 編修之前的狀態",
+      "ja": "このフォルダーの写真を前回のAI編集前の状態に戻します",
+      "ref": "message"
+    },
+    "msg.ai12": {
+      "en": "No AI edits to undo in this folder",
+      "zh_TW": "此資料夾沒有可還原的 AI 編修",
+      "ja": "このフォルダーに元に戻せるAIの編集はありません",
+      "ref": "message"
+    },
+    "msg.ai13": {
+      "en": "Return {0} photo(s) to how they were before the AI edits that started {1}? Photos changed since then stay as they are. If the assistant is still working, stop it first.",
+      "zh_TW": "要將 {0} 張照片還原到 {1} 開始的 AI 編修之前嗎？之後又變更過的照片會維持原狀。如果助理仍在執行，請先停止它。",
+      "ja": "{1}に始まったAI編集の前の状態に{0}枚の写真を戻しますか？その後に変更した写真はそのまま残ります。アシスタントが作業中の場合は、先に停止してください。",
+      "ref": "message"
+    },
+    "msg.ai14": {
+      "en": "AI edits undone on {0} photo(s)",
+      "zh_TW": "已還原 {0} 張照片的 AI 編修",
+      "ja": "{0}枚の写真のAI編集を元に戻しました",
+      "ref": "message"
+    },
+    "msg.ai15": {
+      "en": "AI edits",
+      "zh_TW": "AI 編修",
+      "ja": "AIの編集",
+      "ref": "message"
+    },
+    "msg.ai18": {
+      "en": "{0} left as they are",
+      "zh_TW": "{0} 張維持原狀",
+      "ja": "{0}枚はそのままです",
+      "ref": "message"
+    },
+    "msg.ai16": {
+      "en": "{0} photos to edit",
+      "zh_TW": "要編修 {0} 張照片",
+      "ja": "{0}枚の写真を編集",
+      "ref": "message"
+    },
+    "msg.ai17": {
+      "en": "The assistant sees thumbnails of all these photos and larger previews of some, without location data, plus file names, paths, dates and camera settings. It edits one photo of each scene and copies the look to similar ones. Changes go to the XMP files, never the photos. To go back, use Tools → Undo AI edits. Large sets use more of your AI plan.",
+      "zh_TW": "助理會看到這些照片的縮圖、部分照片的較大預覽，以及檔名、路徑、日期和相機設定，不含位置資料。它會在每個場景編修一張照片，再將風格複製到相似的照片。變更只會寫入 XMP 檔，絕不更動照片。若要復原，請使用「工具」→「還原 AI 編修」。照片越多，消耗的 AI 用量越多。",
+      "ja": "アシスタントには、すべての写真のサムネイル、一部の大きめのプレビュー、ファイル名、パス、日時、カメラ設定を渡します。位置情報は含みません。シーンごとに1枚を編集し、似た写真に仕上がりをコピーします。変更はXMPファイルにのみ保存され、写真は変更しません。元に戻すには「ツール」→「AIの編集を元に戻す」を使います。枚数が多いほどAIプランの使用量が増えます。",
       "ref": "message"
     }
   }

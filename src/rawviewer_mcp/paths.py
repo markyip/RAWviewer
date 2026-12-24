@@ -8,6 +8,10 @@ from glob import glob as _glob
 
 
 ENV_ROOT = "RAWVIEWER_MCP_ROOT"
+# The folder "Share to AI agent" made for this share; save_derivative may read it.
+ENV_SHARE_DIR = "RAWVIEWER_MCP_SHARE_DIR"
+# In the share folder: the photos of this share, relative to the root. Tools refuse others.
+SHARED_PHOTOS_FILENAME = "photos.json"
 
 
 class PathSandboxError(ValueError):

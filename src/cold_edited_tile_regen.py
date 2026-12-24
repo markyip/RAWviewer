@@ -41,6 +41,10 @@ def cold_edited_tiles_enabled() -> bool:
     )
 
 
+# "_2": tiles baked before Camera Match was applied here are too dark; bake them again.
+_STAMP_NAME = "cold_edited_tile_stamps_2.json"
+
+
 def _default_stamp_file() -> str:
     try:
         from image_cache import get_image_cache
@@ -48,11 +52,11 @@ def _default_stamp_file() -> str:
         cache = get_image_cache()
         cdir = getattr(cache, "cache_dir", None)
         if cdir:
-            return os.path.join(str(cdir), "cold_edited_tile_stamps.json")
+            return os.path.join(str(cdir), _STAMP_NAME)
     except Exception:
         pass
     home = os.path.expanduser("~")
-    return os.path.join(home, ".rawviewer_cache", "cold_edited_tile_stamps.json")
+    return os.path.join(home, ".rawviewer_cache", _STAMP_NAME)
 
 
 def _norm_key(path: str) -> str:
@@ -233,6 +237,9 @@ def bake_single_cold_edited_tile(
                 interpolation=cv2.INTER_AREA,
             )
 
+        from camera_match import with_camera_match
+
+        adj = with_camera_match(adj, photo_path)
         processed = process_linear_edit_buffer(base, adj, preview=True)
         rgb = np.ascontiguousarray(linear_to_display_uint8(processed, adj))
 

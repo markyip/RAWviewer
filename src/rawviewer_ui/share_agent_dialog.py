@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -19,12 +20,15 @@ from PyQt6.QtWidgets import (
 
 import theme
 from rawviewer_share_agent import (
+    AGENT_COPY,
+    BATCH_ABOVE,
     DESCRIPTION_MAX,
     MODE_GENERATE,
     MODE_MCP_EDIT,
+    SETTINGS_AGENT_KEY,
+    available_agents,
     clamp_description,
     description_template_from_store,
-    generate_hook_status,
     member_description_lines,
     suggest_share_description,
 )
@@ -107,6 +111,7 @@ class ShareToAgentDialog(QDialog):
         self.setStyleSheet(theme.form_dialog_stylesheet())
         self._paths = [p for p in (paths or []) if p]
         self._n = len(self._paths) or (1 if photo_name else 0)
+        self._batch = self._n > BATCH_ABOVE
         self._template = clamp_description(
             template or style_brief
         ) or description_template_from_store(settings_store)
@@ -127,7 +132,7 @@ class ShareToAgentDialog(QDialog):
                 _msg("e.g. keep the neon signs  ·  wedding — don’t oversharpen")
             )
         else:
-            summary = f"{self._n} photos selected"
+            summary = f"{self._n} photos to edit" if self._batch else f"{self._n} photos selected"
             field_label = "Description for this group"
             save_label = "Save on these photos"
             placeholder = (
@@ -140,11 +145,19 @@ class ShareToAgentDialog(QDialog):
         )
         layout.addWidget(title)
 
-        hint = QLabel(
-            _msg("Sends preview JPEG(s) plus paths. The agent edits via MCP (XMP), "
-            "not by overwriting the RAW. Instructions are for this photo or "
-            "selection — not an app-wide preset.")
-        )
+        if self._batch:
+            about = (
+                "The assistant sees thumbnails of all these photos and larger previews of some, "
+                "without location data, plus file names, paths, dates and camera settings. It edits one photo of each scene and "
+                "copies the look to similar ones. Changes go to the XMP files, never the photos. "
+                "To go back, use Tools → Undo AI edits. Large sets use more of your AI plan."
+            )
+        else:
+            about = (
+                "The assistant gets a small preview without location data, plus the file path. "
+                "It edits through RAWviewer: changes go to the XMP file, never the RAW."
+            )
+        hint = QLabel(_msg(about))
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
         layout.addWidget(hint)
@@ -157,26 +170,33 @@ class ShareToAgentDialog(QDialog):
             _msg("Headless XMP edits: get_preview / set_adjustments / export_jpeg")
         )
         self.gen_radio = QRadioButton(_msg("Generate a new image"))
-        gen_ok, gen_reason = generate_hook_status()
-        self.gen_radio.setEnabled(gen_ok)
-        if gen_ok:
-            self.gen_radio.setToolTip(
-                _msg("The agent may use its own image generation. "
-                "Saves a new JPEG next to the source — never overwrites the RAW.")
-            )
-        else:
-            self.gen_radio.setToolTip(gen_reason)
+        self.gen_radio.setToolTip(
+            _msg("The agent may use its own image generation. "
+            "Saves a new JPEG next to the source — never overwrites the RAW.")
+        )
         self._mode_group = QButtonGroup(self)
         self._mode_group.addButton(self.mcp_radio)
         self._mode_group.addButton(self.gen_radio)
         self.mcp_radio.setChecked(True)
         layout.addWidget(self.mcp_radio)
         layout.addWidget(self.gen_radio)
-        if not gen_ok:
-            reason = QLabel(gen_reason)
-            reason.setWordWrap(True)
-            reason.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
-            layout.addWidget(reason)
+        for widget in (mode_lbl, self.mcp_radio, self.gen_radio):
+            widget.setVisible(not self._batch)  # Many photos can only be adjusted.
+
+        agent_lbl = QLabel(_msg("Open with"))
+        agent_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px; font-weight: 500;")
+        layout.addWidget(agent_lbl)
+        self._settings = settings_store
+        self.agent_combo = QComboBox()
+        self.agent_combo.setMinimumHeight(32)
+        for agent, name in available_agents():
+            # Product names stay as they are.
+            self.agent_combo.addItem(_msg(name) if agent == AGENT_COPY else name, agent)
+        if settings_store is not None:
+            saved = self.agent_combo.findData(settings_store.value(SETTINGS_AGENT_KEY, ""))
+            if saved >= 0:
+                self.agent_combo.setCurrentIndex(saved)
+        layout.addWidget(self.agent_combo)
 
         desc_lbl = QLabel(_msg(field_label))
         desc_lbl.setStyleSheet(f"color: {theme.INK}; font-size: 12px; font-weight: 500;")
@@ -184,7 +204,7 @@ class ShareToAgentDialog(QDialog):
         self.desc_edit = QPlainTextEdit()
         self.desc_edit.setPlaceholderText(placeholder)
         self.desc_edit.setMinimumHeight(120)
-        prefill = suggest_share_description(self._paths)
+        prefill = "" if self._batch else suggest_share_description(self._paths)
         self.desc_edit.setPlainText(prefill)
         layout.addWidget(self.desc_edit)
 
@@ -205,7 +225,7 @@ class ShareToAgentDialog(QDialog):
         insert_row.addWidget(insert_btn)
         layout.addLayout(insert_row)
 
-        if self._n > 1:
+        if self._n > 1 and not self._batch:
             existing = member_description_lines(self._paths)
             if existing:
                 members = QLabel(
@@ -226,6 +246,8 @@ class ShareToAgentDialog(QDialog):
             self.share_only_radio.setChecked(True)
         layout.addWidget(self.share_only_radio)
         layout.addWidget(self.save_radio)
+        for radio in (self.share_only_radio, self.save_radio):
+            radio.setVisible(not self._batch)  # Saving would put a file next to every photo.
 
         layout.addLayout(_form_row_buttons(self, ok_text="Share"))
 
@@ -245,9 +267,16 @@ class ShareToAgentDialog(QDialog):
         return bool(self.save_radio.isChecked())
 
     def mode(self) -> str:
-        if self.gen_radio.isEnabled() and self.gen_radio.isChecked():
+        if self.gen_radio.isChecked():
             return MODE_GENERATE
         return MODE_MCP_EDIT
+
+    def agent(self) -> str:
+        """The chosen assistant, remembered for the next share."""
+        agent = str(self.agent_combo.currentData() or AGENT_COPY)
+        if self._settings is not None:
+            self._settings.setValue(SETTINGS_AGENT_KEY, agent)
+        return agent
 
     def note(self) -> str:
         return self.description()
