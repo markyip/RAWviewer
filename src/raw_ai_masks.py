@@ -454,6 +454,9 @@ def _make_session(path: str):
 
 def _get_session(kind: str):
     """Lazily create and cache one session per model kind."""
+    from ai_runtime import make_room_for
+
+    make_room_for("raw_ai_masks")
     with _SESSION_LOCK:
         session = _SESSIONS.get(kind)
         if session is not None:

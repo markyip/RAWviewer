@@ -314,7 +314,7 @@ To clear cache: **`scripts\Launch\windows\clear_cache.bat`** (Windows) · **`scr
 | Problem | What to do |
 |---------|------------|
 | SmartScreen warning | More info → Run anyway |
-| Slow AI search | On Windows, AI features run on any modern GPU through DirectML, NVIDIA cards included. The installer's **NVIDIA GPU** option speeds up RAW processing (~1.25–1.4× demosaic vs CPU), not search; its **CUDA for AI** option also helps search a little |
+| Slow AI search | On Windows, AI features run on any modern GPU through DirectML, NVIDIA cards included. The installer's **NVIDIA GPU** option can speed up RAW processing on a PC with a slower processor (a modern one is often as fast), not search; its **CUDA for AI** option also helps search a little |
 | "CUDA could not start" | AI features keep working on DirectML. Update the NVIDIA driver, or run setup again with the **CUDA for AI** option ticked |
 | Installer stays on "Downloading components" | This can take several minutes. Check firewall, VPN, or proxy if it fails |
 | Opened Setup again instead of the app | Launch **RAWviewer** from the Desktop shortcut — not **`RAWviewer_Setup.exe`** |
@@ -402,7 +402,7 @@ Build scripts, environment variables, memory tuning, and architecture notes: **[
 
 Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run start` (running from source works without the Rust hybrid core, only slower; `build.py` requires an up-to-date one), or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
 
-With an NVIDIA card, the Windows installer adds `cupy-cuda12x` and the NVIDIA files it needs (about 350 MB, no CUDA toolkit required) for GPU demosaic (serialized, typically ~1.25–1.4× vs CPU Fast RAW; no multi-GB PyTorch); other PCs use CPU Fast RAW. AI features use ONNX DirectML on Windows, falling back to the CPU, and Core ML search on macOS. On NVIDIA PCs, setup can also add **CUDA for AI features** (unticked, about 2.2 GB, or 0.4 GB when the CUDA 12 toolkit and cuDNN 9 already on the PC work with it): much faster AI masks and AI denoise, slower AI upscale. If CUDA cannot start, RAWviewer warns you and uses DirectML.
+With an NVIDIA card, the Windows installer can add `cupy-cuda12x` and the NVIDIA files it needs (about 350 MB, no CUDA toolkit required) for GPU demosaic. This option is unticked because a modern processor is often as fast; it can help on a PC with a slower one. Without it, RAWviewer uses CPU Fast RAW. AI features use ONNX DirectML on Windows, falling back to the CPU, and Core ML search on macOS. On NVIDIA PCs, setup can also add **CUDA for AI features** (unticked, about 2.2 GB, or 0.4 GB when the CUDA 12 toolkit and cuDNN 9 already on the PC work with it): much faster AI masks and AI denoise, slower AI upscale. If CUDA cannot start, RAWviewer warns you and uses DirectML.
 
 ## Support
 

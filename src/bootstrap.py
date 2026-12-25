@@ -1511,11 +1511,14 @@ class InstallerGUI(QMainWindow):
         desc.setWordWrap(True)
         layout.addWidget(desc)
 
-        # AI features run on DirectML with any GPU; CUDA adds faster RAW
-        # processing and only works with an NVIDIA card, so only offer it there.
+        # Only works with an NVIDIA card, so only offer it there. Opt-in: a modern
+        # processor decodes RAW files as fast or faster, so it mostly costs space.
         self.gpu_cb = QCheckBox("Use NVIDIA GPU for faster RAW processing (about 350 MB more)")
         has_nvidia = _nvidia_gpu_available()
-        self.gpu_cb.setChecked(has_nvidia)
+        self.gpu_cb.setToolTip(
+            "This can help on a PC with a slower processor. A modern processor is often just as fast."
+        )
+        self.gpu_cb.setChecked(False)
         self.gpu_cb.setVisible(has_nvidia)
         layout.addSpacing(12)
         layout.addWidget(self.gpu_cb)

@@ -69,11 +69,15 @@ for has_gpu in (True, False):
     text = " ".join(w.text() for w in window.findChildren(QLabel))
     check(f"no edition to choose (NVIDIA: {has_gpu})", not window.findChildren(QRadioButton) and "dition" not in text)
     check("the GPU option shows only with an NVIDIA card", window.gpu_cb.isHidden() is not has_gpu)
+    check("it starts unticked", not window.gpu_cb.isChecked())
     check("so does CUDA for AI, and it starts unticked", window.ai_cuda_cb.isHidden() is not has_gpu and not window.ai_cuda_cb.isChecked())
     bootstrap.InstallWorker, bootstrap.QThread = NoWorker, NoThread
     window.start_install()
+    check("the standard version is installed by default", modes[-1] == ("directml", False))
+    window.gpu_cb.setChecked(has_gpu)
+    window.start_install()
     bootstrap.InstallWorker, bootstrap.QThread = real_worker, real_thread
-    check("CUDA is chosen only with an NVIDIA card", modes[-1] == ("cuda" if has_gpu else "directml", False))
+    check("the NVIDIA version is installed when ticked", modes[-1] == ("cuda" if has_gpu else "directml", False))
     window._on_progress(-1)
     busy = window.progress_bar.maximum() == 0
     window._on_progress(100)

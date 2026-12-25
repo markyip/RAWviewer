@@ -249,6 +249,34 @@ def create_session(path: str, options: Any = None, providers: Sequence[Any] = ()
     return session
 
 
+# Features with a large model of their own: module -> what frees its models.
+_LARGE_MODEL_FEATURES = {
+    "raw_ai_masks": "release_sessions",
+    "onnx_scunet": "release_scunet_sessions",
+    "onnx_realesrgan": "release_realesrgan_sessions",
+}
+
+
+def make_room_for(feature: str) -> None:
+    """Free the graphics card memory other AI features hold before ``feature`` runs.
+
+    A loaded model keeps its working memory, and the mask model alone can fill a
+    12 GB card. The next feature then ran more than 10 times slower. Reloading a model
+    takes a few seconds and is only needed after switching features. A feature that
+    is still running keeps its model until it is done.
+    """
+    if sys.platform == "darwin":
+        return
+    for name, release in _LARGE_MODEL_FEATURES.items():
+        module = sys.modules.get(name) if name != feature else None
+        if module is None:
+            continue
+        try:
+            getattr(module, release)()
+        except Exception:
+            logger.warning("[AI] Could not free the models of %s", name, exc_info=True)
+
+
 def _test_model() -> bytes:
     """A tiny ONNX model with the operations the AI features rely on."""
 

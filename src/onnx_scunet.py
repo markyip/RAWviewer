@@ -200,8 +200,9 @@ class SCUNetONNX:
         self._session = None
 
     def _init_session(self):
-        from ai_runtime import create_session, import_onnxruntime
+        from ai_runtime import create_session, import_onnxruntime, make_room_for
 
+        make_room_for("onnx_scunet")
         ort = import_onnxruntime()
 
         key = _session_key(self.model_path)

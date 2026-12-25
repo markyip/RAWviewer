@@ -83,6 +83,7 @@ run "full decode slot leak" testplan/auto/t_full_decode_slot_leak.py
 run "AI models on demand" testplan/auto/t_ai_models_on_demand.py
 run "Windows installer" testplan/auto/t_windows_installer.py
 run "AI CUDA runtime" testplan/auto/t_ai_cuda_runtime.py
+run "AI features free card memory for each other" testplan/auto/t_ai_make_room.py
 run "GPU RAW without toolkit" testplan/auto/t_gpu_raw_no_toolkit.py
 run "adjust copy paste shortcuts" testplan/auto/t_adjust_copy_paste_shortcuts.py
 run "paste edits to several photos" testplan/auto/t_batch_paste_settings.py
