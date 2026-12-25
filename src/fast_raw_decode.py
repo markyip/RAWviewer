@@ -882,11 +882,11 @@ def _unpack_raw_impl(
                     white = float(source.white_level)
                     cam_mul = np.asarray(source.camera_whitebalance, dtype=np.float64).copy()
                     rgb_cam = _rgb_cam_from_cam_xyz(source.rgb_xyz_matrix)
-                if own is not None and own.color_matrix.any():
+                from raw_highlights import automatic_white, has_own_matrix, own_matrix
+
+                if own is not None and has_own_matrix(own, file_path):
                     # A DNG brings its own matrix, and maybe no white balance LibRaw
                     # knows (Pixel phones); LibRaw then goes by the picture.
-                    from raw_highlights import automatic_white, own_matrix
-
                     rgb_cam, check_wb = own_matrix(own), False
                     if cam_mul[0] == 0:
                         measured = automatic_white(own)

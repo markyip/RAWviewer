@@ -6,6 +6,7 @@ against LibRaw itself when RAWVIEWER_SAMPLE_DIRS (":"-separated) is set.
 import glob
 import os
 import sys
+import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 # LibRaw's threaded half-size X-Trans decode differs from run to run.
@@ -98,18 +99,34 @@ check("wrong input is refused", K.rebuild_highlights(good.astype(np.float32), cl
       and K.rebuild_highlights(good, np.uint32([0, 1, 1]), 2, 2, matrix, 5) is None
       and K.rebuild_highlights(good, clip, 2, 2, matrix, 1) is None)
 
+# Olympus ORF and Hasselblad 3FR files bring a colour matrix that LibRaw does not use.
+import raw_highlights as H
+
+table = np.float32([[0.75, -0.2, -0.05], [-0.35, 1.2, 0.17], [-0.05, 0.16, 0.65], [0, 0, 0]])
+brought = np.float32([[1.48, -0.36, -0.12, 0], [-0.19, 1.39, -0.2, 0], [0.01, -0.3, 1.29, 0]])
+photo = types.SimpleNamespace(rgb_xyz_matrix=table, color_matrix=brought)
+plain_photo = types.SimpleNamespace(rgb_xyz_matrix=table, color_matrix=np.zeros((3, 4), np.float32))
+for pick in (H._camera_matrix, H._lab_matrix):
+    usual = pick(plain_photo, "a.orf")
+    check(f"{pick.__name__}: only a DNG's own matrix is used",
+          all(np.array_equal(pick(photo, name), usual) for name in ("a.ORF", "a.3fr", "a.nef", "a.arw", "a.raf"))
+          and not np.allclose(pick(photo, "a.DNG"), usual, atol=0.01)
+          and np.array_equal(pick(plain_photo, "a.dng"), usual))
+check("a DNG's own matrix is used as it is", np.array_equal(H._camera_matrix(photo, "a.dng"), brought[:, :3]))
+
 # Real photos against LibRaw.
 folders = [d for d in os.environ.get("RAWVIEWER_SAMPLE_DIRS", "").split(os.pathsep) if d]
 if folders:
     import rawpy
 
-    import raw_highlights as H
     from raw_tone_recovery import edit_base_decode_params, recovery_decode_params
 
     for folder in folders:
-        files = sorted(f for f in glob.glob(os.path.join(folder, "**", "*"), recursive=True)
-                       if f.lower().endswith((".cr3", ".nef", ".arw", ".raf")))
-        for path in files[:: max(1, len(files) // 3)][:3]:
+        found = sorted(glob.glob(os.path.join(folder, "**", "*"), recursive=True))
+        for path in [next((f for f in found if f.lower().endswith(kind)), None)
+                     for kind in (".cr3", ".nef", ".arw", ".raf", ".dng", ".orf", ".3fr", ".rw2")]:
+            if path is None:
+                continue
             for name, params in (("edit", edit_base_decode_params(half_size=True, demosaic="AHD", for_file=path)),
                                  ("recovery", recovery_decode_params(half_size=True, for_file=path))):
                 with rawpy.imread(path) as raw:

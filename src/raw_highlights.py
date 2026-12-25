@@ -44,19 +44,27 @@ _KNOWN = {
 }
 
 
-def _camera_matrix(raw: Any) -> Optional[np.ndarray]:
+def has_own_matrix(raw: Any, file_path: str) -> bool:
+    """Whether LibRaw takes the colour matrix from the photo itself.
+
+    Only for a DNG. Olympus ORF and Hasselblad 3FR files bring one too, but
+    LibRaw goes by its own table for those.
+    """
+    return file_path.lower().endswith(".dng") and bool(np.any(raw.color_matrix))
+
+
+def _camera_matrix(raw: Any, file_path: str) -> Optional[np.ndarray]:
     """Camera colours to sRGB primaries, as LibRaw picks it."""
     from fast_raw_decode import _rgb_cam_from_cam_xyz
 
-    # A DNG's own matrix wins; every other format has zeros here.
-    if np.any(raw.color_matrix):
+    if has_own_matrix(raw, file_path):
         return own_matrix(raw)
     return _rgb_cam_from_cam_xyz(raw.rgb_xyz_matrix)
 
 
-def _lab_matrix(raw: Any) -> Optional[np.ndarray]:
+def _lab_matrix(raw: Any, file_path: str) -> Optional[np.ndarray]:
     """Camera colours to XYZ relative to white, for AHD's comparisons."""
-    to_rgb = own_matrix(raw) if np.any(raw.color_matrix) else _inverse_camera_matrix(raw)
+    to_rgb = own_matrix(raw) if has_own_matrix(raw, file_path) else _inverse_camera_matrix(raw)
     if to_rgb is None:
         return None
     out = np.zeros((3, 3), np.float32)
@@ -87,7 +95,7 @@ def _camera_picture(raw: Any, params: dict, mul: np.ndarray, file_path: str) -> 
     if not _demosaics(params, file_path):
         return None
     if np.shape(raw.raw_pattern) == (6, 6):
-        return None if params.get("half_size") else _xtrans_picture(raw, mul)
+        return None if params.get("half_size") else _xtrans_picture(raw, mul, file_path)
     if np.shape(raw.raw_pattern) != (2, 2) or file_path.lower().endswith(".raf"):
         return None
     from fast_raw_decode import _visible_pattern
@@ -113,7 +121,7 @@ def _camera_picture(raw: Any, params: dict, mul: np.ndarray, file_path: str) -> 
     scale = mul / mul.max() * np.float32(65535.0) / np.float32(white)
     to_lab = None
     if not half:
-        to_lab = _lab_matrix(raw)
+        to_lab = _lab_matrix(raw, file_path)
         if to_lab is None:
             return None
     return bayer_to_camera(mosaic, pattern, black, scale, to_lab)
@@ -126,11 +134,11 @@ def _white(raw: Any, black: int, peak: int) -> int:
     return peak if 0 < peak < white and peak > np.float32(white) * np.float32(0.75) else white
 
 
-def _xtrans_picture(raw: Any, mul: np.ndarray) -> Optional[np.ndarray]:
+def _xtrans_picture(raw: Any, mul: np.ndarray, file_path: str) -> Optional[np.ndarray]:
     """A Fujifilm X-Trans photo at full size."""
     from rust_mask_kernels import xtrans_to_camera
 
-    black, to_lab = raw.black_level_per_channel, _lab_matrix(raw)
+    black, to_lab = raw.black_level_per_channel, _lab_matrix(raw, file_path)
     if to_lab is None or len(set(black)) != 1 or raw.sizes.flip not in (0, 3, 5, 6):
         return None
     mosaic, sizes = raw.raw_image_visible, raw.sizes
@@ -204,7 +212,7 @@ def _plan(raw: Any, params: dict, file_path: str) -> Optional[tuple]:
     if given is None:
         return None
     mul = given[:3]
-    matrix = _camera_matrix(raw)
+    matrix = _camera_matrix(raw, file_path)
     if matrix is None:
         return None
     clip = (np.float32(32000.0) * (mul / given.max())).astype(np.uint32)
