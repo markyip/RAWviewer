@@ -31,41 +31,6 @@ def emit_installer_progress(pct: int) -> None:
     print(f"{INSTALLER_PROGRESS_PREFIX} pct={pct} message={msg}", flush=True)
 
 
-def make_byte_progress_tqdm(
-    stage_start: int,
-    stage_end: int,
-    on_pct: Callable[[int], None],
-    *,
-    silent: bool = False,
-):
-    """tqdm class that maps byte progress to an overall 0–100 pct callback."""
-    from tqdm.auto import tqdm
-
-    class ReportingTqdm(tqdm):
-        def __init__(self, *args, **kwargs):
-            if silent:
-                kwargs["disable"] = True
-            super().__init__(*args, **kwargs)
-
-        def _emit_overall(self) -> None:
-            if self.total and self.total > 0:
-                frac = min(1.0, self.n / self.total)
-                overall = stage_start + int(frac * (stage_end - stage_start))
-                on_pct(overall)
-
-        def update(self, n=1):
-            result = super().update(n)
-            self._emit_overall()
-            return result
-
-        def refresh(self, nolock=False, lock_args=None):
-            result = super().refresh(nolock=nolock, lock_args=lock_args)
-            self._emit_overall()
-            return result
-
-    return ReportingTqdm
-
-
 def report_progress(
     progress_callback: Optional[Callable[..., None]],
     pct: int,

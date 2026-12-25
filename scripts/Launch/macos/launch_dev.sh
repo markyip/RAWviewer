@@ -156,7 +156,7 @@ PY
     then
         echo "[ERROR] Semantic search backend is not ready."
         echo "  macOS: ensure models/mobileclip2_coreml has image/text .mlpackage + bpe_simple_vocab_16e6.txt.gz"
-        echo "  Or download via the in-app MobileCLIP prompt / huggingface_hub."
+        echo "  Or download via the in-app MobileCLIP prompt."
         echo "  Skip this check: RAWVIEWER_TEST_SEMANTIC=0"
         pause_if_interactive
         exit 1

@@ -411,6 +411,7 @@ def decode_raw_file(file_path: str, params: Dict[str, Any]) -> np.ndarray:
     """
     import rawpy
     from enhanced_raw_processor import _rawpy_global_lock, _heavy_fallback_semaphore
+    from raw_highlights import postprocess
     from rawpy_gil import warm_file_head
 
     warm_file_head(file_path)
@@ -418,7 +419,7 @@ def decode_raw_file(file_path: str, params: Dict[str, Any]) -> np.ndarray:
         raw_ctx = rawpy.imread(file_path)
     with raw_ctx as raw:
         with _heavy_fallback_semaphore:
-            return raw.postprocess(**params)
+            return postprocess(raw, params, file_path)
 
 
 class UnifiedImageProcessor:
@@ -1059,15 +1060,25 @@ class UnifiedImageProcessor:
                             rgb_image = None
 
                     if rgb_image is None:
+                        from raw_highlights import postprocess
                         from rawpy_gil import warm_file_head
 
                         warm_file_head(file_path)
                         with _rawpy_global_lock:
                             raw_ctx = rawpy_imread_warm(file_path)
                         with raw_ctx as raw:
-                            cam_mul_for_scale = list(raw.camera_whitebalance or [])
+                            decoded: Dict[str, Any] = {}
                             with _heavy_fallback_semaphore:
-                                rgb_image = raw.postprocess(**edit_params)
+                                rgb_image = postprocess(raw, edit_params, file_path, decoded)
+                            # rawpy decodes the whole photo before it tells, so only
+                            # ask when LibRaw has done that anyway.
+                            cam_mul_for_scale = decoded.get("white_balance")
+                            if cam_mul_for_scale is None:
+                                cam_mul_for_scale = list(raw.camera_whitebalance or [])
+                            elif len(cam_mul_for_scale) > 3 and cam_mul_for_scale[3] > 0:
+                                # The scale goes by the lowest of all four.
+                                r, g, b, g2 = cam_mul_for_scale
+                                cam_mul_for_scale = [r, min(g, g2), b]
                     # Reconstruct shares Blend's max-normalized WB scale.
                     # Restore browse (min-normalized) midtones; values that
                     # hit the 16-bit ceiling become >1.0 headroom.

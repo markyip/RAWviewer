@@ -91,9 +91,9 @@ else
     "$PYTHON_BIN" -m pip install --upgrade pip
 
     echo "Installing core dependencies..."
-    CORE_DEPS="PyQt6 rawpy send2trash pyinstaller natsort exifread Pillow psutil numpy qtawesome pycountry certifi pyobjc-framework-Cocoa pyobjc-framework-Quartz opencv-python-headless pillow-heif tifffile lensfunpy"
+    CORE_DEPS="PyQt6 rawpy send2trash pyinstaller exifread Pillow psutil numpy certifi pyobjc-framework-Cocoa pyobjc-framework-Quartz opencv-python-headless pillow-heif tifffile lensfunpy"
     if [[ "$PROFILE" == "full" ]]; then
-        CORE_DEPS="$CORE_DEPS requests huggingface-hub pyobjc-framework-CoreML pyobjc-framework-Vision"
+        CORE_DEPS="$CORE_DEPS pyobjc-framework-CoreML pyobjc-framework-Vision"
     fi
     "$PYTHON_BIN" -m pip install --upgrade $CORE_DEPS
 

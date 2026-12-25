@@ -1,7 +1,7 @@
 """Darkroom chrome glyphs — line icons that match theme.py, not Font Awesome.
 
-qtawesome's filled FA/MDI shapes read as a different product sitting on the
-status bar. These are 1.6px round-cap strokes in the same warm ink as the
+Its filled shapes read as a different product sitting on the status bar. Callers
+still use its names; ALIASES maps them. These are 1.6px round-cap strokes in the same warm ink as the
 rest of the chrome: a contact sheet, a tone curve, a film folder. Cached per
 (name, color, size) so a hover recolor is one pixmap, not a redraw.
 """
@@ -305,6 +305,43 @@ def _export(p: QPainter) -> None:
     p.drawLine(QPointF(10.0, 4.0), QPointF(12.8, 6.8))
 
 
+def _bars(p: QPainter) -> None:
+    for y in (5.4, 10.0, 14.6):
+        p.drawLine(QPointF(4.2, y), QPointF(15.8, y))
+
+
+def _minus(p: QPainter) -> None:
+    p.drawLine(QPointF(5.2, 10.0), QPointF(14.8, 10.0))
+
+
+def _square(p: QPainter) -> None:
+    p.drawRoundedRect(QRectF(4.6, 4.6, 10.8, 10.8), 1.1, 1.1)
+
+
+def _restore(p: QPainter) -> None:
+    p.drawRoundedRect(QRectF(3.8, 6.8, 9.4, 9.4), 1.1, 1.1)
+    p.drawPolyline(QPointF(7.0, 3.8), QPointF(16.2, 3.8), QPointF(16.2, 13.0))
+
+
+def _chevron_up(p: QPainter) -> None:
+    p.drawPolyline(QPointF(5.0, 12.4), QPointF(10.0, 7.4), QPointF(15.0, 12.4))
+
+
+def _cog(p: QPainter) -> None:
+    p.drawEllipse(QRectF(7.6, 7.6, 4.8, 4.8))
+    p.drawEllipse(QRectF(4.6, 4.6, 10.8, 10.8))
+    for i in range(8):
+        a = math.radians(45 * i)
+        x, y = math.cos(a), math.sin(a)
+        p.drawLine(QPointF(10 + 5.8 * x, 10 + 5.8 * y), QPointF(10 + 7.8 * x, 10 + 7.8 * y))
+
+
+def _trash(p: QPainter) -> None:
+    p.drawLine(QPointF(4.2, 6.0), QPointF(15.8, 6.0))
+    p.drawPolyline(QPointF(7.8, 6.0), QPointF(8.2, 3.8), QPointF(11.8, 3.8), QPointF(12.2, 6.0))
+    p.drawPolyline(QPointF(5.6, 6.0), QPointF(6.4, 16.2), QPointF(13.6, 16.2), QPointF(14.4, 6.0))
+
+
 _GLYPHS: Dict[str, Callable[[QPainter], None]] = {
     "folder": _folder,
     "gallery": _gallery,
@@ -336,6 +373,13 @@ _GLYPHS: Dict[str, Callable[[QPainter], None]] = {
     "eye": _eye,
     "eye_slash": _eye_slash,
     "export": _export,
+    "bars": _bars,
+    "minus": _minus,
+    "square": _square,
+    "restore": _restore,
+    "chevron_up": _chevron_up,
+    "cog": _cog,
+    "trash": _trash,
 }
 
 ALIASES = {
@@ -369,6 +413,13 @@ ALIASES = {
     "fa5s.vector-square": "handles",
     "fa5s.file-export": "export",
     "fa5s.power-off": "power",
+    "fa5s.bars": "bars",
+    "fa5s.minus": "minus",
+    "fa5.square": "square",
+    "fa5s.clone": "restore",
+    "fa5s.chevron-up": "chevron_up",
+    "fa5s.cog": "cog",
+    "fa5s.trash-alt": "trash",
 }
 
 

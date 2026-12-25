@@ -66,10 +66,8 @@ def _build_incremental() -> bool:
     return _env_flag("RAWVIEWER_BUILD_INCREMENTAL")
 
 _WINDOWS_LITE_PIXI_SKIP = (
-    "huggingface_hub",
     "onnxruntime-gpu",
     "onnxruntime-directml",
-    "requests",
     # GPU demosaic / optional AI denoise backend. CUDA torch wheels dominate
     # Windows install size; Lite keeps CPU Fast RAW (cv2) + Adjust editing.
     "torch",
@@ -428,13 +426,10 @@ def install_dependencies(windows_accel: str = "cuda", *, profile: str = "full"):
         'rawpy',
         'send2trash',
         'pyinstaller',
-        'natsort',
         'exifread',
         'Pillow',  # Added for NEF thumbnail fallback
         'psutil',  # Added for system memory info in image_cache
         'numpy',   # Required for image processing (used in all modules)
-        'qtawesome', # Required for icons in main.py
-        'pycountry',  # ISO country code -> full country name
         'pillow-heif',
         # Required unconditionally by the Adjust panel (raw_edit_pipeline.py,
         # raw_chroma_denoise.py, raw_detail_enhance.py, raw_hsl.py,
@@ -451,8 +446,6 @@ def install_dependencies(windows_accel: str = "cuda", *, profile: str = "full"):
 
     if system_name in ("Darwin", "Windows"):
         dependencies.append("certifi")
-        if not lite:
-            dependencies.append("requests")
     if system_name == "Windows":
         if not lite:
             # Windows semantic backend uses ONNX with selectable acceleration backend.
@@ -464,10 +457,8 @@ def install_dependencies(windows_accel: str = "cuda", *, profile: str = "full"):
             else:
                 print(f"[ERROR] Unsupported Windows acceleration backend: {windows_accel}")
                 return False
-            dependencies.append('huggingface-hub')
     elif system_name == "Darwin":
         if not lite:
-            dependencies.append('huggingface-hub')
             dependencies.append('pyobjc-framework-CoreML')
             dependencies.append('pyobjc-framework-Vision')
         dependencies.append('pyobjc-framework-Quartz')
@@ -847,6 +838,35 @@ def _dylib_undefined_symbols(path: Path) -> set[str]:
     except Exception:
         return set()
     return {line.strip() for line in out.splitlines() if line.strip()}
+
+
+def _darwin_symbols_from(user: Path, lib: Path) -> set[str]:
+    """Symbols ``user`` expects from ``lib``."""
+    out = subprocess.run(["nm", "-m", "-u", str(user)], capture_output=True, text=True).stdout
+    found = set()
+    for line in out.splitlines():
+        # "(undefined) external _name (from libx.1)": the version may be cut short.
+        m = re.search(r" external (\S+) .*\(from ([^)]+)\)", line)
+        if m and (lib.name == m[2] or lib.name.startswith(m[2] + ".")):
+            found.add(m[1])
+    return found
+
+
+def _haar_face_file() -> str | None:
+    import importlib.util
+
+    spec = importlib.util.find_spec("cv2")
+    path = Path(spec.origin).parent / "data" / "haarcascade_frontalface_default.xml" if spec and spec.origin else None
+    if path is None or not path.is_file():
+        print("[WARNING] OpenCV's face data not found; the last-resort face finder will be off")
+        return None
+    return str(path)
+
+
+def _dylib_exports(path: Path) -> dict[str, str]:
+    """Exported symbol -> nm type letter ("T" is a function)."""
+    out = subprocess.run(["nm", "-gU", str(path)], capture_output=True, text=True).stdout
+    return {parts[2]: parts[1] for parts in (line.split() for line in out.splitlines()) if len(parts) == 3}
 
 
 def _macho_minos(path: Path) -> str | None:
@@ -1256,17 +1276,107 @@ def _ensure_macos_openmp_libraw_in_app(exe_path: Path) -> None:
     print(f"[OK] OpenMP LibRaw packaged ({libomp_hits[0]})")
 
 
+# Linked by a library the app needs, for something the app never does:
+# OpenCV's video files, and libheif's HEIC encoder (GPL). Prefixes of names.
+_DARWIN_UNUSED_LINKED = {
+    "cv2": ("libavcodec.", "libavdevice.", "libavformat.", "libavutil.", "libswscale."),
+    "pillow_heif": ("libx265.",),
+}
+
+
+def _darwin_linked_names(path: Path) -> set[str]:
+    out = subprocess.run(["otool", "-L", str(path)], capture_output=True, text=True).stdout
+    own = path.name
+    names = {Path(line.split(" (")[0].strip()).name for line in out.splitlines()[1:] if " (" in line}
+    return names - {own}
+
+
+def _darwin_stub_unused_libraries(exe_path: Path) -> None:
+    """Swap unused libraries for tiny ones with the same names that do nothing.
+
+    Every function the real library was linked for exists and returns 0, so the
+    loader is satisfied and clean-up calls on exit are safe. Then drop the
+    libraries that only the swapped ones needed. Saves ~33 MB.
+    """
+    frameworks = exe_path / "Contents" / "Frameworks"
+    binaries = [
+        f for f in frameworks.rglob("*")
+        if f.suffix in (".so", ".dylib") and f.is_file() and not f.is_symlink()
+    ]
+    folders = set()
+    for package, prefixes in _DARWIN_UNUSED_LINKED.items():
+        for lib in [f for f in binaries if package in f.parts and f.name.startswith(prefixes)]:
+            # By the library each user names for a symbol, which need not be
+            # the one that defines it (libavformat passes on libavcodec's).
+            wanted = set()
+            for user in binaries:
+                if not user.name.startswith(prefixes) and lib.name in _darwin_linked_names(user):
+                    wanted |= _darwin_symbols_from(user, lib)
+            kinds = _dylib_exports(lib)
+            if not wanted or any(kinds.get(name, "T") != "T" for name in wanted):
+                # Shared variables cannot be faked with an empty function.
+                print(f"[WARNING] {lib.name} left as it is: no plain functions to stand in for")
+                continue
+            source = lib.with_suffix(".stub.c")
+            source.write_text(
+                "".join(f"void *{name[1:]}(void) {{ return 0; }}\n" for name in sorted(wanted))
+            )
+            before = lib.stat().st_size
+            install_name = subprocess.check_output(["otool", "-D", str(lib)], text=True).split()[-1]
+            versions = subprocess.check_output(["otool", "-L", str(lib)], text=True).splitlines()
+            own = next(line for line in versions[1:] if lib.name in line)
+            compat, current = own.split("compatibility version ")[1].rstrip(")").split(", current version ")
+            arch = subprocess.check_output(["lipo", "-archs", str(lib)], text=True).split()[0]
+            stub = lib.with_suffix(".stub")
+            subprocess.run(
+                ["clang", "-dynamiclib", "-Os", "-w", "-arch", arch, f"-mmacosx-version-min={MACOS_MIN_VERSION}",
+                 "-install_name", install_name, "-compatibility_version", compat, "-current_version", current,
+                 "-o", str(stub), str(source)],
+                check=True,
+            )
+            source.unlink()
+            stub.replace(lib)
+            _codesign_adhoc(lib)
+            folders.add(lib.parent)
+            print(f"  Replaced unused {lib.name} ({before / 1e6:.1f} MB) with a {len(wanted)}-function stand-in")
+
+    # What nothing links any more, repeated because dropping one can free another.
+    while True:
+        binaries = [f for f in binaries if f.exists()]
+        linked = set().union(*(_darwin_linked_names(f) for f in binaries))
+        # Modules (.so) are loaded by Python, so nothing links to them.
+        orphans = [f for f in binaries if f.suffix == ".dylib" and f.parent in folders and f.name not in linked]
+        if not orphans:
+            break
+        for lib in orphans:
+            print(f"  Pruning {lib.name}: only the replaced libraries used it")
+            lib.unlink()
+    # Links to anything pruned, here or earlier: codesign --strict rejects them.
+    for link in (exe_path / "Contents").rglob("*"):
+        if link.is_symlink() and not link.exists():
+            link.unlink()
+
+    # Names of OpenCV's internal functions, for debuggers only (~14 MB).
+    for lib in (frameworks / "cv2").glob("cv2*.so"):
+        if not lib.is_symlink():
+            subprocess.run(["strip", "-x", str(lib)], check=True, capture_output=True)
+            _codesign_adhoc(lib)
+
+
 def _prune_built_app(exe_path: Path, profile: str) -> None:
     if platform.system() != 'Darwin':
         return
     print(f"[INFO] Starting post-build pruning for: {exe_path}")
     
-    # 1. Prune pycountry locales (saves ~20.0 MB)
-    locales_dir = exe_path / "Contents" / "Resources" / "pycountry" / "locales"
-    if locales_dir.exists():
-        print(f"  Pruning pycountry locales from: {locales_dir}")
-        shutil.rmtree(locales_dir, ignore_errors=True)
-        
+    # 1. Prune the second copy of ONNX Runtime (saves ~35 MB). The Python module
+    #    has it built in; the wheel's library is for C programs. Both names: the
+    #    one in Resources is a link.
+    for area in ("Frameworks", "Resources"):
+        capi = exe_path / "Contents" / area / "onnxruntime" / "capi"
+        for lib in capi.glob("libonnxruntime.*.dylib"):
+            print(f"  Pruning duplicate ONNX Runtime: {lib}")
+            lib.unlink(missing_ok=True)
+
     # 2. Prune unused Qt6 native frameworks (saves ~7.0 MB)
     qt_lib_dir = exe_path / "Contents" / "Frameworks" / "PyQt6" / "Qt6" / "lib"
     if qt_lib_dir.exists():
@@ -1658,8 +1768,8 @@ def main():
             f'--add-data "i18n{os.sep}catalog.json{add_data_sep}i18n"',
         ]
     else:
+        # PyInstaller already collects Qt's image plugins under PyQt6/.
         add_data_args = [
-            f'--add-data "{imageformats_src}{add_data_sep}imageformats"',
             f'--add-data "icons{os.sep}appicon.icns{add_data_sep}icons"',
             f'--add-data "icons{os.sep}appicon.png{add_data_sep}icons"',
             f'--add-data "src{os.sep}icons{os.sep}folder_open_md3.svg{add_data_sep}icons"',
@@ -1746,12 +1856,12 @@ def main():
         "--hidden-import", "photo_shapes",
         "--hidden-import", "flashraw_unpack",
         "--hidden-import", "nikon_check",
+        "--hidden-import", "sensor_decode",
 
         # Still being tried out (RAWVIEWER_FLASHRAW), so not shipped yet: 13 MB.
         "--exclude-module", "flashraw",
         "--hidden-import", "macos_share",
         "--hidden-import", "share_payload",
-        "--hidden-import", "natsort",
         "--hidden-import", "send2trash",
         "--hidden-import", "metadata_backend",
         "--hidden-import", "fast_raw_decode",
@@ -1798,6 +1908,9 @@ def main():
             "--hidden-import", "certifi",
             "--hidden-import", "ssl_certs",
             "--collect-data", "certifi",
+            # Last-resort face finder (people_clustering.py). PyInstaller packs
+            # cv2 without any of its data files; this is the one the app reads.
+            *(["--add-data", f"{haar}{os.pathsep}cv2/data"] if (haar := _haar_face_file()) else []),
             # PyInstaller 6.21 appends "__main__" to a *mutable* excludes list
             # inside initialize_modgraph, so the cached Analysis guts never match
             # the next run's input and every incremental build re-runs Analysis
@@ -1858,17 +1971,13 @@ def main():
 
         if is_lite:
             cmd_base.extend([
-                "--exclude-module", "huggingface_hub",
-                "--exclude-module", "httpx",
                 "--exclude-module", "CoreML",
                 "--exclude-module", "Vision",
             ])
         else:
             cmd_base.extend([
-                "--hidden-import", "requests",
                 "--hidden-import", "CoreML",
                 "--hidden-import", "Vision",
-                "--hidden-import", "huggingface_hub",
             ])
     elif platform.system() == "Windows":
         cmd_base.extend([
@@ -1907,7 +2016,6 @@ def main():
             "--exclude-module", "PIL",
             "--exclude-module", "pyexiv2",
             "--exclude-module", "pyqtgraph",
-            "--exclude-module", "natsort",
             "--exclude-module", "send2trash",
             "--exclude-module", "exifread",
             "--exclude-module", "hf_xet",
@@ -1930,7 +2038,6 @@ def main():
             "--exclude-module", "lensfunpy",
             "--exclude-module", "pillow_heif",
             "--exclude-module", "tifffile",
-            "--exclude-module", "huggingface_hub",
         ])
         
         add_data_args.append('--add-data "src;src"')
@@ -1993,6 +2100,7 @@ def main():
             print("Patching macOS Info.plist...")
             update_macos_plist(str(exe_path), profile=args.profile)
             _prune_built_app(exe_path, args.profile)
+            _darwin_stub_unused_libraries(exe_path)
             _ensure_macos_pyexiv2_libintl_in_app(exe_path)
             _ensure_macos_openmp_libraw_in_app(exe_path)
             _darwin_enforce_min_macos(exe_path)

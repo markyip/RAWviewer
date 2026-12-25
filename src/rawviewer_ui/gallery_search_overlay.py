@@ -55,10 +55,7 @@ from rawviewer_ui.animated_controls import (
 import theme
 from i18n import translate_message as _msg
 
-try:
-    import qtawesome as qta
-except Exception:
-    qta = None
+from rawviewer_ui.chrome_icons import icon as chrome_icon
 
 
 class GallerySearchOverlay(QWidget):
@@ -128,15 +125,9 @@ class GallerySearchOverlay(QWidget):
         self._icon_lbl = QLabel(pill_bar)
         self._icon_lbl.setFixedSize(16, 16)
         self._icon_lbl.setStyleSheet("background: transparent; border: none;")
-        if qta is not None:
-            try:
-                self._icon_lbl.setPixmap(
-                    qta.icon("fa5s.search", color=theme.GLASS_INK_MUTED).pixmap(14, 14)
-                )
-            except Exception:
-                self._icon_lbl.setText("🔍")
-        else:
-            self._icon_lbl.setText("🔍")
+        self._icon_lbl.setPixmap(
+            chrome_icon("fa5s.search", color=theme.GLASS_INK_MUTED).pixmap(16, 16)
+        )
         pill_lay.addWidget(self._icon_lbl)
 
         self.search_input = QLineEdit(pill_bar)
@@ -185,14 +176,8 @@ class GallerySearchOverlay(QWidget):
         except Exception:
             self._clear_btn.setToolTip("Clear search & filters (Esc)")
         self._clear_btn.setStyleSheet("QPushButton { background: transparent; border: none; }")
-        if qta is not None:
-            try:
-                self._clear_btn.setIcon(qta.icon("fa5s.times", color=theme.GLASS_INK_MUTED))
-                self._clear_btn.setIconSize(QSize(11, 11))
-            except Exception:
-                self._clear_btn.setText("×")
-        else:
-            self._clear_btn.setText("×")
+        self._clear_btn.setIcon(chrome_icon("fa5s.times", color=theme.GLASS_INK_MUTED))
+        self._clear_btn.setIconSize(QSize(16, 16))
         install_smooth_hover(self._clear_btn, radius=12)
         self._clear_btn.clicked.connect(self._on_clear_all)
         self._clear_btn.hide()
@@ -518,16 +503,10 @@ class GallerySearchOverlay(QWidget):
         self.update()
 
     def _sync_toggle_icon(self) -> None:
-        if qta is not None:
-            try:
-                name = "fa5s.chevron-up" if self._expanded else "fa5s.sliders-h"
-                col = theme.EMBER if (self._expanded or self._has_any_filter()) else theme.GLASS_INK_MUTED
-                self._toggle_btn.setIcon(qta.icon(name, color=col))
-                self._toggle_btn.setIconSize(QSize(12, 12))
-                return
-            except Exception:
-                pass
-        self._toggle_btn.setText("▴" if self._expanded else "▾")
+        name = "fa5s.chevron-up" if self._expanded else "fa5s.sliders-h"
+        col = theme.EMBER if (self._expanded or self._has_any_filter()) else theme.GLASS_INK_MUTED
+        self._toggle_btn.setIcon(chrome_icon(name, color=col))
+        self._toggle_btn.setIconSize(QSize(16, 16))
 
     def top_inset(self) -> int:
         """Keep the pill below macOS menu/title chrome when the gallery draws under it."""

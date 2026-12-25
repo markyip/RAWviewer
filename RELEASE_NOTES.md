@@ -33,6 +33,16 @@
 - **Masks:** Highlights, Shadows, Vibrance, Sharpness, Clarity, **Fog** and **Even color** sliders; Feather and Grow / Shrink; one-press **Distant fog**, **Light near** and **Light far** (under Effects).
 - **Looks** accept `.3dl` and HaldCLUT `.png` files as well as `.cube`.
 - **Copy and paste edit settings** onto a gallery selection, with undo. Crop and transform are copied only if you ask.
+- **Blurring a background no longer leaves a glow** of the subject's colour around it.
+
+**Speed and size**
+
+- **RAW photos open in Adjust 2 to 4 times faster,** most of all photos with blown highlights (1.5 s to 0.3 s on a Canon R5 file, M1).
+- **Nikon and Sony RAW photos open faster still:** Nikon lossless files open in Adjust in under 0.1 s (was 0.35 to 0.6 s) and zoom in 5 times faster (M1). Compressed Sony files zoom in twice as fast.
+- **Phone DNGs, lossy Nikon and Fujifilm too:** DNGs from a Pixel phone open in Adjust in about 0.03 s (was 0.7 to 0.8 s) and zoom in 10 times faster. Lossy Nikon files open 5 times faster, and full-size processing of Fujifilm X-Trans photos is about 4 times faster (M1).
+- **Filmstrip:** the photo you have open no longer sometimes stays on "..." in the filmstrip.
+- **Exports are about a quarter to a third faster,** and the finished preview after you let go of a slider about 40% faster.
+- **The Mac app is 92 MB smaller** (212 MB), and starts with fewer libraries. A few icons (settings, trash, search) now match the rest.
 
 **Gallery and browsing**
 

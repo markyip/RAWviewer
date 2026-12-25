@@ -18,6 +18,7 @@ import os
 import cv2
 import numpy as np
 from rawviewer_core_bridge import rust_nr_merge, rust_nr_split
+from rust_mask_kernels import edge_weight, guided_self
 
 
 _RGB_TO_YCBCR_MAT = np.array(
@@ -81,6 +82,9 @@ def apply_guided_filter(guide: np.ndarray, src: np.ndarray, r: int, eps: float) 
     ksize = (2 * r + 1, 2 * r + 1)
 
     if src is guide:
+        native = guided_self(g_f32, r, eps)
+        if native is not None:
+            return native
         # Self-guided (every PV2012 / chroma-NR call site): mean_p == mean_I
         # and mean_Ip == mean_II, so 2 of the 6 box filters and one full-frame
         # product were recomputing identical values. Same ops on the same
@@ -149,6 +153,9 @@ def _downsample_blur_upsample(channel: np.ndarray, factor: int, blur_sigma: floa
 def _luma_edge_weight(y: np.ndarray, *, soft: float = 0.04) -> np.ndarray:
     """0 in flat regions, -> 1 near a real luminance edge (Sobel gradient, soft-knee)."""
     yf = y.astype(np.float32, copy=False)
+    native = edge_weight(yf, soft)
+    if native is not None:
+        return native
     gx = cv2.Sobel(yf, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(yf, cv2.CV_32F, 0, 1, ksize=3)
     grad = np.sqrt(gx * gx + gy * gy)

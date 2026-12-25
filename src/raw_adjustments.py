@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import math
 import os
-from rawpy_gil import rawpy_imread_warm
+from rawpy_gil import rawpy_imread_warm, read_white_balance
 import tempfile
 import time
 import threading
@@ -1247,21 +1247,21 @@ def read_as_shot_temperature(image_path: str) -> float:
         pass
     if not resolved:
         try:
-            import rawpy
+            balance = read_white_balance(image_path)
+            if balance is None:
+                from enhanced_raw_processor import _rawpy_global_lock
 
-            from enhanced_raw_processor import _rawpy_global_lock
-
-            with _rawpy_global_lock:
-                raw_ctx = rawpy_imread_warm(image_path)
-            with raw_ctx as raw:
-                cam = np.array(raw.camera_whitebalance[:3], dtype=np.float64)
-                day = np.array(raw.daylight_whitebalance[:3], dtype=np.float64)
-                if np.all(cam > 0) and np.all(day > 0):
-                    rb_cam = cam[0] / cam[2]
-                    rb_day = day[0] / day[2]
-                    ratio = rb_cam / max(rb_day, 1e-6)
-                    est = 5500.0 * (ratio ** -0.35)
-                    result = float(np.clip(est, 2000.0, 12000.0))
+                with _rawpy_global_lock:
+                    raw_ctx = rawpy_imread_warm(image_path)
+                with raw_ctx as raw:
+                    balance = raw.camera_whitebalance[:3], raw.daylight_whitebalance[:3]
+            cam, day = (np.array(b, dtype=np.float64) for b in balance)
+            if np.all(cam > 0) and np.all(day > 0):
+                rb_cam = cam[0] / cam[2]
+                rb_day = day[0] / day[2]
+                ratio = rb_cam / max(rb_day, 1e-6)
+                est = 5500.0 * (ratio ** -0.35)
+                result = float(np.clip(est, 2000.0, 12000.0))
         except Exception:
             pass
     _as_shot_temp_cache_put(cache_key, result)

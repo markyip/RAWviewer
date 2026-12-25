@@ -47,7 +47,6 @@ def test_windows_lite_pixi_skips_torch_kornia() -> None:
     assert "opencv-contrib-python-headless" in text
     assert "lensfunpy" in text
     assert "tifffile" in text
-    assert "huggingface_hub" not in text
     assert "onnxruntime" not in text
 
 
@@ -64,7 +63,7 @@ def test_windows_full_pixi_keeps_accel_stack() -> None:
 
     out = build_mod._prepare_windows_pixi_manifest("cuda", profile="full")
     text = _windows_scoped_deps(out.read_text(encoding="utf-8"))
-    for pkg in ("cupy-cuda12x", "onnxruntime-directml", "huggingface_hub", "requests"):
+    for pkg in ("cupy-cuda12x", "onnxruntime-directml"):
         assert pkg in text, f"Full build lost {pkg}"
     # Torch-free in both profiles: CuPy/ONNX replaced it (see pixi.toml).
     assert "torch" not in text.lower(), text

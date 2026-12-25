@@ -98,7 +98,7 @@ Preview redraw with the effect on, 2560×1708, Apple M1, one Canon CR3, medians 
 
 The largest difference in the encoded picture was 0.02 of one 8-bit level (Point Color). One fix came with it: Texture measured brightness with a kernel that stops at 1.0, unlike its fallback, which matters for pixels Color Grading has pushed above white. The shared Rust HSV helper also gained a guard for a hue that rounds up to exactly 360; the Color Mixer was not affected, since it wraps the hue twice. Not tested on Windows.
 
-A trial of the remaining guided-filter, edge and chroma steps cut a typical settled redraw from 291 to 243 ms and did nothing for dragging. Not done.
+The guided-filter and edge steps followed in the sixth migration, below.
 
 ### Fifth Rust migration: one work queue, saturation, shrinking and clamping
 
@@ -126,4 +126,121 @@ Apple M1, 16 GB, one Canon CR3, medians, alternating the old and new version:
 
 The work queue alone gave 5–10% on single kernels and 1–3% on whole previews. Finished pictures differ by at most
 one 8-bit level, in at most about 1 of 100,000 values. Not tested on Windows. What is left after release is mostly
-OpenCV's box blurs inside the guided filters, which are native already.
+OpenCV's box blurs inside the guided filters, ported next.
+
+### Sixth Rust migration: blown highlights, edge-preserving blur, colour damping
+
+**Blown highlights (`highlight_kernels.rs`, `src/raw_highlights.py`).** Adjust, export, P-key recovery and the HDR view
+decode with LibRaw's highlight rebuild. It was most of the time, up to 1.1 s of 1.35 s: one thread rescans the whole picture up to
+64 times. LibRaw now stops before that step and hands over camera colours; Rust looks only at cells beside those just
+filled, then applies the colour matrix. Over 186 sample RAWs (Canon, Nikon, Sony, Fujifilm X-Trans) the result is
+within 2 steps of 65535 of LibRaw's. DNGs with their own colour matrix, sRAW and monochrome files still use LibRaw's
+version, and `RAWVIEWER_FAST_HIGHLIGHTS=0` turns the new one off.
+
+**Blur, edges, damping (`filter_kernels.rs`).** The guided filter of a picture by itself, the Sobel edge weight, the
+colour damping after a shadow lift, and a smooth ramp. OpenCV's filters were native already but went over the picture
+about ten times; Rust does it in one pass. The damping was NumPy and spent 33 ms a redraw on one subtraction.
+
+**Turning portrait photos** uses OpenCV's `rotate` instead of packing a NumPy view: 314 → 14 ms at 33 MP.
+
+Apple M1, medians or best of three, committed version (0080a39) against this one, many sliders set:
+
+| Job | Before | After |
+|---|---:|---:|
+| Open for editing, Canon R5 portrait, blown sky | 1513 ms | 338 ms |
+| Open for editing, Canon CR3 / Sony ARW portrait / Nikon NEF | 971 / 286 / 722 ms | 201 / 128 / 362 ms |
+| Full-size JPEG export, same four files | 5.9 / 3.6 / 3.5 / 2.9 s | 3.7 / 2.5 / 2.7 / 2.2 s |
+| Finished preview, 2560 px, many sliders | 305 ms | 178 ms |
+| Finished preview, 2560 px, three sliders | 138 ms | 71 ms |
+
+In the 8-bit preview about 1 value in 100,000 differs, by at most 3 levels. Dragging (26 ms) is unchanged. Tests:
+`t_rust_filter_kernels.py`, `t_rust_highlight_rebuild.py`, `t_orientation_turns.py`. Not tested on Windows.
+
+Found on the way: LibRaw's half-size X-Trans decode is not repeatable. Its threads race for the same pixel, so fine
+detail differs slightly between two openings of one photo. One thread, or full size, is stable. Not changed.
+
+**Should a whole third-party library be rewritten in Rust?** Not whole. For LibRaw, see the trial below:
+
+- LibRaw's unpacking (90–300 ms) is what is left when opening a photo. It covers hundreds of cameras; FlashRaw, a Rust
+  decoder, can be tried with `RAWVIEWER_FLASHRAW=1`.
+- OpenCV's bilateral filter and resize, libjpeg-turbo and ONNX Runtime are hand-tuned for each processor already.
+- What pays off is replacing single slow calls, found by timing, as above.
+
+### Mask blur without a glow
+
+Blurring the background spread the sharp subject's colour about 40 px into it.
+Each blur level now weights every pixel by how blurred it is itself
+(`rv_blur_share_f32`, then OpenCV's Gaussian on the smaller copy), so a sharp
+subject contributes nothing. Even blurs are unchanged. 11 MP on an M1: preview
+57 → 75 ms, export 90 → 121 ms (138 and 235 ms without the Rust step). The
+Android and iPad shaders still have the glow.
+
+### Libraries
+
+- **White balance without a decode.** rawpy decodes the whole RAW when asked for the camera's white balance. Opening a
+  photo in Adjust only needs the file header, so `rawpy_gil.read_white_balance` asks LibRaw directly: 298 → 7.6 ms on
+  average over 367 sample RAWs, with the same numbers.
+- **Removed:** qtawesome (the app draws its own icons), pycountry (a table of 249 countries), huggingface_hub, requests
+  and tqdm (one resumable download function, `hub_download.py`), natsort (its result was never used).
+- **Left out of the Mac app:** the second copy of ONNX Runtime (35 MB) and of Qt's image plugins.
+- **OpenCV's video libraries and libheif's HEIC encoder (GPL)** are linked but never used. The Mac build swaps each for
+  a few-KB stand-in whose functions do nothing, then drops what only they needed, and strips OpenCV's debug names
+  (`build.py`, `_darwin_stub_unused_libraries`). App 259 → 211 MB, zip 105 → 88 MB, no custom build. Reading HEIC is
+  unchanged. `pi-heif`, the decode-only package, is stuck at 1.4.0 while pillow-heif is at 1.9.0, so it was not used.
+
+### Rust in place of LibRaw (2026-12-25)
+
+LibRaw does two slow things to a RAW: it reads the compressed sensor data, then processes it (black level, white balance,
+demosaicing). Both are now Rust for the common cases, with LibRaw behind them. Adjust and export, M1:
+
+| | LibRaw | Rust processing | Rust reading too |
+|---|---|---|---|
+| Open for editing, Nikon lossless (24 / 45 MP) | 354 / 594 ms | 327 / 542 ms | 43 / 80 ms |
+| Full-size decode, Nikon lossless | 612 / 1133 ms | 424 / 744 ms | 147 / 285 ms |
+| Open for editing, Sony (uncompressed / compressed) | 120 ms / - | 78 / 122 ms | 50 / 40 ms |
+| Open for editing, Nikon lossy (45 MP) | 596 ms | - | 110 ms |
+| Full-size decode, Nikon lossy | 1159 ms | - | 394 ms |
+| Open for editing, phone DNG (10 / 12 MP) | 659 / 800 ms | - | 27 / 27 ms |
+| Full-size decode, phone DNG | 799 / 952 ms | - | 86 / 75 ms |
+| Open for editing, Canon CR3 (24 / 45 MP) | 199 / 314 ms | 163 / 277 ms | stays on LibRaw |
+| Full-size processing, X-Trans (16 / 40 MP) | 1746 / 4846 ms | 450 / 1072 ms | stays on LibRaw |
+
+**Processing: `demosaic_kernels.rs`, called from `src/raw_highlights.py`.**
+
+- Used for 2x2 Bayer `.arw`, `.cr3`, `.nef` and `.dng` when LibRaw would rebuild highlights with AHD or half-size.
+  `RAWVIEWER_FAST_DEMOSAIC=0` turns it off.
+- Half-size equals LibRaw exactly on 162 photos (Sony A7 IV, 9 Canon and 16 Nikon bodies). Full-size AHD differs in 0.002%
+  of pixels (worst photo 0.011%), where two guesses tie. The constants matter: LibRaw's current seven-digit XYZ matrix and
+  white; the older dcraw ones give 0.37%.
+- `raw.sizes` fields such as `iheight` are only filled in by LibRaw's own `postprocess`. Checking them after the Rust step
+  silently made LibRaw do the work again; `t_rust_demosaic.py` now counts `postprocess` calls.
+
+- **X-Trans** (`xtrans_kernels.rs`): Markesteijn's three-pass method, on every core. LibRaw's tiles read what the one
+  before wrote; ours do not. All 15 samples (8 bodies) agree: 0.01-0.13% of pixels differ by more than 2 of 65535, at most
+  0.0008% by more than 1%. Export and full-size edits only: half-size and the zoom view already use quicker LibRaw methods.
+- **Phone DNGs** store the colour of the light, not a white balance LibRaw knows, so LibRaw balances them from the picture.
+  `rv_bayer_auto_white` adds up the same blocks. That also replaces the second decode that Adjust needed to measure its
+  brightness, and lets the zoom view use the fast path: 292-345 to 29-34 ms.
+
+**Reading: `sensor_decode.rs`, `lossless_jpeg.rs`, `src/sensor_decode.py`.** Our own code, written so that we do not depend on FlashRaw.
+
+- Covers Sony ARW (uncompressed, compressed), Nikon NEF (lossless, 14-bit lossy, 14-bit uncompressed) and DNG with
+  lossless JPEG data, in Adjust, export and zooming. `RAWVIEWER_SENSOR_DECODE=0` turns it off.
+- **Same samples** as LibRaw on 695 photos (122 ARW, 33 NEF, 540 DNG), and the same levels, pattern, matrix and white
+  balance. The DNGs all come from one phone; ten made-up ones with other levels, crops and balances agree too.
+- **Left to LibRaw because it would gain little:** it already reads Canon CR3 on 4 cores (one per colour plane, which cannot
+  be split), Nikon HE on 7 and compressed Fujifilm on 5.5. Measured 2026-12-25 as processor time over elapsed time.
+- **Left to LibRaw for want of samples:** Sony's newer lossless ARW, 12-bit lossy NEF, CR2, ORF, RW2 and the rest. They work
+  as before.
+- **Nikon on every core:** the data is one long run of codes that has to be read from the start. Each core starts at a
+  guessed bit instead; the codes fall into step within a few samples, and two parts are joined only where one ends on a
+  bit the other also started a sample from. If they never meet, that part is read again from the right place.
+- **Damage:** a sample out of range, or bits left over or missing, sends the file to LibRaw. Of 450 deliberately damaged
+  files none was decoded wrongly.
+- **Levels and matrix come from LibRaw's header** (`rawpy_gil.read_header`, about 1 ms). rawpy decodes the whole photo
+  before it gives out `rgb_xyz_matrix`, `raw_pattern`, `white_level`, `black_level_per_channel` or `camera_whitebalance`.
+  LibRaw has no function for black and the matrix, so they are read from its memory at a place found, and checked, from
+  the numbers around them; any mismatch means LibRaw does the photo.
+- Reading alone: Nikon 257-488 to 23-43 ms (FlashRaw 0.7.0: 30-56), Sony compressed 89 to 15 (9), uncompressed 29 to 12 (5).
+- Nikon lossy 527 to 46, phone DNG 133-165 to 10-14, Nikon uncompressed 30 to 16.
+- Tests: `t_sensor_decode.py`, `t_rust_demosaic.py`, `t_xtrans.py`. Not tested on Windows.

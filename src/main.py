@@ -387,7 +387,6 @@ if _IS_GUI_MAIN_PROCESS:
 rawpy: Any = None
 np: Any = None
 exifread: Any = None
-qta: Any = None
 SemanticImageIndex: Any = None
 get_image_cache: Any = None
 initialize_cache: Any = None
@@ -1132,18 +1131,10 @@ safe_print("PyQt6 imported successfully", flush=True)
 
 
 def _qta_icon(name: str, *, color: str = theme.INK_MUTED, size: int = 20) -> QIcon:
-    """Chrome line icon when we have one; qtawesome only as a last resort."""
-    try:
-        from rawviewer_ui.chrome_icons import icon as chrome_icon
+    """The app's own line icon for a Font Awesome name."""
+    from rawviewer_ui.chrome_icons import icon as chrome_icon
 
-        ic = chrome_icon(name, color=color, size=size)
-        if ic is not None and not ic.isNull():
-            return ic
-    except Exception:
-        pass
-    if qta is None:
-        return QIcon()
-    return cast(QIcon, qta.icon(name, color=color))
+    return chrome_icon(name, color=color, size=size)
 
 
 def _qt_scroll_bar(scroll_area: QScrollArea, *, vertical: bool) -> QScrollBar:
@@ -1427,7 +1418,7 @@ def _schedule_startup_splash_dismiss(app, main_window, splash) -> None:
 
 def _lazy_import_heavy_modules(splash=None):
     """Import heavy modules while splash screen is visible."""
-    global rawpy, np, exifread, qta, SemanticImageIndex, get_image_cache, initialize_cache, \
+    global rawpy, np, exifread, SemanticImageIndex, get_image_cache, initialize_cache, \
            EnhancedRAWProcessor, PreloadManager, ThumbnailExtractor, get_image_load_manager, \
            Priority, is_raw_file, load_pixmap_safe, check_memory_cache_for_image, \
            use_libraw_consistent_preview_first, image_covers_sensor_resolution, \
@@ -1451,12 +1442,6 @@ def _lazy_import_heavy_modules(splash=None):
     exifread = _exifread
     
     _update_splash("Loading interface…")
-    try:
-        import qtawesome as _qta
-        qta = _qta
-    except Exception:
-        qta = None
-        
     from metadata_backend import exif_backend_mode as _ebm, \
                                     exif_orientation_after_cw90 as _eocw, \
                                     has_pyexiv2 as _hp2, \
@@ -3767,6 +3752,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.view_mode = 'single'  # Default to single image view
         self._filmstrip_pointer_active = False
         self._filmstrip_warmed_paths = set()
+        self._filmstrip_own_tile_requests: set[str] = set()
         # Gallery functionality enabled
         self.gallery_widget = None  # Gallery view widget
         self.gallery_justified = None  # JustifiedGallery widget
@@ -7080,8 +7066,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         enabled = self._is_burst_grouping_enabled()
         try:
-            import qtawesome as qta
-
             color = theme.INK if enabled else theme.INK_FAINT
             btn.blockSignals(True)
             btn.setChecked(enabled)
@@ -7591,14 +7575,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if burst and vm == "gallery":
                 self.view_mode_button.show()
                 self._ui_tip(self.view_mode_button, "Back to main gallery")
-                if qta is not None:
-                    try:
-                        self.view_mode_button.setIcon(_qta_icon("fa5s.th", color=theme.INK_MUTED))
-                        self.view_mode_button.setIconSize(QSize(20, 20))
-                        self.view_mode_button.setText("")
-                    except Exception:
-                        self.view_mode_button.setText("Gallery")
-                else:
+                try:
+                    self.view_mode_button.setIcon(_qta_icon("fa5s.th", color=theme.INK_MUTED))
+                    self.view_mode_button.setIconSize(QSize(20, 20))
+                    self.view_mode_button.setText("")
+                except Exception:
                     self.view_mode_button.setText("Gallery")
             elif vm == "gallery":
                 self.view_mode_button.hide()
@@ -9358,10 +9339,39 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     bar.apply_thumbnail(path, cached)
                     self._note_filmstrip_thumbnail_warmed(path)
                     continue
+            if self._load_filmstrip_tile_of_open_photo(path):
+                continue
             to_load.append(path)
         # Enqueue uncached thumbnails in small chunks so a large batch (e.g. filmstrip
         # reveal) can't flood the worker pool / main-thread signal queue at once.
         self._enqueue_filmstrip_thumbnails_chunked(to_load)
+
+    def _load_filmstrip_tile_of_open_photo(self, path: str) -> bool:
+        """Load the open photo's own tile; True when ``path`` is that photo.
+
+        The queue below leaves the open photo out, because the single view loads
+        it and passes the thumbnail on. When the strip first asks after that
+        thumbnail has come and gone, nothing else would ever fill the tile.
+        """
+        waiting = self._filmstrip_own_tile_requests
+        if _norm_path(path) != _norm_path(getattr(self, "current_file_path", "") or ""):
+            waiting.discard(path)  # may have been cancelled when the photo was left
+            return False
+        if not self._single_view_pixels_on_screen(path):
+            return True  # still loading: its thumbnail goes to the strip too
+        if path not in waiting:
+            from image_load_manager import Priority
+
+            waiting.add(path)
+            self.image_manager.load_image(
+                file_path=path,
+                priority=Priority.BACKGROUND,
+                cancel_existing=False,
+                use_full_resolution=False,
+                stages={"thumbnail"},
+                gallery_thumbnail=True,
+            )
+        return True
 
     def _filmstrip_prefetch_radius(self) -> int:
         try:
@@ -9648,6 +9658,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     self._note_filmstrip_thumbnail_warmed(file_path)
                 elif hasattr(bar, "note_cached_thumbnail"):
                     bar.note_cached_thumbnail(file_path, thumbnail)
+            if file_path in self._filmstrip_own_tile_requests:
+                self._filmstrip_own_tile_requests.discard(file_path)
+                if self._single_view_pixels_on_screen(file_path):
+                    return  # asked for by the strip; the photo itself is already up
         if getattr(self, "view_mode", "single") != "single":
             return
         
@@ -10743,7 +10757,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def init_ui(self):
         """Initialize the user interface"""
-        # qtawesome doesn't require initialization - can be used directly
         
         # Set window to frameless for custom title bar only on Windows.
         # The button hints keep it a normal window to Windows, so it can snap.
@@ -11434,7 +11447,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # Add 8px spacing between buttons
         left_buttons_layout.setSpacing(8)
 
-        import qtawesome as qta
         from rawviewer_ui.animated_controls import install_smooth_hover
         bottom_icon_only_btn_style = f"""
             QPushButton,
@@ -11478,7 +11490,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             install_smooth_hover(btn, radius=8)
 
-        # Open button (left side) - Using qtawesome for reliability
+        # Open button (left side)
         self.open_button = QPushButton()
         self.open_button.setIcon(_qta_icon('fa5s.folder-open', color=theme.INK_MUTED))
         self.open_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -11489,17 +11501,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         
         # Gallery view toggle button
         self.view_mode_button = QPushButton()
-        # Use qtawesome icon if available, otherwise fallback to text
-        if qta is not None:
-            try:
-                gallery_icon = _qta_icon('fa5s.th', color=theme.INK_MUTED)
-                self.view_mode_button.setIcon(gallery_icon)
-                self.view_mode_button.setIconSize(QSize(20, 20))
-            except Exception as e:
-                safe_print(f"[WARNING] Failed to set qtawesome icon: {e}, using text fallback", flush=True)
-                self.view_mode_button.setText("Gallery")
-        else:
-            self.view_mode_button.setText("Gallery")
+        self.view_mode_button.setIcon(_qta_icon('fa5s.th', color=theme.INK_MUTED))
+        self.view_mode_button.setIconSize(QSize(20, 20))
         self.view_mode_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.view_mode_button.clicked.connect(self._on_view_mode_button_clicked)
         _style_bottom_icon_button(self.view_mode_button)
@@ -11527,11 +11530,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.batch_mark_indicator.setObjectName("batchMarkIndicator")
         self.batch_mark_indicator.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._bookmark_filter_star_icon = _qta_icon("fa5s.star", color=theme.DODGE)
-        try:
-            self._bookmark_star_outline_icon = _qta_icon("mdi.star-outline", color=theme.INK_MUTED)
-        except Exception:
-            # fa5r/far regular fonts are not bundled in all qtawesome builds.
-            self._bookmark_star_outline_icon = _qta_icon("fa5s.star", color=theme.INK_FAINT)
+        self._bookmark_star_outline_icon = _qta_icon("mdi.star-outline", color=theme.INK_MUTED)
         _style_bottom_icon_button(self.batch_mark_indicator)
         self.batch_mark_indicator.clicked.connect(self._on_bookmark_slot_clicked)
         self._ui_tip(
@@ -11777,12 +11776,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.size_slider.sliderReleased.connect(self._on_zoom_slider_released)
 
         self.search_bottom_button = QPushButton()
-        if qta is not None:
-            try:
-                self.search_bottom_button.setIcon(_qta_icon("fa5s.search", color=theme.INK_MUTED))
-            except Exception:
-                self.search_bottom_button.setText("Search")
-        else:
+        try:
+            self.search_bottom_button.setIcon(_qta_icon("fa5s.search", color=theme.INK_MUTED))
+        except Exception:
             self.search_bottom_button.setText("Search")
         self.search_bottom_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         _style_bottom_icon_button(self.search_bottom_button)
@@ -11950,7 +11946,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.magic_wand_button.setStyleSheet(bottom_icon_only_btn_style)
         self.magic_wand_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         try:
-            self.magic_wand_button.setIcon(qta.icon("fa5s.magic", color=theme.INK_MUTED))
+            self.magic_wand_button.setIcon(_qta_icon("fa5s.magic", color=theme.INK_MUTED))
             self.magic_wand_button.setIconSize(QSize(14, 14))
         except Exception:
             self.magic_wand_button.setText("✦")
@@ -11964,14 +11960,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.compare_bottom_button,
             "Compare side by side (C) — one burst group or multi-selection",
         )
-        if qta is not None:
-            try:
-                self.compare_bottom_button.setIcon(
-                    _qta_icon("fa5s.columns", color=theme.INK_MUTED)
-                )
-            except Exception:
-                self.compare_bottom_button.setText("Compare")
-        else:
+        try:
+            self.compare_bottom_button.setIcon(
+                _qta_icon("fa5s.columns", color=theme.INK_MUTED)
+            )
+        except Exception:
             self.compare_bottom_button.setText("Compare")
         _style_bottom_icon_button(self.compare_bottom_button)
         self.compare_bottom_button.clicked.connect(self._enter_compare_mode)
@@ -11987,7 +11980,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.settings_bottom_button.setObjectName("settings_bottom_button")
         self.settings_bottom_button.setFlat(True)
         self.settings_bottom_button.setIcon(_qta_icon("fa5s.cog", color=theme.INK_FAINT))
-        self.settings_bottom_button.setIconSize(QSize(14, 14))
+        self.settings_bottom_button.setIconSize(QSize(18, 18))
         self.settings_bottom_button.setFixedSize(28, 28)
         self.settings_bottom_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.settings_bottom_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -17512,16 +17505,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.view_mode_button.setVisible(self._is_exif_sort_ready())
         if hasattr(self, "search_bottom_button"):
             self.search_bottom_button.hide()
-        # Update icon if using qtawesome
-        if qta is not None:
-            try:
-                gallery_icon = _qta_icon('fa5s.th', color=theme.INK_MUTED)
-                self.view_mode_button.setIcon(gallery_icon)
-                self.view_mode_button.setIconSize(QSize(20, 20))
-                self.view_mode_button.setText("")  # Clear text if using icon
-            except Exception:
-                self.view_mode_button.setText("Gallery")
-        else:
+        # Update icon
+        try:
+            gallery_icon = _qta_icon('fa5s.th', color=theme.INK_MUTED)
+            self.view_mode_button.setIcon(gallery_icon)
+            self.view_mode_button.setIconSize(QSize(20, 20))
+            self.view_mode_button.setText("")  # Clear text if using icon
+        except Exception:
             self.view_mode_button.setText("Gallery")
         self._schedule_search_expand_overlay_sync()
         self._sync_compare_button_visibility()
@@ -20786,16 +20776,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         self.view_mode = 'single'
         if hasattr(self, 'view_mode_button'):
-            # Update icon if using qtawesome
-            if qta is not None:
-                try:
-                    gallery_icon = _qta_icon('fa5s.th', color=theme.INK_MUTED)
-                    self.view_mode_button.setIcon(gallery_icon)
-                    self.view_mode_button.setIconSize(QSize(20, 20))
-                    self.view_mode_button.setText("")  # Clear text if using icon
-                except Exception:
-                    self.view_mode_button.setText("Gallery")
-            else:
+            # Update icon
+            try:
+                gallery_icon = _qta_icon('fa5s.th', color=theme.INK_MUTED)
+                self.view_mode_button.setIcon(gallery_icon)
+                self.view_mode_button.setIconSize(QSize(20, 20))
+                self.view_mode_button.setText("")  # Clear text if using icon
+            except Exception:
                 self.view_mode_button.setText("Gallery")
         self._show_single_view()
         
@@ -34634,7 +34621,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if btn is None:
             return
         try:
-            import qtawesome as qta
             if playing:
                 btn.setIcon(_qta_icon("fa5s.pause", color=theme.INK_MUTED))
             else:

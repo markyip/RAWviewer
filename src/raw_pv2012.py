@@ -19,7 +19,7 @@ from raw_tone_curve import apply_tone_curve_perceptual
 from rawviewer_core_bridge import rust_chroma_blend, rust_regional_gain, rust_tone_ratio
 
 # Threaded Rust for packed float32; each falls back to NumPy / OpenCV itself.
-from rust_mask_kernels import clip as _fast_clip, floor_zero as _floor_zero, shrink_area
+from rust_mask_kernels import chroma_damp, clip as _fast_clip, floor_zero as _floor_zero, ramp, shrink_area
 
 PROCESS_VERSION = "11.0"
 TONE_CURVE_NAME_2012 = "Linear"
@@ -108,15 +108,10 @@ _HIGHLIGHT_MASK_LO = 0.38  # zero highlight weight at/below
 _HIGHLIGHT_MASK_HI = 0.98  # full weight at/above
 
 
-def _smoothstep01(t: np.ndarray) -> np.ndarray:
-    t = _fast_clip(t, 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
-
-
 def _shadow_mask_scene_linear(lum: np.ndarray) -> np.ndarray:
     """1 in deep shadows → 0 through upper-shadow / midtone."""
     span = max(_SHADOW_MASK_HI - _SHADOW_MASK_LO, 1e-6)
-    return 1.0 - _smoothstep01((lum - _SHADOW_MASK_LO) / span)
+    return ramp(lum, _SHADOW_MASK_LO, span, smooth=True, invert=True)
 
 
 def _highlight_mask_scene_linear(driver: np.ndarray) -> np.ndarray:
@@ -128,7 +123,7 @@ def _highlight_mask_scene_linear(driver: np.ndarray) -> np.ndarray:
     band, so a healthy saturated midtone (0.5, 0.1, 0.1) gets little weight.
     """
     span = max(_HIGHLIGHT_MASK_HI - _HIGHLIGHT_MASK_LO, 1e-6)
-    return _smoothstep01((driver - _HIGHLIGHT_MASK_LO) / span)
+    return ramp(driver, _HIGHLIGHT_MASK_LO, span, smooth=True)
 
 
 # Local (edge-aware) Shadows mask. A per-pixel luminance mask makes Shadows
@@ -307,13 +302,18 @@ def _damp_chroma_after_lift(
 
     smooth_luma = apply_guided_filter(luma_2d, luma_2d, 10, 0.003)
     edge_w = _luma_edge_weight(smooth_luma.astype(np.float32, copy=False), soft=0.008)
-    luma = luma_2d[..., np.newaxis]
-    chroma = out - luma
-    h, w = chroma.shape[:2]
-    ds = shrink_area(chroma, (max(1, w // 4), max(1, h // 4)))
+    h, w = out.shape[:2]
+    small = (max(1, w // 4), max(1, h // 4))
+    # The shrunk colour difference, without making it at full size first.
+    ds = np.ascontiguousarray(shrink_area(out, small) - shrink_area(luma_2d, small)[..., np.newaxis])
     for c in range(3):
         ch = np.ascontiguousarray(ds[..., c])
         ds[..., c] = apply_guided_filter(ch, ch, 2, 0.0005)
+    fused = chroma_damp(out, luma_2d, edge_w, region_weight, lift_frac, ds)
+    if fused is not None:
+        return fused
+    luma = luma_2d[..., np.newaxis]
+    chroma = out - luma
     chroma_lf = cv2.resize(ds, (w, h), interpolation=cv2.INTER_LINEAR)
     blended = rust_chroma_blend(chroma, chroma_lf, luma_2d, edge_w, region_weight, lift_frac)
     if blended is not None:
@@ -363,8 +363,8 @@ def _region_weight_highlights(y: np.ndarray) -> np.ndarray:
 
 
 def _region_weight_shadows(y: np.ndarray) -> np.ndarray:
-    t = _fast_clip((_SPLIT_SHADOWS - y) / max(_SPLIT_SHADOWS, 1e-6), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
+    # 1 at zero, falling to 0 at the split: a ramp that runs downwards.
+    return ramp(y, _SPLIT_SHADOWS, -max(_SPLIT_SHADOWS, 1e-6), smooth=True)
 
 
 def _apply_base_curve(y: np.ndarray) -> np.ndarray:
@@ -539,7 +539,7 @@ def apply_pv2012_tone_rgb(
         # Normalize lift amount against the max shadow stops so damp ramps
         # similarly to the old ratio-based path.
         max_gain = float(2.0 ** _SHADOW_LINEAR_MAX_STOPS)
-        lift_frac = _fast_clip((linear_gain - 1.0) / max(max_gain - 1.0, 1e-6), 0.0, 1.0)
+        lift_frac = ramp(linear_gain, 1.0, max(max_gain - 1.0, 1e-6))
         # Region weight from pre-gain would need the original lum; approximate
         # with the inverse of how much we still consider "shadow" after lift
         # by reusing the scene-linear shadow mask on the *unlifted* estimate
@@ -672,7 +672,7 @@ def _finish_tone(out, ratio, lum, y_curve):
         # lift_frac saturates by ratio=4 (2 stops), not just at the ratio
         # cap: noise amplification is already a problem well before max
         # lift, so damp strength should ramp up early, not only at the tail.
-        lift_frac = _fast_clip((ratio - 1.0) / 3.0, 0.0, 1.0)
+        lift_frac = ramp(ratio, 1.0, 3.0)
         luma_2d = lum * ratio
         out = _damp_chroma_after_lift(
             out, luma_2d=luma_2d, region_weight=sw, lift_frac=lift_frac

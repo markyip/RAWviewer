@@ -29,25 +29,30 @@ _FULL_BANDS = 6
 _PREVIEW_BANDS = 4
 
 
-def _gaussian_blur_rgb(img: np.ndarray, sigma: float) -> np.ndarray:
-    """Blur RGB; large sigmas downsample first (same idea as Clarity)."""
+def _blur_level(img: np.ndarray, sigma_map: np.ndarray, sigma: float) -> np.ndarray:
+    """``img`` blurred by ``sigma``, drawing only on pixels that blur themselves.
+
+    A plain Gaussian next to a sharp subject picks up the subject's colour and
+    paints it over the background: a glow about two sigmas wide. So each pixel
+    counts by how blurred it is itself: nothing where it stays sharp, fully
+    from ``sigma`` upwards. Large sigmas work on a smaller copy.
+    """
     import cv2
 
-    sigma = float(sigma)
-    if sigma < 0.15:
-        return img
-    work = np.ascontiguousarray(img, dtype=np.float32)
-    if sigma >= 4.0:
-        h, w = work.shape[:2]
-        scale = 4 if sigma >= 8.0 else 2
-        small = cv2.resize(
-            work,
-            (max(1, w // scale), max(1, h // scale)),
-            interpolation=cv2.INTER_AREA,
-        )
-        blurred = cv2.GaussianBlur(small, (0, 0), sigma / float(scale))
-        return cv2.resize(blurred, (w, h), interpolation=cv2.INTER_LINEAR)
-    return cv2.GaussianBlur(work, (0, 0), sigma)
+    from rust_mask_kernels import blur_share
+
+    h, w = img.shape[:2]
+    scale = 4 if sigma >= 8.0 else 2 if sigma >= 4.0 else 1
+    # The share is squared, so the soft edge of a mask (part subject) counts
+    # for little. The tiny extra only decides pixels with nothing blurred near.
+    mix = blur_share(img, sigma_map, sigma, 1e-6, scale)
+    mix = cv2.GaussianBlur(mix, (0, 0), sigma / scale)
+    share = cv2.extractChannel(mix, 3)
+    out = cv2.divide(cv2.cvtColor(mix, cv2.COLOR_RGBA2RGB), cv2.merge((share, share, share)))
+    if scale > 1:
+        size = (out.shape[1] * scale, out.shape[0] * scale)
+        out = np.ascontiguousarray(cv2.resize(out, size, interpolation=cv2.INTER_LINEAR)[:h, :w])
+    return out
 
 
 def blur_pad_px(amount: float, *, preview: bool = False) -> int:
@@ -79,7 +84,7 @@ def apply_variable_blur(
         sigma_map = cv2.resize(
             sigma_map.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR
         )
-    sigma_map = np.asarray(sigma_map, dtype=np.float32)
+    sigma_map = np.ascontiguousarray(sigma_map, dtype=np.float32)
     peak = float(np.max(sigma_map)) if sigma_map.size else 0.0
     if peak < 0.15:
         return img
@@ -92,11 +97,11 @@ def apply_variable_blur(
 
     levels = [np.ascontiguousarray(img, dtype=np.float32)]
     for s in sigmas[1:]:
-        levels.append(_gaussian_blur_rgb(levels[0], s))
+        levels.append(_blur_level(levels[0], sigma_map, s))
 
     from rawviewer_core_bridge import rust_depth_gather
 
-    result = rust_depth_gather(levels, np.ascontiguousarray(sigma_map), peak)
+    result = rust_depth_gather(levels, sigma_map, peak)
     if result is not None:
         return result
 

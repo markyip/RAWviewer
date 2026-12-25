@@ -22,6 +22,11 @@ from pathlib import Path
 
 MODEL_REPO = "apple/coreml-mobileclip"
 MODEL_FILES = ("mobileclip_s2_image.mlpackage", "mobileclip_s2_text.mlpackage")
+PACKAGE_FILES = (
+    "Manifest.json",
+    "Data/com.apple.CoreML/model.mlmodel",
+    "Data/com.apple.CoreML/weights/weight.bin",
+)
 TOKENIZER_URL = "https://openaipublic.azureedge.net/clip/bpe_simple_vocab_16e6.txt.gz"
 TOKENIZER_FILE = "bpe_simple_vocab_16e6.txt.gz"
 
@@ -66,19 +71,12 @@ def download_models(
         return root
 
     _progress(f"Downloading MobileCLIP Core ML models to {root}...")
-    try:
-        from huggingface_hub import snapshot_download
-    except ImportError as exc:
-        raise RuntimeError(
-            "MobileCLIP download requires 'huggingface_hub' and 'requests'. "
-            "Run: pip install huggingface-hub requests"
-        ) from exc
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+    from hub_download import download_from_hub
 
-    snapshot_download(
-        repo_id=MODEL_REPO,
-        allow_patterns=[f"{name}/**" for name in MODEL_FILES],
-        local_dir=str(root),
-    )
+    for name in MODEL_FILES:
+        for part in PACKAGE_FILES:
+            download_from_hub(MODEL_REPO, "main", f"{name}/{part}", str(root / name / part))
 
     tokenizer_path = root / TOKENIZER_FILE
     if not tokenizer_path.is_file():
@@ -130,13 +128,13 @@ def main() -> int:
         download_models(target_dir)
         return 0
     except Exception as py_err:
-        print(f"[WARN] huggingface_hub download failed: {py_err}", file=sys.stderr)
+        print(f"[WARN] Download failed: {py_err}", file=sys.stderr)
         if _download_via_hf_cli(str(target_dir)):
             print(f"MobileCLIP Core ML assets are ready in: {target_dir}")
             return 0
         print(
             "[ERROR] Could not download MobileCLIP Core ML assets. "
-            "Install huggingface-hub (pip install huggingface-hub requests) or the hf CLI.",
+            "Check the network connection, or install the hf CLI.",
             file=sys.stderr,
         )
         return 1

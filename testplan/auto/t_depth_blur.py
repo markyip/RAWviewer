@@ -92,6 +92,53 @@ def test_masked_background_blur():
     print("  OK   masked blur softens coverage only")
 
 
+def test_no_glow_around_sharp_subject():
+    """The blurred background must not pick up the sharp subject's colour."""
+    h, w = 402, 603
+    y, x = np.mgrid[:h, :w]
+    subject = np.clip(120.5 - np.hypot(y - 200, x - 300), 0, 1).astype(np.float32)
+    front, back = np.float32([0.9, 0.6, 0.4]), np.float32([0.15, 0.25, 0.15])
+    img = front * subject[..., None] + back * (1 - subject[..., None])
+    outside = np.hypot(y - 200, x - 300) > 123
+    for preview in (True, False):
+        for kw in ({}, {"continuous_depth": True, "focus": 1.0}):
+            weight = subject if kw else 1 - subject
+            out = apply_mask_blur(img, weight, 100.0, preview=preview, **kw)
+            glow = float(np.abs(out - back)[outside].max())
+            assert glow < 0.01, f"background tinted by the subject: {glow:.3f} {kw}"
+            inside = np.hypot(y - 200, x - 300) < 118
+            assert float(np.abs(out - front)[inside].max()) < 1e-5, "subject must stay sharp"
+    print("  OK   no glow of the subject around it")
+
+
+def test_even_blur_is_a_plain_gaussian():
+    import cv2
+
+    img = np.random.default_rng(5).random((97, 141, 3), dtype=np.float32)
+    out = apply_variable_blur(img, np.full((97, 141), 3.0, np.float32))
+    want = cv2.GaussianBlur(img, (0, 0), 3.0)
+    assert float(np.abs(out - want).max()) < 1e-5
+    print("  OK   even blur equals a plain Gaussian")
+
+
+def test_blur_share_rust_matches_python():
+    import rust_mask_kernels as K
+
+    rng = np.random.default_rng(3)
+    img, sig = rng.random((203, 307, 3), np.float32), rng.random((203, 307), np.float32) * 20
+    real = K._fn
+    for scale in (1, 2, 4):
+        assert real("rv_blur_share_f32") is not None, "Rust core lacks rv_blur_share_f32"
+        a = K.blur_share(img, sig, 12.0, 1e-6, scale)
+        K._fn = lambda name: None
+        try:
+            b = K.blur_share(img, sig, 12.0, 1e-6, scale)
+        finally:
+            K._fn = real
+        assert a.shape == b.shape and float(np.abs(a - b).max()) < 1e-6
+    print("  OK   blur weights: Rust matches Python")
+
+
 def test_bokeh_layer_blurs_outside_subject():
     h, w = 32, 32
     alpha = np.zeros((h, w), dtype=np.float32)
@@ -119,6 +166,9 @@ def main() -> int:
     test_depth_layer_blur_composites()
     test_masked_background_blur()
     test_bokeh_layer_blurs_outside_subject()
+    test_no_glow_around_sharp_subject()
+    test_even_blur_is_a_plain_gaussian()
+    test_blur_share_rust_matches_python()
     print("All depth-blur checks passed.")
     return 0
 

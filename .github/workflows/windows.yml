@@ -46,6 +46,9 @@ jobs:
       - name: Folders and user names in other alphabets
         shell: bash
         run: pixi run python testplan/auto/t_folder_names.py
+      - name: Downloads, country names, icons and white balance without a library
+        shell: bash
+        run: pixi run python testplan/auto/t_fewer_libraries.py
       - name: AI edit of a whole folder (no assistant is started)
         shell: bash
         run: pixi run python testplan/auto/t_ai_folder_edit.py

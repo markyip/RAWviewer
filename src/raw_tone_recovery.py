@@ -136,7 +136,8 @@ def linearize_reconstruct_edit_base(rgb, cam_mul, *, gain: float | None = None) 
     """uint16 Reconstruct postprocess → scene-linear float32 at browse scale."""
     if gain is None:
         gain = edit_base_highlight_brightness_gain(cam_mul)
-    return np.asarray(rgb, dtype=np.float32) * (gain / 65535.0)
+    # One pass, one buffer: converting first would need a second full copy.
+    return np.multiply(rgb, np.float32(gain / 65535.0), dtype=np.float32)
 
 
 def edit_base_decode_params(
@@ -498,10 +499,11 @@ def decode_and_recover_raw(
         return None
     try:
         from enhanced_raw_processor import _rawpy_global_lock
+        from raw_highlights import postprocess
 
         with _rawpy_global_lock:
             with rawpy.imread(file_path) as raw:
-                rgb = raw.postprocess(**recovery_decode_params(half_size=True, for_file=file_path))
+                rgb = postprocess(raw, recovery_decode_params(half_size=True, for_file=file_path), file_path)
     except Exception as exc:
         logger.warning(
             "RAW recovery decode failed for %s: %s",
@@ -539,10 +541,11 @@ def decode_raw_for_edr_rgb(
         return None
     try:
         from enhanced_raw_processor import _rawpy_global_lock
+        from raw_highlights import postprocess
 
         with _rawpy_global_lock:
             with rawpy.imread(file_path) as raw:
-                rgb = raw.postprocess(**recovery_decode_params(half_size=True, for_file=file_path))
+                rgb = postprocess(raw, recovery_decode_params(half_size=True, for_file=file_path), file_path)
     except Exception as exc:
         logger.warning(
             "RAW EDR decode failed for %s: %s",

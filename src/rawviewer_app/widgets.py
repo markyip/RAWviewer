@@ -235,12 +235,12 @@ class CustomTitleBar(QFrame):
         # Compact app menu button (shown on frameless platforms such as Windows
         # where the native menubar is hidden so File / Tools / Language remain
         # clickable without keyboard shortcuts).
-        import qtawesome as qta
+        from rawviewer_ui.chrome_icons import icon as chrome_icon
 
         self._app_menu = None
         self.menu_btn = QPushButton()
         self.menu_btn.setObjectName("titlebar_menu_btn")
-        self.menu_btn.setIcon(qta.icon("fa5s.bars", color=theme.INK_MUTED))
+        self.menu_btn.setIcon(chrome_icon("fa5s.bars", color=theme.INK_MUTED))
         self.menu_btn.setIconSize(QSize(13, 13))
         self.menu_btn.setFixedSize(34, 40)
         try:
@@ -309,21 +309,21 @@ class CustomTitleBar(QFrame):
         """
         
         self.min_btn = QPushButton()
-        self.min_btn.setIcon(qta.icon('fa5s.minus', color=theme.INK))
+        self.min_btn.setIcon(chrome_icon('fa5s.minus', color=theme.INK))
         self.min_btn.setIconSize(QSize(12, 12))
         self.min_btn.setStyleSheet(control_btn_style)
         self.min_btn.clicked.connect(self.parent.showMinimized)
         layout.addWidget(self.min_btn)
         
         self.max_btn = QPushButton()
-        self.max_btn.setIcon(qta.icon('fa5.square', color=theme.INK))
+        self.max_btn.setIcon(chrome_icon('fa5.square', color=theme.INK))
         self.max_btn.setIconSize(QSize(12, 12))
         self.max_btn.setStyleSheet(control_btn_style)
         self.max_btn.clicked.connect(self._toggle_maximize)
         layout.addWidget(self.max_btn)
         
         self.close_btn = QPushButton()
-        self.close_btn.setIcon(qta.icon('fa5s.times', color=theme.INK))
+        self.close_btn.setIcon(chrome_icon('fa5s.times', color=theme.INK))
         self.close_btn.setIconSize(QSize(12, 12))
         self.close_btn.setStyleSheet(control_btn_style + "QPushButton:hover { background-color: #f44336; }")
         self.close_btn.clicked.connect(self.parent.close)
@@ -350,14 +350,14 @@ class CustomTitleBar(QFrame):
 
     def _sync_maximize_state(self) -> None:
         """Keep title-bar button/icon aligned with the real window state."""
-        import qtawesome as qta
+        from rawviewer_ui.chrome_icons import icon as chrome_icon
 
         maximized = bool(self.parent.isMaximized())
         self._is_maximized = maximized
         if maximized:
-            self.max_btn.setIcon(qta.icon("fa5s.clone", color=theme.INK))
+            self.max_btn.setIcon(chrome_icon("fa5s.clone", color=theme.INK))
         else:
-            self.max_btn.setIcon(qta.icon("fa5.square", color=theme.INK))
+            self.max_btn.setIcon(chrome_icon("fa5.square", color=theme.INK))
 
     def _toggle_maximize(self):
         if self.parent.isMaximized():

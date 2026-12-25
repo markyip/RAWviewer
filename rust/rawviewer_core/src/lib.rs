@@ -10,11 +10,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
+mod demosaic_kernels;
 mod edit_pixels;
 mod effect_kernels;
+mod filter_kernels;
+mod highlight_kernels;
 mod image_kernels;
+mod lossless_jpeg;
 mod mask_kernels;
 mod nikon_check;
+mod xtrans_kernels;
+mod sensor_decode;
 
 const CORE_ABI_VERSION: u32 = 1;
 

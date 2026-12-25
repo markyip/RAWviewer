@@ -45,7 +45,7 @@ class EditPixels(unittest.TestCase):
         sigma[0, :3] = [0, 6, 12]
         self.assertIsNotNone(core.rust_depth_gather([self.rgb, self.rgb], sigma, 12))
         for preview in (False, True):
-            self.compare("depth", lambda: blur.apply_variable_blur(self.rgb, sigma, preview=preview))
+            self.compare("depth", lambda: blur.apply_variable_blur(self.rgb, sigma, preview=preview), 1e-6)
         self.assertIsNone(core.rust_depth_gather([self.rgb], sigma, 12))
         self.assertIsNone(core.rust_depth_gather([self.rgb, self.rgb], sigma[:-1], 12))
 

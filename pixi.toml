@@ -45,11 +45,8 @@ numpy = ">=2.5.0"
 Pillow = ">=12.3.0"
 tifffile = ">=2026.7.14"
 send2trash = ">=1.8.0"
-natsort = ">=8.4.0"
 exifread = ">=3.5.0"
 psutil = ">=5.9.0"
-qtawesome = ">=1.2.0"
-pycountry = "*"
 # contrib build (not plain headless): cv2.mcc / CCheckerDetector powers
 # Auto-Detect in the ColorChecker calibration dialog (9d9ee55). A merge
 # (6b007bc) silently swapped it back to plain headless, which broke
@@ -62,8 +59,6 @@ pycountry = "*"
 # semantic_search Caffe face net) in case a pin has to roll back.
 opencv-contrib-python-headless = ">=5.1,<6"
 lensfunpy = ">=1.18.0"
-huggingface_hub = "*"
-requests = "*"
 certifi = "*"
 pillow-heif = ">=1.4.0"
 # Torch-free GPU pipeline: demosaic runs on CuPy (Windows CUDA) or CPU Fast

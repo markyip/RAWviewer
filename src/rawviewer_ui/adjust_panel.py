@@ -260,21 +260,9 @@ _SLIDER_TRACK_GRADIENTS.update({region[2]: _HUE_GRADIENT for region in GRADE_REG
 
 
 def _qta_icon_safe(name: str, *, color: str, size: int = 20) -> QIcon:
-    """Chrome line icon, then qtawesome, then empty."""
-    try:
-        from rawviewer_ui.chrome_icons import icon as chrome_icon
+    from rawviewer_ui.chrome_icons import icon as chrome_icon
 
-        ic = chrome_icon(name, color=color, size=size)
-        if ic is not None and not ic.isNull():
-            return ic
-    except Exception:
-        pass
-    try:
-        import qtawesome as qta
-
-        return qta.icon(name, color=color)
-    except Exception:
-        return QIcon()
+    return chrome_icon(name, color=color, size=size)
 
 
 def _apply_tool_icon(

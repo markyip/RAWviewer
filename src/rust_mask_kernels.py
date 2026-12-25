@@ -1,4 +1,4 @@
-"""ctypes wrappers for mask_kernels.rs, effect_kernels.rs and image_kernels.rs (rust/rawviewer_core/src).
+"""ctypes wrappers for mask_, effect_, image_, filter_ and highlight_kernels.rs (rust/rawviewer_core/src).
 
 Kept apart from rawviewer_core_bridge.py so the kernels can be added without
 touching that file. Same contract as the bridge: every function returns
@@ -21,6 +21,9 @@ from rawviewer_core_bridge import _effective_threads, get_rust_core
 _F = ctypes.POINTER(ctypes.c_float)
 _U8 = ctypes.POINTER(ctypes.c_uint8)
 _U64 = ctypes.POINTER(ctypes.c_uint64)
+_U16 = ctypes.POINTER(ctypes.c_uint16)
+_U32 = ctypes.POINTER(ctypes.c_uint32)
+_I32 = ctypes.POINTER(ctypes.c_int32)
 _c_f, _c_i, _c_u, _c_sz, _c_i64 = (
     ctypes.c_float, ctypes.c_int32, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_int64,
 )
@@ -55,6 +58,17 @@ _SIGS = {
     "rv_texture_f32": [_F, _F, _F, _c_sz, _c_f, _c_f, _c_u],
     "rv_shrink_area_f32": [_F, _c_sz, _c_sz, _c_sz, _F, _c_sz, _c_sz, _c_u],
     "rv_floor_zero_f32": [_F, _c_sz, _c_u],
+    "rv_guided_self_f32": [_F, _c_sz, _c_sz, _c_sz, _c_f, _F, _c_u],
+    "rv_edge_weight_f32": [_F, _c_sz, _c_sz, _c_f, _F, _c_u],
+    "rv_chroma_damp_f32": [_F, _F, _F, _F, _F, _c_sz, _c_sz, _F, _c_sz, _c_sz, _F, _c_u],
+    "rv_blur_share_f32": [_F, _F, _c_sz, _c_sz, _c_f, _c_f, _c_sz, _F, _c_u],
+    "rv_ramp_f32": [_F, _c_sz, _c_f, _c_f, _c_u, _F, _c_u],
+    "rv_bayer_max_u16": [_U16, _c_sz, _c_sz, _c_sz, _U32, _c_u],
+    "rv_xtrans_full_u16": [_U16, _c_sz, _c_sz, _c_sz, _U8, ctypes.c_int32, _F, _F, _U16, _c_u],
+    "rv_bayer_auto_white": [_U16, _c_sz, _c_sz, _c_sz, _U32, _I32, _c_u, _U64, _c_u],
+    "rv_bayer_half_u16": [_U16, _c_sz, _c_sz, _c_sz, _U32, _I32, _F, _U16, _c_u],
+    "rv_bayer_ahd_u16": [_U16, _c_sz, _c_sz, _c_sz, _U32, _I32, _F, _F, _U16, _c_u],
+    "rv_rebuild_highlights_u16": [_U16, _c_sz, _c_sz, _U32, _c_u, _c_sz, _c_u, _F, _U16, _c_u],
 }
 
 _lock = threading.Lock()
@@ -378,6 +392,39 @@ def floor_zero(a: np.ndarray) -> np.ndarray:
     return np.maximum(a, 0.0, out=a)
 
 
+def ramp(a: np.ndarray, start: float, span: float, *, smooth: bool = False, invert: bool = False) -> np.ndarray:
+    """0 at ``start`` rising to 1 at ``start + span``; optionally smoothstep, and one minus that."""
+    shape = 0 if not smooth else 2 if invert else 1
+    fn = _fn("rv_ramp_f32")
+    if fn is not None and _packed(a, np.float32) and a.size >= 4096:
+        out = np.empty_like(a)
+        if fn(_fp(a), a.size, _f32(start), _f32(span), shape, _fp(out), _effective_threads(0)) == 0:
+            return out
+    t = np.clip((a - start) / span, 0.0, 1.0)
+    if smooth:
+        t = t * t * (3.0 - 2.0 * t)
+        t = 1.0 - t if invert else t
+    return t
+
+
+def blur_share(rgb: np.ndarray, sigma_map: np.ndarray, sigma: float, tiny: float, scale: int) -> np.ndarray:
+    """RGB weighted by ``min(1, sigma_map / sigma)^2 + tiny``, and that weight, averaged over blocks."""
+    h, w = sigma_map.shape
+    size = (-(-h // scale), -(-w // scale))
+    fn = _fn("rv_blur_share_f32")
+    if fn is not None and _packed(rgb, np.float32) and _packed(sigma_map, np.float32) and rgb.shape == (h, w, 3):
+        out = np.empty((*size, 4), np.float32)
+        if fn(_fp(rgb), _fp(sigma_map), w, h, _f32(sigma), _f32(tiny), scale, _fp(out), _effective_threads(0)) == 0:
+            return out
+    share = np.square(np.minimum(sigma_map / np.float32(sigma), 1.0)) + np.float32(tiny)
+    out = np.dstack([rgb * share[..., None], share]).astype(np.float32, copy=False)
+    if scale == 1:
+        return out
+    rows, cols = np.arange(0, h, scale), np.arange(0, w, scale)
+    out = np.add.reduceat(np.add.reduceat(out, rows, axis=0), cols, axis=1)
+    return out / (np.minimum(scale, h - rows)[:, None, None] * np.minimum(scale, w - cols)[None, :, None]).astype(np.float32)
+
+
 # --------------------------------------------------------------- shrinking
 def shrink_area(a: np.ndarray, size) -> np.ndarray:
     """``cv2.resize(a, size, interpolation=cv2.INTER_AREA)``, size = (w, h).
@@ -397,6 +444,142 @@ def shrink_area(a: np.ndarray, size) -> np.ndarray:
     import cv2
 
     return cv2.resize(a, (dw, dh), interpolation=cv2.INTER_AREA)
+
+
+# --------------------------------------------------------------- edge-preserving blur
+def guided_self(a: np.ndarray, r: int, eps: float) -> Optional[np.ndarray]:
+    """Guided filter of an HxW float32 image by itself, window 2r+1."""
+    fn = _fn("rv_guided_self_f32")
+    if fn is None or not _packed(a, np.float32) or a.ndim != 2:
+        return None
+    out = np.empty_like(a)
+    rc = fn(_fp(a), a.shape[0], a.shape[1], int(r), _f32(eps), _fp(out), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def edge_weight(a: np.ndarray, soft: float) -> Optional[np.ndarray]:
+    """g / (g + soft) for the Sobel gradient g of an HxW float32 image."""
+    fn = _fn("rv_edge_weight_f32")
+    if fn is None or not _packed(a, np.float32) or a.ndim != 2:
+        return None
+    out = np.empty_like(a)
+    rc = fn(_fp(a), a.shape[0], a.shape[1], _f32(soft), _fp(out), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def chroma_damp(rgb: np.ndarray, luma: np.ndarray, edge: np.ndarray, region: np.ndarray,
+                lift: np.ndarray, low: np.ndarray) -> Optional[np.ndarray]:
+    """``rgb`` with its fine colour detail damped towards ``low``, a small HxWx3 chroma image."""
+    fn = _fn("rv_chroma_damp_f32")
+    if (fn is None or not _packed(rgb, np.float32) or rgb.ndim != 3 or rgb.shape[2] != 3
+            or not _packed(low, np.float32) or low.ndim != 3 or low.shape[2] != 3):
+        return None
+    planes = (luma, edge, region, lift)
+    if not all(_packed(p, np.float32, rgb.shape[:2]) for p in planes):
+        return None
+    out = np.empty_like(rgb)
+    rc = fn(_fp(rgb), *map(_fp, planes), rgb.shape[0], rgb.shape[1],
+            _fp(low), low.shape[0], low.shape[1], _fp(out), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+# --------------------------------------------------------------- blown highlights
+def rebuild_highlights_ready() -> bool:
+    return _fn("rv_rebuild_highlights_u16") is not None
+
+
+def rebuild_highlights(camera: np.ndarray, clip: np.ndarray, key: int, cell: int,
+                       matrix: np.ndarray, mode: int) -> Optional[np.ndarray]:
+    """Rebuild clipped channels of a uint16 camera-colour picture, then apply ``matrix``."""
+    fn = _fn("rv_rebuild_highlights_u16")
+    if fn is None or not _packed(camera, np.uint16) or camera.ndim != 3 or camera.shape[2] != 3:
+        return None
+    clip = np.ascontiguousarray(clip, dtype=np.uint32)
+    matrix = np.ascontiguousarray(matrix, dtype=np.float32)
+    if clip.shape != (3,) or matrix.shape != (3, 3):
+        return None
+    out = np.empty_like(camera)
+    rc = fn(camera.ctypes.data_as(_U16), camera.shape[0], camera.shape[1], clip.ctypes.data_as(_U32),
+            int(key), int(cell), int(mode), _fp(matrix), out.ctypes.data_as(_U16), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+# --------------------------------------------------------------- Bayer mosaic to camera colours
+def _mosaic(mosaic: np.ndarray) -> Optional[tuple]:
+    """(pointer, row stride, width, height); rows may be a crop of a wider array."""
+    if mosaic.ndim != 2 or mosaic.dtype != np.uint16 or not mosaic.dtype.isnative:
+        return None
+    h, w = mosaic.shape
+    down, across = mosaic.strides
+    if min(h, w) < 16 or across != 2 or down < 2 * w or down % 2:
+        return None
+    return mosaic.ctypes.data_as(_U16), down // 2, w, h
+
+
+def bayer_max(mosaic: np.ndarray) -> Optional[np.ndarray]:
+    """Largest sample of each 2x2 position, as a 2x2 array."""
+    fn, src = _fn("rv_bayer_max_u16"), _mosaic(mosaic)
+    if fn is None or src is None:
+        return None
+    out = np.zeros((2, 2), np.uint32)
+    return out if fn(*src, out.ctypes.data_as(_U32), _effective_threads(0)) == 0 else None
+
+
+def xtrans_to_camera(mosaic: np.ndarray, colours: np.ndarray, black: int, scale: np.ndarray,
+                     to_lab: np.ndarray) -> Optional[np.ndarray]:
+    """Full-size uint16 camera colours of an X-Trans mosaic; ``colours`` is its first 6x6 filters."""
+    fn, src = _fn("rv_xtrans_full_u16"), _mosaic(mosaic)
+    colours = np.array(colours, dtype=np.uint8)
+    scale, to_lab = np.array(scale, dtype=np.float32), np.array(to_lab, dtype=np.float32)
+    if (fn is None or src is None or colours.shape != (6, 6) or scale.shape != (3,)
+            or to_lab.shape != (3, 3) or not np.isfinite(to_lab).all()):
+        return None
+    out = np.empty((*mosaic.shape, 3), np.uint16)
+    rc = fn(*src, colours.ctypes.data_as(_U8), int(black), _fp(scale), _fp(to_lab),
+            out.ctypes.data_as(_U16), _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def bayer_auto_white(mosaic: np.ndarray, pattern: np.ndarray, black: np.ndarray, white: int) -> Optional[np.ndarray]:
+    """Four multipliers that make the picture grey on average, as LibRaw's automatic white balance."""
+    fn, src = _fn("rv_bayer_auto_white"), _mosaic(mosaic)
+    if fn is None or src is None or white <= 25:
+        return None
+    pattern = np.array(pattern, dtype=np.uint32).ravel()
+    black = np.array(black, dtype=np.int32).ravel()
+    if not pattern.size == black.size == 4:
+        return None
+    sums = np.zeros(8, np.uint64)
+    rc = fn(*src, pattern.ctypes.data_as(_U32), black.ctypes.data_as(_I32), int(white) - 25,
+            sums.ctypes.data_as(_U64), _effective_threads(0))
+    if rc != 0 or not sums.all():
+        return None
+    return (sums[4:].astype(np.float64) / sums[:4]).astype(np.float32)
+
+
+def bayer_to_camera(mosaic: np.ndarray, pattern: np.ndarray, black: np.ndarray, scale: np.ndarray,
+                    to_lab: Optional[np.ndarray] = None) -> Optional[np.ndarray]:
+    """uint16 camera colours: half-size, or full size (AHD) when ``to_lab`` is given."""
+    src = _mosaic(mosaic)
+    fn = _fn("rv_bayer_half_u16" if to_lab is None else "rv_bayer_ahd_u16")
+    if fn is None or src is None:
+        return None
+    pattern = np.array(pattern, dtype=np.uint32).ravel()
+    black = np.array(black, dtype=np.int32).ravel()
+    scale = np.array(scale, dtype=np.float32).ravel()
+    if not pattern.size == black.size == scale.size == 4:
+        return None
+    args = [*src, pattern.ctypes.data_as(_U32), black.ctypes.data_as(_I32), _fp(scale)]
+    h, w = mosaic.shape
+    if to_lab is None:
+        out = np.empty(((h + 1) // 2, (w + 1) // 2, 3), np.uint16)
+    else:
+        to_lab = np.array(to_lab, dtype=np.float32)
+        if to_lab.shape != (3, 3) or not np.isfinite(to_lab).all():
+            return None
+        args.append(_fp(to_lab))
+        out = np.empty((h, w, 3), np.uint16)
+    return out if fn(*args, out.ctypes.data_as(_U16), _effective_threads(0)) == 0 else None
 
 
 # --------------------------------------------------------------- clipping counts

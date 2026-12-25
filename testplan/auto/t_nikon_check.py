@@ -26,9 +26,9 @@ def check(name: str, ok: bool) -> None:
         FAILURES.append(name)
 
 
-def code(px: np.ndarray, start: tuple, bps: int) -> bytes:
-    """Nikon's lossless coding, written out as a string of 0s and 1s."""
-    counts, sizes = nc._CODES[bps]
+def code(px: np.ndarray, start: tuple, bps: int, codes: dict = nc._CODES) -> bytes:
+    """Nikon's coding, written out as a string of 0s and 1s."""
+    counts, sizes = codes[bps]
     table, value, k = {}, 0, 0
     for i, n in enumerate(counts):
         value <<= 1

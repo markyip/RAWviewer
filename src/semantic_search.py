@@ -55,13 +55,9 @@ def _bundled_resource_path(relative_path: str) -> str:
 
 import metadata_backend
 import place_names
+from country_names import COUNTRIES
 
 from raw_file_extensions import RAW_FILE_EXTENSIONS
-
-try:
-    import pycountry
-except Exception:
-    pycountry = None
 
 
 class IndexAborted(Exception):
@@ -1539,16 +1535,7 @@ class MobileCLIPCoreMLBackend:
             configure_ssl_certificates()
         except Exception:
             pass
-        try:
-            from huggingface_hub import hf_hub_download as _hf_hub_download
-        except Exception as exc:
-            raise RuntimeError(
-                "MobileCLIP auto-download requires 'huggingface_hub'. "
-                "Install dependencies with: pip install -r requirements.txt"
-            ) from exc
-        hf_hub_download = cast(Any, _hf_hub_download)
-
-        from mobileclip_download_progress import make_byte_progress_tqdm
+        from hub_download import download_from_hub
 
         weight_files = [
             (
@@ -1570,24 +1557,21 @@ class MobileCLIPCoreMLBackend:
         ]
 
         for remote_path, stage_start, stage_end in weight_files:
-            tqdm_class = make_byte_progress_tqdm(stage_start, stage_end, _report)
-            hf_hub_download(
-                repo_id=self.HUB_REPO_ID,
-                filename=remote_path,
-                revision=self.HUB_REVISION,
-                local_dir=self.model_dir,
-                local_dir_use_symlinks=False,
-                tqdm_class=tqdm_class,
+            download_from_hub(
+                self.HUB_REPO_ID,
+                self.HUB_REVISION,
+                remote_path,
+                os.path.join(self.model_dir, *remote_path.split("/")),
+                progress=lambda f, a=stage_start, b=stage_end: _report(a + int(f * (b - a))),
             )
             _report(stage_end)
 
         for idx, remote_path in enumerate(small_files):
-            hf_hub_download(
-                repo_id=self.HUB_REPO_ID,
-                filename=remote_path,
-                revision=self.HUB_REVISION,
-                local_dir=self.model_dir,
-                local_dir_use_symlinks=False,
+            download_from_hub(
+                self.HUB_REPO_ID,
+                self.HUB_REVISION,
+                remote_path,
+                os.path.join(self.model_dir, *remote_path.split("/")),
             )
             pct = 85 + int((idx + 1) * 8 / max(1, len(small_files)))
             _report(min(93, pct))
@@ -2085,7 +2069,7 @@ class MobileCLIPONNXBackend:
     def download_assets(
         self, progress_callback: Optional[Callable[..., None]] = None
     ) -> str:
-        from mobileclip_download_progress import make_byte_progress_tqdm, report_progress
+        from mobileclip_download_progress import report_progress
 
         def _report(pct: int) -> None:
             report_progress(progress_callback, pct, installer=False)
@@ -2093,11 +2077,7 @@ class MobileCLIPONNXBackend:
         os.makedirs(self.model_dir, exist_ok=True)
         _report(0)
 
-        try:
-            from huggingface_hub import hf_hub_download as _hf_hub_download
-        except ImportError:
-            raise RuntimeError("MobileCLIP download requires 'huggingface_hub' (pip install huggingface_hub)")
-        hf_hub_download = cast(Any, _hf_hub_download)
+        from hub_download import download_from_hub
 
         files_to_download = [
             (f"onnx/{self.variant}/vision_model.onnx", self.IMAGE_MODEL_FILE, 0, 58),
@@ -2105,48 +2085,17 @@ class MobileCLIPONNXBackend:
         ]
 
         for remote_path, local_name, stage_start, stage_end in files_to_download:
-            tqdm_class = make_byte_progress_tqdm(stage_start, stage_end, _report)
-            hf_hub_download(
-                repo_id=self.HUB_REPO_ID,
-                filename=remote_path,
-                revision=self.HUB_REVISION,
-                local_dir=self.model_dir,
-                local_dir_use_symlinks=False,
-                tqdm_class=tqdm_class,
+            download_from_hub(
+                self.HUB_REPO_ID,
+                self.HUB_REVISION,
+                remote_path,
+                os.path.join(self.model_dir, local_name),
+                sha256=(self.ONNX_SHA256.get(self.variant) or (None, None))[
+                    0 if local_name == self.IMAGE_MODEL_FILE else 1
+                ],
+                progress=lambda f, a=stage_start, b=stage_end: _report(a + int(f * (b - a))),
             )
-
-            downloaded_path = os.path.join(self.model_dir, remote_path)
-            target_path = os.path.join(self.model_dir, local_name)
-
-            if os.path.exists(downloaded_path):
-                if os.path.exists(target_path):
-                    os.remove(target_path)
-                os.rename(downloaded_path, target_path)
-            if not os.path.exists(target_path):
-                raise RuntimeError(f"MobileCLIP ONNX download missing: {local_name}")
-            expected = (self.ONNX_SHA256.get(self.variant) or (None, None))[
-                0 if local_name == self.IMAGE_MODEL_FILE else 1
-            ]
-            if expected:
-                digest = hashlib.sha256()
-                with open(target_path, "rb") as fh:
-                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                if digest.hexdigest().lower() != expected.lower():
-                    try:
-                        os.remove(target_path)
-                    except OSError:
-                        pass
-                    raise RuntimeError(
-                        f"MobileCLIP ONNX {local_name} failed SHA-256 verification"
-                    )
             _report(stage_end)
-
-        onnx_dir = os.path.join(self.model_dir, "onnx")
-        if os.path.exists(onnx_dir):
-            import shutil
-
-            shutil.rmtree(onnx_dir)
 
         if not os.path.exists(self.tokenizer_path):
             from ssl_certs import urlretrieve
@@ -2619,27 +2568,15 @@ KNOWN_LOCATION_NAMES: frozenset[str] = frozenset({
     "patagonia", "queenstown", "rotorua", "milford sound",
 })
 
-_PYCOUNTRY_NAME_INDEX: Optional[frozenset[str]] = None
+_COUNTRY_NAME_INDEX: Optional[frozenset[str]] = None
 
 
-def _pycountry_name_index() -> frozenset[str]:
-    global _PYCOUNTRY_NAME_INDEX
-    if _PYCOUNTRY_NAME_INDEX is not None:
-        return _PYCOUNTRY_NAME_INDEX
-    names: set[str] = set()
-    if pycountry is not None:
-        try:
-            for c in pycountry.countries:
-                for attr in ("name", "common_name", "official_name"):
-                    raw = getattr(c, attr, None)
-                    if raw:
-                        tok = _normalize_location_term(str(raw))
-                        if len(tok) >= 3:
-                            names.add(tok)
-        except Exception:
-            pass
-    _PYCOUNTRY_NAME_INDEX = frozenset(names)
-    return _PYCOUNTRY_NAME_INDEX
+def _country_name_index() -> frozenset[str]:
+    global _COUNTRY_NAME_INDEX
+    if _COUNTRY_NAME_INDEX is None:
+        terms = (_normalize_location_term(n) for names in COUNTRIES.values() for n in names)
+        _COUNTRY_NAME_INDEX = frozenset(t for t in terms if len(t) >= 3)
+    return _COUNTRY_NAME_INDEX
 
 
 class CustomReverseGeocoder:
@@ -3250,18 +3187,7 @@ class SemanticImageIndex:
         if cc in _FALLBACKS:
             return _FALLBACKS[cc]
 
-        if pycountry is not None:
-            try:
-                c = pycountry.countries.get(alpha_2=cc)
-                if c is not None:
-                    name = str(getattr(c, "name", "") or "")
-                    # Keep UI-friendly labels for search/filter display.
-                    if name == "Taiwan, Province of China":
-                        return "Taiwan"
-                    return name
-            except Exception:
-                pass
-        return cc
+        return COUNTRIES[cc][0] if cc in COUNTRIES else cc
 
     @staticmethod
     def _to_blob(vec: np.ndarray) -> bytes:
@@ -7410,7 +7336,7 @@ class SemanticImageIndex:
         if needle in KNOWN_LOCATION_NAMES:
             return True
 
-        if needle in _pycountry_name_index():
+        if needle in _country_name_index():
             return True
 
         geo = self._reverse_geocoder

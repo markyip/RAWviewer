@@ -135,6 +135,8 @@ Semantic batch/chunk size for AI indexing is **auto-tuned separately** on first 
 | `RAWVIEWER_GPU_VIEW=0` | Force legacy scroll-area single-image view |
 | `RAWVIEWER_GPU_VIEW_NO_GL=1` / `0` | Raster / OpenGL viewport for the single-image view. Default: raster on macOS (an OpenGL widget slows gallery scrolling for the whole window), OpenGL elsewhere |
 | `RAWVIEWER_FAST_RAW_DECODE=1` | **Default.** Shared unpack for half/full Fast RAW; `0` falls back toward rawpy |
+| `RAWVIEWER_FAST_DEMOSAIC=1` | **Default.** Rust demosaicing for Adjust and export (`.arw`, `.cr3`, `.nef`, `.dng`, full-size X-Trans `.raf`); `0` uses LibRaw |
+| `RAWVIEWER_SENSOR_DECODE=1` | **Default.** Our own reader for Sony ARW, Nikon NEF (not HE) and lossless-JPEG DNG sensor data; `0` uses LibRaw |
 | `RAWVIEWER_FLASHRAW=1` | Off by default. Reads Sony ARW, Canon CR3 and Nikon NEF sensor data with FlashRaw 0.7.0 instead of LibRaw; same values, faster unpack. Source runs on Apple Silicon only: the packaged app leaves it out. Lossless NEFs are re-encoded and compared with the file (`nikon_check.py`); lossy NEFs and anything unusual stay on LibRaw |
 | `RAWVIEWER_SIDECAR_ADJUST=0` | **Default.** Browse shows original pixels; edits render in Adjust. Set `1` to apply saved XMP in browse |
 | `RAWVIEWER_LIBRAW_CONSISTENT_PREVIEW=1` | Same color pipeline for fit vs 100% zoom on RAW (default on) |

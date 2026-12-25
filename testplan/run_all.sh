@@ -67,6 +67,7 @@ run "mcp tools (headless)" testplan/auto/t_mcp_tools.py
 run "raw jpeg pairing" testplan/auto/t_raw_jpeg_pairing.py
 run "export options" testplan/auto/t_export_options.py
 run "exported photos keep the camera information" testplan/auto/t_export_metadata.py
+run "done without a library" testplan/auto/t_fewer_libraries.py testplan/auto/t_macos_unused_libraries.py
 run "saved edits survive what goes on around them" testplan/auto/t_edit_storage.py
 run "next RAW decoded while editing" testplan/auto/t_edit_next_photo_ready.py
 run "Chinese and Japanese label font" testplan/auto/t_cjk_ui_font.py
@@ -99,6 +100,7 @@ run "dodge & burn undo" testplan/auto/t_dodge_burn_undo.py
 run "spot heal" testplan/auto/t_spot_heal.py
 run "dodge & burn brush wheel" testplan/auto/t_dodge_burn_brush_wheel.py
 run "filmstrip hidden in editor" testplan/auto/t_filmstrip_editor_hidden.py
+run "filmstrip tile of the open photo" testplan/auto/t_filmstrip_own_tile.py
 run "search bar animation" testplan/auto/t_search_bar_animation.py
 run "gpu return_linear" testplan/auto/t_gpu_return_linear.py
 run "edit GPU policy" testplan/auto/t_edit_gpu_policy.py
@@ -186,8 +188,13 @@ run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_
 run "Rust kernel setup race" testplan/auto/t_rust_kernel_setup_race.py
 run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
 run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py testplan/auto/t_rust_image_kernels.py
+run "rust filter kernels" testplan/auto/t_rust_filter_kernels.py
+run "rust highlight rebuild" testplan/auto/t_rust_highlight_rebuild.py testplan/auto/t_rust_demosaic.py
+run "turning pictures upright" testplan/auto/t_orientation_turns.py
 run "build refuses a missing or outdated Rust core" testplan/auto/t_build_rust_core.py
 run "damaged lossless NEFs are noticed" testplan/auto/t_nikon_check.py
+run "own ARW, NEF and DNG reader" testplan/auto/t_sensor_decode.py
+run "X-Trans and automatic white balance" testplan/auto/t_xtrans.py
 run "photo shapes and JPEG tiles" testplan/auto/t_photo_shapes.py
 run "gallery scrolling stays cheap" testplan/auto/t_gallery_scroll_cost.py
 run "FlashRaw gives LibRaw's pictures" testplan/auto/t_flashraw_unpack.py

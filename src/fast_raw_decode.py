@@ -850,11 +850,15 @@ def _unpack_raw_impl(
             with rawpy.imread(file_path) as raw:
                 if getattr(raw, "num_colors", 0) != 3:
                     return None
-                # Optional faster decoder; None (the default) means LibRaw.
-                from flashraw_unpack import read_sensor
+                check_wb = wb_sanity_enabled()
+                # FlashRaw only when asked for; then our own reader, then LibRaw.
+                from flashraw_unpack import read_sensor as flashraw_sensor
+                from sensor_decode import read_sensor
 
-                fast = read_sensor(file_path, raw)
-                pattern = fast.pattern if fast else _visible_pattern(raw)
+                fast = flashraw_sensor(file_path, raw)
+                own = None if fast else read_sensor(file_path, raw)
+                source = own or raw
+                pattern = fast.pattern if fast else _visible_pattern(source)
                 if pattern is None:
                     return None
                 pat_str = _pattern_string(pattern)
@@ -865,17 +869,29 @@ def _unpack_raw_impl(
                     cam_mul = fast.camera_wb
                     rgb_cam = _rgb_cam_from_cam_xyz(fast.xyz_to_cam)
                 else:
-                    mosaic = raw.raw_image_visible
+                    mosaic = source.raw_image_visible
                     if mosaic is None or mosaic.ndim != 2 or mosaic.dtype != np.uint16:
                         return None  # linear/float DNG, monochrome, sRAW, NEFX, JXL DNG
                     # Copy while the rawpy handle is open (visible view borrows its
                     # buffer). Chunked like the gathers below to bound GIL holds.
-                    mosaic = _chunked_copy(mosaic)
-                    black = np.asarray(raw.black_level_per_channel, dtype=np.float64)
-                    black = _resolve_black(raw, black)
-                    white = float(raw.white_level)
-                    cam_mul = np.asarray(raw.camera_whitebalance, dtype=np.float64).copy()
-                    rgb_cam = _rgb_cam_from_cam_xyz(raw.rgb_xyz_matrix)
+                    # Our own reader's picture is already ours to keep.
+                    if own is None or not mosaic.flags.c_contiguous:
+                        mosaic = _chunked_copy(mosaic)
+                    black = np.asarray(source.black_level_per_channel, dtype=np.float64)
+                    black = _resolve_black(source, black)
+                    white = float(source.white_level)
+                    cam_mul = np.asarray(source.camera_whitebalance, dtype=np.float64).copy()
+                    rgb_cam = _rgb_cam_from_cam_xyz(source.rgb_xyz_matrix)
+                if own is not None and own.color_matrix.any():
+                    # A DNG brings its own matrix, and maybe no white balance LibRaw
+                    # knows (Pixel phones); LibRaw then goes by the picture.
+                    from raw_highlights import automatic_white, own_matrix
+
+                    rgb_cam, check_wb = own_matrix(own), False
+                    if cam_mul[0] == 0:
+                        measured = automatic_white(own)
+                        if measured is not None:
+                            cam_mul = measured.astype(np.float64)
                 # WB sanity needs the embedded JPEG; extract while the handle is
                 # open, but only on this file's first unpack this session, and
                 # only when the camera model isn't already verified clean (the
@@ -885,7 +901,7 @@ def _unpack_raw_impl(
                 wb_key = os.path.normcase(os.path.abspath(file_path))
                 model_key = _wb_model_key(rgb_cam, mosaic, black, white)
                 if (
-                    wb_sanity_enabled()
+                    check_wb
                     and wb_key not in _WB_CORRECTION_CACHE
                     and _WB_MODEL_VERDICT.get(model_key) is not False
                 ):
@@ -926,7 +942,7 @@ def _unpack_raw_impl(
         scale_mul = pre_mul * 65535.0 / denom
 
         # As-shot WB sanity vs the camera's own JPEG (see get_corrected_camera_wb).
-        if wb_sanity_enabled():
+        if check_wb:
             if wb_key not in _WB_CORRECTION_CACHE:
                 if _WB_MODEL_VERDICT.get(model_key) is False:
                     # Model already verified clean this session -- skip.

@@ -412,10 +412,8 @@ class SessionMixin:
                     return False
                 
                 # Try to list files in the folder
-                # Lazy import natsort to avoid import delays
-                from natsort import natsorted
                 try:
-                    files = [f for f in natsorted(os.listdir(folder))
+                    files = [f for f in os.listdir(folder)
                              if os.path.splitext(f)[1].lower() in self.get_supported_extensions()]
                 except (PermissionError, OSError) as e:
                     # Handle cases where drive/folder is not accessible (e.g., disconnected network drive, USB drive)

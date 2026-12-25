@@ -130,20 +130,10 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
     from mobileclip_download_progress import (
         emit_installer_progress,
-        make_byte_progress_tqdm,
         reset_installer_progress_state,
     )
 
-    try:
-        import requests  # noqa: F401
-    except ImportError:
-        print("[ERROR] Missing 'requests'. Run: pip install requests")
-        return 1
-    try:
-        from huggingface_hub import hf_hub_download
-    except ImportError as exc:
-        print(f"[ERROR] Missing 'huggingface-hub': {exc}")
-        return 1
+    from hub_download import download_from_hub
 
     print(f"[INFO] MobileCLIP2-B ONNX -> {MODELS_DIR}", flush=True)
     reset_installer_progress_state()
@@ -165,31 +155,20 @@ def main() -> int:
             print(f"[INFO] Fetching {local_name} ({stage_start}-{stage_end}%)", flush=True)
             reset_installer_progress_state()
             emit_installer_progress(stage_start)
-            tqdm_class = make_byte_progress_tqdm(
-                stage_start, stage_end, emit_installer_progress, silent=True
+            download_from_hub(
+                REPO_ID,
+                "main",
+                remote_path,
+                str(MODELS_DIR / local_name),
+                progress=lambda f: emit_installer_progress(
+                    stage_start + int(f * (stage_end - stage_start))
+                ),
             )
-            hf_hub_download(
-                repo_id=REPO_ID,
-                filename=remote_path,
-                local_dir=str(MODELS_DIR),
-                tqdm_class=tqdm_class,
-            )
-            downloaded_path = MODELS_DIR / remote_path
-            target_path = MODELS_DIR / local_name
-            if downloaded_path.exists():
-                if target_path.exists():
-                    target_path.unlink()
-                downloaded_path.rename(target_path)
             emit_installer_progress(stage_end)
 
         rc = _download_with_retry(f"{local_name}", _fetch)
         if rc != 0:
             return rc
-
-    if (MODELS_DIR / "onnx").exists():
-        import shutil
-
-        shutil.rmtree(MODELS_DIR / "onnx")
 
     denoise_model_path = MODELS_DIR.parent / DENOISE_MODEL_FILENAME
     # Any already-present runtime-loadable model satisfies the requirement.

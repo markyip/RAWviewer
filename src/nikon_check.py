@@ -22,6 +22,9 @@ from rawviewer_core_bridge import _effective_threads, get_rust_core
 
 _COMPRESSED = 34713
 _LOSSLESS = (0x46, 0x30)
+# Lossy: fewer steps in the highlights, by a curve in the file.
+_PACKED_14 = 10  # NEFCompression
+_LOSSY = ((0x44, 0x20), (0x44, 0x40))
 
 # Codes per code length (1, 2, ...), then the difference sizes they stand for,
 # shortest code first. Nikon's fixed lossless tables, by bits per sample.
@@ -30,12 +33,19 @@ _CODES = {
     14: ((0, 1, 4, 2, 2, 3, 1, 2), (7, 6, 8, 5, 9, 4, 10, 3, 11, 12, 2, 0, 1, 13, 14)),
 }
 
+# 12-bit lossy files are left to LibRaw: there was no sample to check against.
+_LOSSY_CODES = {
+    14: ((0, 1, 4, 3, 1, 1, 1, 1, 1, 2), (5, 6, 4, 7, 8, 3, 9, 2, 1, 0, 10, 11, 12, 13, 14)),
+}
+
 
 class _Coded(NamedTuple):
     offset: int  # where the coded data starts in the file
     size: int  # and its length in bytes
     bits_per_sample: int
     start: tuple  # what the first two pixels of rows 0 and 1 are coded against
+    curve: Optional[np.ndarray] = None  # lossy only: the real value of each coded one
+    row_bytes: int = 0  # not coded at all: 14-bit samples side by side
 
 
 def _directory(data: Any, base: int, offset: int, order: str) -> dict:
@@ -58,7 +68,35 @@ def _values(data: Any, entry: tuple, order: str) -> tuple:
     return struct.unpack_from(f"{order}{count}{ {3: 'H', 4: 'I', 13: 'I'}[kind] }", data, pos)
 
 
-def _coded_data(data: Any, height: int, width: int) -> Optional[_Coded]:
+def _lossy_curve(data: Any, table: int, order: str, bits_per_sample: int, height: int) -> Optional[np.ndarray]:
+    """Values between the points in the file are on straight lines."""
+    (n,) = struct.unpack_from(order + "H", data, table + 10)
+    (split,) = struct.unpack_from(order + "H", data, table + 562)
+    top = 1 << bits_per_sample
+    # Older bodies change to another code part-way down; LibRaw reads those.
+    if n < 2 or 0 < split < height:
+        return None
+    step = top // (n - 1)
+    if data[table + 1] == 0x40:
+        step, top = step // 4, top // 4
+    if step < 1 or (n - 1) * step != top:
+        return None
+    points = np.array(struct.unpack_from(f"{order}{n}H", data, table + 12), np.int64)
+    at = np.arange(top)
+    k, part = at // step, at % step
+    curve = ((points[k] * (step - part) + points[k + 1] * part) // step).astype(np.uint16)
+    while top > 2 and curve[top - 2] == curve[top - 1]:  # nothing codes these
+        top -= 1
+    return curve[:top].copy()
+
+
+def _coded_data(data: Any, height: int, width: int, file_size: Optional[int] = None,
+                every_kind: bool = False) -> Optional[_Coded]:
+    """``data`` is the file, or its start when ``file_size`` is given.
+
+    Lossless only, unless ``every_kind``: then also lossy and packed 14-bit.
+    """
+    file_size = len(data) if file_size is None else file_size
     order = {b"II": "<", b"MM": ">"}[bytes(data[:2])]
     main = _directory(data, 0, struct.unpack_from(order + "I", data, 4)[0], order)
     for offset in _values(data, main[0x14A], order):
@@ -68,7 +106,7 @@ def _coded_data(data: Any, height: int, width: int) -> Optional[_Coded]:
         w, h, bps, kind = (_values(data, tags[t], order)[0] for t in (0x100, 0x101, 0x102, 0x103))
         if (h, w, kind) == (height, width, _COMPRESSED):
             offsets, counts = (_values(data, tags[t], order) for t in (0x111, 0x117))
-            if len(offsets) != 1 or len(counts) != 1 or offsets[0] + counts[0] > len(data):
+            if len(offsets) != 1 or len(counts) != 1 or offsets[0] + counts[0] > file_size:
                 return None
             break
     else:
@@ -80,15 +118,23 @@ def _coded_data(data: Any, height: int, width: int) -> Optional[_Coded]:
     base = note + 10
     order = {b"II": "<", b"MM": ">"}[bytes(data[base : base + 2])]
     tags = _directory(data, base, struct.unpack_from(order + "I", data, base + 4)[0], order)
+    if every_kind and 0x96 not in tags and 0x93 in tags and _values(data, tags[0x93], order)[0] == _PACKED_14:
+        row_bytes = counts[0] // height
+        if bps != 14 or width % 4 or counts[0] % height or not 0 <= row_bytes - width * 7 // 4 < 64:
+            return None
+        return _Coded(offsets[0], counts[0], bps, (), None, row_bytes)
     table = tags[0x96][2]
-    if tuple(data[table : table + 2]) != _LOSSLESS:
+    kind, curve = tuple(data[table : table + 2]), None
+    if every_kind and kind in _LOSSY and bps in _LOSSY_CODES:
+        curve = _lossy_curve(data, table, order, bps, height)
+    if kind != _LOSSLESS and curve is None:
         return None
-    return _Coded(offsets[0], counts[0], bps, struct.unpack_from(order + "4H", data, table + 2))
+    return _Coded(offsets[0], counts[0], bps, struct.unpack_from(order + "4H", data, table + 2), curve)
 
 
-def _codes(bits_per_sample: int) -> tuple[np.ndarray, np.ndarray]:
+def _codes(bits_per_sample: int, lossy: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Code and code length for a difference of N significant bits (0: none)."""
-    counts, sizes = _CODES[bits_per_sample]
+    counts, sizes = (_LOSSY_CODES if lossy else _CODES)[bits_per_sample]
     codes, lengths = np.zeros(32, np.uint32), np.zeros(32, np.uint32)
     code, k = 0, 0
     for i, n in enumerate(counts):
