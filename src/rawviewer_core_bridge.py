@@ -220,9 +220,6 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
         "rv_nr_merge_f32": (
             [c_f32_p] * 7 + [ctypes.c_size_t, ctypes.c_float, ctypes.c_uint32], ctypes.c_int32,
         ),
-        "rv_linear_dng_u16": (
-            [c_f32_p, c_u16_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32], ctypes.c_int32,
-        ),
         "rv_rgb_luma_f32": (
             [c_f32_p, c_f32_p, ctypes.c_size_t, ctypes.c_uint32],
             ctypes.c_int32,
@@ -881,16 +878,6 @@ def rust_nr_merge(y, cb, cr, *, coarse=None, strength=0.0):
     out = np.empty((*y.shape, 3), np.float32)
     rc = fn(*args, _float_ptr(out), y.size, strength, _effective_threads(0))
     return out if rc == 0 else None
-
-
-def rust_linear_dng(rgb, max_stops):
-    fn = getattr(get_rust_core(), "rv_linear_dng_u16", None)
-    if fn is None or not _packed_f32(rgb, (), ()):
-        return None
-    out = np.empty(rgb.shape, np.uint16)
-    stops = fn(_float_ptr(rgb), out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
-               rgb.size // 3, max_stops, _effective_threads(0))
-    return (out, stops) if stops >= 0 else None
 
 
 def rust_chroma_blend(chroma, low, luma, edge, region, lift):

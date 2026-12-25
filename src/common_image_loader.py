@@ -34,13 +34,13 @@ def cv2_imread(path: str, flags: int):
     return cv2.imdecode(data, flags) if data.size else None
 
 
-def cv2_imwrite(path: str, image) -> bool:
+def cv2_imwrite(path: str, image, params=None) -> bool:
     """``cv2.imwrite`` that also saves to names in other alphabets (see above)."""
     import cv2
 
     if os.name != "nt" or str(path).isascii():
-        return bool(cv2.imwrite(path, image))
-    ok, data = cv2.imencode(os.path.splitext(path)[1], image)
+        return bool(cv2.imwrite(path, image, params or []))
+    ok, data = cv2.imencode(os.path.splitext(path)[1], image, params or [])
     if ok:
         data.tofile(path)
     return bool(ok)

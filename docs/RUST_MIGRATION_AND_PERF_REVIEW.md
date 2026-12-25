@@ -1,4 +1,4 @@
-# RAWviewer 3.2 — performance and Rust migration review
+# RAWviewer 4.0 — performance and Rust migration review
 
 December 2026. What was moved to Rust or otherwise sped up, in order, with measurements. Rebuild the library with
 `scripts/build_rust_core.sh` (Windows: `scripts/build_rust_core.ps1`) after pulling a change to `rust/`.

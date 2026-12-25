@@ -37,7 +37,7 @@ def check(name, ok, detail=""):
 
 def main() -> int:
     os.environ["HOME"] = tempfile.mkdtemp()  # caches stay out of ~
-    from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
+    from PyQt6.QtWidgets import QApplication, QWidget
 
     app = QApplication.instance() or QApplication(sys.argv)
     import rawpy
@@ -54,10 +54,11 @@ def main() -> int:
     LD.write_linear_dng(p, img)
     back = LD.read_rawviewer_linear_dng(p)
     err = float(np.abs(back - img).max()) if back is not None else 9.0
-    check("round trip exact incl. headroom", err < 4.0 / 65535 * 4, f"max err {err:.2e}")
+    check("round trip exact incl. headroom", float((np.abs(back - img) / (img + 1e-3)).max()) < 1e-3, f"max err {err:.2e}")
     with tifffile.TiffFile(p) as tf:
         t = tf.pages[0].tags
-        photometric = int(t[262].value)
+        photometric = int(tf.pages[0].pages[0].tags[262].value)
+        check("preview first, photo in a SubIFD", int(t[254].value) == 1 and tf.pages[0].pages[0].shape == img.shape)
         cm = t[50721].value
         illum = t[50778].value
         neutral = t[50728].value
@@ -68,6 +69,34 @@ def main() -> int:
     check("CalibrationIlluminant1 = D65", int(illum) == 21, str(illum))
     check("AsShotNeutral = 1,1,1", tuple(neutral) == (1, 1, 1, 1, 1, 1), str(neutral))
     check("BaselineExposure = 2 stops of headroom", abs(be[0] / be[1] - 2.0) < 1e-6, str(be))
+    from enhanced_raw_processor import EXIFExtractor
+
+    for name, options in (("rt2.dng", {}), ("size.dng", {})):
+        big = np.zeros((1500, 2400, 3), np.float32) + 0.2
+        q = os.path.join(tmp, name)
+        LD.write_linear_dng(q, big, **options)
+        if name == "size.dng":  # as other programs write it: only the preview's size up front
+            data = open(q, "rb").read()
+            at = data.index(b"\x02\x00\x02\xa0")
+            open(q, "wb").write(data[:at] + data[at:at + 26].replace(b"\xa0", b"\xa3") + data[at + 26:])
+        found = EXIFExtractor().extract_exif_data(q) or {}
+        check(f"size is the photo's, not the preview's ({name})", (found.get("original_width"), found.get("original_height")) == (2400, 1500), str(found.get("original_width")))
+    old = os.path.join(tmp, "old.dng")
+    tifffile.imwrite(old, np.clip(img / 4 * 65535 + 0.5, 0, 65535).astype(np.uint16), photometric=34892, planarconfig="contig", metadata=None,
+                     extratags=[(50706, "B", 4, (1, 4, 0, 0), True), (50708, "s", 0, "RAWviewer Linear sRGB (x)", True), (50730, "2i", 1, (2, 1), True)])
+    back = LD.read_rawviewer_linear_dng(old)
+    check("DNG from an earlier version still opens", back is not None and float(np.abs(back - img).max()) < 1e-4, "nothing read" if back is None else f"{np.abs(back - img).max():.2e}")
+    wide = np.geomspace(1e-5, 60.0, 600 * 520, dtype=np.float32).reshape(520, 600, 1).repeat(3, axis=2)
+    LD.write_linear_dng(p + "w.dng", wide)
+    back = LD.read_rawviewer_linear_dng(p + "w.dng")
+    check("deep shadows and 60x highlights both survive", float(np.max(np.abs(back - wide) / (wide + 4e-3))) < 1e-3)
+    for h, w in ((300, 2000), (513, 511), (33, 47)):
+        q = os.path.join(tmp, f"size{h}.dng")
+        some = (rng.random((h, w, 3)) * 0.9).astype(np.float32)
+        LD.write_linear_dng(q, some)
+        with rawpy.imread(q) as r:
+            out = r.postprocess(gamma=(1, 1), no_auto_bright=True, adjust_maximum_thr=0, output_bps=16, use_camera_wb=True)
+        check(f"LibRaw reads {w} x {h} the same", out.shape == some.shape and float(np.abs(out / 65535 - some).max()) < 1e-3)
     with rawpy.imread(p) as r:
         check("LibRaw opens it as 3-colour linear data", r.num_colors == 3 and r.raw_image.ndim == 3)
 
@@ -89,8 +118,17 @@ def main() -> int:
 
         M.np = np
         dialogs = []
-        QMessageBox.warning = staticmethod(lambda *a, **k: dialogs.append(a[2] if len(a) > 2 else ""))
-        QMessageBox.information = staticmethod(lambda *a, **k: None)
+
+        class _Dialog:
+            """Stands in for the app's own pop-up: records the text, shows nothing."""
+
+            def __init__(self, parent=None, title="", message="", informative_text=""):
+                dialogs.append(f"{message}: {informative_text}")
+
+            def exec(self):
+                return 1
+
+        M.CustomWarningDialog = _Dialog
 
         class _Bar:
             def showMessage(self, *_a):  # noqa: N802
@@ -98,6 +136,7 @@ def main() -> int:
 
         class Win(QWidget):
             _start_hdr_panorama_worker = M.RAWImageViewer._start_hdr_panorama_worker
+            _free_memory_for_merge = M.RAWImageViewer._free_memory_for_merge
             _on_stitch_progress = M.RAWImageViewer._on_stitch_progress
             _on_stitch_finished = M.RAWImageViewer._on_stitch_finished
 

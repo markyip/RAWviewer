@@ -65,15 +65,51 @@ def to_display_referred(img: Optional[np.ndarray]) -> Optional[np.ndarray]:
 
     from fast_raw_decode import gamma_curve16
 
-    if img.dtype == np.uint16:
-        lin = img.astype(np.float32) / 65535.0
-    else:
-        # Scene-linear float where 1.0 = camera clip; values above it are the
-        # Blend-reconstructed highlight headroom, which display clips to white
-        # exactly as browse does.
-        lin = np.clip(img.astype(np.float32), 0.0, 1.0)
-    idx = np.clip(lin * 65535.0 + 0.5, 0.0, 65535.0).astype(np.uint16)
-    return gamma_curve16()[idx]
+    # In strips: whole-photo float copies would take six times the result.
+    curve = gamma_curve16()
+    out = np.empty(img.shape, dtype=curve.dtype)
+    for y in range(0, img.shape[0], 256):
+        rows = img[y:y + 256]
+        if img.dtype == np.uint16:
+            lin = rows.astype(np.float32) / 65535.0
+        else:
+            # Scene-linear float where 1.0 = camera clip; values above it are the
+            # Blend-reconstructed highlight headroom, which display clips to white
+            # exactly as browse does.
+            lin = np.clip(rows.astype(np.float32), 0.0, 1.0)
+        idx = np.clip(lin * 65535.0 + 0.5, 0.0, 65535.0).astype(np.uint16)
+        out[y:y + 256] = curve[idx]
+    return out
+
+
+# An 8-bit view of a frame from to_extended_display: this much is display white.
+EXTENDED_WHITE = 0.5
+_extended_curve: Optional[np.ndarray] = None
+
+
+def to_extended_display(img: np.ndarray) -> np.ndarray:
+    """Scene-linear edit base -> uint16 on the display curve at half scale.
+
+    Unlike :func:`to_display_referred` this keeps two stops above white, so
+    :func:`from_extended_display` brings the scene-linear picture back.
+    """
+    out = np.empty(img.shape, dtype=np.uint16)
+    for y in range(0, img.shape[0], 256):
+        x = _unit_float(img[y:y + 256])
+        x = np.clip(np.nan_to_num(x), 0.0, 4.0)
+        v = np.where(x < 0.018053968, 4.5 * x, 1.0992968 * np.power(x, np.float32(0.45)) - 0.0992968)
+        out[y:y + 256] = v * np.float32(65535.0 * EXTENDED_WHITE) + 0.5
+    return out
+
+
+def from_extended_display(img: np.ndarray) -> np.ndarray:
+    """Scene-linear float32 of a (part of a) frame from to_extended_display."""
+    global _extended_curve
+    if _extended_curve is None:
+        v = np.arange(65536, dtype=np.float64) / (65535.0 * EXTENDED_WHITE)
+        x = np.where(v < 0.081242858, v / 4.5, ((v + 0.0992968) / 1.0992968) ** (1.0 / 0.45))
+        _extended_curve = x.astype(np.float32)
+    return np.take(_extended_curve, img)
 
 
 def _luma_u8(img: np.ndarray) -> np.ndarray:
@@ -100,6 +136,8 @@ def align_hdr_images(
     images: List[np.ndarray],
     *,
     refine_rotation: bool = True,
+    consume: bool = False,
+    keep: Optional[Callable[[np.ndarray], np.ndarray]] = None,
 ) -> Tuple[List[np.ndarray], bool]:
     """Align handheld bracketed exposures using MTB + optional ECC Euclidean roll refinement.
 
@@ -109,7 +147,12 @@ def align_hdr_images(
     handheld camera roll/sub-pixel shift via ``cv2.MOTION_EUCLIDEAN`` (accepted
     only when correlation is high and rotation is small, <= ~3.4 deg).
     Returns ``(aligned_images, success)``; on failure inputs come back untouched.
+
+    ``consume``: replace entries of ``images`` as they are aligned, so that the
+    original and the aligned photo are never both held for all frames.
+    ``keep``: stores a finished frame elsewhere (on disk) and returns it.
     """
+    keep = keep or (lambda im: im)
     if not images or len(images) < 2:
         return list(images), True
 
@@ -137,7 +180,16 @@ def align_hdr_images(
             )
             return list(images), False
 
-        aligned = [_translate(im, dx, dy)[y0:y1, x0:x1] for im, (dx, dy) in zip(images, shifts)]
+        del lumas
+        aligned: List[np.ndarray] = []
+        for i, (dx, dy) in enumerate(shifts):
+            moved = _translate(images[i], dx, dy)
+            if moved is not images[i]:
+                moved = keep(moved)
+                if consume:
+                    images[i] = moved  # the original is no longer needed
+            aligned.append(moved[y0:y1, x0:x1])
+            del moved
 
         # Optional sub-pixel Euclidean (rotation + translation) refinement for
         # handheld roll that MTB's integer translation alone cannot fix.
@@ -182,13 +234,15 @@ def align_hdr_images(
                     ):
                         warp[0, 2] = tx_full
                         warp[1, 2] = ty_full
-                        refined[idx] = cv2.warpAffine(
+                        refined[idx] = keep(cv2.warpAffine(
                             aligned[idx],
                             warp,
                             (aw, ah),
                             flags=cv2.INTER_LINEAR + cv2.WARP_INVERSE_MAP,
                             borderMode=cv2.BORDER_REFLECT,
-                        )
+                        ))
+                        if consume:
+                            aligned[idx] = images[idx] = refined[idx]
                         cov = cv2.warpAffine(
                             ones,
                             warp,
@@ -586,6 +640,63 @@ def _estimate_bracket_gain(ref_gray: np.ndarray, mov_gray: np.ndarray) -> float:
 _HDR_MC_BAND_ROWS = 512
 
 
+def _unit_float(img: np.ndarray) -> np.ndarray:
+    """A frame (or some of its rows) as float32, 0 to 1."""
+    out = np.asarray(img, dtype=np.float32)
+    if img.dtype == np.uint8:
+        out /= np.float32(255.0)
+    elif img.dtype == np.uint16:
+        out /= np.float32(65535.0)
+    return out
+
+
+def _unit_uint16(img: np.ndarray) -> np.ndarray:
+    """Float 0 to 1 as 16-bit, rounded."""
+    out = img * np.float32(65535.0)
+    np.rint(out, out=out)
+    return np.clip(out, 0.0, 65535.0, out=out).astype(np.uint16)
+
+
+def _luma_float(img: np.ndarray) -> np.ndarray:
+    """Float luma of a whole frame, converted a strip at a time."""
+    out = np.empty(img.shape[:2], dtype=np.float32)
+    for y in range(0, img.shape[0], 512):
+        rgb = _unit_float(img[y:y + 512])
+        out[y:y + 512] = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    return out
+
+
+# The fusion runs in strips of this many rows. Each strip is worked out with
+# _HDR_FUSE_HALO extra rows on both sides, which is further than the pyramid and
+# the blurs reach, so the strips join exactly. The halo is a multiple of 32 (the
+# coarsest pyramid level) to keep every strip on the same grid as the whole photo.
+_HDR_FUSE_ROWS = 512
+_HDR_FUSE_HALO = 160
+
+
+def merge_memory_bytes(
+    mode: str, n: int, h: int, w: int, group: Optional[int] = None
+) -> Tuple[float, float]:
+    """Memory a merge of ``n`` photos takes: (the photos themselves, the work on top).
+
+    The photos can be kept on disk instead (not for a plain panorama: OpenCV's
+    stitcher wants them all). Fitted to whole merges of 26 MP photos.
+    """
+    px = float(h * w)
+    if mode == "panorama":
+        return 0.0, n * px * 22.0 + 0.9e9
+    if mode == "focus_stack":
+        return n * px * 12.0, px * 100.0 + n * px + 0.9e9
+    if mode == "noise_stack":
+        return n * px * 12.0, px * 80.0 + 0.9e9
+    group = n if mode == "hdr" else max(2, int(group or 3))
+    strip = w * min(h, _HDR_FUSE_ROWS + 2 * _HDR_FUSE_HALO)
+    work = group * strip * 8.0 + px * 70.0 + 0.9e9
+    if mode == "hdr_panorama":
+        work = max(work, math.ceil(n / group) * px * 28.0 + 0.9e9)
+    return n * px * 12.0, work
+
+
 def _motion_compensate_hdr_bracket(
     ref_rgb: np.ndarray,
     ref_gray: np.ndarray,
@@ -593,6 +704,7 @@ def _motion_compensate_hdr_bracket(
     mov_gray: np.ndarray,
     *,
     flow_max_dim: int = 768,
+    as_uint16: bool = False,
 ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
     """Video-codec-inspired motion compensation for an HDR bracket.
 
@@ -604,6 +716,7 @@ def _motion_compensate_hdr_bracket(
 
     Returns ``(compensated_rgb, flow_confidence)`` where ``flow_confidence`` is
     a float32 ``[0, 1]`` map (``None`` when the frame is static and skipped).
+    ``as_uint16`` returns both as 16-bit (65535 = 1.0), which takes half the memory.
     """
     h, w = ref_gray.shape[:2]
     if min(h, w) < 32 or not hasattr(cv2, "DISOpticalFlow_create"):
@@ -629,6 +742,7 @@ def _motion_compensate_hdr_bracket(
 
     ref_u8 = np.clip(ref_s * 255.0, 0.0, 255.0).astype(np.uint8)
     mov_u8 = np.clip(mov_s * 255.0, 0.0, 255.0).astype(np.uint8)
+    del ref_proxy, mov_proxy, ref_s, mov_s
 
     try:
         dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
@@ -701,11 +815,11 @@ def _motion_compensate_hdr_bracket(
     # temporaries (maps, warped RGB, two gain-mapped copies, error planes) --
     # several GB per bracket. Bands give identical output at a fraction of the
     # peak. Sources stay whole: remap may pull from anywhere in mov_rgb.
-    mov_rgb = np.asarray(mov_rgb, dtype=np.float32)
-    ref_rgb = np.asarray(ref_rgb, dtype=np.float32)
+    mov_rgb = _unit_float(mov_rgb)
     gain32 = np.float32(gain)
-    out_rgb = np.empty((h, w, mov_rgb.shape[2]), dtype=np.float32)
-    effective_conf = np.empty((h, w), dtype=np.float32)
+    out_dtype = np.uint16 if as_uint16 else np.float32
+    out_rgb = np.empty((h, w, mov_rgb.shape[2]), dtype=out_dtype)
+    effective_conf = np.empty((h, w), dtype=out_dtype)
     halo = 4  # OpenCV's float Gaussian kernel radius at sigma 1.0
     band = max(64, int(_HDR_MC_BAND_ROWS))
     cols = np.arange(w, dtype=np.float32)
@@ -736,7 +850,7 @@ def _motion_compensate_hdr_bracket(
         # - On clipped reference pixels (where highlight/shadow recovery lives),
         #   accept the warped pixel when bidirectional flow confidence is high.
         mov_b = mov_rgb[a0:a1]
-        ref_b = ref_rgb[a0:a1]
+        ref_b = _unit_float(ref_rgb[a0:a1])
         orig_err = np.max(np.abs(np.clip(mov_b * gain32, 0.0, 1.0) - ref_b), axis=-1)
         warp_err = np.max(np.abs(np.clip(warped * gain32, 0.0, 1.0) - ref_b), axis=-1)
         ref_g = ref_gray[a0:a1]
@@ -751,11 +865,12 @@ def _motion_compensate_hdr_bracket(
         bm = blend[i0:i1, :, None]
         res = warped[i0:i1] * bm + mov_b[i0:i1] * (1.0 - bm)
         np.clip(res, 0.0, 1.0, out=res)
-        out_rgb[y0:y1] = res
+        out_rgb[y0:y1] = _unit_uint16(res) if as_uint16 else res
         # Confidence only penalizes pixels that were actually warped (or had
         # large unresolved motion); static unwarped pixels keep conf=1.0 and
         # rely on the standard post-warp RGB residual check.
-        effective_conf[y0:y1] = np.where(blend[i0:i1] > 0.1, conf_b[i0:i1], 1.0)
+        conf_out = np.where(blend[i0:i1] > 0.1, conf_b[i0:i1], np.float32(1.0))
+        effective_conf[y0:y1] = _unit_uint16(conf_out) if as_uint16 else conf_out
         del warped, blend, res, use_warp
     return out_rgb, effective_conf
 
@@ -773,6 +888,10 @@ def merge_hdr_exposure_fusion(
     return_weight_maps: bool = False,
     deghost: bool = False,
     motion_compensate: bool = True,
+    consume: bool = False,
+    keep: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+    progress: Optional[Callable[[float], None]] = None,
+    max_workers: int = 3,
 ):
     """Mertens Exposure Fusion with custom Highlight, Shadow, Midtone & Per-Image weights.
 
@@ -798,6 +917,12 @@ def merge_hdr_exposure_fusion(
     maps (list of float32 HxW summing to 1 per pixel) for contribution
     visualization -- returns ``(result, weight_maps)`` instead of just
     ``result``.
+
+    Memory: only the frames themselves are held whole; everything else exists
+    for one strip of rows at a time. ``consume`` lets frames in ``images`` be
+    replaced as they are processed, ``keep`` stores a finished frame elsewhere
+    (on disk) and returns it, ``progress`` gets the finished share (0 to 1), and
+    ``max_workers=1`` corrects moving objects in one photo at a time.
     """
     if not images:
         raise ValueError("No images provided for HDR merge")
@@ -808,101 +933,93 @@ def merge_hdr_exposure_fusion(
         return res_single
 
     is_uint8 = (images[0].dtype == np.uint8)
-    norm_imgs = []
-    for img in images:
-        if img.dtype == np.uint8:
-            norm_imgs.append(img.astype(np.float32) / 255.0)
-        elif img.dtype == np.uint16:
-            norm_imgs.append(img.astype(np.float32) / 65535.0)
-        else:
-            norm_imgs.append(np.clip(img.astype(np.float32), 0.0, 1.0))
-
-    n = len(norm_imgs)
+    frames = images if consume else list(images)
+    keep = keep or (lambda im: im)
+    n = len(frames)
     if n > _MAX_MERGE_FRAMES:
         raise ValueError(
             f"Too many frames for an HDR merge ({n}; limit {_MAX_MERGE_FRAMES}). "
             "Raise RAWVIEWER_MERGE_MAX_FRAMES if this machine has the RAM."
         )
+    as_uint16 = all(im.dtype in (np.uint8, np.uint16) for im in frames)
+    if not as_uint16:
+        frames = [
+            _unit_float(im) if im.dtype in (np.uint8, np.uint16)
+            else np.clip(im.astype(np.float32), 0.0, 1.0)
+            for im in frames
+        ]
     if image_weights is None or len(image_weights) != n:
         image_weights = [1.0] * n
     per_image_hl = highlight_weights is not None and len(highlight_weights) == n
     per_image_sh = shadow_weights is not None and len(shadow_weights) == n
 
-    grays = [
-        0.299 * im[:, :, 0] + 0.587 * im[:, :, 1] + 0.114 * im[:, :, 2]
-        for im in norm_imgs
-    ]
     # Reference frame index for deghosting: middle-luminance bracket.
-    mean_lumas = [float(g.mean()) for g in grays]
+    mean_lumas = [float(_luma_float(im).mean()) for im in frames]
     ref_idx = int(np.argsort(mean_lumas)[n // 2])
-    ref_frame_gray = grays[ref_idx]
-    ref_frame_rgb = norm_imgs[ref_idx]
+    ref_frame = frames[ref_idx]
 
     # Video-codec-inspired motion compensation pass: warp moving subjects in
     # non-reference brackets onto the reference bracket before weight/pyramid
     # fusion so moving objects keep full HDR highlight/shadow recovery instead
     # of falling back to a single bracket. Occlusions are flagged in flow_confs.
     flow_confs: List[Optional[np.ndarray]] = [None] * n
-    if deghost and motion_compensate:
+    gains = [1.0] * n
+    if deghost:
+        ref_frame_gray = _luma_float(ref_frame)
+
+        def _mc_one(idx: int) -> None:
+            gray = _luma_float(frames[idx])
+            if motion_compensate:
+                comp, conf = _motion_compensate_hdr_bracket(
+                    ref_frame, ref_frame_gray, frames[idx], gray, as_uint16=as_uint16
+                )
+                if conf is not None:
+                    frames[idx] = keep(comp)
+                    flow_confs[idx] = keep(conf)
+                    del comp, conf
+                    gray = _luma_float(frames[idx])
+            gains[idx] = _estimate_bracket_gain(ref_frame_gray, gray)
+
         mc_indices = [
             idx
             for idx in range(n)
             if idx != ref_idx and max(0.0, float(image_weights[idx])) >= 1e-4
         ]
-
-        def _mc_one(idx: int):
-            comp_rgb, conf_map = _motion_compensate_hdr_bracket(
-                ref_frame_rgb, ref_frame_gray, norm_imgs[idx], grays[idx]
-            )
-            if conf_map is not None:
-                g_new = (
-                    0.299 * comp_rgb[:, :, 0]
-                    + 0.587 * comp_rgb[:, :, 1]
-                    + 0.114 * comp_rgb[:, :, 2]
-                ).astype(np.float32)
-                return idx, comp_rgb, g_new, conf_map
-            return idx, None, None, None
-
-        mc_workers = min(3, max(1, (os.cpu_count() or 2) // 2), len(mc_indices))
+        # Each worker needs about 1 GB for a 33 MP photo: two for large photos.
+        big = ref_frame.shape[0] * ref_frame.shape[1] > 16_000_000
+        mc_workers = min(max_workers, 2 if big else 3, max(1, (os.cpu_count() or 2) // 2), len(mc_indices))
+        done = 0
         if mc_workers > 1:
             from concurrent.futures import ThreadPoolExecutor
 
             prev_cv = cv2.getNumThreads()
             cv2.setNumThreads(max(1, prev_cv // mc_workers))
+            ex = ThreadPoolExecutor(max_workers=mc_workers, thread_name_prefix="hdr-mc")
             try:
-                with ThreadPoolExecutor(max_workers=mc_workers, thread_name_prefix="hdr-mc") as ex:
-                    for idx, comp_rgb, g_new, conf_map in ex.map(_mc_one, mc_indices):
-                        if conf_map is not None:
-                            norm_imgs[idx] = comp_rgb
-                            grays[idx] = g_new
-                            flow_confs[idx] = conf_map
+                for _ in ex.map(_mc_one, mc_indices):
+                    done += 1
+                    if progress:
+                        progress(0.5 * done / len(mc_indices))
             finally:
+                ex.shutdown(wait=True, cancel_futures=True)
                 cv2.setNumThreads(prev_cv)
         else:
             for idx in mc_indices:
-                _, comp_rgb, g_new, conf_map = _mc_one(idx)
-                if conf_map is not None:
-                    norm_imgs[idx] = comp_rgb
-                    grays[idx] = g_new
-                    flow_confs[idx] = conf_map
+                _mc_one(idx)
+                done += 1
+                if progress:
+                    progress(0.5 * done / len(mc_indices))
+        del ref_frame_gray
 
-    # Scene-level reference luminance (per-pixel median across aligned brackets):
-    # identifies which regions are truly scene highlights (ref_gray ~ 0.85)
-    # vs scene shadows (ref_gray ~ 0.15), independent of each bracket's EV.
-    ref_gray = np.median(np.stack(grays, axis=0), axis=0).astype(np.float32)
-    scene_hl = np.exp(-0.5 * ((ref_gray - 0.85) ** 2) / (0.25 ** 2)).astype(np.float32)
-    scene_sh = np.exp(-0.5 * ((ref_gray - 0.15) ** 2) / (0.25 ** 2)).astype(np.float32)
-
-    weights_maps = []
-    for idx, img in enumerate(norm_imgs):
+    def _weigh(idx, a0, a1, gray, ref_gray, scene_hl, scene_sh, ref_rgb, ref_g):
+        """Rows a0:a1 of one frame (moving objects suppressed) and their weights."""
+        img = _unit_float(frames[idx][a0:a1])
         user_w = max(0.0, float(image_weights[idx]))
         if user_w < 1e-4:
-            weights_maps.append(np.zeros((img.shape[0], img.shape[1]), dtype=np.float32))
-            continue
+            return img, np.zeros(img.shape[:2], dtype=np.float32)
 
         hl_exp = float(highlight_weights[idx]) if per_image_hl else float(highlight_weight)
         sh_exp = float(shadow_weights[idx]) if per_image_sh else float(shadow_weight)
-        gray = grays[idx]
 
         lap = (
             np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
@@ -978,63 +1095,225 @@ def merge_hdr_exposure_fusion(
         # disagrees with the unclipped reference OR whose forward–backward flow
         # flagged an occlusion (video-codec Intra fallback).
         if deghost and idx != ref_idx:
-            gain = _estimate_bracket_gain(ref_frame_gray, gray)
+            gain = gains[idx]
             mapped_rgb = np.clip(img * np.float32(gain), 0.0, 1.0)
             diff = np.maximum(
                 np.maximum(
-                    np.abs(mapped_rgb[:, :, 0] - ref_frame_rgb[:, :, 0]),
-                    np.abs(mapped_rgb[:, :, 1] - ref_frame_rgb[:, :, 1]),
+                    np.abs(mapped_rgb[:, :, 0] - ref_rgb[:, :, 0]),
+                    np.abs(mapped_rgb[:, :, 1] - ref_rgb[:, :, 1]),
                 ),
-                np.abs(mapped_rgb[:, :, 2] - ref_frame_rgb[:, :, 2]),
+                np.abs(mapped_rgb[:, :, 2] - ref_rgb[:, :, 2]),
             ).astype(np.float32, copy=False)
             # Only skip penalty where the REFERENCE frame is clipped (preserve
             # highlight/shadow recovery where ref has clipped to 0 or 1).
-            unclipped = (ref_frame_gray > 0.06) & (ref_frame_gray < 0.94)
+            unclipped = (ref_g > 0.06) & (ref_g < 0.94)
             diff = np.where(unclipped, diff, 0.0).astype(np.float32)
             diff = cv2.GaussianBlur(diff, (0, 0), 2.0)
             # Tight sigma (0.065) ensures highly saturated moving intruders
             # (which get a large Mertens saturation weight) cannot outvote the
             # reference bracket, while static noise (diff < 0.03) stays > 0.90.
             ghost_keep = np.exp(-0.5 * (diff / 0.065) ** 2).astype(np.float32)
-            fconf = flow_confs[idx]
-            if fconf is not None:
+            if flow_confs[idx] is not None:
+                fconf = _unit_float(flow_confs[idx][a0:a1])
                 ghost_keep = ghost_keep * np.maximum(fconf * fconf, 1e-3)
-            # Suppress rejected ghost pixels inside norm_imgs[idx] as well so
+            # Suppress rejected ghost pixels inside the frame as well so
             # coarse Laplacian pyramid levels cannot bleed a rejected intruder's
             # low-frequency color blob across the zero-weight hole.
-            ref_at_mov_ev = np.clip(ref_frame_rgb / np.float32(max(gain, 1e-3)), 0.0, 1.0)
+            ref_at_mov_ev = np.clip(ref_rgb / np.float32(max(gain, 1e-3)), 0.0, 1.0)
             gk3 = ghost_keep[..., None]
-            norm_imgs[idx] = (img * gk3 + ref_at_mov_ev * (1.0 - gk3)).astype(np.float32)
+            img = (img * gk3 + ref_at_mov_ev * (1.0 - gk3)).astype(np.float32)
             w_combined = w_combined * np.maximum(ghost_keep, 1e-5)
 
-        weights_maps.append(w_combined.astype(np.float32))
+        return img, w_combined.astype(np.float32)
 
-    sum_w = np.zeros_like(weights_maps[0])
-    for w in weights_maps:
-        sum_w += w
-    sum_w = np.maximum(sum_w, 1e-12)
-
-    for i in range(n):
-        weights_maps[i] /= sum_w
-
-    # Seam-free multi-band blend of the maps above (same primitive focus
+    # Seam-free multi-band blend of the weight maps (same primitive focus
     # stacking uses). Deterministic, and unlike cv2 Mertens it cannot ignore
     # the weights it is handed.
     from focus_stacking import _fuse_pyramid
 
-    res = np.clip(_fuse_pyramid(norm_imgs, weights_maps), 0.0, 1.0)
-    del norm_imgs
+    h, w = frames[0].shape[:2]
+    out = np.empty(frames[0].shape, dtype=np.uint8 if is_uint8 else np.uint16)
+    maps = [np.empty((h, w), dtype=np.float32) for _ in range(n)] if return_weight_maps else None
+    rows, halo = int(_HDR_FUSE_ROWS), int(_HDR_FUSE_HALO)
+    if h <= rows + halo:
+        rows = h
+    for y0 in range(0, h, rows):
+        y1 = min(h, y0 + rows)
+        a0, a1 = max(0, y0 - halo), min(h, y1 + halo)
+        grays = [_luma_float(im[a0:a1]) for im in frames]
+        # Scene-level reference luminance (per-pixel median across aligned brackets):
+        # identifies which regions are truly scene highlights (ref_gray ~ 0.85)
+        # vs scene shadows (ref_gray ~ 0.15), independent of each bracket's EV.
+        ref_gray = np.empty_like(grays[0])
+        for y in range(0, a1 - a0, 64):
+            ref_gray[y:y + 64] = np.median(np.stack([g[y:y + 64] for g in grays]), axis=0)
+        scene_hl = np.exp(-0.5 * ((ref_gray - 0.85) ** 2) / (0.25 ** 2)).astype(np.float32)
+        scene_sh = np.exp(-0.5 * ((ref_gray - 0.15) ** 2) / (0.25 ** 2)).astype(np.float32)
+        ref_rgb = _unit_float(ref_frame[a0:a1]) if deghost else None
 
-    if is_uint8:
-        out = (res * 255.0).round().clip(0, 255).astype(np.uint8)
-    else:
-        out = (res * 65535.0).round().clip(0, 65535).astype(np.uint16)
-    if return_weight_maps:
-        return out, weights_maps
+        strips, weights_maps = [], []
+        for idx in range(n):
+            img, wmap = _weigh(
+                idx, a0, a1, grays[idx], ref_gray, scene_hl, scene_sh, ref_rgb, grays[ref_idx]
+            )
+            if deghost and idx != ref_idx:
+                strips.append(_unit_uint16(img) if as_uint16 else img)
+            else:
+                strips.append(frames[idx][a0:a1])  # unchanged: no copy
+            weights_maps.append(wmap)
+            del img, wmap
+            if idx != ref_idx:
+                grays[idx] = None
+        del grays, ref_gray, scene_hl, scene_sh, ref_rgb
+
+        sum_w = np.zeros_like(weights_maps[0])
+        for wmap in weights_maps:
+            sum_w += wmap
+        np.maximum(sum_w, 1e-12, out=sum_w)
+        for wmap in weights_maps:
+            wmap /= sum_w
+
+        res = _fuse_pyramid(strips, weights_maps, load=_unit_float)[y0 - a0:y1 - a0]
+        del strips
+        if is_uint8:
+            out[y0:y1] = (res * 255.0).round().clip(0, 255).astype(np.uint8)
+        else:
+            out[y0:y1] = _unit_uint16(res)
+        if maps is not None:
+            for full, wmap in zip(maps, weights_maps):
+                full[y0:y1] = wmap[y0 - a0:y1 - a0]
+        del res, weights_maps
+        if progress:
+            progress((0.5 if deghost else 0.0) + (0.5 if deghost else 1.0) * y1 / h)
+
+    if maps is not None:
+        return out, maps
+    return out
+
+
+def _exposure_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Per channel, what ``b`` must be multiplied by to match ``a``."""
+    clear = (a.max(axis=-1) < 0.8) & (b.max(axis=-1) < 0.8)
+    out = np.ones(3, np.float32)
+    for c in range(3):
+        for floor in (0.01, 0.001):
+            use = clear & (a[..., c] > floor) & (b[..., c] > floor)
+            if np.count_nonzero(use) >= 500:
+                out[c] = np.median(a[..., c][use] / b[..., c][use])
+                break
+        else:
+            return np.full(3, np.nan, np.float32)
+    return out
+
+
+def merge_hdr_linear(
+    frames: List[np.ndarray],
+    image_weights: Optional[List[float]] = None,
+    deghost: bool = True,
+    progress: Optional[Callable[[float], None]] = None,
+) -> np.ndarray:
+    """Merge a bracket into one scene-linear picture, for a DNG.
+
+    ``frames`` come aligned from :func:`to_extended_display`. The result has the
+    exposure of the middle photo; what was too bright for it comes from the
+    darker photos and lies above 1.0, and all photos share in the shadows.
+    Nothing is tone mapped, so the result looks like the middle photo until its
+    highlights and shadows are adjusted.
+
+    Each photo is scaled to the middle exposure (measured from the pixels, per
+    channel) and averaged by the light it caught, leaving out what is clipped.
+    ``deghost``: where a photo disagrees with the middle one, or with the
+    brightest darker photo that is not clipped there, it is left out.
+    """
+    n = len(frames)
+    weights = list(image_weights) if image_weights and len(image_weights) == n else [1.0] * n
+    used = [i for i in range(n) if weights[i] > 1e-4]
+    if not used:
+        raise ValueError("No images provided for HDR merge")
+    h, w = frames[used[0]].shape[:2]
+    step = max(1, int((h * w / 400_000) ** 0.5))
+    small = {i: from_extended_display(np.ascontiguousarray(frames[i][::step, ::step])) for i in used}
+    order = sorted(used, key=lambda i: float(np.minimum(small[i], 1.0).mean()))
+    middle = len(order) // 2
+    gains = {order[middle]: np.ones(3, np.float32)}
+    for k in [*range(middle + 1, len(order)), *range(middle - 1, -1, -1)]:
+        near = order[k - 1] if k > middle else order[k + 1]
+        ratio = _exposure_ratio(small[near], small[order[k]])
+        if not np.all(np.isfinite(ratio)):
+            raise ValueError("the exposures are too far apart to merge")
+        gains[order[k]] = gains[near] * ratio
+    del small
+
+    out = np.empty((h, w, 3), np.float32)
+    rows, halo = 128, 16
+
+    def trust(x: np.ndarray) -> np.ndarray:
+        """1 for a pixel well below clipping, 0 for a clipped one."""
+        t = np.clip((0.95 - x.max(axis=-1)) / 0.2, 0.0, 1.0)
+        return (t * t * (3.0 - 2.0 * t))[..., None]
+
+    def strip(y0: int) -> None:
+        y1 = min(h, y0 + rows)
+        a0, a1 = max(0, y0 - halo), min(h, y1 + halo)
+        # The picture to compare with: the middle photo or, where that is
+        # clipped, the next darker one.
+        guide = from_extended_display(frames[order[0]][a0:a1]) * gains[order[0]]
+        for i in order[1:middle + 1]:
+            x = from_extended_display(frames[i][a0:a1])
+            t = trust(x)
+            x *= gains[i]
+            # Clipped here means at least this bright. A darker photo that says
+            # otherwise shows something else (it moved, or is not aligned).
+            fits = guide.max(axis=-1) / np.maximum(x.max(axis=-1), 1e-6)
+            fits = np.clip((cv2.GaussianBlur(fits, (0, 0), 1.0, borderType=cv2.BORDER_REFLECT) - 0.6) / 0.2, 0.0, 1.0)
+            t = 1.0 - (1.0 - t) * fits[..., None]
+            guide += (x - guide) * t
+        root = np.sqrt(guide)
+        total = guide * np.float32(1e-3)
+        share = np.full(guide.shape[:2] + (1,), 1e-3, np.float32)
+        for i in order:
+            x = from_extended_display(frames[i][a0:a1])
+            weight = trust(x) * np.float32(weights[i] / gains[i].mean())
+            x *= gains[i]
+            if deghost:
+                # Smoothed before its size is taken, so that noise cancels out.
+                diff = np.abs(cv2.GaussianBlur(np.sqrt(x) - root, (0, 0), 2.0, borderType=cv2.BORDER_REFLECT))
+                diff /= 0.02 + 0.04 * root
+                weight *= np.exp(-0.5 * np.square(diff.max(axis=-1)))[..., None]
+            total += x * weight
+            share += weight
+        out[y0:y1] = (total / share)[y0 - a0:y1 - a0]
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    starts = range(0, h, rows)
+    ex = ThreadPoolExecutor(min(4, os.cpu_count() or 2), thread_name_prefix="hdr-linear")
+    try:
+        for done, _ in enumerate(ex.map(strip, starts), 1):
+            if progress:
+                progress(done / len(starts))
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
     return out
 
 
 PANORAMA_PROJECTIONS: Tuple[str, ...] = ("spherical", "cylindrical", "planar")
+
+
+def to_stitcher_uint8(img: np.ndarray) -> np.ndarray:
+    """A display-referred frame as the 8-bit image OpenCV's stitcher takes."""
+    if img.dtype == np.uint8:
+        return img
+    out = np.empty(img.shape, dtype=np.uint8)
+    for y in range(0, img.shape[0], 512):
+        rows = img[y:y + 512]
+        if img.dtype == np.uint16:
+            out[y:y + 512] = (rows / 257.0).astype(np.uint8)
+        elif np.issubdtype(img.dtype, np.floating):
+            out[y:y + 512] = (np.clip(rows, 0.0, 1.0) * 255.0).astype(np.uint8)
+        else:
+            out[y:y + 512] = np.clip(rows, 0, 255).astype(np.uint8)
+    return out
 
 
 def _cylindrical_warp_image(img: np.ndarray, focal_px: float) -> np.ndarray:
@@ -1067,6 +1346,7 @@ def stitch_panorama(
     auto_crop: bool = True,
     progress_callback: Optional[Callable[[int, str], None]] = None,
     projection: str = "spherical",
+    consume: bool = False,
 ) -> StitchResult:
     """Stitch images into a panorama with selectable projection and border crop.
 
@@ -1077,6 +1357,9 @@ def stitch_panorama(
         ``Stitcher_PANORAMA`` if affine registration does not converge.
       - ``"planar"``: OpenCV ``Stitcher_SCANS`` affine/homography stitch (best
         for flat/architectural facades and 2-3 shot linear pans).
+
+    The result is 8-bit: OpenCV's stitcher works in 8 bits. ``consume`` empties
+    ``images`` as they are converted, so the 16-bit ones are not held as well.
     """
     if not images or len(images) < 2:
         return StitchResult(
@@ -1105,16 +1388,10 @@ def stitch_panorama(
         progress_callback(10, "Detecting features & matching keypoints…")
 
     prep_imgs = []
-    for img in images:
-        if img.dtype == np.uint8:
-            img_u8 = img
-        elif img.dtype == np.uint16:
-            img_u8 = (img / 257.0).astype(np.uint8)
-        elif np.issubdtype(img.dtype, np.floating):
-            img_u8 = (np.clip(img, 0.0, 1.0) * 255.0).astype(np.uint8)
-        else:
-            img_u8 = np.clip(img, 0, 255).astype(np.uint8)
-        prep_imgs.append(img_u8)
+    for i in range(n):
+        prep_imgs.append(to_stitcher_uint8(images[i]))
+        if consume:
+            images[i] = None
 
     try:
         status = cv2.Stitcher_ERR_HOMOGRAPHY_EST_FAIL
@@ -1224,7 +1501,6 @@ def _harmonize_panel_exposures(panels: List[np.ndarray]) -> List[np.ndarray]:
         return panels
     medians = []
     for p in panels:
-        scale = 255.0 if p.dtype == np.uint8 else (65535.0 if p.dtype == np.uint16 else 1.0)
         g = _luma_u8(p).astype(np.float32) / 255.0
         # Use non-extreme pixels (avoid clipped black/white skewing panel median)
         mid = g[(g > 0.05) & (g < 0.95)]
@@ -1243,10 +1519,14 @@ def _harmonize_panel_exposures(panels: List[np.ndarray]) -> List[np.ndarray]:
         if abs(gain - 1.0) < 0.015:
             out.append(p)
             continue
-        if p.dtype == np.uint8:
-            out.append(np.clip(p.astype(np.float32) * gain + 0.5, 0.0, 255.0).astype(np.uint8))
-        elif p.dtype == np.uint16:
-            out.append(np.clip(p.astype(np.float32) * gain + 0.5, 0.0, 65535.0).astype(np.uint16))
+        if p.dtype in (np.uint8, np.uint16):
+            top = 255.0 if p.dtype == np.uint8 else 65535.0
+            adjusted = np.empty(p.shape, dtype=p.dtype)
+            for y in range(0, p.shape[0], 512):
+                adjusted[y:y + 512] = np.clip(
+                    p[y:y + 512].astype(np.float32) * gain + 0.5, 0.0, top
+                )
+            out.append(adjusted)
         else:
             out.append(np.clip(p.astype(np.float32) * gain, 0.0, 1.0))
     return out
@@ -1263,12 +1543,16 @@ def merge_hdr_panorama(
     progress_callback: Optional[Callable[[int, str], None]] = None,
     projection: str = "spherical",
     deghost: bool = False,
+    consume: bool = False,
+    keep: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+    max_workers: int = 3,
 ) -> StitchResult:
     """Combined Panorama HDR processing: fuses bracketed exposures then stitches panels.
 
     Releases each bracket slice from the working list as soon as its panel is
     fused (reducing peak RAM on multi-panel high-MP sets) and harmonizes
-    panel-to-panel midtone exposure before stitching.
+    panel-to-panel midtone exposure before stitching. ``consume`` empties
+    ``images``; ``keep`` and ``max_workers`` as in the HDR merge.
     """
     if not images or len(images) < 4:
         return StitchResult(
@@ -1300,6 +1584,8 @@ def merge_hdr_panorama(
                 n, n_panels, group_size)
 
     work: List[Optional[np.ndarray]] = list(images)
+    if consume:
+        images.clear()
     panels = []
     panel_paths = []
     for panel_idx, i in enumerate(range(0, n, group_size)):
@@ -1324,7 +1610,7 @@ def merge_hdr_panorama(
             panel_paths.append(chunk_paths[0])
             continue
         if align:
-            chunk, _ok = align_hdr_images(chunk)
+            chunk, _ok = align_hdr_images(chunk, consume=True, keep=keep)
         hdr_panel = merge_hdr_exposure_fusion(
             chunk,
             highlight_weight=hl_w,
@@ -1332,9 +1618,13 @@ def merge_hdr_panorama(
             midtone_weight=mid_w,
             image_weights=chunk_weights,
             deghost=deghost,
+            consume=True,
+            keep=keep,
+            max_workers=max_workers,
         )
         del chunk
-        panels.append(hdr_panel)
+        panels.append(keep(hdr_panel) if keep else hdr_panel)
+        del hdr_panel
         panel_paths.append(chunk_paths[0])
 
     if len({p.shape[:2] for p in panels}) > 1:
@@ -1353,4 +1643,5 @@ def merge_hdr_panorama(
         auto_crop=auto_crop,
         projection=projection,
         progress_callback=progress_callback,
+        consume=True,
     )

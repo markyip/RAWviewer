@@ -143,11 +143,11 @@ def test_menu_offers_the_actions_for_one_photo():
     labels = " | ".join(_action_labels(menu))
 
     check("single photo: rating is offered", "Rate" in labels)
-    check("single photo: five stars down to clear", "⭐⭐⭐⭐⭐" in labels and "Clear rating" in labels)
+    check("single photo: five stars down to clear", "★★★★★" in labels and "Clear rating" in labels)
     check("single photo: discard is offered", "Move to Discard" in labels, labels)
     check("single photo: delete is offered", "Delete…" in labels)
     check("single photo: sharing is offered", "Shar" in labels or "sharing" in labels, labels)
-    check("single photo: no merge submenu", "Stitch & Merge" not in labels)
+    check("single photo: no merge submenu", "Merge" not in labels)
     check("single photo: the header names the file", "a.CR3" in labels)
 
 
@@ -160,7 +160,9 @@ def test_menu_offers_merges_for_a_multi_selection():
     menu = main_mod.RAWImageViewer._build_gallery_context_menu(v, paths)
     labels = " | ".join(_action_labels(menu))
 
-    check("multi-select: Stitch & Merge appears", "Stitch & Merge" in labels)
+    check("multi-select: Stitch & Merge appears", "Stitch && Merge" in labels)
+    check("multi-select: no emoji in the menu",
+          not any(ord(c) >= 0x1F000 or c in "\u2B50\uFE0F" for c in labels), labels)
     for wanted in ("Standard Panorama", "HDR Merge", "Panorama HDR Merge", "Focus Stack"):
         check(f"multi-select: {wanted} is reachable", wanted in labels)
     check("multi-select: the header states the count", "4 photos selected" in labels, labels)

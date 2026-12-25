@@ -4,7 +4,7 @@ Build script for RAW Image Viewer Windows/macOS executable
 Handles dependency installation and executable creation.
 """
 
-VERSION = "3.2.0"
+VERSION = "4.0.0"
 
 import os
 import subprocess
@@ -1868,7 +1868,7 @@ def main():
         "--hidden-import", "rawviewer_profile",
         "--hidden-import", "build_profile",
         "--hidden-import", "app_version",
-        # 3.2 modules imported lazily inside functions: listed so a refactor
+        # 4.0 modules imported lazily inside functions: listed so a refactor
         # that hides the import from analysis cannot drop them.
         "--hidden-import", "camera_match",
         "--hidden-import", "duplicate_finder",

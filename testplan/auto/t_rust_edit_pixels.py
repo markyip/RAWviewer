@@ -80,17 +80,8 @@ class EditPixels(unittest.TestCase):
                     self.compare(op.__name__, lambda: op(
                         self.rgb, method=method, strength=.8, preview=preview), 1e-5)
 
-    def test_dng_thresholds_and_special_values(self):
-        self.assertIsNotNone(core.rust_linear_dng(self.rgb, 4))
-        self.compare("DNG", lambda: dng._quantize_linear_dng(self.rgb))
-        for peak in (0., 1., 2., 4., 8., 16., 32.):
-            for value in (peak, np.nextafter(np.float32(peak), np.float32(np.inf))):
-                data = np.array([[[np.nan, np.inf, -np.inf], [-2., 0., value]]], np.float32)
-                self.compare("DNG boundary", lambda: dng._quantize_linear_dng(data))
-
     def test_older_library(self):
         with patch.object(core, "get_rust_core", return_value=object()):
-            self.assertIsNone(core.rust_linear_dng(self.rgb, 4))
             self.assertIsNone(core.rust_nr_split(self.rgb))
             self.assertIsNone(core.rust_nr_merge(self.weight, self.weight, self.weight))
             self.assertIsNone(core.rust_mask_blend(self.rgb, self.rgb, self.weight, clip=False))

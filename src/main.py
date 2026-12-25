@@ -35235,21 +35235,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         n = len(paths)
         if n >= 2:
             menu.addSeparator()
-            stitch_menu = QMenu("🌌 Stitch & Merge", menu)
+            stitch_menu = QMenu(_msg("Stitch & Merge").replace("&", "&&"), menu)  # one & is a shortcut mark
 
-            pano_act = QAction(_msg("🌄 Standard Panorama..."), self)
+            pano_act = QAction(_msg("Standard Panorama..."), self)
             pano_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_hdr_panorama_dialog("panorama", ps)
             )
             stitch_menu.addAction(pano_act)
 
-            hdr_act = QAction(_msg("☀️ HDR Merge..."), self)
+            hdr_act = QAction(_msg("HDR Merge..."), self)
             hdr_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_hdr_panorama_dialog("hdr", ps)
             )
             stitch_menu.addAction(hdr_act)
 
-            hdr_pano_act = QAction(_msg("🌅 Panorama HDR Merge..."), self)
+            hdr_pano_act = QAction(_msg("Panorama HDR Merge..."), self)
             hdr_pano_act.setEnabled(n >= 4)
             if n < 4:
                 self._ui_tip(
@@ -35261,7 +35261,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             stitch_menu.addAction(hdr_pano_act)
 
-            noise_act = QAction(_msg("🌙 Noise Reduction Stack..."), self)
+            noise_act = QAction(_msg("Noise Reduction Stack..."), self)
             self._ui_tip(
                 noise_act,
                 "Average a burst of the same exposure: ~sqrt(N) less noise. "
@@ -35272,7 +35272,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             stitch_menu.addAction(noise_act)
 
-            focus_act = QAction(_msg("🔬 Focus Stack (All-in-Focus)..."), self)
+            focus_act = QAction(_msg("Focus Stack (All-in-Focus)..."), self)
             focus_act.triggered.connect(
                 lambda _checked=False, ps=list(paths): self._open_hdr_panorama_dialog("focus_stack", ps)
             )
@@ -35313,9 +35313,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._populate_share_open_actions(menu, paths)
 
         menu.addSeparator()
-        rate_menu = QMenu("⭐ Rate", menu)
+        rate_menu = QMenu(_msg("Rate"), menu)
         for stars in (5, 4, 3, 2, 1):
-            act = QAction("⭐" * stars, self)
+            act = QAction("★" * stars, self)
             act.triggered.connect(
                 lambda _checked=False, r=stars: self.rate_gallery_selection(r)
             )
@@ -35326,11 +35326,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         rate_menu.addAction(clear_act)
         menu.addMenu(rate_menu)
 
-        label_menu = QMenu("Color label", menu)
+        label_menu = QMenu(_msg("Color label"), menu)
         from xmp_catalog import COLOR_LABELS
 
         for name in COLOR_LABELS:
-            act = QAction(name, self)
+            act = QAction(_msg(name), self)
             act.triggered.connect(
                 lambda _checked=False, lab=name: self.label_gallery_selection(lab)
             )
@@ -35605,8 +35605,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from rawviewer_ui.hdr_panorama_dialog import HDRPanoramaDialog
 
         dlg = HDRPanoramaDialog(paths, mode=mode, parent=self)
+        settings = self.get_settings()
+        # Kept per kind of merge: a panorama cannot be a DNG.
+        format_key = f"merge/output_format_{mode}"
+        dlg.set_output_format(str(settings.value(format_key, "dng")))
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
+        output_format = dlg.output_format()
+        settings.setValue(format_key, output_format)
 
         active_paths = dlg.get_active_image_paths()
         if not active_paths or len(active_paths) < 2:
@@ -35640,7 +35646,28 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             projection=projection,
             deghost=deghost,
             save_dng=save_dng,
+            output_format=output_format,
         )
+
+    def _free_memory_for_merge(self) -> None:
+        """Drop photos kept ready for browsing when memory is getting short."""
+        try:
+            import psutil
+
+            if psutil.virtual_memory().available > 8e9:
+                return
+            from unified_image_processor import (
+                release_adjusted_full_cache,
+                release_edit_base_cache,
+                release_unpacked_raw_cache,
+            )
+
+            self._purge_heavy_caches_for_export()
+            release_edit_base_cache()
+            release_adjusted_full_cache()
+            release_unpacked_raw_cache()
+        except Exception:
+            logging.getLogger(__name__).debug("merge memory release failed", exc_info=True)
 
     def _start_hdr_panorama_worker(
         self,
@@ -35657,6 +35684,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         projection: str = "spherical",
         deghost: bool = True,
         save_dng: bool = False,
+        output_format: str = "tiff",
     ) -> None:
         """Run HDR / Panorama / Focus Stack merge on the background thread pool."""
         if getattr(self, "_stitch_in_progress", False):
@@ -35676,6 +35704,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 )
             return
         self._stitch_in_progress = True
+        self._free_memory_for_merge()
         if hasattr(self, "status_bar") and self.status_bar:
             self.status_bar.showMessage("Preparing images for stitching…", 0)
 
@@ -35760,14 +35789,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         stack_warnings: List[str] = []
 
         def worker_fn(resources):
+            nonlocal output_format
             from unified_image_processor import UnifiedImageProcessor
             from raw_stitching import (
+                merge_memory_bytes,
                 merge_hdr_exposure_fusion,
                 merge_hdr_panorama,
                 stitch_panorama,
                 align_hdr_images,
                 to_display_referred,
                 StitchResult,
+                to_stitcher_uint8,
+                to_extended_display,
+                from_extended_display,
+                merge_hdr_linear,
+                EXTENDED_WHITE,
             )
 
             def check_cancel():
@@ -35789,6 +35825,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             linear_dng_result: list = [None]
 
             input_spool = None
+            # HDR and focus stacks as a DNG: frames keep what is above white.
+            as_dng = output_format == "dng" and mode in ("hdr", "focus_stack")
 
             def decode_all(full_res: bool):
                 nonlocal probe
@@ -35824,46 +35862,69 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                             if input_spool is not None:
                                 out_imgs[-1] = input_spool.store(out_imgs[-1], np.float32, check_cancel)
                         else:
-                            out_imgs.append(to_display_referred(base))
+                            shown = (to_extended_display if as_dng else to_display_referred)(base)
+                            if mode == "panorama":
+                                shown = to_stitcher_uint8(shown)
+                            out_imgs.append(keep_frame(shown))
+                            del shown
                         out_paths.append(p)
                         del base
                 return out_imgs, out_paths
 
+            # Share of the free memory a merge may take (its needs are measured).
+            spare = 0.85
+            keep_lock = _threading.Lock()
+
+            def keep_frame(im):
+                """Put a finished frame on disk when memory is short."""
+                if input_spool is None or getattr(im, "_mmap", None) is not None:
+                    return im
+                with keep_lock:
+                    return input_spool.store(im, im.dtype, check_cancel)
+
             def fits_in_memory(h, w):
-                # Bytes per channel per frame held at peak: uint16 working
-                # copies for display-referred merges; noise stacking keeps
-                # float32 frames + float16 aligned copies (measured: 6 x 33 MP
-                # peaked at 5.7 GB, i.e. ~9.6 B/ch/frame).
-                per_ch = 10.0 if mode == "noise_stack" else 6.0
-                need = len(paths) * h * w * 3 * per_ch
+                need = sum(merge_memory_bytes(mode, len(paths), h, w, group_size))
                 try:
                     import psutil
 
                     available = float(psutil.virtual_memory().available)
                 except Exception:
                     return True, 0.0, 0.0
-                return need <= available * 0.7, need, available
+                return need <= available * spare, need, available
 
             update_progress(1, "Decoding 1/%d (full resolution)" % len(paths))
             probe = processor.decode_raw_edit_base(paths[0], use_full_resolution=True)
+            if as_dng:
+                from common_image_loader import is_raw_file
+
+                if not all(is_raw_file(p) for p in paths):
+                    as_dng, output_format = False, "tiff"
+                    stack_warnings.append(
+                        "Only RAW photos can be merged into a DNG, so this one was saved as a TIFF."
+                    )
             full_res = True
             if probe is not None:
                 ph, pw = probe.shape[:2]
                 ok, need, available = fits_in_memory(ph, pw)
-                if mode == "noise_stack":
-                    from noise_stacking import FrameSpool, spool_threshold_bytes
-                    threshold = spool_threshold_bytes()
-                    # Spool inputs only under pressure (or when forced). Leave
-                    # headroom for the reference, warp, output and flow buffers.
-                    frame_bytes = ph * pw * 3 * 4
-                    if (threshold == 0 or (not ok and 0 < threshold < frame_bytes * len(paths)
-                                           and frame_bytes * 6 <= available * 0.7)):
+                # When memory is short, the photos (and what is made from each of
+                # them) go to a temporary folder; only the work needs memory.
+                from noise_stacking import FrameSpool, spool_threshold_bytes
+
+                forced = mode == "noise_stack" and spool_threshold_bytes() == 0
+                on_disk = merge_memory_bytes(mode, len(paths), ph, pw, group_size)[1]
+                if mode != "panorama" and (forced or not ok):
+                    if on_disk <= available:
+                        photo = ph * pw * 3 * (4 if mode == "noise_stack" else 2)
+                        copies = 1 if mode == "noise_stack" else 3
                         try:
-                            input_spool = FrameSpool(frame_bytes * len(paths))
+                            input_spool = FrameSpool(copies * photo * len(paths))
                         except OSError as exc:
-                            return False, f"Noise stack temporary storage failed: {exc}", []
-                        resources.callback(input_spool.close)
-                        ok = True
+                            logging.getLogger(__name__).warning("[STITCH] %s", exc)
+                        else:
+                            resources.callback(input_spool.close)
+                            ok = True
+                    if not ok:
+                        need, spare = on_disk, 1.0
                 if not ok:
                     full_res = False
                     logging.getLogger(__name__).warning(
@@ -35873,9 +35934,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                         available / 1e9,
                     )
                     stack_warnings.append(
-                        f"Merged at half resolution: {len(paths)} frames at "
-                        f"{pw}x{ph} would need about {need / 1e9:.1f} GB and only "
-                        f"{available / 1e9:.1f} GB is free."
+                        f"Your computer was low on memory, so this photo has half the "
+                        f"usual width and height. Merging {len(paths)} photos at full size "
+                        f"needs about {need / spare / 1e9:.1f} GB of free memory; "
+                        f"{available / 1e9:.1f} GB was free. Close other apps or select "
+                        f"fewer photos, then merge again."
                     )
             if not full_res or mode != "noise_stack":
                 probe = None
@@ -35920,27 +35983,52 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     progress_callback=update_progress,
                     frame_weights=image_weights_adj,
                     focus_points=focus_points_adj,
+                    consume=True,
+                    keep=keep_frame,
+                    max_workers=1 if input_spool is not None else 4,
+                    white=EXTENDED_WHITE if as_dng else 1.0,
                 )
+                if as_dng and res.success and res.image is not None:
+                    linear_dng_result[0] = from_extended_display(res.image)
                 if getattr(res, "alignment_warnings", None):
                     stack_warnings.extend(res.alignment_warnings)
             elif mode == "hdr":
                 aligned = images
                 if do_align:
                     update_progress(20, "Aligning handheld exposures…")
-                    aligned, align_ok = align_hdr_images(images)
+                    aligned, align_ok = align_hdr_images(
+                        images, consume=True, keep=keep_frame
+                    )
+                    images.clear()
                     if not align_ok:
                         stack_warnings.append(
                             "Auto-align could not register these exposures; they were "
                             "merged as shot. Handheld frames may show doubled edges."
                         )
                 update_progress(45, "Fusing exposures…")
-                res_img = merge_hdr_exposure_fusion(
+                if as_dng:
+                    linear_dng_result[0] = merge_hdr_linear(
+                        aligned,
+                        image_weights=image_weights_adj,
+                        deghost=deghost,
+                        progress=lambda share: update_progress(
+                            45 + int(50 * share), "Fusing exposures…"
+                        ),
+                    )
+                    aligned.clear()
+                res_img = to_display_referred(linear_dng_result[0]) if as_dng else merge_hdr_exposure_fusion(
                     aligned,
                     highlight_weight=weights.get("highlight", 1.0),
                     shadow_weight=weights.get("shadow", 1.0),
                     midtone_weight=weights.get("midtone", 1.0),
                     image_weights=image_weights_adj,
                     deghost=deghost,
+                    consume=True,
+                    keep=keep_frame,
+                    max_workers=1 if input_spool is not None else 3,
+                    progress=lambda share: update_progress(
+                        45 + int(50 * share), "Fusing exposures…"
+                    ),
                 )
                 update_progress(95, "Finalizing HDR merge…")
                 res = StitchResult(success=True, image=res_img)
@@ -35951,6 +36039,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     auto_crop=auto_crop,
                     projection=projection,
                     progress_callback=update_progress,
+                    consume=True,
                 )
             else:
                 res = merge_hdr_panorama(
@@ -35964,6 +36053,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     projection=projection,
                     deghost=deghost,
                     progress_callback=update_progress,
+                    consume=True,
+                    keep=keep_frame,
+                    max_workers=1 if input_spool is not None else 3,
                 )
 
             if not res.success or res.image is None:
@@ -36005,7 +36097,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                         dng_path,
                         linear_dng_result[0],
                         source_path=valid_paths[0],
-                        description=f"RAWviewer noise stack of {len(valid_paths)} frames",
+                        description=f"RAWviewer {mode.replace('_', ' ')} of {len(valid_paths)} photos",
                     )
                     return True, dng_path, []  # warnings go out via stack_warnings
                 except Exception as exc:
@@ -36014,7 +36106,27 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     )
                     stack_warnings.append(f"Could not write the DNG ({exc}); saved a TIFF instead.")
 
-            if res.image.dtype in (np.uint8, np.uint16):
+            ext = ".tif"
+            write_params = None
+            if output_format == "jpeg":
+                if max(res.image.shape[:2]) <= 65535:
+                    ext = ".jpg"
+                    write_params = [
+                        _cv2.IMWRITE_JPEG_QUALITY, 95,
+                        _cv2.IMWRITE_JPEG_SAMPLING_FACTOR, _cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444,
+                    ]
+                else:
+                    stack_warnings.append(
+                        "This photo is too large for a JPEG file, so it was saved as a TIFF."
+                    )
+            if ext == ".jpg" and res.image.dtype != np.uint8:
+                img8 = res.image
+                if img8.dtype == np.uint16:
+                    img8 = _cv2.convertScaleAbs(img8, alpha=1.0 / 257.0)
+                else:
+                    img8 = (np.clip(img8, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+                save_img = _cv2.cvtColor(img8, _cv2.COLOR_RGB2BGR)
+            elif res.image.dtype in (np.uint8, np.uint16):
                 save_img = _cv2.cvtColor(res.image, _cv2.COLOR_RGB2BGR)
             else:
                 save_img = _cv2.cvtColor(
@@ -36028,12 +36140,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # An abandoned (timed-out / cancelled) job must not drop a file
             # after the UI has said it stopped.
             check_cancel()
-            tmp_path = out_path[:-4] + ".partial.tif"
+            out_path = out_path[:-4] + ext
+            tmp_path = out_path[:-4] + ".partial" + ext
             ok_write = False
             try:
                 from common_image_loader import cv2_imwrite
 
-                ok_write = cv2_imwrite(tmp_path, save_img)
+                ok_write = cv2_imwrite(tmp_path, save_img, write_params)
+                if ok_write and ext == ".jpg":
+                    from linear_dng import copy_capture_metadata_to_jpeg
+
+                    copy_capture_metadata_to_jpeg(valid_paths[0], tmp_path)
                 if ok_write and os.path.getsize(tmp_path) > 0:
                     os.replace(tmp_path, out_path)
                 else:
@@ -36100,8 +36217,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self, success: bool, msg: str, warnings: list, token: Optional[int] = None
     ) -> None:
         """GUI-thread completion handler for the stitch/focus worker."""
-        from PyQt6.QtWidgets import QMessageBox
-
         if token is not None:
             if token != getattr(self, "_stitch_job_token", token) or not getattr(
                 self, "_stitch_in_progress", False
@@ -36127,25 +36242,28 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     f"Successfully created {os.path.basename(msg)}", 4000
                 )
             if warnings:
-                QMessageBox.information(
+                notes = [_msg(w) for w in warnings]
+                CustomWarningDialog(
                     self,
                     _msg("Merge Complete — Notes"),
-                    _msg(f"{os.path.basename(msg)} was created, with:")
-                    + "\n\n• "
-                    + "\n• ".join(_msg(w) for w in warnings),
-                )
+                    f"Created {os.path.basename(msg)}",
+                    notes[0] if len(notes) == 1 else "\n".join(f"• {w}" for w in notes),
+                ).exec()
             if not self.register_new_file(msg, select=True):
                 self._show_created_file(msg)
             self._update_gallery_view()
         else:
             if hasattr(self, "status_bar") and self.status_bar:
                 self.status_bar.showMessage(f"Stitching Error: {msg}", 6000)
-            QMessageBox.warning(
+            CustomWarningDialog(
                 self,
                 _msg("Stitching / Alignment Failure"),
-                _msg(f"Stitching failed:\n{msg}\n\nPlease verify that the selected photos "
-                "overlap sufficiently and have minimal camera movement."),
-            )
+                "Stitching failed",
+                _msg(msg) + "\n\n" + _msg(
+                    "Please verify that the selected photos overlap sufficiently "
+                    "and have minimal camera movement."
+                ),
+            ).exec()
 
     def _valid_open_target_paths(self, paths: List[str]) -> List[str]:
         raw_in = list(paths)

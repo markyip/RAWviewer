@@ -29,8 +29,8 @@ files in Lightroom. A real Lightroom round-trip is the one check still owed.
    CropBottom="1"` in nearly every sidecar, which was read as a 100 % inset,
    clamped to 45 %: every Lightroom-edited photo opened with its right and
    bottom 45 % cut off. Now:
-   - Sidecars carrying `crs:HasCrop` (Adobe) or `rv:RVCropFormat="2"` (pre-3.2: `crs:`)
-     (RAWviewer ≥ 3.2) are read as coordinates; `HasCrop="False"` means no
+   - Sidecars carrying `crs:HasCrop` (Adobe) or `rv:RVCropFormat="2"` (pre-4.0: `crs:`)
+     (RAWviewer ≥ 4.0) are read as coordinates; `HasCrop="False"` means no
      crop or straighten.
    - Sidecars with neither (written by older RAWviewer) keep the inset
      meaning, so existing edits don't change.
@@ -55,18 +55,18 @@ files in Lightroom. A real Lightroom round-trip is the one check still owed.
    RAWviewer has no reject state (reads it as 0), and resetting a photo's
    edits deleted the attribute, silently un-rejecting it. The attribute is
    now left untouched.
-6. **Camera Match round-trip** (new in 3.2): the default value is now always
+6. **Camera Match round-trip** (new in 4.0): the default value is now always
    written, otherwise a new edit reloaded with Camera Match off.
 7. **Windows:** sidecar writes retry the transient sharing violation that
    occurs while Lightroom, the indexer, antivirus or cloud sync has the file
    open (`_replace_with_retry`).
 
-## Compatibility break to know: older RAWviewer reading 3.2 sidecars
+## Compatibility break to know: older RAWviewer reading 4.0 sidecars
 
 RAWviewer ≤ 3.1 (and the older Lite build) reads crop keys as insets. A crop
-saved by 3.2 is written as Adobe coordinates (e.g. `CropRight="0.9"`), so an
+saved by 4.0 is written as Adobe coordinates (e.g. `CropRight="0.9"`), so an
 older RAWviewer opening it would show a 45 % crop (its maximum) on the right
-and bottom. This only affects photos that were cropped in 3.2. Alternative if
+and bottom. This only affects photos that were cropped in 4.0. Alternative if
 that matters: keep writing insets under RAWviewer's own key names and write
 the Adobe coordinates only alongside `HasCrop`.
 
@@ -97,7 +97,7 @@ Non-RAW files (JPEG/TIFF/HEIC/PNG): Adobe ignores sidecars for these and reads
 XMP embedded in the file. RAWviewer embeds XMP only on export, so
 non-destructive edits on JPEGs stay RAWviewer-only.
 
-## RAWviewer-only keys: the `rv:` namespace (since 3.2)
+## RAWviewer-only keys: the `rv:` namespace (since 4.0)
 
 `CameraMatch`, `DodgeBurnStrength`, `DodgeBurnMask`, `SpotHealMask`,
 `RVMaskLayers`, `CreativeLUTName/Amount/WorkingSpace`, `DenoiseMethod`,
@@ -109,7 +109,7 @@ RAWviewer's own names `LuminanceNoiseReduction` / `LensCorrectionEnabled`
 `crs:`) are written under `xmlns:rv="https://rawviewer.app/ns/1.0/"`, so they
 can never clash with a current or future Adobe `crs:` name.
 
-- **Reading:** both `rv:` and the pre-3.2 `crs:` location are read; `rv:`
+- **Reading:** both `rv:` and the pre-4.0 `crs:` location are read; `rv:`
   wins if both exist. The next save moves the keys to `rv:` and leaves no
   `crs:` copy (`t_xmp_adobe_interop.py`).
 - **Lightroom saving metadata** rewrites its own `crs:` set. Whether it keeps
@@ -117,7 +117,7 @@ can never clash with a current or future Adobe `crs:` name.
   RAWviewer-only settings are lost, as they were with `crs:`. Standard `crs:`
   sliders, crop and tone curves survive either way.
 - **Older RAWviewer builds (3.1 and earlier)** only read these keys from
-  `crs:`. A sidecar saved by 3.2 and opened in 3.1 loses them there (Camera
+  `crs:`. A sidecar saved by 4.0 and opened in 3.1 loses them there (Camera
   Match then reads as off). Going back is not supported.
 
 ## Semantic differences to know

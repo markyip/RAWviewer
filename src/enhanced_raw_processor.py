@@ -1009,6 +1009,13 @@ class ThumbnailExtractor(QObject):
 
 
 
+def _first_picture_is_preview(tags) -> bool:
+    """A DNG may put its preview first: then "Image ImageWidth" is not the photo's."""
+    tag = tags.get('Image SubfileType') or tags.get('Image NewSubfileType')
+    text = str(tag or '').strip()
+    return text == '1' or text.startswith('Reduced')
+
+
 class EXIFExtractor(QObject):
     """Fast EXIF data extractor with caching."""
 
@@ -1175,6 +1182,7 @@ class EXIFExtractor(QObject):
                     except Exception: pass
             
             # 3. Fallback to standard EXIF width/height
+            size_from_first_picture = original_width <= 0 and 'EXIF ExifImageWidth' not in tags
             if original_width <= 0:
                 for tag in ('EXIF ExifImageWidth', 'Image ImageWidth'):
                     if tag in tags:
@@ -1215,7 +1223,9 @@ class EXIFExtractor(QObject):
                             embedded_o = _orientation_from_embedded_preview(file_path, raw_object)
                             if embedded_o not in (1, orientation):
                                 orientation = embedded_o
-                    elif max(original_width, original_height) < 1920:
+                    elif max(original_width, original_height) < 1920 or (
+                        size_from_first_picture and _first_picture_is_preview(tags)
+                    ):
                         yield_if_current_task_active()
                         from rawpy_gil import warm_file_head
 

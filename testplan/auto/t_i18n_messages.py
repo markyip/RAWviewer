@@ -37,7 +37,7 @@ assert msg("Delete files?\n3 images were kept — see image list") == "Delete fi
 assert msg("New brush mask — start here") == "New brush mask — start here"
 assert msg("Are you sure you want to delete 1 file?") == "確定要刪除 1 個檔案嗎？"
 assert msg("Are you sure you want to move 'a b.jpg' to the Recycle Bin/Trash?").startswith("確定要將「a b.jpg」")
-assert msg("Merged at half resolution: 9 frames at 6000x4000 would need about 12 GB and only 3 GB is free.").startswith("已以")
+assert msg("Your computer was low on memory, so this photo has half the usual width and height. Merging 9 photos at full size needs about 7.6 GB of free memory; 3.0 GB was free. Close other apps or select fewer photos, then merge again.").startswith("電腦的")
 assert "首次使用" in msg("Downloading the Depth model (first use, ~100 MB).\nThis happens once.")
 assert msg("Radial mask placed. Use Add / Erase to refine.").startswith("已放置")
 assert msg("Deleted mask “Sky 2”") == "已刪除遮罩「Sky 2」"

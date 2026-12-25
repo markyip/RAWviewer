@@ -3,8 +3,8 @@
 **Language / 語言：** English · [繁體中文](RELEASE_NOTES.zh-TW.md)
 
 
-## 🚀 Version 3.2.0
-**Status: merged onto `main` (unifying RAWviewer into a single modular edition and combining the full 3.2 train with `3.1.0` + follow-ups).**
+## 🚀 Version 4.0.0
+One edition instead of Standard and Plus, a new Adjust panel, local masks, much faster RAW editing, and help from AI assistants. It needs **macOS 15** or **Windows 10** and later.
 
 ### New Adjust panel, editing tools and gallery speed
 
@@ -13,6 +13,9 @@
 - **Temperature now runs in Lightroom's direction** (lower = cooler). Older sidecars and presets are converted once when they are read.
 - **Sidecars now use Adobe's correct address,** so Lightroom and RAWviewer can read each other's edits; it was slightly wrong before, and each app ignored the other. Old files still load and move over on the next save. Checked against Adobe's published format, not yet in Lightroom itself.
 - **Color Mixer:** Luminance no longer cuts noisy shadows to pure black, and the mixer leaves near-grey areas alone. Photos you already edited with it shift slightly.
+- **HDR and focus stacks as DNG:** merge RAW photos into one RAW-quality DNG, with the highlights and shadows of every photo still there to adjust. JPEG and TIFF are still available. Panoramas are saved as JPEG or 8-bit TIFF.
+- **Focus stacks** with pure white areas, such as product photos, no longer turn black there.
+- **RAW photos** no longer show a thin white outline around bright coloured objects on a dark background.
 - **16-bit TIFFs** no longer open too bright in Adjust.
 
 **Adjust panel**
@@ -41,6 +44,8 @@
 - **Nikon and Sony RAW photos open faster still:** Nikon lossless files open in Adjust in under 0.1 s (was 0.35 to 0.6 s) and zoom in 5 times faster (M1). Compressed Sony files zoom in twice as fast.
 - **Phone DNGs, lossy Nikon and Fujifilm too:** DNGs from a Pixel phone open in Adjust in about 0.03 s (was 0.7 to 0.8 s) and zoom in 10 times faster. Lossy Nikon files open 5 times faster, and full-size processing of Fujifilm X-Trans photos is about 4 times faster (M1).
 - **Filmstrip:** the photo you have open no longer sometimes stays on "..." in the filmstrip.
+- **The next photo is ready sooner:** with Adjust open, moving to the next RAW takes 0.4 to 0.7 s instead of 1.0 to 2.9 s. This is off on computers with little memory.
+- **AI features make room for each other on the graphics card (Windows):** denoising after using an AI mask took 34 s on a 12 GB NVIDIA card and now takes 2.4 s.
 - **Exports are about a quarter to a third faster,** and the finished preview after you let go of a slider about 40% faster.
 - **The Mac app is 92 MB smaller** (212 MB), and starts with fewer libraries. A few icons (settings, trash, search) now match the rest.
 
@@ -48,6 +53,11 @@
 
 - **Faster fill:** after a jump in a 2,113-photo folder, every tile shows in 0.35 s (was 2.2 s).
 - **Smoother scrolling:** stalls in a 12-second scroll of that folder went from 5.6–5.9 s to about 1–3 s.
+- **Rows fill the window** with even, narrow gaps. The size slider now follows the window's width, and every stop changes the size.
+- **Opening screen** with a drop area and your recent folders, and a short tour on the first launch that you can skip.
+- **Stars with the arrow keys:** in the single view, **↑** adds a star. Turn off **Settings → Gallery & Workflow → Arrow keys** and **↓** takes one away instead of moving the photo to Discard (**Shift+↓** still does).
+- **Sorting and filters:** **←** and **→** follow the order you sorted by, and skip photos the filter hides.
+- **Place names in Chinese and Japanese** work in search, also offline.
 - **Closed-eye badge** on gallery thumbnails, once the folder has been scanned (**Tools → Scan Folder for Blinks / Closed Eyes…**).
 - **16-bit display** for RAW browsing and the Adjust preview, for smoother gradients on screens that support it.
 
@@ -56,9 +66,20 @@
 - **Edit this folder with AI** (Tools menu) lets Claude Code, Gemini CLI or Cursor edit a whole folder scene by scene, and **Undo AI edits** puts every photo back ([details](docs/MCP.md#a-whole-folder)).
 - **Share to AI agent** opens Claude Code, Gemini CLI, Cursor or Cursor Agent with RAWviewer's editing tools set up; before, assistants could not connect ([details](docs/MCP.md)). The preview is at most 2048 px and carries no location.
 
+**Windows**
+
+- **One installer** in place of Standard and Plus. AI models are no longer part of it: each feature downloads its own the first time you use it.
+- **NVIDIA options appear only when setup finds an NVIDIA card,** and both start unticked: GPU RAW processing (about 350 MB), and CUDA for AI masks and denoise (up to 2.2 GB). If CUDA cannot start, the app says so and uses DirectML.
+- **Snapping:** the window can snap to the screen edges and with **Win+arrow** keys.
+- Chinese and Japanese labels are no longer cut off at the left edge.
+- JPEGs in folders with non-English names open in Adjust, and merged photos can be saved there.
+
 **Fixes**
 
 - Data safety: importing a different photo with a name already in use renames it instead of skipping it; a failed export leaves the existing file alone; a damaged sidecar is copied before it is rewritten; clearing edits keeps ratings, labels and keywords; Delete and Discard take the sidecars along.
+- Saved edits: giving a photo a star, label or keyword no longer removes its camera calibration. The app and an AI assistant no longer write a photo's sidecar at the same moment, and an edit that could not be read at first is loaded later instead of being saved over.
+- Coming back from the gallery no longer freezes for 2 to 3 seconds or opens the photo zoomed in, and loading messages no longer overlap or get stuck.
+- Replacing the Mac app no longer deletes the AI models you downloaded.
 - RAW mode no longer freezes for about 30 seconds while showing the same picture again and again.
 - An edited preview no longer swaps itself for the unedited photo, which stalled slider drags.
 - Mac menus show again in Traditional Chinese and Japanese.
@@ -69,7 +90,7 @@
 - **Clear Cache** keeps names given to people and the export signature picture.
 - RAW photos edited outside the Adjust panel no longer turn too dark in the gallery, and AI assistants now see them as bright as you do. A "Loading Image…" message no longer sticks over the gallery after such an edit.
 
-### Follow-ups after the 3.2.0 `main` merge
+### More improvements
 
 - **Adjust panel layout:** the panel stays usable at minimum width and in light appearance. The Global header hint is only the close key.
 - **ColorChecker lives in Settings:** camera-body profiles moved out of Adjust into **Settings → Camera** (also **Tools → Camera Color Calibration…**). Adjust still shows the active profile banner and **Remove**.
@@ -80,7 +101,7 @@
 
 ### System Requirements
 
-- **macOS 15 Sequoia or newer** (was macOS 13). Every bundled library is now checked against that minimum at build time; earlier 3.2 builds silently required the build Mac's macOS because LibRaw and pyexiv2's Homebrew dependencies were built for it. Windows 10+ is unchanged.
+- **macOS 15 Sequoia or newer** (was macOS 13). Every bundled library is now checked against that minimum at build time; test builds of 4.0 silently required the build Mac's macOS because LibRaw and pyexiv2's Homebrew dependencies were built for it. Windows 10+ is unchanged.
 - **LibRaw 0.23 snapshot (202611, `b29395f4`)** in both dev runs and the app, kept in step automatically (`scripts/libraw/ensure_libraw.sh`).
 
 ### Lightroom-Grade Local Masking & Face / Portrait Masks
@@ -124,7 +145,7 @@
 - **Fujifilm AF point:** **F** now shows the focus point on X-Trans RAFs too (`Exif.Fujifilm.FocusPoint`).
 - **Ingest filters:** copy only some file types, a minimum in-camera rating, a colour label, protected (locked) shots, or skip rejects, with a live "N of M will be copied" count. Also fixes the Ingest dialog failing to open.
 - **Find Duplicates… (File menu):** identical files, the same picture saved twice (resized, re-encoded, RAW+JPEG), and visually similar shots (MobileCLIP, when indexed). Burst and tripod frames taken at different moments are kept apart. Report only: nothing is moved or deleted.
-- **Linear DNG output:** Noise Reduction Stack saves a 16-bit linear DNG by default (white balance, exposure and highlight headroom stay adjustable in Lightroom / ACR / RAWviewer), and Export → AI Denoise → **Linear DNG** writes the denoised RAW data unedited. HDR, panorama and focus stack stay 16-bit TIFF, because their result is already tone-mapped.
+- **Linear DNG output:** Noise Reduction Stack saves a linear DNG by default (white balance, exposure and highlight headroom stay adjustable in Lightroom / ACR / RAWviewer), and Export → AI Denoise → **Linear DNG** writes the denoised RAW data unedited.
 - **AI Denoise for JPEG and HEIC**, and HEIC/HEIF files now open in Adjust.
 - **Search reads text in photos:** signs, menus, documents, jerseys (on-device OCR during indexing). Results blend how a photo looks with the words in it and its place names; queries in Chinese, Japanese, Korean, Cyrillic and other non-Latin scripts match by words. Already-indexed folders get their text in the background.
 - **Search in your language (optional):** Settings → AI & Models → Search model → **SigLIP 2 — multilingual** (one-time ~470 MB download). It understands queries in Chinese, Japanese, Korean, Spanish, French and many more ("海灘上的狗", "浜辺の犬", "perro en la playa"), not just words written in the photo. Your folders re-index in the background the first time you switch; switching back later is near-instant, because each photo keeps its vectors for both models. MobileCLIP stays the default.
@@ -133,7 +154,7 @@
 ---
 
 ## 🚀 Version 3.1.0 (+ Follow-ups)
-**Status: released as `v3.1.0`; the follow-ups are part of 3.2.0.**
+**Status: released as `v3.1.0`; the follow-ups are part of 4.0.0.**
 
 **3.1.0 + follow-ups** focus on memory/low-RAM reliability, gallery load/scroll, cache correctness, export reliability, a **hybrid Rust compute core**, **LibRaw 202611** readiness, and high-impact culling & ingest tools relative to **3.0.2**.
 
@@ -175,11 +196,11 @@ There is **no** user-facing memory-tier picker; RAM caps stay automatic. **Gener
 - **Full-image cache is a byte budget** (~55% of the cache memory cap), not a hard count of 8, so smaller files keep more of them.
 - **OS memory-pressure backoff**: if available RAM stays low (or Windows `dwMemoryLoad` / macOS jetsam headroom is tight) for several idle samples, shrink thumbnail / full-image budgets, pause idle preload, and cap unpack concurrency for the rest of the session. Does **not** re-tier from installed RAM, does **not** change `RAWVIEWER_EDIT_BASE_MAX_EDGE` mid-Adjust, and does not auto-upgrade budgets until the next launch. Opt out: `RAWVIEWER_MEMORY_PRESSURE_BACKOFF=0`.
 - **Preview long-edge and unpack overlap** follow the same tiers (e.g. low: preview max 1280 px, unpack concurrency 1). Fast RAW / GPU demosaic fallbacks are unchanged 3.0 paths; GPU in-flight count still follows **VRAM**, not this RAM overlay.
-- **Not in 3.1.0:** RAM-tiered `RAWVIEWER_BANDED_WORKERS` and OpenBLAS / Accelerate following the same cap. Those came with 3.2. 3.1 still setdefaults `OMP_NUM_THREADS` to half the cores (2–8), as 3.0.2 already did.
+- **Not in 3.1.0:** RAM-tiered `RAWVIEWER_BANDED_WORKERS` and OpenBLAS / Accelerate following the same cap. Those came with 4.0. 3.1 still setdefaults `OMP_NUM_THREADS` to half the cores (2–8), as 3.0.2 already did.
 
 ### Adjust tab (ported from the later train, Global only)
 
-These are editor UX / performance on the **existing 3.0 Adjust** — not 3.2 products (no Masks, MCP, pairing).
+These are editor UX / performance on the **existing 3.0 Adjust** — not 4.0 products (no Masks, MCP, pairing).
 
 - **Auto Tone (one AUTO)** on the Light section: white balance + Exposure / Contrast / Highlights / Shadows / Whites / Blacks + straighten from the unedited photo. Does not move Saturation, Vibrance, or HSL. Color / WB still has Auto WB; Transform still has Auto straighten. Not the P-key RAW recovery preview. Ctrl+Z undoes the lot.
 - **Adjust docks left or right.** Header arrow flips the panel across a horizontal splitter; the side is remembered.
@@ -204,7 +225,7 @@ These are editor UX / performance on the **existing 3.0 Adjust** — not 3.2 pro
 ### EXIF / sidecar cache
 
 - **EXIF blobs on disk are JSON only.** 3.1.0 no longer unpickles leftover cache rows (that was arbitrary code execution if the cache directory was writable). Non-JSON rows miss once and are rewritten as JSON. Writing JSON was already 3.0.2; stopping pickle is the 3.1 safety delta.
-- **Shared sidecar XML parse** while a photo is in use is **not** in 3.1.0 *(still on `development` with 3.2 mask XMP)*. Opening Adjust in 3.1 does not depend on it.
+- **Shared sidecar XML parse** while a photo is in use is **not** in 3.1.0 *(still on `development` with 4.0 mask XMP)*. Opening Adjust in 3.1 does not depend on it.
 - **EXIF disk cache persists ratings and verified orientation** in dedicated SQLite columns so stars and orientation verification survive restart even in `fast_mode=True` bulk scans.
 
 ### Export and Plus AI denoise *(fixes on the 3.0.2 path)*
@@ -222,13 +243,13 @@ P0–P2 safety on the 3.1 line also: **Pillow pixel cap** (200 MP) so huge JPEGs
 
 ### Necessary exception (crash / refuse, not a feature tour)
 
-- **Nikon HE/HE\* NEF and other demosaic-failed RAW (including Sony ARW6 / A7 V):** 3.0 already browsed these; 3.1.0 **stops refusing Adjust** by developing the **embedded JPEG** (8-bit base) when LibRaw cannot demosaic. Packaged builds ship **LibRaw master** so ARW6 can demosaic when the decoder knows the body. **Undecodable RAW keeps the embedded preview** instead of a permanent grey tile. This is here so those files do not error out — not a new JPEG-develop product (that waits with 3.2+).
+- **Nikon HE/HE\* NEF and other demosaic-failed RAW (including Sony ARW6 / A7 V):** 3.0 already browsed these; 3.1.0 **stops refusing Adjust** by developing the **embedded JPEG** (8-bit base) when LibRaw cannot demosaic. Packaged builds ship **LibRaw master** so ARW6 can demosaic when the decoder knows the body. **Undecodable RAW keeps the embedded preview** instead of a permanent grey tile. This is here so those files do not error out — not a new JPEG-develop product (that waits with 4.0+).
 
 ### What 3.1.0 does **not** claim
 
 Masks tab / AI masks / Blur background, HDR / panorama / focus stack, anamorphic / manual distortion, raster develop, WhatsApp / Signal / AirDrop share, AI Upscale, color labels / keywords catalog, RAW+JPEG pairing, export filename template / GPS strip / watermark / export queue, MCP GUI or headless, Share to AI, RAM-tiered banded-export worker caps. Auto WB and Auto straighten as separate **AUTO** buttons, and the QSplitter Adjust panel, already shipped in **3.0.2**. Combined Auto Tone, Adjust left/right dock, LUT thumbs, rearrangeable Global sections, Windows display-brightness, branded startup splash, and ColorChecker camera calibration **are** in 3.1.0 (Global tab only; macOS brightness while Adjust is open already shipped in 3.0.2).
 
-See README [Looking ahead](README.md#looking-ahead) (**3.2+**). Watermark **corner-patch** (when that train ships) composites a corner instead of a full-page overlay — a memory choice, not a 3.1.0 feature.
+See README [Looking ahead](README.md#looking-ahead) (**4.0+**). Watermark **corner-patch** (when that train ships) composites a corner instead of a full-page overlay — a memory choice, not a 3.1.0 feature.
 
 ### Upgrade
 

@@ -304,7 +304,7 @@ CRS_NS = "http://ns.adobe.com/camera-raw-settings/1.0/"
 OLD_CRS_NS = "http://adobe.com/camera-raw-settings/1.0/"
 # RAWviewer's own develop keys (no Adobe equivalent) live in a private
 # namespace so they can never clash with a current or future Adobe name.
-# Sidecars written before 3.2 kept them under crs:; both are read.
+# Sidecars written before 4.0 kept them under crs:; both are read.
 RV_NS = "https://rawviewer.app/ns/1.0/"
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 X_NS = "adobe:ns:meta/"
@@ -1347,12 +1347,12 @@ def _parse_crs_child_text_from_xmp(xmp_path: str, local_name: str) -> str:
     return ""
 
 def parse_creative_lut_name_from_xmp(xmp_path: str) -> str:
-    """Read rv:CreativeLUTName (or pre-3.2 crs:): basename of a managed .cube."""
+    """Read rv:CreativeLUTName (or pre-4.0 crs:): basename of a managed .cube."""
     return _parse_crs_string_from_xmp(xmp_path, "CreativeLUTName")
 
 
 def parse_creative_lut_space_from_xmp(xmp_path: str) -> str:
-    """Read rv:CreativeLUTWorkingSpace (or pre-3.2 crs:): ``Rec709`` / ``Linear``."""
+    """Read rv:CreativeLUTWorkingSpace (or pre-4.0 crs:): ``Rec709`` / ``Linear``."""
     return _parse_crs_string_from_xmp(xmp_path, "CreativeLUTWorkingSpace")
 
 

@@ -464,7 +464,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--jsonrpc",
         action="store_true",
-        help=argparse.SUPPRESS,  # Accepted for configurations written for 3.2.
+        help=argparse.SUPPRESS,  # Accepted for configurations from test builds of 4.0.
     )
     return p.parse_args(argv)
 

@@ -248,7 +248,7 @@ def test_source_map_is_cropped_with_the_fusion():
     cover = np.zeros((80, 100), np.uint8)
     cover[10:70, 10:90] = 1
     prep = FocusStackPrep(
-        floats=prep.floats,
+        frames=prep.frames,
         sharp_maps=prep.sharp_maps,
         guide=prep.guide,
         coverage=[cover, cover],

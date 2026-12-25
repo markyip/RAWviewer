@@ -492,6 +492,40 @@ class HDRPanoramaDialog(QDialog):
             proj_row.addWidget(self.projection_combo, 1)
             lay.addLayout(proj_row)
 
+        if self.mode != "noise_stack":
+            fmt_row = QHBoxLayout()
+            fmt_row.addWidget(QLabel(_msg("File format:")))
+            self.format_combo = QComboBox(self)
+            self.format_combo.setStyleSheet(
+                f"QComboBox {{ background-color: {theme.SURFACE}; color: {theme.INK}; "
+                f"border: 1px solid {theme.LINE}; border-radius: 4px; padding: 3px; "
+                "font-size: 12px; }"
+            )
+            if self.mode in ("hdr", "focus_stack") and self._all_raw():
+                self.format_combo.addItem(_msg("DNG (RAW quality, best for editing)"), "dng")
+            self.format_combo.addItem(_msg("JPEG (small file)"), "jpeg")
+            # OpenCV's stitcher works in 8 bits, so a panorama has no 16-bit file.
+            self.format_combo.addItem(
+                _msg("TIFF (large, no quality loss)")
+                if self.mode in ("panorama", "hdr_panorama")
+                else _msg("16-bit TIFF (large, for other apps)"),
+                "tiff",
+            )
+            fmt_row.addWidget(self.format_combo, 1)
+            lay.addLayout(fmt_row)
+            if self.mode == "hdr" and self.format_combo.findData("dng") >= 0:
+                self.dng_note = QLabel(
+                    _msg("A DNG looks like your middle photo at first, with the detail of all "
+                    "photos in its highlights and shadows. Bring it out in Adjust. The "
+                    "highlight, shadow and midtone sliders and the preview are for JPEG and TIFF.")
+                )
+                self.dng_note.setWordWrap(True)
+                self.dng_note.setStyleSheet(f"color: {theme.INK_FAINT}; font-size: 12px;")
+                self.format_combo.currentIndexChanged.connect(
+                    lambda _i: self.dng_note.setVisible(self.output_format() == "dng")
+                )
+                lay.addWidget(self.dng_note)
+
         if is_focus:
             self.parallax_cb = QCheckBox(
                 _msg("Correct parallax (local optical-flow align — slower, for handheld)"), self
@@ -892,6 +926,22 @@ class HDRPanoramaDialog(QDialog):
         """Noise stack: True to write a linear DNG instead of a TIFF."""
         cb = getattr(self, "dng_cb", None)
         return bool(cb.isChecked()) if cb is not None else False
+
+    def _all_raw(self) -> bool:
+        from common_image_loader import is_raw_file
+
+        return all(is_raw_file(p) for p in self.image_paths)
+
+    def output_format(self) -> str:
+        """``dng``, ``jpeg`` or ``tiff``: the file the merge is saved as."""
+        combo = getattr(self, "format_combo", None)
+        return str(combo.currentData()) if combo is not None else "tiff"
+
+    def set_output_format(self, fmt: str) -> None:
+        combo = getattr(self, "format_combo", None)
+        i = combo.findData(fmt) if combo is not None else -1
+        if i >= 0:
+            combo.setCurrentIndex(i)
 
     def should_deghost(self) -> bool:
         """HDR and Panorama HDR: True if motion-aware deghosting is enabled."""

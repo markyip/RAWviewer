@@ -1188,7 +1188,7 @@ class CustomWarningDialog(QDialog):
         button_layout.setSpacing(12)
         button_layout.addStretch(1)
 
-        self.ok_btn = _ConfirmDialogButton("OK")
+        self.ok_btn = _ConfirmDialogButton(_msg("OK"))
         self.ok_btn.setObjectName("warningOkBtn")
         self.ok_btn.setFixedHeight(40)
         self.ok_btn.setMinimumWidth(108)

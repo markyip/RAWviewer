@@ -32,6 +32,7 @@ result is a clean RAW-like base for further editing.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import os
 import shutil
@@ -70,9 +71,10 @@ class FrameSpool:
                           f"only {free / 1e9:.2f} GB available.")
         self.folder = tempfile.TemporaryDirectory(prefix="rawviewer_nstack_", dir=root)
         self.frames = []
+        self._names = itertools.count()
 
     def store(self, frame, dtype, check_cancel=None):
-        path = os.path.join(self.folder.name, str(len(self.frames)))
+        path = os.path.join(self.folder.name, str(next(self._names)))  # unique across threads
         # Write bounded strips before mapping read-only. A full filesystem then
         # raises a catchable OSError instead of SIGBUS on a dirty mmap page.
         with open(path, "wb") as stream:
@@ -187,10 +189,19 @@ def _fix_hot_pixels(img: np.ndarray, hot: np.ndarray) -> np.ndarray:
     return out
 
 
-def _align_gray(img: np.ndarray, scale: float) -> np.ndarray:
+def _sqrt_lum(rows: Callable[[slice], np.ndarray], h: int, w: int) -> np.ndarray:
+    """Perceptual-ish luma of a whole frame, given ``h`` rows of RGB a strip at a time."""
+    g = np.empty((h, w), np.float32)
+    for y in range(0, h, 512):
+        r = slice(y, min(h, y + 512))
+        g[r] = np.sqrt(np.clip(_lum(rows(r)), 0.0, 1.0))
+    return g
+
+
+def _align_gray(img: np.ndarray, scale: float, prepare=None) -> np.ndarray:
     import cv2
 
-    g = np.sqrt(np.clip(_lum(img), 0.0, 1.0)).astype(np.float32)  # perceptual-ish
+    g = _sqrt_lum(lambda r: prepare(img[r]) if prepare else img[r], *img.shape[:2])
     if scale < 1.0:
         g = cv2.resize(g, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     return cv2.GaussianBlur(g, (0, 0), 1.0)
@@ -245,23 +256,30 @@ def _refine_with_flow(ref: np.ndarray, warped: np.ndarray) -> np.ndarray:
     re-registers each frame to the reference locally. Large flow is real
     subject motion: it is clamped so a moving person is not smeared into
     the reference pose -- the reference-based merge rejects those pixels.
+
+    Changes ``warped`` (a pixel with any missing channel becomes all missing).
     """
     import cv2
 
     h, w = ref.shape[:2]
     s = min(1.0, _FLOW_EDGE / float(max(h, w)))
-    valid = ~np.isnan(warped).any(axis=2)
-    filled = np.where(valid[..., None], warped, ref)
+    for y in range(0, h, 512):
+        rows = warped[y:y + 512]
+        rows[np.isnan(rows).any(axis=2)] = np.nan
 
-    def gray(x):
-        g = np.sqrt(np.clip(_lum(x), 0.0, 1.0)).astype(np.float32)
+    def filled(r):
+        rows = warped[r]
+        return np.where(np.isnan(rows[..., :1]), ref[r], rows)
+
+    def gray(rows):
+        g = _sqrt_lum(rows, h, w)
         if s < 1.0:
             g = cv2.resize(g, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
         return np.clip(g * 255.0, 0, 255).astype(np.uint8)
 
     try:
         dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-        flow = dis.calc(gray(ref), gray(filled), None)
+        flow = dis.calc(gray(lambda r: ref[r]), gray(filled), None)
     except cv2.error:
         return warped
     flow = cv2.GaussianBlur(flow, (0, 0), 2.0)
@@ -270,12 +288,16 @@ def _refine_with_flow(ref: np.ndarray, warped: np.ndarray) -> np.ndarray:
     flow *= np.minimum(1.0, lim / np.maximum(mag, 1e-6))[..., None]
     if s < 1.0:
         flow = cv2.resize(flow, (w, h), interpolation=cv2.INTER_LINEAR) / s
-    gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-    map_x = gx + flow[..., 0]
-    map_y = gy + flow[..., 1]
-    del gx, gy, flow
-    src = np.where(valid[..., None], warped, np.nan).astype(np.float32)
-    return cv2.remap(src, map_x, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=np.nan)
+    out = np.empty(warped.shape, np.float32)
+    gx = np.arange(w, dtype=np.float32)[None, :]
+    for y in range(0, h, 512):
+        rows = flow[y:y + 512]
+        gy = np.arange(y, y + rows.shape[0], dtype=np.float32)[:, None]
+        out[y:y + 512] = cv2.remap(
+            warped, gx + rows[..., 0], gy + rows[..., 1], cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_CONSTANT, borderValue=np.nan,
+        )
+    return out
 
 
 # A stackable burst differs by hand shake: a few % of scale/rotation and a
@@ -306,8 +328,10 @@ def _aligned_similarity(ref: np.ndarray, warped: np.ndarray, scale: float) -> fl
     import cv2
 
     a = _align_gray(ref, scale)
-    b = _align_gray(np.nan_to_num(warped, nan=0.0), scale)
-    valid = _align_gray(np.where(np.isnan(warped), 0.0, 1.0).astype(np.float32), scale) > 0.99
+    b = _align_gray(warped, scale, lambda x: np.nan_to_num(x, nan=0.0))
+    valid = _align_gray(
+        warped, scale, lambda x: np.where(np.isnan(x), 0.0, 1.0).astype(np.float32)
+    ) > 0.99
     # Remove low frequencies so exposure/vignette drift doesn't dominate.
     a = a - cv2.GaussianBlur(a, (0, 0), 8)
     b = b - cv2.GaussianBlur(b, (0, 0), 8)

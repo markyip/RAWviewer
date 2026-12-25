@@ -62,6 +62,8 @@ scripts\Launch\windows\build_windows.bat
 # or: pixi install && pixi run python build.py --profile full
 ```
 
+Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run start` (running from source works without the Rust hybrid core, only slower; `build.py` requires an up-to-date one), or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
+
 ### macOS version support
 
 | Your Mac | Official `.zip` | Build from source |
@@ -69,7 +71,7 @@ scripts\Launch\windows\build_windows.bat
 | macOS 15 Sequoia or newer | ✅ | Pixi or `build_macos.sh` |
 | macOS 14 Sonoma or older | ❌ (use RAWviewer 3.1) | ❌ |
 
-RAWviewer 3.2 requires **macOS 15+** (`MACOS_MIN_VERSION` in `build.py`,
+RAWviewer 4.0 requires **macOS 15+** (`MACOS_MIN_VERSION` in `build.py`,
 `RAWVIEWER_MACOS_MIN` in the LibRaw build, `macos = "15.0"` in `pixi.toml`).
 The build checks every bundled library against that minimum and swaps or
 fails on anything built for a newer macOS: Homebrew libraries are built for
@@ -134,6 +136,7 @@ Semantic batch/chunk size for AI indexing is **auto-tuned separately** on first 
 | `RAWVIEWER_GPU_VIEW=1` | GPU single-image viewport (OpenGL zoom/pan; on by default in release builds) |
 | `RAWVIEWER_GPU_VIEW=0` | Force legacy scroll-area single-image view |
 | `RAWVIEWER_GPU_VIEW_NO_GL=1` / `0` | Raster / OpenGL viewport for the single-image view. Default: raster on macOS (an OpenGL widget slows gallery scrolling for the whole window), OpenGL elsewhere |
+| `RAWVIEWER_PERF_V2=1` | Use the newer search and index defaults without clearing a cache made before v3 |
 | `RAWVIEWER_FAST_RAW_DECODE=1` | **Default.** Shared unpack for half/full Fast RAW; `0` falls back toward rawpy |
 | `RAWVIEWER_FAST_DEMOSAIC=1` | **Default.** Rust demosaicing for Adjust and export (`.arw`, `.cr3`, `.nef`, `.dng`, full-size X-Trans `.raf`); `0` uses LibRaw |
 | `RAWVIEWER_SENSOR_DECODE=1` | **Default.** Our own reader for Sony ARW, Nikon NEF (not HE) and lossless-JPEG DNG sensor data; `0` uses LibRaw |
@@ -172,13 +175,33 @@ Full list and dev defaults: [`scripts/Launch/README.md`](../scripts/Launch/READM
 
 The optional multilingual model (SigLIP 2, ~470 MB) is chosen in **Settings → AI & Models**. The lite profile has no AI search.
 
+## AI models and GPU use
+
+All AI models run locally through ONNX Runtime (Core ML on macOS, DirectML or CPU on Windows) or Apple Vision on macOS. PyTorch is not needed.
+
+| Module | What it does | Backend |
+|---|---|---|
+| **AI Masks** | Subject, Sky, Depth (`DA3-SMALL`), Interactive Click (`SAM 2.1`) | Apple Vision (0 MB Subject on macOS) + on-demand ONNX |
+| **AI Export Enhance** | SCUNet AI noise reduction + Real-ESRGAN 2× upscale (with 0–100% strength slider) | On-demand ONNX (~100 MB+, removable) |
+
+With an NVIDIA card, the Windows installer can add `cupy-cuda12x` and the NVIDIA files it needs (about 350 MB, no CUDA toolkit required) for GPU demosaic. This option is unticked because a modern processor is often as fast; it can help on a PC with a slower one. Without it, RAWviewer uses CPU Fast RAW. AI features use ONNX DirectML on Windows, falling back to the CPU, and Core ML search on macOS. On NVIDIA PCs, setup can also add **CUDA for AI features** (unticked, about 2.2 GB, or 0.4 GB when the CUDA 12 toolkit and cuDNN 9 already on the PC work with it): much faster AI masks and AI denoise, slower AI upscale. If CUDA cannot start, RAWviewer warns you and uses DirectML.
+
 ## UI languages
 
 Runtime UI language is `src/i18n.py`. Switch live from **File → Language** (`English`, `繁體中文`, `日本語`, or System Default). Catalog notes: [`i18n/README.md`](../i18n/README.md).
 
 ## Upcoming / remaining work
 
-Not-done / later trains: README [Looking ahead](../README.md#looking-ahead). Current shipping notes: [RELEASE_NOTES.md](../RELEASE_NOTES.md) and [`testplan/TEST_PLAN_3.2.md`](../testplan/TEST_PLAN_3.2.md).
+Current shipping notes: [RELEASE_NOTES.md](../RELEASE_NOTES.md) and [`testplan/TEST_PLAN_3.2.md`](../testplan/TEST_PLAN_3.2.md).
+
+| Rank | Item | Feasibility | Effort | Notes |
+|------|------|-------------|--------|-------|
+| 1 | **Generative editing via a local server** | **High** | S | **Shelved** in-app. Backend parked on `generative-editing`. Revival is a local OpenAI-compatible `/v1/images/edits` server, not an embedded 6–7 GB model |
+| 2 | **DNG export of edited photos** | **Medium** | L | AI Denoise, Noise Reduction Stack, HDR and focus stacks already save a linear DNG; other edits export as JPEG, WebP or TIFF |
+| 3 | **Windows HDR display path** | **Medium** | L | macOS EDR was removed for Fast RAW speed; Windows stays SDR tone-map |
+| 4 | **Restore macOS EDR alongside Fast RAW** | **Low–Medium** | L | Previously fought the fast load pipeline |
+| 5 | **VLM-assisted Auto** | **Low–Medium** | L | Product Auto is WB + Light + straighten only — no pixel/VLM look. A vision-model Auto is out of scope |
+| 6 | **Google Drive browse / edit / XMP sync** | **Medium** | L | Local cache sync + OAuth; not started |
 
 ## Architecture (brief)
 

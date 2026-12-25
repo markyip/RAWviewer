@@ -79,7 +79,7 @@ Cursor reads this from `.cursor/mcp.json` in a project, or from its settings. Cl
 
 The server speaks one JSON message per line on stdin and stdout, as the
 [MCP specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) says. Clients that send
-`Content-Length` headers, as RAWviewer 3.2 expected, still get them back. Everything else the program prints goes to
+`Content-Length` headers, as test builds of 4.0 expected, still get them back. Everything else the program prints goes to
 stderr.
 
 ## Tools (v1)

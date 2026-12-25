@@ -533,7 +533,7 @@ env-var force-on path).
 | Midpoint | `PostCropVignetteMidpoint` | 0 … 100 (default 50) | Corner-normalized radius: lower = larger falloff (toward center); higher = packed at corners |
 | Dehaze | `Dehaze` | −100 … +100 | Whole-frame; display-linear |
 | Dodge/Burn Effect Strength | `DodgeBurnStrength` | 0.50 … 3.00 stops | Stops at full mask; Brush Flow is paint-only; alone without a mask is still “default” for Reset |
-| Dodge/Burn mask | `rv:DodgeBurnMask` (pre-3.2: `crs:`) | base64 PNG | Custom element |
+| Dodge/Burn mask | `rv:DodgeBurnMask` (pre-4.0: `crs:`) | base64 PNG | Custom element |
 
 Vignette/dehaze always run on the **full preview frame** (banded display must not re-center the radial map per row band).
 
@@ -647,6 +647,7 @@ Double-click / Space while Adjust is open **do not** queue
 | JPEG (baked) | 8-bit sRGB, Q=92 | Sharing |
 | WebP (baked) | 8-bit sRGB, Q=88 | Sharing |
 | Linear DNG (AI Denoise menu, RAW only) | Denoised, unedited, scene-linear (`linear_dng.py`) | Editing on in another RAW editor |
+| Linear DNG (HDR, focus and noise stacks of RAW photos) | Merged, scene-linear, 16-bit float with a JPEG preview; HDR uses `merge_hdr_linear`, not exposure fusion | Editing on in Adjust or another RAW editor |
 
 **No baked-edit DNG.** An RGB picture in a DNG container was tried and removed in July 2026: other apps
 could not open it.

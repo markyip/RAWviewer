@@ -22,15 +22,27 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 import main as M  # noqa: E402
 
 M.np = np  # bound lazily at app startup in main.py
 app = QApplication.instance() or QApplication(sys.argv)
 dialogs = []
-QMessageBox.warning = staticmethod(lambda *a, **k: dialogs.append(("warning", a[2] if len(a) > 2 else "")))
-QMessageBox.information = staticmethod(lambda *a, **k: dialogs.append(("info", a[2] if len(a) > 2 else "")))
+
+
+class _Dialog:
+    """Stands in for the app's own pop-up: records (heading, text), shows nothing."""
+
+    def __init__(self, parent=None, title="", message="", informative_text=""):
+        kind = "info" if message.startswith("Created ") else "warning"
+        dialogs.append((kind, f"{message}\n{informative_text}"))
+
+    def exec(self):
+        return 1
+
+
+M.CustomWarningDialog = _Dialog
 
 
 class _Bar:
@@ -43,6 +55,7 @@ class _Bar:
 
 class Win(QWidget):
     _start_hdr_panorama_worker = M.RAWImageViewer._start_hdr_panorama_worker
+    _free_memory_for_merge = M.RAWImageViewer._free_memory_for_merge
     _on_stitch_progress = M.RAWImageViewer._on_stitch_progress
     _on_stitch_finished = M.RAWImageViewer._on_stitch_finished
 
@@ -96,6 +109,25 @@ try:
     assert not [d for d in dialogs if d[0] == "warning"], dialogs
     print(f"  OK   noise stack saved {os.path.basename(w.registered[0])}; noise {noise_in:.1f} -> {noise_out:.1f}")
     os.remove(w.registered[0])
+
+    # 1b. the same kind of merge saved as a JPEG: small, 8-bit, same picture
+    files = {}
+    for fmt in ("tiff", "jpeg"):
+        w = Win()
+        w._start_hdr_panorama_worker("hdr", paths, True, {}, False, output_format=fmt)
+        assert wait(lambda: not w._stitch_in_progress) and w.registered, (fmt, dialogs)
+        files[fmt] = w.registered[0]
+    assert files["tiff"].endswith(".tif") and files["jpeg"].endswith(".jpg"), files
+    a = cv2.imread(files["tiff"], cv2.IMREAD_UNCHANGED)
+    a = a.astype(np.float32) / (257.0 if a.dtype == np.uint16 else 1.0)
+    b = cv2.imread(files["jpeg"], cv2.IMREAD_UNCHANGED)
+    assert b.dtype == np.uint8 and a.shape == b.shape
+    assert float(np.abs(a - b).mean()) < 2.0, float(np.abs(a - b).mean())
+    assert os.path.getsize(files["jpeg"]) < os.path.getsize(files["tiff"])
+    assert not glob.glob(os.path.join(tmp, "*.partial.*"))
+    for f in files.values():
+        os.remove(f)
+    print("  OK   HDR merge saved as JPEG matches the TIFF")
 
     # 2. cancel: press Cancel as soon as the dialog exists
     dialogs.clear()

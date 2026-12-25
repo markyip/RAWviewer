@@ -71,6 +71,14 @@ def main() -> int:
     out = neutralize_browse_highlights(src)
     check("midtone frame is unchanged", np.array_equal(out, src))
 
+    for size, color in ((300, (214, 160, 50)), (1800, (105, 180, 205))):
+        card = _flat((40, 38, 48), size)
+        card[size // 4:size // 2, size // 4:size // 2] = color
+        check(
+            f"no outline around a bright coloured patch ({size} px)",
+            np.array_equal(neutralize_browse_highlights(card), card),
+        )
+
     linear = np.full((8, 8, 3), 40000, dtype=np.uint16)
     check(
         "16-bit edit buffers are left alone",

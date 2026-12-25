@@ -1,4 +1,4 @@
-# RAW colour rendering audit: viewer vs Adjust (v3.2.0, Dec 2026)
+# RAW colour rendering audit: viewer vs Adjust (v4.0.0, Dec 2026)
 
 Tool: `scripts/test/raw_color_render_audit.py`. Regression test:
 `testplan/auto/t_raw_color_before_after.py`, which uses one file per camera

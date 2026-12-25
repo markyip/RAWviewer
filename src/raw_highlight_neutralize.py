@@ -81,6 +81,13 @@ def neutralize_browse_highlights(
             clip_full.astype(np.uint8), (sw, sh), interpolation=cv2.INTER_NEAREST
         ).astype(bool)
     )
+    # A sparkle has a clipped channel in it. Without one it is only a bright
+    # edge, and whitening that draws an outline around coloured things.
+    reach = 2 * scale + 1
+    clipped = cv2.dilate((mx >= 245).astype(np.uint8), np.ones((reach, reach), np.uint8))
+    if scale > 1:
+        clipped = cv2.resize(clipped, (sw, sh), interpolation=cv2.INTER_NEAREST)
+    sparkle &= clipped.astype(bool)
     weight_s = np.where(
         sparkle | clip_small,
         np.clip((mx_s.astype(np.float32) - 145.0) / 50.0, 0.0, 1.0),
