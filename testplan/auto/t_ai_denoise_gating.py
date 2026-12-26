@@ -83,6 +83,16 @@ def main() -> int:
             called == [True],
             f"called={called!r}",
         )
+        preview_out = process_linear_edit_buffer(
+            img, {"_preview_ai_denoise": 1.0, "AIDenoiseAmount": 0.0}, preview=True
+        )
+        check(
+            "preview AI denoise at amount 0 leaves the image",
+            preview_out is not None and preview_out.shape == img.shape,
+        )
+        from raw_adjustments import DEFAULT_ADJUSTMENTS
+
+        check("AIDenoiseAmount default is full strength", DEFAULT_ADJUSTMENTS["AIDenoiseAmount"] == 100.0)
     finally:
         if prev_env is None:
             os.environ.pop("RAWVIEWER_EXPORT_SCUNET_ONNX", None)

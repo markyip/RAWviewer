@@ -610,6 +610,16 @@ def _is_primary_process() -> bool:
 _VERBOSE_CONSOLE = _env_true("RAWVIEWER_VERBOSE_CONSOLE", default=False)
 
 
+def _print_replacing_unencodable(stream, args, kwargs) -> None:
+    """Retry a console print after substituting characters the encoding cannot hold."""
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    replaced = tuple(
+        a.encode(encoding, "replace").decode(encoding) if isinstance(a, str) else a
+        for a in args
+    )
+    print(*replaced, **kwargs)
+
+
 def safe_print(*args, **kwargs):
     """Safely print to stdout, handling None case in windowed builds"""
     force = bool(kwargs.pop("force", False))
@@ -620,6 +630,11 @@ def safe_print(*args, **kwargs):
             print(*args, **kwargs)
         except (OSError, AttributeError):
             pass  # stdout may not be available
+        except UnicodeEncodeError:
+            try:
+                _print_replacing_unencodable(sys.stdout, args, kwargs)
+            except (OSError, AttributeError, UnicodeEncodeError):
+                pass
 
 def safe_print_err(*args, **kwargs):
     """Safely print to stderr, handling None case in windowed builds"""
@@ -629,6 +644,13 @@ def safe_print_err(*args, **kwargs):
             print(*args, file=sys.stderr, **kwargs)
         except (OSError, AttributeError):
             pass  # stderr may not be available
+        except UnicodeEncodeError:
+            try:
+                err_kwargs = dict(kwargs)
+                err_kwargs["file"] = sys.stderr
+                _print_replacing_unencodable(sys.stderr, args, err_kwargs)
+            except (OSError, AttributeError, UnicodeEncodeError):
+                pass
 
 
 def _norm_path(p: object) -> str:
@@ -3273,6 +3295,7 @@ class _AdjustExportWorker(QRunnable):
         use_ai_denoise: bool = False,
         use_ai_upscale: bool = False,
         ai_upscale_strength: Optional[float] = None,
+        ai_denoise_amount: Optional[float] = None,
         strip_gps: bool = True,
         watermark_text: str = "",
         watermark_signature: str = "",
@@ -3297,6 +3320,11 @@ class _AdjustExportWorker(QRunnable):
         self.ai_upscale_strength = (
             max(0.0, min(1.0, float(ai_upscale_strength)))
             if ai_upscale_strength is not None
+            else None
+        )
+        self.ai_denoise_amount = (
+            max(0.0, min(100.0, float(ai_denoise_amount)))
+            if ai_denoise_amount is not None
             else None
         )
         self.strip_gps = bool(strip_gps)
@@ -3360,6 +3388,8 @@ class _AdjustExportWorker(QRunnable):
                     pass
                 self.adj = loaded
             self.adj = _serialize_live_masks_in_adj(self.adj)
+            if self.ai_denoise_amount is not None:
+                self.adj["AIDenoiseAmount"] = float(self.ai_denoise_amount)
 
             # Best-effort: keep the source file's sidecar in sync with what's
             # being baked/copied. This must NOT block the export itself -- the
@@ -3382,7 +3412,41 @@ class _AdjustExportWorker(QRunnable):
                     xmp_path if xmp_path and os.path.isfile(xmp_path) else None
                 )
 
+            from export_options import can_copy_unadjusted_export, copy_unadjusted_export
             from raw_edit_pipeline import ExportCancelled
+
+            if can_copy_unadjusted_export(
+                self.file_path,
+                self.export_format,
+                self.adj,
+                use_ai_denoise=self.use_ai_denoise,
+                use_ai_upscale=self.use_ai_upscale,
+                watermark_text=self.watermark_text,
+                watermark_signature=self.watermark_signature,
+                rotate_degrees=self.rotate_degrees,
+                size_options=self.size_options,
+                copy_metadata=self.copy_metadata,
+            ):
+                emit_progress = None
+                try:
+                    self.signals.progress.emit(self.file_path, 40, "Copying…")
+                except Exception:
+                    pass
+                copy_unadjusted_export(
+                    self.file_path, part, strip_gps=self.strip_gps
+                )
+                if self.cancel_event.is_set():
+                    raise ExportCancelled()
+                _replace_with_retry(part, target)
+                try:
+                    self.signals.progress.emit(self.file_path, 100, "Done")
+                except Exception:
+                    pass
+                logger.info("[EXPORT] Copied source without re-encoding: %s", self.output_path)
+                self.signals.finished.emit(
+                    self.file_path, self.output_path, self.export_format, None, xmp_warning
+                )
+                return
 
             def emit_progress(percent: int, stage: str) -> None:
                 try:
@@ -3529,13 +3593,20 @@ class _AdjustExportWorker(QRunnable):
                 # range and back, so the DNG keeps its headroom.
                 k = float(2 ** headroom_stops(lin))
                 emit_progress(40, "Denoising (AI)…")
+                src = lin / k
                 den = SCUNetONNX(scunet_model_path()).process(
-                    lin / k,
+                    src,
                     cancel_check=self.cancel_event.is_set,
                     progress_callback=lambda f: emit_progress(40 + int(max(0.0, min(1.0, f)) * 50), "Denoising (AI)…"),
                     downscale=1 if os.environ.get("RAWVIEWER_AI_DENOISE_FULLRES", "0") == "1" else 2,
                     detail_gain=float((self.adj or {}).get("DenoiseDetail", 50.0)) / 100.0,
                 )
+                amount = max(
+                    0.0,
+                    min(1.0, float((self.adj or {}).get("AIDenoiseAmount", 100.0) or 0.0) / 100.0),
+                )
+                if amount < 1.0 - 1e-4:
+                    den = src * (1.0 - amount) + den * amount
                 if self.cancel_event.is_set():
                     raise ExportCancelled()
                 emit_progress(92, "Writing linear DNG…")
@@ -16341,7 +16412,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from folder_scan import is_inside
 
         folder = getattr(self, "current_folder", None) or ""
-        return is_inside(folder, path, subfolders=self._includes_subfolders())
+        return is_inside(
+            folder,
+            path,
+            subfolders=self._includes_subfolders(),
+            one_level=bool(getattr(self, "_browse_one_level", False)),
+        )
 
     def _set_include_subfolders(self, on: bool) -> None:
         from folder_scan import SUBFOLDERS_KEY
@@ -16370,8 +16446,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         settings = self.get_settings()
         subfolders = self._includes_subfolders()
+        one_level = (not subfolders) and bool(getattr(self, "_browse_one_level", False))
         found: Dict[str, set] = {}
-        if subfolders:
+        if subfolders or one_level:
             settings.beginGroup(group)
             names = [f"{group}/{k}" for k in settings.allKeys()]
             settings.endGroup()
@@ -16389,7 +16466,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 continue
             keys = {_norm_path(str(p)) for p in data if p}
             for sub, members in by_folder(keys).items():
-                if not subfolders or is_inside(folder, members[0], subfolders=True):
+                if subfolders:
+                    if is_inside(folder, members[0], subfolders=True):
+                        found.setdefault(sub, set()).update(members)
+                elif one_level:
+                    if is_inside(folder, members[0], subfolders=False, one_level=True):
+                        found.setdefault(sub, set()).update(members)
+                else:
                     found.setdefault(sub, set()).update(members)
         return found
 
@@ -16405,7 +16488,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from folder_scan import by_folder
 
         lists = {_norm_path(folder): list(keys)}
-        if self._includes_subfolders():
+        if self._includes_subfolders() or getattr(self, "_browse_one_level", False):
             lists = {**dict.fromkeys(self._stored_photo_lists(group, folder), ()), **by_folder(keys)}
         for sub, members in lists.items():
             name = self._photo_list_key(group, sub)
@@ -33792,6 +33875,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             use_ai_denoise=use_ai_denoise,
             use_ai_upscale=use_ai_upscale,
             ai_upscale_strength=(float(_q_up_pct) / 100.0 if _q_up_pct is not None else None),
+            ai_denoise_amount=opts.get("ai_denoise_amount"),
             strip_gps=bool(opts.get("strip_gps", True)),
             **self._export_watermark_kwargs(opts),
             copy_metadata=bool(opts.get("copy_metadata", True)),
@@ -34785,6 +34869,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         menu.addSeparator()
 
         self._populate_share_open_actions(menu, paths)
+
+        copy_label = _msg("Copy path" if n == 1 else "Copy file paths")
+        # The share block already offers "Copy file paths" for a multi-select
+        # on non-macOS; do not add the same item twice.
+        if copy_label not in {act.text() for act in menu.actions()}:
+            copy_path_act = QAction(copy_label, self)
+            copy_path_act.triggered.connect(
+                lambda _checked=False, ps=list(paths): (
+                    self._copy_paths_to_clipboard(ps),
+                    self.status_bar.showMessage(
+                        "Path copied to clipboard" if n == 1 else "Paths copied to clipboard",
+                        2500,
+                    ),
+                )
+            )
+            menu.addAction(copy_path_act)
 
         menu.addSeparator()
         rate_menu = QMenu(_msg("Rate"), menu)
@@ -46145,13 +46245,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _scan_folder_image_paths(self, folder_path: str):
         """Yield absolute paths and file stats for supported images."""
-        from folder_scan import photo_files
+        from folder_scan import photo_files_for_browse
 
         extensions = set(self.get_supported_extensions())
         seen_paths = set()
-        for full_path, stat_info in photo_files(
+        found, used_fallback = photo_files_for_browse(
             folder_path, extensions, subfolders=self._includes_subfolders()
-        ):
+        )
+        self._browse_one_level = bool(used_fallback)
+        for full_path, stat_info in found:
             ap = os.path.abspath(full_path)
             if ap in seen_paths:
                 continue

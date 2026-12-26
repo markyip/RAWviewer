@@ -1,7 +1,7 @@
 import os
 from PyQt6.QtWidgets import QLabel, QApplication, QSlider, QStatusBar
-from PyQt6.QtCore import pyqtSignal, Qt, QObject, QPoint, QUrl, QMimeData, QPointF
-from PyQt6.QtGui import QPixmap, QDrag, QPainter, QColor, QPolygonF
+from PyQt6.QtCore import pyqtSignal, Qt, QObject, QPoint, QUrl, QMimeData, QPointF, QRect, QRectF
+from PyQt6.QtGui import QPixmap, QDrag, QPainter, QColor, QPolygonF, QPen
 
 import theme
 from i18n import translate_message
@@ -32,9 +32,8 @@ class ThumbnailLabel(QLabel):
     clicked = pyqtSignal(str, object)  # file_path, QMouseEvent
 
     _STYLE_DEFAULT = "ThumbnailLabel { background: transparent; }"
-    _STYLE_SELECTED = (
-        f"ThumbnailLabel {{ background: transparent; border: 3px solid {theme.EMBER}; }}"
-    )
+    _COPY_MARGIN = 6
+    _COPY_SIZE = 20
 
     def __init__(self, parent=None, pixmap=None):
         super().__init__(parent)
@@ -45,6 +44,11 @@ class ThumbnailLabel(QLabel):
         self._gallery_color_label = ""
         self._burst_stack_count = 0
         self._raw_jpeg_paired = False
+        self._tile_hovered = False
+        self._copy_hover = False
+        self._press_on_copy_path = False
+        self._copy_icon_pixmap = None
+        self._copy_icon_size = 0
         self.file_path = None
         self._drag_start_pos = None
         self._drag_started = False
@@ -53,6 +57,7 @@ class ThumbnailLabel(QLabel):
         self.setScaledContents(True)   # Enable scaling for smooth thumbnail transitions during zoom
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setStyleSheet(self._STYLE_DEFAULT)
+        self.setMouseTracking(True)
 
         if pixmap:
             self.set_original_pixmap(pixmap)
@@ -66,6 +71,11 @@ class ThumbnailLabel(QLabel):
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        try:
+            pos = event.position().toPoint()
+            self._set_copy_hover(self.hits_copy_path_button(pos) and self._tile_hovered)
+        except Exception:
+            pass
         if not (event.buttons() & Qt.MouseButton.LeftButton) or not self.file_path:
             super().mouseMoveEvent(event)
             return
@@ -138,17 +148,107 @@ class ThumbnailLabel(QLabel):
 
     def set_gallery_selected(self, selected: bool) -> None:
         selected = bool(selected)
-        # setStyleSheet forces a full style re-polish/repaint -- one of the
-        # more expensive Qt calls. refresh_gallery_selection_visuals() used
-        # to call this unconditionally on every visible tile per click, so
-        # a single shift/ctrl-click on a dense gallery view repainted tiles
-        # whose selection state hadn't even changed. Skip the no-op case.
+        # Painted overlay instead of setStyleSheet: a style re-polish per tile
+        # was one of the most expensive calls on the selection path.
         if selected == self._gallery_selected:
             return
         self._gallery_selected = selected
-        self.setStyleSheet(
-            self._STYLE_SELECTED if self._gallery_selected else self._STYLE_DEFAULT
+        self.update()
+
+    def copy_path_rect(self) -> QRect:
+        """Bottom-right circle where the copy-path button is drawn / clicked."""
+        s = self._COPY_SIZE
+        return QRect(
+            self.width() - s - self._COPY_MARGIN,
+            self.height() - s - self._COPY_MARGIN,
+            s,
+            s,
         )
+
+    def hits_copy_path_button(self, pos) -> bool:
+        """True when *pos* (local QPoint) is over the copy-path button."""
+        if not (self.file_path and self._thumb_pixels_ready() and self._tile_hovered):
+            return False
+        rect = self.copy_path_rect()
+        cx = rect.center()
+        dx = pos.x() - cx.x()
+        dy = pos.y() - cx.y()
+        radius = rect.width() / 2 + 4
+        return dx * dx + dy * dy <= radius * radius
+
+    def _set_tile_hovered(self, hovered: bool) -> None:
+        hovered = bool(hovered)
+        if hovered != self._tile_hovered:
+            self._tile_hovered = hovered
+            self.update()
+            self._position_blink_badge()
+
+    def _set_copy_hover(self, hovered: bool) -> None:
+        hovered = bool(hovered)
+        if hovered != self._copy_hover:
+            self._copy_hover = hovered
+            self.update()
+
+    def _copy_icon(self, size: int) -> QPixmap:
+        """Cached copy glyph drawn as two rounded rectangles."""
+        size = max(1, int(size))
+        if self._copy_icon_pixmap is not None and self._copy_icon_size == size:
+            return self._copy_icon_pixmap
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(QColor(theme.INK), max(1.2, size * 0.09)))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        inset = size * 0.18
+        radius = size * 0.14
+        side = size - 2 * inset - size * 0.16
+        painter.drawRoundedRect(QRectF(inset, inset, side, side), radius, radius)
+        painter.drawRoundedRect(
+            QRectF(inset + size * 0.16, inset + size * 0.16, side, side),
+            radius,
+            radius,
+        )
+        painter.end()
+        self._copy_icon_pixmap = pm
+        self._copy_icon_size = size
+        return pm
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self._gallery_selected:
+            painter.setPen(QPen(QColor(theme.EMBER), 3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
+        if self.file_path and self._thumb_pixels_ready() and self._tile_hovered:
+            copy_rect = self.copy_path_rect()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 150 if self._copy_hover else 110))
+            painter.drawEllipse(copy_rect)
+            icon_size = max(10, int(self._COPY_SIZE * 0.62))
+            painter.drawPixmap(
+                copy_rect.center().x() - icon_size // 2,
+                copy_rect.center().y() - icon_size // 2,
+                icon_size,
+                icon_size,
+                self._copy_icon(icon_size),
+            )
+
+    def enterEvent(self, event):
+        try:
+            pos = event.position().toPoint()
+            self._set_tile_hovered(True)
+            self._set_copy_hover(self.hits_copy_path_button(pos))
+        except Exception:
+            self._set_tile_hovered(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._set_copy_hover(False)
+        self._set_tile_hovered(False)
+        super().leaveEvent(event)
 
     def set_gallery_edited(self, edited: bool) -> None:
         val = bool(edited)
@@ -432,9 +532,12 @@ class ThumbnailLabel(QLabel):
         if badge is None or not badge.isVisible():
             return
         margin = 4
+        y = max(0, self.height() - badge.height() - margin)
+        if self._tile_hovered and self.file_path and self._thumb_pixels_ready():
+            y = max(0, self.copy_path_rect().y() - badge.height() - 2)
         badge.move(
             max(0, self.width() - badge.width() - margin),
-            max(0, self.height() - badge.height() - margin),
+            y,
         )
         # On a narrow tile the stars and color label reach this corner: sit above them.
         for name in ("_rating_badge", "_color_label_badge"):

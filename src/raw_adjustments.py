@@ -129,6 +129,9 @@ DEFAULT_ADJUSTMENTS: Dict[str, float] = {
     # 100 = maximum original fine detail. Drives the half-res AI denoise
     # edge-weighted high-frequency restore gain in onnx_scunet.process().
     "DenoiseDetail": 50.0,
+    # AI denoise amount: 0 = original untouched, 100 = full model output.
+    # Blends the model result with the input, like Lightroom's Denoise Amount.
+    "AIDenoiseAmount": 100.0,
     "ParametricShadows": 0.0,
     "ParametricDarks": 0.0,
     "ParametricLights": 0.0,
@@ -429,6 +432,15 @@ SLIDER_SPECS: tuple[SliderSpec, ...] = (
     _slider_linear("Clarity2012", "Clarity", -100, 100, 0.0),
     _slider_linear("Defringe", "Defringe", 0, 100, 0.0),
     _slider_linear("LuminanceNoiseReduction", "Luma NR", 0, 100, 0.0, fmt=lambda x: f"{x:.0f}"),
+    _slider_linear(
+        "AIDenoiseAmount",
+        "AI Amount",
+        0,
+        100,
+        100.0,
+        fmt=lambda x: f"{x:.0f}",
+        tooltip="Blend of the AI denoise result with the original (0 = original, 100 = full denoise).",
+    ),
     _slider_linear("DenoiseDetail", "AI Detail", 0, 100, 50.0, fmt=lambda x: f"{x:.0f}"),
     # Transform (raw_transform.py). Straighten in 0.1-degree steps; keystone
     # sliders mirror Lightroom's slider-based Transform panel; crop insets as
@@ -2012,9 +2024,9 @@ def is_default_adjustments(adj: Dict[str, float] | None) -> bool:
         # an otherwise-empty sidecar after Reset.
         if key == "DodgeBurnStrength":
             continue
-        # Export-only AI-denoise knob: changes nothing in the pixel pipeline,
-        # so it must not mark the image as edited on its own.
-        if key == "DenoiseDetail":
+        # AI-denoise knobs: they must not mark the image as edited on their
+        # own (gallery badge / skip-reencode), matching DenoiseDetail.
+        if key in {"DenoiseDetail", "AIDenoiseAmount"}:
             continue
         try:
             av = float(adj.get(key, default) if adj.get(key, default) is not None else default)
@@ -2030,29 +2042,26 @@ def is_default_adjustments(adj: Dict[str, float] | None) -> bool:
 
 
 def is_default_adjustments_for_sidecar(adj: Dict[str, float] | None) -> bool:
-    """Like is_default_adjustments, but does NOT ignore DenoiseDetail.
+    """Like is_default_adjustments, but does NOT ignore AI denoise knobs.
 
-    is_default_adjustments() deliberately skips DenoiseDetail (it's an
-    export-only knob invisible to the always-shown preview, so it
-    shouldn't mark a file "edited" for the gallery badge or skip the
-    pixel-pipeline shortcut in raw_edit_pipeline/unified_image_processor).
-    But write_xmp_adjustments reused that SAME check to decide whether to
-    write or clear the sidecar -- so a DenoiseDetail-only change (every
-    other slider left at default) was treated as "no edit" and the value
-    was silently dropped on save, reverting to 50 on next load. Callers
-    that decide whether to persist/keep the sidecar (or report an "edits
-    cleared" status) must use this variant instead.
+    is_default_adjustments() deliberately skips DenoiseDetail and
+    AIDenoiseAmount so they do not mark a file "edited" for the gallery
+    badge. write_xmp_adjustments must still persist a change to either
+    knob, or the value would be dropped on save.
     """
     if not is_default_adjustments(adj):
         return False
     if not adj:
         return True
-    default_detail = DEFAULT_ADJUSTMENTS["DenoiseDetail"]
-    try:
-        detail = float(adj.get("DenoiseDetail", default_detail))
-    except (TypeError, ValueError):
-        return False
-    return abs(detail - default_detail) <= 1e-4
+    for key in ("DenoiseDetail", "AIDenoiseAmount"):
+        default = DEFAULT_ADJUSTMENTS[key]
+        try:
+            value = float(adj.get(key, default))
+        except (TypeError, ValueError):
+            return False
+        if abs(value - default) > 1e-4:
+            return False
+    return True
 
 
 def adjustments_equal(a: Dict[str, float], b: Dict[str, float]) -> bool:
@@ -2262,6 +2271,7 @@ _RV_ONLY_LOCALS = frozenset(POINT_DEFAULTS) | frozenset(NEGATIVE_DEFAULTS) | fro
         "CreativeLUTAmount",
         "CreativeLUTName",
         "CreativeLUTWorkingSpace",
+        "AIDenoiseAmount",
         "DenoiseDetail",
         "DenoiseMethod",
         "Distortion",

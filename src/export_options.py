@@ -619,6 +619,7 @@ def load_export_prefs(settings) -> dict[str, Any]:
         "queue_format": _s("queue_format", "jpeg"),
         "queue_ai_denoise": _b("queue_ai_denoise", False),
         "queue_ai_upscale": _b("queue_ai_upscale", False),
+        "ai_denoise_amount": _i("ai_denoise_amount", 100, 0, 100),
         "ai_upscale_strength": _i("ai_upscale_strength", 100, 0, 100),
         "resize_mode": _one_of("resize_mode", RESIZE_MODES, ""),
         "resize_edge": _i("resize_edge", 2048, 16, MAX_EXPORT_EDGE),
@@ -669,3 +670,96 @@ def save_export_prefs(settings, prefs: dict[str, Any]) -> None:
     p = EXPORT_SETTINGS_PREFIX
     for key, value in prefs.items():
         settings.setValue(p + key, value)
+
+
+_EXPORT_FORMAT_EXTS = {
+    "jpeg": {".jpg", ".jpeg"},
+    "jpg": {".jpg", ".jpeg"},
+    "webp": {".webp"},
+    "tiff16": {".tif", ".tiff"},
+    "tiff": {".tif", ".tiff"},
+    "tif": {".tif", ".tiff"},
+}
+
+
+def source_matches_export_format(source_path: str, export_format: str) -> bool:
+    ext = os.path.splitext(source_path or "")[1].lower()
+    return ext in _EXPORT_FORMAT_EXTS.get((export_format or "").strip().lower(), set())
+
+
+def can_copy_unadjusted_export(
+    source_path: str,
+    export_format: str,
+    adj: dict | None,
+    *,
+    use_ai_denoise: bool = False,
+    use_ai_upscale: bool = False,
+    watermark_text: str = "",
+    watermark_signature: str = "",
+    rotate_degrees: int = 0,
+    size_options: dict | None = None,
+    copy_metadata: bool = True,
+) -> bool:
+    """True when export can copy the source instead of decoding and re-encoding."""
+    if not source_path or not os.path.isfile(source_path):
+        return False
+    if not source_matches_export_format(source_path, export_format):
+        return False
+    if use_ai_denoise or use_ai_upscale:
+        return False
+    if str(watermark_text or "").strip() or str(watermark_signature or "").strip():
+        return False
+    if int(rotate_degrees or 0) % 360:
+        return False
+    if not copy_metadata:
+        return False
+    opts = dict(size_options or {})
+    if opts.get("resize"):
+        return False
+    if int(opts.get("ppi") or 0):
+        return False
+    if int(opts.get("max_bytes") or 0):
+        return False
+    try:
+        from raw_adjustments import is_default_adjustments
+
+        if not is_default_adjustments(adj):
+            return False
+    except Exception:
+        return False
+    return True
+
+
+def copy_unadjusted_export(
+    source_path: str,
+    output_path: str,
+    *,
+    strip_gps: bool = True,
+) -> None:
+    """Copy ``source_path`` to ``output_path`` and optionally strip GPS in place."""
+    import shutil
+
+    shutil.copy2(source_path, output_path)
+    if not strip_gps:
+        return
+    try:
+        from metadata_backend import exiv2_image, has_metadata_engine
+
+        if not has_metadata_engine():
+            return
+        with exiv2_image(output_path, write=True) as img:
+            exif = img.read_exif() or {}
+            changes = {k: None for k in exif if "GPS" in str(k)}
+            xmp = {}
+            try:
+                xmp = img.read_xmp() or {}
+            except Exception:
+                xmp = {}
+            xmp_changes = {k: None for k in xmp if "GPS" in str(k)}
+            if changes:
+                img.modify_exif(changes)
+            if xmp_changes:
+                img.modify_xmp(xmp_changes)
+    except Exception:
+        # Pixel copy already succeeded; GPS strip is best-effort.
+        pass

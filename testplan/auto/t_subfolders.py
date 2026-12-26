@@ -10,7 +10,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
 from burst_grouping import burst_groups_for_folder
-from folder_scan import SUBFOLDERS_KEY, is_inside, photo_files, subfolders_from_settings
+from folder_scan import (
+    SUBFOLDERS_KEY,
+    is_inside,
+    photo_files,
+    photo_files_for_browse,
+    subfolders_from_settings,
+)
 from raw_jpeg_pairing import pairs_for_folder
 
 FAILS = []
@@ -58,6 +64,43 @@ def test_scan(root):
     if made:
         check("a link back up is not followed", found(subfolders=True) == want, found(subfolders=True))
         os.rmdir(link) if sys.platform == "win32" else os.unlink(link)
+
+
+def test_empty_folder_fallback(root):
+    names = ["100MSDCF/a.jpg", "101MSDCF/b.CR3", "101MSDCF/deep/c.jpg",
+             "Discard/d.jpg", ".hidden/e.jpg"]
+    for n in names:
+        put(root, n)
+    found, used = photo_files_for_browse(root, {".jpg", ".cr3"})
+    rel = sorted(os.path.relpath(p, root).replace("\\", "/") for p, _s in found)
+    check("empty folder uses one-level fallback", used and rel == ["100MSDCF/a.jpg", "101MSDCF/b.CR3"], rel)
+    check("fallback is one level, not recursive", "101MSDCF/deep/c.jpg" not in rel, rel)
+    check("fallback skips Discard and hidden", "Discard/d.jpg" not in rel and ".hidden/e.jpg" not in rel, rel)
+    check(
+        "one-level is_inside keeps immediate children",
+        is_inside(root, os.path.join(root, "100MSDCF", "a.jpg"), subfolders=False, one_level=True),
+    )
+    check(
+        "one-level is_inside rejects grandchildren",
+        not is_inside(root, os.path.join(root, "101MSDCF", "deep", "c.jpg"), subfolders=False, one_level=True),
+    )
+
+    put(root, "top.jpg")
+    found, used = photo_files_for_browse(root, {".jpg", ".cr3"})
+    rel = sorted(os.path.relpath(p, root).replace("\\", "/") for p, _s in found)
+    check("a folder with its own photos does not fall back", (not used) and rel == ["top.jpg"], rel)
+
+    os.remove(os.path.join(root, "top.jpg"))
+    os.environ["RAWVIEWER_NO_SUBFOLDER_FALLBACK"] = "1"
+    try:
+        found, used = photo_files_for_browse(root, {".jpg", ".cr3"})
+        check("fallback can be turned off", (not used) and found == [], found)
+    finally:
+        os.environ.pop("RAWVIEWER_NO_SUBFOLDER_FALLBACK", None)
+
+    found, used = photo_files_for_browse(root, {".jpg", ".cr3"}, subfolders=True)
+    rel = sorted(os.path.relpath(p, root).replace("\\", "/") for p, _s in found)
+    check("Include Subfolders stays recursive and is not the fallback", (not used) and "101MSDCF/deep/c.jpg" in rel, rel)
 
 
 def test_groups(root):
@@ -136,7 +179,7 @@ def test_kept_lists(root):
 
 
 if __name__ == "__main__":
-    for t in (test_scan, test_groups, test_kept_lists):
+    for t in (test_scan, test_empty_folder_fallback, test_groups, test_kept_lists):
         with tempfile.TemporaryDirectory() as d:
             t(os.path.join(os.path.realpath(d), "photos"))
     print("FAILED:" if FAILS else "All passed.", FAILS or "")
