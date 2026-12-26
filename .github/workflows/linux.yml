@@ -33,6 +33,7 @@ jobs:
       PYTHONUNBUFFERED: "1"
       PYTHONFAULTHANDLER: "1"
       RAWVIEWER_SIDECAR_ADJUSTMENTS: "0"
+      RAWVIEWER_USE_SYSTEM_PYTHON_BUILD: "1"
     steps:
       - name: System packages
         run: |
@@ -69,11 +70,14 @@ jobs:
             echo "::endgroup::"
           done
           exit $failed
+      # Also after a failed test: one run then shows every problem.
       - name: Build
+        if: ${{ !cancelled() }}
         run: |
           pixi run python -m pip install "pyinstaller==6.22.3"
           pixi run python build.py --profile full --skip-deps
       - name: Install the package and open a photo
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p /tmp/kit /tmp/photos "$HOME"
           tar -xzf dist/RAWviewer-*-linux-x86_64.tar.gz -C /tmp/kit --strip-components=1

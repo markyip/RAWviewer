@@ -145,6 +145,11 @@ check("stray output goes to stderr", run.stdout == b"message" and b"native noise
 
 # --- opening the assistants (nothing is started) ------------------------------
 started = []
+if sys.platform.startswith("linux"):
+    import linux_desktop
+
+    # A build machine has no terminal program, and then nothing would be opened.
+    linux_desktop._TERMINALS = (("sh", ("-e",)),)
 real_run = agent._run
 agent._run = lambda cmd, **kw: started.append((list(cmd), kw)) or True
 agent.find_claude = lambda: "/opt/my tools/claude"

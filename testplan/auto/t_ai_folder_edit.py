@@ -268,6 +268,11 @@ for find in ("find_claude", "find_gemini", "find_cursor", "find_cursor_agent"):
     setattr(agent, find, lambda: "/opt/x")
 started = []
 agent._run = lambda cmd, **kw: started.append(cmd) or True
+if sys.platform.startswith("linux"):
+    import linux_desktop
+
+    # A build machine has no terminal program, and then nothing would be opened.
+    linux_desktop._TERMINALS = (("sh", ("-e",)),)
 agent.tempfile = type("T", (), {"gettempdir": staticmethod(lambda: tmp)})
 V = mainmod.RAWImageViewer
 viewer = type("Viewer", (), {})()
