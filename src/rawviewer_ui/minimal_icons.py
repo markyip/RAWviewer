@@ -443,6 +443,13 @@ def _draw_glyph(p: QPainter, name: str, color: QColor) -> None:
         p.drawLine(QPointF(3.0, 6.2), QPointF(5.8, 3.4))
         p.drawLine(QPointF(3.0, 6.2), QPointF(5.8, 9.0))
 
+    elif name in ("fold_left", "fold_right"):
+        # Double chevron: the way the panel goes
+        d = 1.0 if name == "fold_right" else -1.0
+        for x in (-3.9, 0.7):
+            p.drawLine(QPointF(8.0 + d * x, 4.6), QPointF(8.0 + d * (x + 3.2), 8.0))
+            p.drawLine(QPointF(8.0 + d * (x + 3.2), 8.0), QPointF(8.0 + d * x, 11.4))
+
     elif name == "float":
         # A card lifted off its frame
         p.drawRoundedRect(QRectF(2.2, 2.8, 11.6, 10.4), 1.6, 1.6)

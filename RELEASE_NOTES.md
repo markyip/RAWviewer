@@ -21,7 +21,9 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 **Adjust panel**
 
 - **Icon layout:** pick a tool from a column of icons and see only that tool. The panel floats over the photo (default) or sits beside it; **Settings → General → Adjust panel** also brings back the **Classic list**, which is unchanged.
-- **Folding:** click the lit icon to fold the panel to its icons, and any icon to open it. A crop or brush in progress carries on.
+- **Folding:** the arrows at the foot of the icon column fold the panel to its icons and open it again. Clicking the lit icon does the same. A crop or brush in progress carries on.
+- **Drag the panel to either side** of the photo: its icons move to that edge. This replaces the button that switched sides.
+- **Your own order:** arrange the icons in **Settings → General → Adjust tools**.
 - **Undo and redo buttons** at the foot of the icon column: up to 50 steps per photo, until you quit.
 - **Masks as previews:** each mask is a thumbnail you click to edit; a combined mask lists its parts.
 - **Brush edges:** with Edge Assist on, the brush keeps to your subject in dark areas and in grainy high-ISO photos, where it used to spill over or leave gaps. It follows the photo's Exposure too.
@@ -46,6 +48,7 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 - **Nikon and Sony RAW photos open faster still:** Nikon lossless files open in Adjust in under 0.1 s (was 0.35 to 0.6 s) and zoom in 5 times faster (M1). Compressed Sony files zoom in twice as fast.
 - **Phone DNGs, lossy Nikon and Fujifilm too:** DNGs from a Pixel phone open in Adjust in about 0.03 s (was 0.7 to 0.8 s) and zoom in 10 times faster. Lossy Nikon files open 5 times faster, and full-size processing of Fujifilm X-Trans photos is about 4 times faster (M1).
 - **Filmstrip:** the photo you have open no longer sometimes stays on "..." in the filmstrip.
+- **No more long waits for large RAW photos on Windows:** a 100 MP Fujifilm file that could take over 6 s to appear in Adjust now takes under 2 s, and other photos appear sooner too, as each is loaded and drawn once instead of twice.
 - **The next photo is ready sooner:** with Adjust open, moving to the next RAW takes 0.4 to 0.7 s instead of 1.0 to 2.9 s. This is off on computers with little memory.
 - **AI features make room for each other on the graphics card (Windows):** denoising after using an AI mask took 34 s on a 12 GB NVIDIA card and now takes 2.4 s.
 - **Exports are about a quarter to a third faster,** and the finished preview after you let go of a slider about 40% faster.

@@ -37,6 +37,30 @@ def normalize_adjust_layout(value: Any) -> str:
     return mode if mode in {k for k, _ in ADJUST_LAYOUTS} else ADJUST_LAYOUT_DEFAULT
 
 
+# The order of the icons in the Adjust panel, saved as one comma-separated text.
+ADJUST_TOOL_ORDER_SETTINGS_KEY = "adjust/tool_order"
+ADJUST_TOOL_ORDER = (
+    "light", "color", "curve", "mixer", "grade", "detail", "effects", "crop",
+    "local", "masks", "looks", "favorites",
+)
+
+
+def normalize_adjust_tool_order(value: Any) -> tuple:
+    """Every tool exactly once; one the saved order does not know follows its usual neighbour."""
+    keys = value.split(",") if isinstance(value, str) else (value or ())
+    order = []
+    for key in keys:
+        key = str(key).strip()
+        if key in ADJUST_TOOL_ORDER and key not in order:
+            order.append(key)
+    if not order:
+        return ADJUST_TOOL_ORDER
+    for i, key in enumerate(ADJUST_TOOL_ORDER):
+        if key not in order:
+            order.insert(order.index(ADJUST_TOOL_ORDER[i - 1]) + 1 if i else 0, key)
+    return tuple(order)
+
+
 # Default preference values (single source of truth).
 DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     # General
@@ -45,6 +69,7 @@ DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     "use_embedded_jpeg_workflow": True,
     "adjust_maximize_brightness": True,
     "adjust_layout": ADJUST_LAYOUT_DEFAULT,
+    "adjust_tool_order": ADJUST_TOOL_ORDER,
     "composition_grid_mode": "off",
     "auto_check_updates": True,
     # Gallery & Workflow
@@ -169,6 +194,7 @@ def load_app_settings(settings) -> Dict[str, Any]:
         _get("adjust_maximize_brightness", True), True
     )
     out["adjust_layout"] = normalize_adjust_layout(_get(ADJUST_LAYOUT_SETTINGS_KEY, ""))
+    out["adjust_tool_order"] = normalize_adjust_tool_order(_get(ADJUST_TOOL_ORDER_SETTINGS_KEY, ""))
     grid = str(_get("composition_grid_mode", "off") or "off").strip().lower()
     if grid == "golden_spiral":
         grid = "golden"
@@ -232,6 +258,7 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
         merged["adjust_maximize_brightness"], True
     )
     merged["adjust_layout"] = normalize_adjust_layout(merged["adjust_layout"])
+    merged["adjust_tool_order"] = normalize_adjust_tool_order(merged["adjust_tool_order"])
     merged["auto_check_updates"] = _to_bool(merged["auto_check_updates"], True)
     merged["burst_gap_seconds"] = _to_float(
         merged["burst_gap_seconds"], 1.0, lo=0.1, hi=15.0
@@ -281,6 +308,7 @@ def save_app_settings(settings, prefs: Dict[str, Any]) -> Dict[str, Any]:
             "adjust_maximize_brightness", merged["adjust_maximize_brightness"]
         )
         settings.setValue(ADJUST_LAYOUT_SETTINGS_KEY, merged["adjust_layout"])
+        settings.setValue(ADJUST_TOOL_ORDER_SETTINGS_KEY, ",".join(merged["adjust_tool_order"]))
         settings.setValue("composition_grid_mode", merged["composition_grid_mode"])
         settings.setValue("prefs/auto_check_updates", merged["auto_check_updates"])
         if merged["auto_check_updates"]:

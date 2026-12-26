@@ -27,11 +27,15 @@ def main() -> int:
     app = QApplication.instance() or QApplication([])
     import i18n
     import main as mainmod
-    from app_settings import ADJUST_LAYOUTS, load_app_settings, normalize_adjust_layout
+    from app_settings import (
+        ADJUST_LAYOUTS, ADJUST_TOOL_ORDER, load_app_settings, normalize_adjust_layout,
+        normalize_adjust_tool_order, save_app_settings,
+    )
     from raw_mask_layers import MaskLayer, MaskLayerStack
     from rawviewer_ui.adjust_panel import AdjustSlider, ImageAdjustPanelWidget
     from rawviewer_ui.adjust_rail import TOOLS, SliderRow
     from rawviewer_ui.minimal_icons import minimal_icon
+    from rawviewer_ui.settings_dialog import SettingsDialog, ToolOrderDialog
 
     def settle():
         for _ in range(4):
@@ -107,7 +111,7 @@ def main() -> int:
         last = q._rail.buttons["favorites"].geometry()
         check(f"every tool fits in {lang}", not wide, wide)
         check(f"icons fit a short window in {lang}",
-              last.bottom() < q._rail.undo_btn.geometry().top() and q._rail.side_btn.geometry().bottom() <= 480)
+              last.bottom() < q._rail.undo_btn.geometry().top() and q._rail.fold_btn.geometry().bottom() <= 480)
         q.deleteLater()
     i18n.set_language("en")
 
@@ -197,6 +201,84 @@ def main() -> int:
     check("any icon opens it on that tool",
           not p.is_rail_folded() and p.rail_tool() == "color" and p.width() > 300
           and p.geometry().right() == edge, p.geometry())
+    fold = p._rail.fold_btn
+    for side in ("right", "left"):
+        p.set_dock_side(side)
+        p.setGeometry(700 if side == "right" else 20, 40, p._PANEL_W, 600)
+        settle()
+        box = p.geometry()
+        open_tip = fold.toolTip()
+        QTest.mouseClick(fold, Qt.MouseButton.LeftButton)
+        settle()
+        check(f"the arrows fold it, {side}", p.is_rail_folded() and p.width() < 50 and fold.isVisible()
+              and fold.toolTip() != open_tip, (p.geometry(), fold.toolTip()))
+        QTest.mouseClick(fold, Qt.MouseButton.LeftButton)
+        settle()
+        check(f"and open it as it was, {side}", not p.is_rail_folded() and p.geometry() == box
+              and p.rail_tool() == "color" and fold.toolTip() == open_tip, (p.geometry(), box))
+    p.set_dock_side("right")
+
+    # Dropped in a half of the window, the panel belongs to that side.
+    kept = {}
+    drag_host = types.SimpleNamespace(
+        single_image_adjust_panel=p, get_settings=lambda: types.SimpleNamespace(setValue=kept.__setitem__),
+        single_view_container=types.SimpleNamespace(width=room.width, mark_adjust_user_moved=lambda: None),
+    )
+    for x, side in ((30, "left"), (100, "left"), (800, "right")):
+        p.move(x, 40)
+        mainmod.RAWImageViewer._on_adjust_panel_dragged(drag_host)
+        settle()
+        at_left = p._rail.x() == 0
+        check(f"dropped at {x}, its icons are on the {side}",
+              p.dock_side() == side == kept.get("adjust/dock") and at_left == (side == "left") and p.x() == x,
+              (p.dock_side(), kept, p._rail.x()))
+    check("no button to change sides", not hasattr(p._rail, "side_btn"))
+
+    # -- your own order ------------------------------------------------------------------------------
+    check("the setting knows every tool", ADJUST_TOOL_ORDER == tuple(t[0] for t in TOOLS))
+    norm = normalize_adjust_tool_order
+    check("nothing saved is the usual order", norm("") == norm(None) == ADJUST_TOOL_ORDER)
+    some = norm("detail,nonsense,light,detail")
+    check("junk goes, missing tools join in", some[0] == "detail" and sorted(some) == sorted(ADJUST_TOOL_ORDER), some)
+    want = norm("detail," + ",".join(k for k in ADJUST_TOOL_ORDER if k not in ("detail", "color")) + ",color")
+    store = Store()
+    store.setValue = store.__setitem__
+    store.remove = lambda k: store.pop(k, None)
+    save_app_settings(store, {"adjust_tool_order": want})
+    check("saved and read back", load_app_settings(store)["adjust_tool_order"] == want, store)
+
+    def icons():
+        return sorted(p._rail.buttons, key=lambda k: p._rail.buttons[k].y())
+
+    p._rail.buttons["masks"].set_badge("2", False)
+    p.set_tool_order(want)
+    check("the icons follow it", icons() == [k for k in want if k in p._rail.buttons], icons())
+    check("the open tool stays lit", p._rail.buttons["color"].isChecked() and p.rail_tool() == "color")
+    q = ImageAdjustPanelWidget(room)
+    q.set_tool_order(want)
+    q.apply_layout("rail")
+    check("also when set before the panel is built", list(q._rail.buttons) == list(p._rail.buttons))
+    q.deleteLater()
+
+    dlg = ToolOrderDialog(ADJUST_TOOL_ORDER, room)
+    check("the first tool cannot go up", not dlg.up_btn.isEnabled() and dlg.down_btn.isEnabled())
+    dlg.list.setCurrentRow(5)
+    dlg.up_btn.click()
+    check("Move up", dlg.order()[4:6] == ("detail", "grade") and dlg.list.currentRow() == 4, dlg.order())
+    dlg.list.model().moveRow(dlg.list.rootIndex(), 1, dlg.list.rootIndex(), 12)
+    check("a drag to the end", dlg.order()[-1] == "color" and len(set(dlg.order())) == 12, dlg.order())
+    dlg.reset_btn.click()
+    check("Reset", dlg.order() == ADJUST_TOOL_ORDER)
+
+    prefs = SettingsDialog(room, prefs={"adjust_tool_order": want})
+    check("Settings keeps the order", prefs.values()["adjust_tool_order"] == want and not prefs._is_dirty())
+    prefs._tool_order = ADJUST_TOOL_ORDER
+    prefs._sync_action_buttons()
+    check("a new order can be applied", prefs.apply_btn.isEnabled())
+    prefs._set_combo_data(prefs.adjust_layout_combo, "classic")
+    check("not offered for the classic list", not prefs.tool_order_btn.isEnabled())
+    p.set_tool_order(ADJUST_TOOL_ORDER)
+
     QTest.mouseClick(p._rail.buttons["color"], Qt.MouseButton.LeftButton)
     p.apply_layout("classic")
     settle()

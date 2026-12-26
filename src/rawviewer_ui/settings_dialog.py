@@ -33,6 +33,8 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QSlider,
@@ -46,6 +48,7 @@ from PyQt6.QtWidgets import (
 
 from app_settings import (
     ADJUST_LAYOUTS,
+    ADJUST_TOOL_ORDER,
     COMPOSITION_GRIDS,
     DEFAULT_APP_SETTINGS,
     GPU_DECODE_MODES,
@@ -58,6 +61,7 @@ from app_settings import (
     format_bytes,
     free_ram_now,
     inspect_ai_models,
+    normalize_adjust_tool_order,
     reset_people_database,
 )
 import theme
@@ -106,6 +110,110 @@ def _table_cell_buttons(table, *labels):
         lay.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
         buttons.append(b)
     return wrap, buttons
+
+
+class ToolOrderDialog(QDialog):
+    """Put the Adjust panel's icons in your own order: drag, or Move up / Move down."""
+
+    def __init__(self, order, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(_msg("Adjust tool order"))
+        self.setModal(True)
+        self.setMinimumWidth(360)
+        self.setStyleSheet(
+            theme.form_dialog_stylesheet()
+            + f"""
+            QListWidget {{
+                background-color: {theme.VOID};
+                border: 1px solid {theme.LINE};
+                border-radius: 6px;
+                color: {theme.INK};
+                padding: 4px;
+                outline: none;
+            }}
+            QListWidget::item {{ height: 28px; border-radius: 5px; padding-left: 4px; }}
+            QListWidget::item:selected {{
+                background-color: {theme.RAISED_HI};
+                color: {theme.INK};
+            }}
+            """
+        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+        hint = QLabel(_msg("Drag a tool, or select it and use the buttons."), self)
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
+        root.addWidget(hint)
+
+        self.list = QListWidget(self)
+        self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.list.setFixedHeight(28 * len(ADJUST_TOOL_ORDER) + 12)
+        root.addWidget(self.list)
+
+        def button(text, slot, style=theme.form_secondary_button_stylesheet):
+            btn = QPushButton(_msg(text), self)
+            btn.setMinimumHeight(32)
+            btn.setAutoDefault(False)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            btn.setStyleSheet(style())
+            btn.clicked.connect(lambda _c=False: slot())
+            return btn
+
+        move = QHBoxLayout()
+        self.up_btn = button("Move up", lambda: self._move(-1))
+        self.down_btn = button("Move down", lambda: self._move(1))
+        self.reset_btn = button("Reset", lambda: self._fill(ADJUST_TOOL_ORDER))
+        move.addWidget(self.up_btn)
+        move.addWidget(self.down_btn)
+        move.addStretch(1)
+        move.addWidget(self.reset_btn)
+        root.addLayout(move)
+
+        done = QHBoxLayout()
+        done.addStretch(1)
+        done.addWidget(button("Cancel", self.reject))
+        self.ok_btn = button("OK", self.accept, theme.form_primary_button_stylesheet)
+        self.ok_btn.setDefault(True)
+        done.addWidget(self.ok_btn)
+        root.addLayout(done)
+
+        self.list.currentRowChanged.connect(self._sync_buttons)
+        self.list.model().rowsMoved.connect(self._sync_buttons)
+        self._fill(order)
+
+    def order(self) -> tuple:
+        return tuple(
+            self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())
+        )
+
+    def _fill(self, order) -> None:
+        from rawviewer_ui.adjust_rail import TOOLS
+        from rawviewer_ui.minimal_icons import minimal_icon
+
+        names = {t[0]: t[1] for t in TOOLS}
+        self.list.clear()
+        for key in normalize_adjust_tool_order(order):
+            icon = minimal_icon(f"tool_{key}", size=16, color=theme.INK_MUTED)
+            item = QListWidgetItem(icon, _msg(names[key]))
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            # Not a drop target itself: a drop goes between tools, never onto one.
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
+            self.list.addItem(item)
+        self.list.setCurrentRow(0)
+
+    def _move(self, step: int) -> None:
+        row = self.list.currentRow()
+        if row < 0 or not 0 <= row + step < self.list.count():
+            return
+        self.list.insertItem(row + step, self.list.takeItem(row))
+        self.list.setCurrentRow(row + step)
+
+    def _sync_buttons(self, *_args) -> None:
+        row = self.list.currentRow()
+        self.up_btn.setEnabled(row > 0)
+        self.down_btn.setEnabled(0 <= row < self.list.count() - 1)
 
 
 class CustomModelEditorDialog(QDialog):
@@ -613,6 +721,21 @@ class SettingsDialog(QDialog):
             self.adjust_layout_combo.addItem(label, code)
         form.addRow("Adjust panel", self.adjust_layout_combo)
 
+        self._tool_order = ADJUST_TOOL_ORDER
+        self.tool_order_btn = QPushButton(_msg("Change order…"), page)
+        self.tool_order_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.tool_order_btn.setStyleSheet(theme.form_secondary_button_stylesheet())
+        self.tool_order_btn.setMinimumHeight(28)
+        self.tool_order_btn.setToolTip(_msg("The order of the icons in the Adjust panel"))
+        self.tool_order_btn.clicked.connect(self._edit_tool_order)
+        self.adjust_layout_combo.currentIndexChanged.connect(
+            # The classic list is arranged by dragging its section headers.
+            lambda _i: self.tool_order_btn.setEnabled(
+                self.adjust_layout_combo.currentData() != "classic"
+            )
+        )
+        form.addRow("Adjust tools", self.tool_order_btn)
+
         self.auto_updates_cb = QCheckBox(_msg("Automatically check for new releases on launch"), page)
         form.addRow("Updates", self.auto_updates_cb)
 
@@ -622,6 +745,12 @@ class SettingsDialog(QDialog):
         lay.addLayout(form)
         lay.addStretch(1)
         return page
+
+    def _edit_tool_order(self) -> None:
+        dlg = ToolOrderDialog(self._tool_order, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._tool_order = dlg.order()
+            self._sync_action_buttons()
 
     def _build_camera_tab(self) -> QWidget:
         """Camera-body ColorChecker profiles. Not a per-photo Adjust control."""
@@ -1142,6 +1271,7 @@ class SettingsDialog(QDialog):
         self._set_combo_data(self.language_combo, str(p["ui_language"]))
         self._set_combo_data(self.workflow_combo, bool(p["use_embedded_jpeg_workflow"]))
         self._set_combo_data(self.adjust_layout_combo, str(p["adjust_layout"]))
+        self._tool_order = normalize_adjust_tool_order(p["adjust_tool_order"])
         self._set_combo_data(self.grid_combo, str(p["composition_grid_mode"]))
         self.restore_session_cb.setChecked(bool(p["restore_session"]))
         self.max_brightness_cb.setChecked(bool(p["adjust_maximize_brightness"]))
@@ -1176,6 +1306,7 @@ class SettingsDialog(QDialog):
             "use_embedded_jpeg_workflow": bool(self.workflow_combo.currentData()),
             "adjust_maximize_brightness": bool(self.max_brightness_cb.isChecked()),
             "adjust_layout": str(self.adjust_layout_combo.currentData()),
+            "adjust_tool_order": self._tool_order,
             "composition_grid_mode": str(self.grid_combo.currentData() or "off"),
             "auto_check_updates": bool(self.auto_updates_cb.isChecked()),
             "burst_gap_seconds": round(float(self.burst_gap_spin.value()), 2),

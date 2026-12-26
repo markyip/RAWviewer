@@ -802,7 +802,6 @@ class UnifiedImageProcessor:
     def decode_raw_edit_base(
         self,
         file_path: str,
-        executor: Optional[Any] = None,
         use_full_resolution: bool = False,
         apply_lens_correction: bool = False,
         keep_extra: bool = False,
@@ -819,6 +818,10 @@ class UnifiedImageProcessor:
 
         ``keep_extra``: this is the next photo, decoded ahead. It may take the
         cache to three, so the photo just left stays ready to go back to.
+
+        Always decodes in this process. LibRaw and the Rust code release the GIL,
+        so the window stays smooth, while a helper process costs seconds to start
+        and must send the whole picture back.
         """
         skip_key = os.path.normcase(os.path.abspath(file_path))
         # Half-size only: full-res export bases are too large to keep around.
@@ -877,7 +880,6 @@ class UnifiedImageProcessor:
             result = self._decode_raw_edit_base_impl(
                 file_path,
                 skip_key,
-                executor=executor,
                 use_full_resolution=use_full_resolution,
                 apply_lens_correction=apply_lens_correction,
             )
@@ -912,7 +914,6 @@ class UnifiedImageProcessor:
         self,
         file_path: str,
         skip_key: str,
-        executor: Optional[Any] = None,
         use_full_resolution: bool = False,
         apply_lens_correction: bool = False,
     ) -> Optional[np.ndarray]:
@@ -1041,24 +1042,6 @@ class UnifiedImageProcessor:
                         )
 
                     cam_mul_for_scale = None
-                    if rgb_image is None and executor is not None:
-                        # Windows/Linux default: LibRaw process pool bypasses
-                        # the GIL for the AHD/rawpy fallback. macOS usually
-                        # has executor=None (pool off). Same helper as browse.
-                        try:
-                            future = executor.submit(
-                                decode_raw_file, file_path, edit_params
-                            )
-                            rgb_image = future.result()
-                        except Exception as pool_err:
-                            logging.getLogger(__name__).warning(
-                                "[EDIT] Process pool edit-base decode failed "
-                                "for %s: %s; falling back in-process",
-                                os.path.basename(file_path),
-                                pool_err,
-                            )
-                            rgb_image = None
-
                     if rgb_image is None:
                         from raw_highlights import postprocess
                         from rawpy_gil import warm_file_head
@@ -1088,7 +1071,7 @@ class UnifiedImageProcessor:
                         mul = get_corrected_camera_wb(file_path) or cam_mul_for_scale
                         if mul is None and edit_params.get("user_wb"):
                             mul = edit_params.get("user_wb")
-                        # Process-pool decode returns only pixels; read lightweight
+                        # The fast decode returns only pixels; read lightweight
                         # header WB once rather than triggering a 2nd AHD postprocess.
                         if mul is None and rgb_image is not None and rgb_image.dtype == np.uint16:
                             try:

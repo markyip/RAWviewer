@@ -26,6 +26,7 @@ def main() -> int:
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication(sys.argv)  # noqa: F841
+    import numpy as np
     import main as mainmod
 
     class FakeImageManager:
@@ -74,6 +75,48 @@ def main() -> int:
     m2.loading_overlay.show_loading("Loading Image...")
     m2._begin_adjust_editing_session("")
     check("empty file_path leaves overlay untouched (early return)", m2.loading_overlay.hide_calls == 0)
+
+    # Moving to a photo syncs the panel, which starts its load, and then begins the
+    # session. Starting the load again decoded and drew every photo twice.
+    for rebuild, starts in ((False, 1), (True, 2)):
+        m = make_mock()
+        m._adjust_edit_base_loading_norm = None
+        begun = []
+
+        def request(path, m=m, begun=begun):
+            if m._adjust_edit_base_loading_norm != mainmod._norm_path(path):
+                m._adjust_edit_base_loading_norm = mainmod._norm_path(path)
+                begun.append(path)
+
+        m._request_adjust_edit_base = request
+        m._sync_adjust_panel_for_current_file = lambda force=False: request("/tmp/a.CR3")
+        if rebuild:  # lens correction switched: the load must start again
+            request("/tmp/a.CR3")
+            m._begin_adjust_editing_session("/tmp/a.CR3")
+        else:
+            m._adjust_panel_active = lambda: True
+            mainmod.RAWImageViewer._refresh_adjust_panel_for_navigation(m, "/tmp/a.CR3")
+        check(f"loads started, rebuild={rebuild}: {starts}", len(begun) == starts)
+
+    mainmod.np = np  # Imported late by the app itself.
+    # A finished 16-bit picture is painted as it is; copying it to a pixmap first
+    # only to read its size held the window up. An outdated one is not touched.
+    for dirty, paints, again, wants in ((False, True, [], (1, 0)), (False, False, [], (1, 1)), (True, True, [True], (0, 0))):
+        m = make_mock()
+        m._adjust_preview_gen, m.current_file_path = 1, "/tmp/a.CR3"
+        m._adjust_preview_dirty = m._adjust_preview_dirty_full_quality = dirty
+        m._adapt_fast_preview_edge = lambda gen: None
+        m._upright_active = lambda: False
+        m._should_defer_adjust_preview_paint = lambda w, h: False
+        painted, converted, redone = [], [], []
+        m._try_display_adjust_highbit = lambda a, p=painted, ok=paints: p.append(a) or ok
+        pix = type("P", (), {"isNull": lambda self: False})()
+        m._numpy_to_qpixmap = lambda a, c=converted, p=pix: c.append(a) or p
+        m._display_adjust_preview_pixmap = lambda p: None
+        m._apply_adjust_panel_preview = lambda full_quality=False, r=redone: r.append(full_quality)
+        mainmod.RAWImageViewer._on_adjust_preview_ready(m, 1, "/tmp/a.CR3", np.zeros((4, 6, 3), np.uint16))
+        check(f"painted/converted {wants} when outdated={dirty}, 16-bit paint={paints}",
+              (len(painted), len(converted)) == wants and redone == again)
 
     # Another folder with Adjust open: nothing is on screen until the first photo
     # is decoded, so say that it is loading. Over a visible photo, stay quiet.

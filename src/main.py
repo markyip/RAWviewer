@@ -3105,7 +3105,6 @@ class _AdjustEditBaseWorker(QRunnable):
     def __init__(
         self,
         file_path: str,
-        process_pool: Any,
         signals: _AdjustEditBaseSignals,
         *,
         use_full_resolution: bool = False,
@@ -3113,7 +3112,6 @@ class _AdjustEditBaseWorker(QRunnable):
     ):
         super().__init__()
         self.file_path = file_path
-        self.process_pool = process_pool
         self.signals = signals
         self.use_full_resolution = use_full_resolution
         self.apply_lens_correction = apply_lens_correction
@@ -3128,7 +3126,6 @@ class _AdjustEditBaseWorker(QRunnable):
             processor = UnifiedImageProcessor()
             base = processor.decode_raw_edit_base(
                 self.file_path,
-                executor=self.process_pool,
                 use_full_resolution=self.use_full_resolution,
                 apply_lens_correction=self.apply_lens_correction,
             )
@@ -3149,10 +3146,9 @@ class _PrepareNextEditWorker(QRunnable):
     still running waits for this decode instead of starting its own.
     """
 
-    def __init__(self, file_path: str, process_pool: Any, still_wanted: Any, editing: Any):
+    def __init__(self, file_path: str, still_wanted: Any, editing: Any):
         super().__init__()
         self.file_path = file_path
-        self.process_pool = process_pool
         self.still_wanted = still_wanted
         self.editing = editing
 
@@ -3166,7 +3162,6 @@ class _PrepareNextEditWorker(QRunnable):
             adj = load_adjustments_for_file(self.file_path)
             UnifiedImageProcessor().decode_raw_edit_base(
                 self.file_path,
-                executor=self.process_pool,
                 apply_lens_correction=float(adj.get("LensCorrectionEnabled", 0.0) or 0.0) > 0.5,
                 keep_extra=True,
             )
@@ -3238,7 +3233,6 @@ class _AdjustExportWorker(QRunnable):
         output_path: str,
         adj: dict,
         export_format: str,
-        process_pool: Any,
         signals: _AdjustExportSignals,
         use_ai_denoise: bool = False,
         use_ai_upscale: bool = False,
@@ -3256,7 +3250,6 @@ class _AdjustExportWorker(QRunnable):
         self.output_path = output_path
         self.adj = dict(adj or {})
         self.export_format = export_format
-        self.process_pool = process_pool
         self.signals = signals
         # Export-only, not persisted to the XMP sidecar (see write_xmp_
         # adjustments_for_file(self.adj) below -- self.adj is what gets
@@ -3366,7 +3359,6 @@ class _AdjustExportWorker(QRunnable):
             try:
                 base = processor.decode_raw_edit_base(
                     self.file_path,
-                    executor=self.process_pool,
                     use_full_resolution=True,
                     apply_lens_correction=float(self.adj.get("LensCorrectionEnabled", 0.0) or 0.0) > 0.5,
                 )
@@ -11278,9 +11270,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.single_image_adjust_panel.layout_requested.connect(
                 self._on_adjust_layout_requested
             )
-            self.single_image_adjust_panel.floating_moved.connect(
-                lambda: self.single_view_container.mark_adjust_user_moved()
-            )
+            self.single_image_adjust_panel.floating_moved.connect(self._on_adjust_panel_dragged)
             self.single_image_adjust_panel.rail_folded_changed.connect(
                 lambda _on: self._apply_adjust_panel_dock(self._adjust_panel_dock_side())
             )
@@ -13228,7 +13218,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 except Exception:
                     pass
 
-        if saved.get("adjust_layout") != prev.get("adjust_layout"):
+        if any(saved.get(k) != prev.get(k) for k in ("adjust_layout", "adjust_tool_order")):
             self._apply_adjust_layout()
 
         # 4) MCP Live-Reload flag
@@ -25296,7 +25286,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._sync_adjust_panel_for_current_file()
             path = getattr(self, "current_file_path", None)
             if path:
-                self._begin_adjust_editing_session(path)
+                self._begin_adjust_editing_session(path, rebuild=False)
             if bar is not None:
                 bar.setEnabled(False)
                 # Remove (not just grey out) the film strip while editing:
@@ -25436,6 +25426,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._apply_adjust_panel_dock(side)
         self.single_view_container.snap_adjust()
 
+    def _on_adjust_panel_dragged(self) -> None:
+        """The half of the window the panel was dropped in becomes its side.
+
+        The icons go to that edge, so it folds away from the photo, and
+        "beside the photo" uses the same side.
+        """
+        from rawviewer_ui.adjust_panel import ADJUST_DOCK_SETTINGS_KEY
+
+        panel, room = self.single_image_adjust_panel, self.single_view_container
+        room.mark_adjust_user_moved()
+        side = "left" if 2 * panel.x() + panel.width() < room.width() else "right"
+        if side != panel.dock_side():
+            self.get_settings().setValue(ADJUST_DOCK_SETTINGS_KEY, side)
+            panel.set_dock_side(side)
+
     def _on_adjust_layout_requested(self, mode: str) -> None:
         from app_settings import ADJUST_LAYOUT_SETTINGS_KEY, normalize_adjust_layout
 
@@ -25449,11 +25454,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         container = getattr(self, "single_view_container", None)
         if panel is None or splitter is None or container is None:
             return
-        from app_settings import ADJUST_LAYOUT_SETTINGS_KEY, normalize_adjust_layout
+        from app_settings import load_app_settings
 
-        panel.apply_layout(
-            normalize_adjust_layout(self.get_settings().value(ADJUST_LAYOUT_SETTINGS_KEY, ""))
-        )
+        prefs = load_app_settings(self.get_settings())
+        panel.set_tool_order(prefs["adjust_tool_order"])
+        panel.apply_layout(prefs["adjust_layout"])
         if panel.is_floating():
             container.set_adjust_widget(panel)
         else:
@@ -26068,7 +26073,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         self._pending_adjust_preview = None
         self._sync_adjust_panel_for_current_file(force=True)
-        self._begin_adjust_editing_session(path)
+        self._begin_adjust_editing_session(path, rebuild=False)
 
     def _drop_adjust_preview_bases(self) -> None:
         """Drop edit-base buffers and the stage caches that pin extra ndarrays."""
@@ -26096,8 +26101,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             except Exception:
                 pass
 
-    def _begin_adjust_editing_session(self, file_path: str) -> None:
-        """Cancel competing decodes and load a fresh LibRaw half-res edit base."""
+    def _begin_adjust_editing_session(self, file_path: str, *, rebuild: bool = True) -> None:
+        """Cancel competing decodes and load a fresh LibRaw half-res edit base.
+
+        ``rebuild=False`` keeps a load of this photo that syncing the panel has
+        just started. Starting it again decoded and drew every photo twice.
+        """
         if not file_path:
             return
         try:
@@ -26115,9 +26124,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.loading_overlay.hide_loading()
         self._defer_sensor_full_decode_path = None
         self._sensor_full_decode_queued_norm = None
-        self._drop_adjust_preview_bases()
-        self._adjust_edit_base_path = None
-        self._adjust_edit_base_loading_norm = None
+        loading = getattr(self, "_adjust_edit_base_loading_norm", None)
+        if rebuild or loading != _norm_path(file_path):
+            self._drop_adjust_preview_bases()
+            self._adjust_edit_base_path = None
+            self._adjust_edit_base_loading_norm = None
         self._reset_adjust_compare_state()
         self._request_adjust_edit_base(file_path)
 
@@ -26137,7 +26148,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         panel = getattr(self, "single_image_adjust_panel", None)
         return panel is not None and panel.isVisible()
 
-    def _should_defer_adjust_preview_paint(self, pixmap: QPixmap) -> bool:
+    def _should_defer_adjust_preview_paint(self, width: int, height: int) -> bool:
         """True when a live-drag lite tier would trash a zoomed sharper buffer.
 
         Last-run log: Fit settle at 3514px → double-click 100% → slider ticks
@@ -26145,8 +26156,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         soft postage stamp until the next ~3s settle. Also blocks lite while
         the WB dropper is armed so pick coords stay on a settled frame.
         """
-        if pixmap is None or pixmap.isNull():
-            return False
         gv = getattr(self, "gpu_view", None)
         picking = bool(gv is not None and gv.is_color_pick_mode())
         if not picking and self._single_view_is_fit_mode():
@@ -26155,7 +26164,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if cur is None or cur.isNull():
             return False
         cur_max = max(int(cur.width()), int(cur.height()))
-        new_max = max(int(pixmap.width()), int(pixmap.height()))
+        new_max = max(int(width), int(height))
         return cur_max >= 1200 and new_max < int(cur_max * 0.55)
 
     def _adjust_display_pixel_size(self) -> tuple[int, int] | None:
@@ -26300,9 +26309,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             arr = np.asarray(array)
             if arr.dtype != np.uint16 or arr.ndim != 3 or arr.shape[2] < 3:
                 return False
-            if self._should_defer_adjust_preview_paint(
-                self._numpy_to_qpixmap(arr)
-            ):
+            if self._should_defer_adjust_preview_paint(arr.shape[1], arr.shape[0]):
                 return False
             preserve = not self._single_view_is_fit_mode()
             self._adjust_preview_painting = True  # no upgrade on fit
@@ -26340,7 +26347,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """Paint adjust live-preview without navigation cross-fades or loader races."""
         if pixmap is None or pixmap.isNull():
             return
-        if self._should_defer_adjust_preview_paint(pixmap):
+        if self._should_defer_adjust_preview_paint(pixmap.width(), pixmap.height()):
             return
         if getattr(self, "_raw_recovery_active", False):
             self._raw_recovery_active = False
@@ -26411,7 +26418,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.status_bar.showMessage(
                 f"Loading image for editing: {os.path.basename(file_path)}…", 0
             )
-        pool = getattr(getattr(self, "image_manager", None), "_process_pool", None)
         panel = getattr(self, "single_image_adjust_panel", None)
         lens_correction_on = False
         if panel is not None:
@@ -26420,7 +26426,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
         worker = _AdjustEditBaseWorker(
             file_path,
-            pool,
             self._adjust_edit_base_signals,
             use_full_resolution=False,
             apply_lens_correction=lens_correction_on,
@@ -26466,9 +26471,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         path = self._next_photo_to_edit()
         if not path or _norm_path(path) == norm:
             return
-        pool = getattr(getattr(self, "image_manager", None), "_process_pool", None)
         worker = _PrepareNextEditWorker(
-            path, pool, lambda: _here() and _editing(), _editing
+            path, lambda: _here() and _editing(), _editing
         )
         _get_bg_thread_pool().start(worker, -1)
 
@@ -31184,10 +31188,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # The frame the lines are measured in is on screen from here on.
             QTimer.singleShot(0, self._arm_guide_tool)
         if array is not None:
-            try:
-                pixmap = self._numpy_to_qpixmap(array)
-            except Exception:
-                pixmap = None
+            dirty_now = bool(getattr(self, "_adjust_preview_dirty", False))
+            # A newer request is already queued — do not paint/cache this stale
+            # generation (was flashing the previous slider values, then settling).
+            if dirty_now:
+                self._apply_adjust_panel_preview(full_quality=dirty_full_quality)
+                return
             display_array = array
             if getattr(array, "dtype", None) == np.uint16:
                 try:
@@ -31196,21 +31202,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     array = encoded_uint16_to_uint8(array)
                 except Exception:
                     pass
-            dirty_now = bool(getattr(self, "_adjust_preview_dirty", False))
-            # A newer request is already queued — do not paint/cache this stale
-            # generation (was flashing the previous slider values, then settling).
-            if dirty_now:
-                if getattr(self, "_adjust_preview_dirty", False):
-                    self._apply_adjust_panel_preview(full_quality=dirty_full_quality)
-                return
-            if pixmap is not None and not pixmap.isNull():
-                deferred = self._should_defer_adjust_preview_paint(pixmap)
-                if not deferred:
-                    painted = False
-                    if getattr(display_array, "dtype", None) == np.uint16:
-                        painted = self._try_display_adjust_highbit(display_array)
-                    if not painted:
-                        self._display_adjust_preview_pixmap(pixmap)
+            deferred = self._should_defer_adjust_preview_paint(
+                display_array.shape[1], display_array.shape[0]
+            )
+            usable = deferred
+            if not deferred and getattr(display_array, "dtype", None) == np.uint16:
+                usable = self._try_display_adjust_highbit(display_array)
+            if not usable:
+                # Only when it is needed: this copies the whole picture.
+                try:
+                    pixmap = self._numpy_to_qpixmap(display_array)
+                except Exception:
+                    pixmap = None
+                if pixmap is not None and not pixmap.isNull():
+                    self._display_adjust_preview_pixmap(pixmap)
+                    usable = True
+            if usable:
                 # Cache this exact render as the new instant-gain baseline
                 # (see _try_instant_gain_preview): array is uint8 RGB, ready
                 # for cv2.LUT with no further conversion. While zoomed, do not
@@ -34049,7 +34056,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         except Exception:
             adj = dict(adj or {})
         self._purge_heavy_caches_for_export()
-        pool = getattr(getattr(self, "image_manager", None), "_process_pool", None)
         _opts_single = getattr(self, "_pending_export_opts", {}) or {}
         _up_pct = _opts_single.get("ai_upscale_strength")
         worker = _AdjustExportWorker(
@@ -34057,7 +34063,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             output_path,
             adj,
             raw_fmt,
-            pool,
             self._adjust_export_signals,
             use_ai_denoise=use_ai_denoise,
             use_ai_upscale=use_ai_upscale,
@@ -34463,13 +34468,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._purge_heavy_caches_for_export()
         opts = getattr(self, "_pending_export_opts", {}) or {}
         _q_up_pct = opts.get("ai_upscale_strength")
-        pool = getattr(getattr(self, "image_manager", None), "_process_pool", None)
         worker = _AdjustExportWorker(
             path,
             output_path,
             packed,
             raw_fmt,
-            pool,
             self._adjust_export_signals,
             use_ai_denoise=use_ai_denoise,
             use_ai_upscale=use_ai_upscale,

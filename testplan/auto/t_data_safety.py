@@ -99,7 +99,7 @@ def test_export(d):
             emit = staticmethod(lambda *r: None)
 
     def run(target, cancel=False):
-        w = M._AdjustExportWorker(src, target, dict(DEFAULT_ADJUSTMENTS), "jpeg", None, Sig())
+        w = M._AdjustExportWorker(src, target, dict(DEFAULT_ADJUSTMENTS), "jpeg", Sig())
         if cancel:
             w.cancel_event.set()
         w.run()

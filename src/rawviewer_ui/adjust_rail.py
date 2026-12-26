@@ -29,7 +29,13 @@ from PyQt6.QtWidgets import (
 )
 
 import theme
-from app_settings import ADJUST_LAYOUT_CLASSIC, ADJUST_LAYOUT_FLOATING, ADJUST_LAYOUT_RAIL
+from app_settings import (
+    ADJUST_LAYOUT_CLASSIC,
+    ADJUST_LAYOUT_FLOATING,
+    ADJUST_LAYOUT_RAIL,
+    ADJUST_TOOL_ORDER,
+    normalize_adjust_tool_order,
+)
 
 RAIL_PANEL_W = 356
 RAIL_PANEL_MAX_W = 460
@@ -195,9 +201,9 @@ class ToolRail(QWidget):
 
     picked = pyqtSignal(str)
     float_clicked = pyqtSignal()
-    side_clicked = pyqtSignal()
     undo_clicked = pyqtSignal()
     redo_clicked = pyqtSignal()
+    fold_clicked = pyqtSignal()
 
     _PAD = 6
     _GAP = 2
@@ -209,6 +215,7 @@ class ToolRail(QWidget):
         self.setObjectName("adjust_rail")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._left = False
+        self._folded = False
         self.buttons: dict[str, _RailButton] = {}
         for key, name, *_rest in tools:
             btn = _RailButton(f"tool_{key}", self)
@@ -226,8 +233,8 @@ class ToolRail(QWidget):
             btn.setEnabled(False)  # nothing to go back to yet
         self.float_btn = _RailButton("float", self, checkable=False)
         self.float_btn.clicked.connect(lambda _c=False: self.float_clicked.emit())
-        self.side_btn = _RailButton("dock_left", self, checkable=False)
-        self.side_btn.clicked.connect(lambda _c=False: self.side_clicked.emit())
+        self.fold_btn = _RailButton("fold_right", self, checkable=False)
+        self.fold_btn.clicked.connect(lambda _c=False: self.fold_clicked.emit())
         self.set_side("right")
 
     def set_side(self, side: str) -> None:
@@ -256,11 +263,22 @@ class ToolRail(QWidget):
             }}
             """
         )
-        _apply_tool_icon(
-            self.side_btn, "dock_right" if self._left else "dock_left",
-            color=theme.INK_FAINT, size=16,
-        )
         _apply_tool_icon(self.float_btn, "float", color=theme.INK_FAINT, size=16)
+        self.set_folded(self._folded)
+
+    def set_folded(self, on: bool) -> None:
+        """Point the arrows the way the panel will go: to its edge, or back out."""
+        from rawviewer_ui.adjust_panel import _apply_tool_icon
+
+        self._folded = bool(on)
+        _apply_tool_icon(
+            self.fold_btn, "fold_left" if self._left != self._folded else "fold_right",
+            color=theme.INK_MUTED, size=16,
+        )
+
+    def set_order(self, keys) -> None:
+        self.buttons = {k: self.buttons[k] for k in keys if k in self.buttons}
+        self._place()
 
     def set_current(self, key: str | None) -> None:
         for k, btn in self.buttons.items():
@@ -268,8 +286,11 @@ class ToolRail(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._place()
+
+    def _place(self) -> None:
         # Shrink before clipping: a short window keeps every tool reachable.
-        foot = (self.undo_btn, self.redo_btn, self.float_btn, self.side_btn)
+        foot = (self.undo_btn, self.redo_btn, self.float_btn, self.fold_btn)
         n = len(self.buttons) + len(foot)
         room = self.height() - 2 * self._PAD - self._GAP * (n - 1) - 10
         side = self.width() - 2 * 5
@@ -540,6 +561,7 @@ class RailLayoutMixin:
     _rail = None
     _rail_tool = "light"
     _rail_folded = False
+    _tool_order = ADJUST_TOOL_ORDER
     _mask_card = None
 
     def layout_mode(self) -> str:
@@ -591,11 +613,12 @@ class RailLayoutMixin:
             if not t[3] or any(not self._sect(k).property("feature_off") for k in t[3])
         ]
         self._rail = ToolRail(tools, self._card)
+        self._rail.set_order(self._tool_order)
+        self._rail.fold_clicked.connect(lambda: self.set_rail_folded(not self._rail_folded))
         self._rail.picked.connect(self._on_rail_clicked)
         self._rail.undo_clicked.connect(self.undo_requested)
         self._rail.redo_clicked.connect(self.redo_requested)
         self.set_undo_state(*self._undo_state)
-        self._rail.side_clicked.connect(self._on_dock_button_clicked)
         self._rail.float_clicked.connect(
             lambda: self.layout_requested.emit(
                 ADJUST_LAYOUT_RAIL if self.is_floating() else ADJUST_LAYOUT_FLOATING
@@ -619,6 +642,12 @@ class RailLayoutMixin:
         self._panel_movers = [_PanelMover(self, h) for h in (self._pinned_header, self._rail)]
         for mover in self._panel_movers:
             mover.moved.connect(self.floating_moved)
+
+    def set_tool_order(self, keys) -> None:
+        """Stand the icons in this order. The classic list keeps its own."""
+        self._tool_order = normalize_adjust_tool_order(keys)
+        if self._rail is not None:
+            self._rail.set_order(self._tool_order)
 
     def _sect(self, key: str):
         return self.sect_favorites if key == "favorites" else self._global_sections[key]
@@ -647,9 +676,8 @@ class RailLayoutMixin:
             "Put the panel beside the photo" if self.is_floating() else "Float the panel over the photo",
         )
         _set_tr_tip(
-            self._rail.side_btn,
-            "Move Adjust panel to the right" if self.dock_side() == "left"
-            else "Move Adjust panel to the left",
+            self._rail.fold_btn,
+            "Open the panel" if self._rail_folded else "Fold the panel to its icons",
         )
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
@@ -689,6 +717,8 @@ class RailLayoutMixin:
             if self.dock_side() != "left":
                 self.move(edge - self._PANEL_W, self.y())
         self._rail.set_current(None if on else self._rail_tool)
+        self._rail.set_folded(on)
+        self._sync_rail_tips()
         self.rail_folded_changed.emit(on)
 
     _undo_state = (False, False)

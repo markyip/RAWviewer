@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """While one photo is edited the next RAW is decoded, so it opens at once: which photo
 that is, when it is not done, and that the photo itself is no different for it."""
+import inspect
 import os
 import sys
 import tempfile
@@ -107,6 +108,9 @@ check("nothing when memory is short", v.prepare() == [])
 os.environ["RAWVIEWER_EDIT_BASE_LRU_MAX"] = "2"
 
 # --- What the editor gets ---------------------------------------------------------
+# A helper process took seconds to start, so photos opened late.
+check("no helper process can be handed in",
+      "executor" not in inspect.signature(uip.UnifiedImageProcessor.decode_raw_edit_base).parameters)
 proc = uip.UnifiedImageProcessor()
 ra.write_xmp_adjustments_for_file(files[1], {"LensCorrectionEnabled": 1.0, "Exposure2012": 0.5})
 v = Viewer(0)

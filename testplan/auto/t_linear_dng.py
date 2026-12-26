@@ -205,7 +205,7 @@ def main() -> int:
         sig = M._AdjustExportSignals()
         sig.finished.connect(lambda *a: res.append(a))
         out = os.path.join(tmp, "denoised.dng")
-        M._AdjustExportWorker(rafs[0], out, {}, "dng_linear", None, sig, use_ai_denoise=True).run()
+        M._AdjustExportWorker(rafs[0], out, {}, "dng_linear", sig, use_ai_denoise=True).run()
         app.processEvents()
         check("denoise export finishes without error", bool(res) and res[-1][3] is None, str(res[-1][3] if res else "no signal"))
         check("model input scaled into [0, 1]", bool(seen) and seen[0] <= 1.0, str(seen))
@@ -228,7 +228,7 @@ def main() -> int:
         tifffile.imwrite(tif, (np.random.default_rng(3).random((64, 96, 3)) * 65535).astype(np.uint16))
         res.clear()
         out_t = os.path.join(tmp, "from_tiff.dng")
-        M._AdjustExportWorker(tif, out_t, {}, "dng_linear", None, sig, use_ai_denoise=True).run()
+        M._AdjustExportWorker(tif, out_t, {}, "dng_linear", sig, use_ai_denoise=True).run()
         app.processEvents()
         check(
             "16-bit TIFF is refused for Linear DNG",
@@ -241,7 +241,7 @@ def main() -> int:
         if portrait:
             res.clear()
             out_p = os.path.join(tmp, "portrait.dng")
-            M._AdjustExportWorker(portrait[0], out_p, {}, "dng_linear", None, sig, use_ai_denoise=True).run()
+            M._AdjustExportWorker(portrait[0], out_p, {}, "dng_linear", sig, use_ai_denoise=True).run()
             app.processEvents()
             proc = UnifiedImageProcessor()
             a = proc.decode_raw_edit_base(portrait[0])

@@ -10712,6 +10712,60 @@
       "ja": "パネルを写真の横に置く",
       "ref": ""
     },
+    "adjust.rail.fold": {
+      "en": "Fold the panel to its icons",
+      "zh_TW": "將面板收合成圖示",
+      "ja": "パネルをアイコンだけにたたむ",
+      "ref": ""
+    },
+    "adjust.rail.unfold": {
+      "en": "Open the panel",
+      "zh_TW": "展開面板",
+      "ja": "パネルを開く",
+      "ref": ""
+    },
+    "settings.tool_order.row": {
+      "en": "Adjust tools",
+      "zh_TW": "調整工具",
+      "ja": "調整ツール",
+      "ref": ""
+    },
+    "settings.tool_order.button": {
+      "en": "Change order…",
+      "zh_TW": "變更順序…",
+      "ja": "並び順を変更…",
+      "ref": ""
+    },
+    "settings.tool_order.tip": {
+      "en": "The order of the icons in the Adjust panel",
+      "zh_TW": "調整面板中圖示的順序",
+      "ja": "調整パネルのアイコンの並び順",
+      "ref": ""
+    },
+    "settings.tool_order.title": {
+      "en": "Adjust tool order",
+      "zh_TW": "調整工具順序",
+      "ja": "調整ツールの並び順",
+      "ref": ""
+    },
+    "settings.tool_order.hint": {
+      "en": "Drag a tool, or select it and use the buttons.",
+      "zh_TW": "拖曳工具，或選取後使用下方按鈕。",
+      "ja": "ツールをドラッグするか、選択してボタンで動かします。",
+      "ref": ""
+    },
+    "settings.tool_order.up": {
+      "en": "Move up",
+      "zh_TW": "上移",
+      "ja": "上へ",
+      "ref": ""
+    },
+    "settings.tool_order.down": {
+      "en": "Move down",
+      "zh_TW": "下移",
+      "ja": "下へ",
+      "ref": ""
+    },
     "settings.adjust_layout.floating": {
       "en": "Icons, floating over the photo",
       "zh_TW": "圖示，浮在相片上",
