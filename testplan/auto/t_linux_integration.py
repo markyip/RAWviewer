@@ -131,6 +131,37 @@ finally:
     if hasattr(sys, "frozen"):
         del sys.frozen
 
+from PyQt6.QtWidgets import QMainWindow
+import theme
+
+window = QMainWindow()
+bar = window.menuBar()
+bar.setNativeMenuBar(False)
+menu = bar.addMenu("File")
+menu.addAction("Open")
+menu.addAction("Off").setEnabled(False)
+menu.addSeparator()
+for name in ("English", "日本語"):
+    choice = menu.addAction(name)
+    choice.setCheckable(True)
+choice.setChecked(True)
+bar.setStyleSheet(ld.menu_stylesheet())
+window.resize(400, 100)
+window.show()
+menu.popup(window.mapToGlobal(bar.rect().bottomLeft()))
+menu.setActiveAction(menu.actions()[0])
+app.processEvents()
+for label, widget, colour in (("menu bar", bar, theme.VOID), ("menu", menu, theme.SURFACE)):
+    picture = widget.grab().toImage()
+    corner = picture.pixelColor(picture.width() - 4, picture.height() - 4).name()
+    check(f"the {label} is dark", corner == colour, corner)
+    if os.environ.get("RAWVIEWER_TEST_SHOTS"):
+        picture.save(os.path.join(os.environ["RAWVIEWER_TEST_SHOTS"], label + ".png"))
+menu.close()
+source = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
+check("only Linux restyles its menu bar", source.count("menu_stylesheet())") == 1
+      and 'if sys.platform.startswith("linux"):\n            from linux_desktop import menu_stylesheet' in source)
+
 import image_cache
 
 check("LibRaw is recognised in a Linux wheel", image_cache._is_libraw_native_name("libraw_r-1a2b.so.25.0.0"))

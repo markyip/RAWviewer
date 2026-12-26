@@ -12516,6 +12516,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         menubar = self.menuBar()
         if menubar is None:
             return
+        if sys.platform.startswith("linux"):
+            from linux_desktop import menu_stylesheet
+
+            menubar.setStyleSheet(menu_stylesheet())
 
         tr = self._ui_tr
 

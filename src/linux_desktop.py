@@ -185,3 +185,23 @@ def install_url_handler() -> None:
     opener = _Opener(QApplication.instance())
     for scheme in ("http", "https", "file"):
         QDesktopServices.setUrlHandler(scheme, opener.open)
+
+
+def menu_stylesheet() -> str:
+    """Dark colours for the menu bar and its menus.
+
+    Mac draws them itself and Windows hides the bar. Linux puts it inside the
+    window in the system's colours, often a white strip above a dark photo.
+    """
+    import theme
+
+    return f"""
+        QMenuBar {{ background-color: {theme.VOID}; color: {theme.INK_MUTED}; border: none; }}
+        QMenuBar::item {{ background: transparent; padding: 5px 10px; border-radius: 5px; }}
+        QMenuBar::item:selected, QMenuBar::item:pressed {{ background-color: {theme.RAISED_HI}; color: {theme.INK}; }}
+        QMenu {{ background-color: {theme.SURFACE}; color: {theme.INK}; border: 1px solid {theme.LINE}; padding: 4px; }}
+        QMenu::item {{ background: transparent; padding: 6px 24px 6px 28px; border-radius: 5px; }}
+        QMenu::item:selected {{ background-color: {theme.EMBER_DIM}; color: {theme.INK}; }}
+        QMenu::item:disabled {{ color: {theme.INK_FAINT}; }}
+        QMenu::separator {{ height: 1px; background-color: {theme.LINE}; margin: 4px 8px; }}
+    """
