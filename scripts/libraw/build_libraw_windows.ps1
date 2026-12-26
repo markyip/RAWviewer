@@ -10,8 +10,11 @@
 # points at it. It targets the installed app's Python (3.12), not the Python
 # that runs build.py.
 #
-# Requires: VS 2022 (nmake), cmake, pixi, zlib + libjpeg (vcpkg x64-windows-static
-# is bootstrapped under .cache/libraw_vcpkg when CMAKE_PREFIX_PATH is unset).
+# Requires: Visual Studio 2017+ with the C++ toolset (MSVC + nmake), cmake, pixi,
+# zlib + libjpeg (vcpkg x64-windows-static is bootstrapped under
+# .cache/libraw_vcpkg when CMAKE_PREFIX_PATH is unset).
+# VS is discovered via vswhere (any edition/version); set RAWVIEWER_VSDEVCMD
+# to override a non-standard install.
 #
 # Usage (from repo root):
 #   powershell -ExecutionPolicy Bypass -File scripts\libraw\build_libraw_windows.ps1
@@ -20,6 +23,7 @@
 # Env:
 #   RAWVIEWER_LIBRAW_SKIP=1   - no-op
 #   RAWVIEWER_LIBRAW_FORCE=1  - rebuild even if cache matches
+#   RAWVIEWER_VSDEVCMD        - override path to VsDevCmd.bat
 #   CMAKE_PREFIX_PATH         - override vcpkg prefix
 
 [CmdletBinding()]
@@ -60,28 +64,107 @@ function Get-PinnedLibRaw {
 }
 
 function Initialize-VS {
-    $candidates = @(
-        "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat",
-        "C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\Tools\VsDevCmd.bat",
-        "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat",
-        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat"
-    )
-    $vs = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $vs) {
-        throw "Visual Studio VsDevCmd.bat not found (need MSVC + nmake)."
+    $vsDevCmd = $null
+    $vsInstall = $null
+
+    if ($env:RAWVIEWER_VSDEVCMD) {
+        if (-not (Test-Path $env:RAWVIEWER_VSDEVCMD)) {
+            throw "RAWVIEWER_VSDEVCMD does not exist: $($env:RAWVIEWER_VSDEVCMD)"
+        }
+        $vsDevCmd = (Resolve-Path $env:RAWVIEWER_VSDEVCMD).Path
     }
-    Write-Host "[libraw] VS env: $vs"
-    & "${env:COMSPEC}" /s /c "`"$vs`" -arch=x64 -no_logo && set" | ForEach-Object {
+
+    if (-not $vsDevCmd) {
+        $installs = @()
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+        if (-not (Test-Path $vswhere)) {
+            $vswhereCmd = Get-Command vswhere -ErrorAction SilentlyContinue
+            if ($vswhereCmd) { $vswhere = $vswhereCmd.Source }
+        }
+        if ($vswhere -and (Test-Path $vswhere)) {
+            $installs = @(
+                & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null |
+                    Where-Object { $_ }
+            )
+            if ($installs.Count -eq 0) {
+                $installs = @(
+                    & $vswhere -products * -property installationPath 2>$null |
+                        Where-Object { $_ }
+                )
+            }
+        }
+
+        foreach ($install in $installs) {
+            foreach ($bat in @("VsDevCmd.bat", "LaunchDevCmd.bat")) {
+                $candidate = Join-Path $install "Common7\Tools\$bat"
+                if (Test-Path $candidate) {
+                    $vsInstall = $install
+                    $vsDevCmd = $candidate
+                    break
+                }
+            }
+            if ($vsDevCmd) { break }
+        }
+    }
+
+    if (-not $vsDevCmd) {
+        $roots = @(
+            (Join-Path ${env:ProgramFiles} "Microsoft Visual Studio\2022"),
+            (Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\2022"),
+            (Join-Path ${env:ProgramFiles} "Microsoft Visual Studio\18"),
+            (Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\18")
+        )
+        foreach ($root in $roots) {
+            foreach ($edition in @("Community", "Professional", "Enterprise", "BuildTools")) {
+                $candidate = Join-Path $root "$edition\Common7\Tools\VsDevCmd.bat"
+                if (Test-Path $candidate) {
+                    $vsDevCmd = $candidate
+                    $vsInstall = Join-Path $root $edition
+                    break
+                }
+            }
+            if ($vsDevCmd) { break }
+        }
+    }
+
+    if (-not $vsDevCmd) {
+        throw ("Visual Studio with C++ tools not found (need MSVC + nmake).`n" +
+            "  Install the 'Desktop development with C++' workload in Visual Studio 2017+,`n" +
+            "  or set RAWVIEWER_VSDEVCMD to VsDevCmd.bat.")
+    }
+
+    Write-Host "[libraw] VS env: $vsDevCmd"
+    & "${env:COMSPEC}" /s /c "`"$vsDevCmd`" -arch=x64 -no_logo && set" | ForEach-Object {
         $name, $value = $_ -split "=", 2
         if ($name) {
             try { Set-Item -Path "env:$name" -Value $value } catch {}
         }
     }
     if (-not (Get-Command cl -ErrorAction SilentlyContinue)) {
-        throw "cl.exe not on PATH after VsDevCmd — install MSVC C++ tools."
+        $where = if ($vsInstall) { " ($vsInstall)" } else { "" }
+        throw "cl.exe not on PATH after VsDevCmd$where — install MSVC C++ tools."
     }
     if (-not (Get-Command nmake -ErrorAction SilentlyContinue)) {
         throw "nmake.exe not on PATH after VsDevCmd."
+    }
+    if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+        $cmakeDirs = @()
+        if ($vsInstall) {
+            $cmakeDirs += Join-Path $vsInstall "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+        }
+        $cmakeDirs += @(
+            (Join-Path ${env:ProgramFiles} "CMake\bin"),
+            (Join-Path ${env:ProgramFiles(x86)} "CMake\bin"),
+            (Join-Path $env:LOCALAPPDATA "Programs\CMake\bin")
+        )
+        foreach ($dir in $cmakeDirs) {
+            $exe = Join-Path $dir "cmake.exe"
+            if (Test-Path $exe) {
+                $env:PATH = "$dir;$env:PATH"
+                Write-Host "[libraw] cmake: $exe"
+                break
+            }
+        }
     }
     if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
         throw "cmake.exe not on PATH."

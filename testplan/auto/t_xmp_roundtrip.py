@@ -152,6 +152,28 @@ def main() -> int:
             "DenoiseDetail survives a DenoiseDetail-only save + reload",
             abs(float(back3.get("DenoiseDetail", 0.0)) - 80.0) < 0.01,
         )
+
+        img3 = os.path.join(tmpd, "amount_only.NEF")
+        with open(img3, "wb") as f:
+            f.write(b"fake")
+        amount_only = dict(DEFAULT_ADJUSTMENTS)
+        amount_only[AS_SHOT_TEMP_KEY] = 5500.0
+        amount_only["AIDenoiseAmount"] = 40.0
+        check(
+            "an AIDenoiseAmount-only change is NOT flagged as edited (gallery badge stays off)",
+            is_default_adjustments(amount_only),
+        )
+        check(
+            "but the sidecar write decision must treat AIDenoiseAmount as non-default",
+            not is_default_adjustments_for_sidecar(amount_only),
+        )
+        write_xmp_adjustments_for_file(img3, amount_only)
+        check("sidecar written for an AIDenoiseAmount-only change", os.path.isfile(resolve_xmp_path(img3)))
+        back4 = load_adjustments_for_file(img3)
+        check(
+            "AIDenoiseAmount survives an AIDenoiseAmount-only save + reload",
+            abs(float(back4.get("AIDenoiseAmount", 0.0)) - 40.0) < 0.01,
+        )
     finally:
         shutil.rmtree(tmpd, ignore_errors=True)
 

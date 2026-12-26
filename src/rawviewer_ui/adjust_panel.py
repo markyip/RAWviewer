@@ -2924,7 +2924,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
                 target_sect = self.sect_grade
             elif spec.key in {"Sharpness", "Texture", "Clarity2012", "Defringe"}:
                 target_sect = self.sect_detail
-            elif spec.key in {"LuminanceNoiseReduction", "DenoiseDetail"}:
+            elif spec.key in {"LuminanceNoiseReduction", "AIDenoiseAmount", "DenoiseDetail"}:
                 target_sect = self.sect_noise
             elif spec.key in {
                 "CropAngle", "PerspectiveVertical", "PerspectiveHorizontal",
@@ -3057,6 +3057,22 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         self._chroma_nr_amount_row.setLayout(chroma_amt_row)
         self._chroma_nr_amount_row.setVisible(False)
         self.sect_noise.add_widget(self._chroma_nr_amount_row)
+
+        self._preview_ai_denoise = QCheckBox(_msg("Preview AI denoise"))
+        self._preview_ai_denoise.setToolTip(
+            _msg("Show the AI denoise result on this photo. Amount and detail are saved with the edits.")
+        )
+        self._preview_ai_denoise.setStyleSheet(
+            f"QCheckBox {{ color: {theme.INK}; font-size: 12px; spacing: 6px; }}"
+        )
+        self._preview_ai_denoise.toggled.connect(self._on_preview_ai_denoise_toggled)
+        try:
+            from rawviewer_profile import ai_export_available
+
+            self._preview_ai_denoise.setVisible(ai_export_available())
+        except Exception:
+            self._preview_ai_denoise.setVisible(False)
+        self.sect_noise.add_widget(self._preview_ai_denoise)
 
         # Lens correction (optics — lives with Transform / crop geometry)
         self._lens_correction_row = QHBoxLayout()
@@ -6107,6 +6123,10 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         )
         cm_btn = getattr(self, "_camera_match_btn", None)
         out["CameraMatch"] = 1.0 if cm_btn is None or cm_btn.isChecked() else 0.0
+        preview_ai = getattr(self, "_preview_ai_denoise", None)
+        out["_preview_ai_denoise"] = (
+            1.0 if preview_ai is not None and preview_ai.isChecked() else 0.0
+        )
         out["AnamorphicRatio"] = float(getattr(self, "_anamorphic_ratio", 1.0) or 1.0)
         out.update(self._film_negative)
         if self._tone_curve_row is not None:
@@ -9650,6 +9670,11 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
         slider.setSliderDown(False)  # emits sliderReleased -> full render + save
 
     def _on_slider_released(self) -> None:
+        if self._block_emit:
+            return
+        self._emit_preview_and_save()
+
+    def _on_preview_ai_denoise_toggled(self, _checked: bool) -> None:
         if self._block_emit:
             return
         self._emit_preview_and_save()

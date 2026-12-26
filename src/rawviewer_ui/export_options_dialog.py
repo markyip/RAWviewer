@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -135,6 +136,8 @@ class ExportOptionsForm(QWidget):
         layout.addRow("Remark", self.watermark_text)
         layout.addRow("Position", self.watermark_corner)
 
+        denoise_ready = False
+        upscale_ready = False
         if show_format:
             self.format_combo = QComboBox()
             self.format_combo.addItem(_msg("JPEG"), "jpeg")
@@ -163,13 +166,40 @@ class ExportOptionsForm(QWidget):
             self.ai_denoise = None
             self.ai_upscale = None
 
+        den_row = QHBoxLayout()
+        den_row.setContentsMargins(0, 0, 0, 0)
+        den_row.setSpacing(8)
+        self.ai_denoise_amount = QSlider(Qt.Orientation.Horizontal)
+        self.ai_denoise_amount.setRange(0, 100)
+        self.ai_denoise_amount.setValue(100)
+        self.ai_denoise_amount.setToolTip(
+            _msg("Blend of the AI denoise result with the original (0 = original, 100 = full denoise).")
+        )
+        self.ai_denoise_amount_label = QLabel("100%")
+        self.ai_denoise_amount_label.setFixedWidth(40)
+        self.ai_denoise_amount_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.ai_denoise_amount.valueChanged.connect(
+            lambda v: self.ai_denoise_amount_label.setText(f"{int(v)}%")
+        )
+        den_row.addWidget(self.ai_denoise_amount, 1)
+        den_row.addWidget(self.ai_denoise_amount_label)
+        self._denoise_amount_wrap = QWidget()
+        self._denoise_amount_wrap.setLayout(den_row)
+        _denoise_avail, _upscale_avail = queue_ai_export_availability()
+        if self.ai_denoise is not None:
+            self.ai_denoise.toggled.connect(
+                lambda checked: self._denoise_amount_wrap.setEnabled(bool(checked))
+            )
+            self._denoise_amount_wrap.setEnabled(self.ai_denoise.isChecked())
+            if denoise_ready:
+                layout.addRow("AI denoise amount", self._denoise_amount_wrap)
+
         self._add_size_rows(layout)
 
         # User-facing AI Upscale strength slider (0% = plain Lanczos, 100% = full Real-ESRGAN).
         # Applies to both single-image Export and Export Queue whenever AI Upscale 2x is used.
-        from PyQt6.QtWidgets import QSlider
-
-        _denoise_avail, _upscale_avail = queue_ai_export_availability()
         str_row = QHBoxLayout()
         str_row.setContentsMargins(0, 0, 0, 0)
         str_row.setSpacing(8)
@@ -434,6 +464,14 @@ class ExportOptionsForm(QWidget):
             self.ai_denoise.setChecked(
                 bool(prefs.get("queue_ai_denoise")) and self.ai_denoise.isEnabled()
             )
+            self._denoise_amount_wrap.setEnabled(self.ai_denoise.isChecked())
+        if getattr(self, "ai_denoise_amount", None) is not None:
+            try:
+                den_pct = max(0, min(100, int(round(float(prefs.get("ai_denoise_amount", 100))))))
+            except Exception:
+                den_pct = 100
+            self.ai_denoise_amount.setValue(den_pct)
+            self.ai_denoise_amount_label.setText(f"{den_pct}%")
         if getattr(self, "ai_upscale", None) is not None:
             self.ai_upscale.setChecked(
                 bool(prefs.get("queue_ai_upscale")) and self.ai_upscale.isEnabled()
@@ -495,6 +533,11 @@ class ExportOptionsForm(QWidget):
                 getattr(self, "ai_upscale", None) is not None
                 and self.ai_upscale.isEnabled()
                 and self.ai_upscale.isChecked()
+            ),
+            "ai_denoise_amount": int(
+                self.ai_denoise_amount.value()
+                if getattr(self, "ai_denoise_amount", None) is not None
+                else 100
             ),
             "ai_upscale_strength": int(
                 self.ai_upscale_strength.value()

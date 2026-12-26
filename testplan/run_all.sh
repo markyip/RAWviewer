@@ -205,6 +205,8 @@ run "photo health" testplan/auto/t_photo_health.py
 run "photo info" testplan/auto/t_photo_info.py
 run "rust merged steps" testplan/auto/t_rust_merged_steps.py
 run "subfolders" testplan/auto/t_subfolders.py
+run "safe print unicode" testplan/auto/t_safe_print.py
+run "gallery tile overlay" testplan/auto/t_gallery_tile_overlay.py
 run "view rotation" testplan/auto/t_view_rotation.py
 run "webp and error notice" testplan/auto/t_webp_and_error_notice.py
 run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py testplan/auto/t_rust_image_kernels.py

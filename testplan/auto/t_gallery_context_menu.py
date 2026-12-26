@@ -149,6 +149,7 @@ def test_menu_offers_the_actions_for_one_photo():
     check("single photo: sharing is offered", "Shar" in labels or "sharing" in labels, labels)
     check("single photo: no merge submenu", "Merge" not in labels)
     check("single photo: the header names the file", "a.CR3" in labels)
+    check("single photo: copy path is offered", "Copy path" in labels, labels)
 
 
 def test_menu_offers_merges_for_a_multi_selection():
@@ -166,6 +167,7 @@ def test_menu_offers_merges_for_a_multi_selection():
     for wanted in ("Standard Panorama", "HDR Merge", "Panorama HDR Merge", "Focus Stack"):
         check(f"multi-select: {wanted} is reachable", wanted in labels)
     check("multi-select: the header states the count", "4 photos selected" in labels, labels)
+    check("multi-select: copy file paths is offered", "Copy file paths" in labels, labels)
     check("multi-select: delete names the count", "Delete 4…" in labels)
 
 

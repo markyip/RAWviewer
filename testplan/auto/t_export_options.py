@@ -2,6 +2,7 @@
 """Export filename templates, watermark, and GPS XMP strip."""
 import os
 import sys
+import tempfile
 
 import numpy as np
 
@@ -137,6 +138,41 @@ def main() -> int:
     check("prefs persist queue ai denoise", loaded["queue_ai_denoise"] is True)
     check("prefs persist queue ai upscale", loaded["queue_ai_upscale"] is False)
     check("prefs persist queue format", loaded["queue_format"] == "webp")
+    check("prefs default ai denoise amount", loaded["ai_denoise_amount"] == 100, str(loaded.get("ai_denoise_amount")))
+    save_export_prefs(s, {"ai_denoise_amount": 35})
+    loaded = load_export_prefs(s)
+    check("prefs persist ai denoise amount", loaded["ai_denoise_amount"] == 35, str(loaded.get("ai_denoise_amount")))
+
+    from export_options import can_copy_unadjusted_export, copy_unadjusted_export
+    from raw_adjustments import DEFAULT_ADJUSTMENTS
+
+    tmp = tempfile.mkdtemp()
+    try:
+        src = os.path.join(tmp, "shot.jpg")
+        with open(src, "wb") as f:
+            f.write(b"jpeg-bytes")
+        check(
+            "same jpeg format and default adj can copy",
+            can_copy_unadjusted_export(src, "jpeg", dict(DEFAULT_ADJUSTMENTS)),
+        )
+        check(
+            "raw source cannot copy as jpeg",
+            not can_copy_unadjusted_export(os.path.join(tmp, "shot.CR3"), "jpeg", dict(DEFAULT_ADJUSTMENTS)),
+        )
+        edited = dict(DEFAULT_ADJUSTMENTS)
+        edited["Exposure2012"] = 0.5
+        check("adjusted photo cannot copy", not can_copy_unadjusted_export(src, "jpeg", edited))
+        check(
+            "AI denoise export cannot copy",
+            not can_copy_unadjusted_export(src, "jpeg", dict(DEFAULT_ADJUSTMENTS), use_ai_denoise=True),
+        )
+        dst = os.path.join(tmp, "out.jpg")
+        copy_unadjusted_export(src, dst, strip_gps=False)
+        check("copy writes the same bytes", open(dst, "rb").read() == b"jpeg-bytes")
+    finally:
+        import shutil
+
+        shutil.rmtree(tmp, ignore_errors=True)
 
     if FAILURES:
         print(f"\n{len(FAILURES)} failed")

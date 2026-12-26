@@ -33,6 +33,16 @@ def _is_primary_process() -> bool:
 _VERBOSE_CONSOLE = _env_true("RAWVIEWER_VERBOSE_CONSOLE", default=False)
 
 
+def _print_replacing_unencodable(stream, args, kwargs) -> None:
+    """Retry a console print after substituting characters the encoding cannot hold."""
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    replaced = tuple(
+        a.encode(encoding, "replace").decode(encoding) if isinstance(a, str) else a
+        for a in args
+    )
+    print(*replaced, **kwargs)
+
+
 def safe_print(*args, **kwargs):
     """Safely print to stdout, handling None case in windowed builds."""
     force = bool(kwargs.pop("force", False))
@@ -43,6 +53,11 @@ def safe_print(*args, **kwargs):
             print(*args, **kwargs)
         except (OSError, AttributeError):
             pass
+        except UnicodeEncodeError:
+            try:
+                _print_replacing_unencodable(sys.stdout, args, kwargs)
+            except (OSError, AttributeError, UnicodeEncodeError):
+                pass
 
 
 def safe_print_err(*args, **kwargs):
@@ -53,6 +68,13 @@ def safe_print_err(*args, **kwargs):
             print(*args, file=sys.stderr, **kwargs)
         except (OSError, AttributeError):
             pass
+        except UnicodeEncodeError:
+            try:
+                err_kwargs = dict(kwargs)
+                err_kwargs["file"] = sys.stderr
+                _print_replacing_unencodable(sys.stderr, args, err_kwargs)
+            except (OSError, AttributeError, UnicodeEncodeError):
+                pass
 
 
 def _norm_path(p: object) -> str:

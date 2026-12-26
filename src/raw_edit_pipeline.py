@@ -359,12 +359,14 @@ def process_linear_edit_buffer(
     merged.update(adj or {})
     img = _linear_float_from_buffer(rgb_image)
 
-    # AI Denoise is export-only and independent of slider defaults: do not
-    # skip the pipeline when the user explicitly chose it from the menu.
+    preview_ai = preview and float(merged.get("_preview_ai_denoise", 0.0) or 0.0) > 0.5
+    want_ai = bool(use_ai_denoise) or preview_ai
+    # AI Denoise is independent of slider defaults: do not skip the pipeline
+    # when the user explicitly chose it from the menu or preview toggle.
     if (
         is_default_adjustments(merged)
         and not uses_recovery_tone_map(merged)
-        and not use_ai_denoise
+        and not want_ai
     ):
         return img
 
@@ -393,6 +395,77 @@ def process_linear_edit_buffer(
         cancel_check=cancel_check,
         progress_cb=progress_cb,
     )
+
+
+def _apply_ai_denoise_blend(
+    img: np.ndarray,
+    merged: dict[str, float],
+    *,
+    preview: bool,
+    cancel_check=None,
+    progress_cb=None,
+) -> tuple[np.ndarray, bool]:
+    """Run SCUNet/NAFNet and blend by ``AIDenoiseAmount``.
+
+    Returns ``(image, applied)``. ``applied`` is False when the model is
+    missing or the amount is 0, so the caller can fall back to chroma NR.
+    """
+    amount = max(0.0, min(1.0, float(merged.get("AIDenoiseAmount", 100.0) or 0.0) / 100.0))
+    if amount <= 1e-4:
+        return img, False
+    from onnx_scunet import SCUNetONNX, is_valid_onnx_model_file, scunet_model_path
+
+    model_path = scunet_model_path()
+    scunet_enabled_env = (
+        os.environ.get("RAWVIEWER_EXPORT_SCUNET_ONNX", os.environ.get("RAWVIEWER_EXPORT_RESTORMER_ONNX", "1")) == "1"
+    )
+    scunet_model_present = is_valid_onnx_model_file(model_path) if model_path else False
+    global _scunet_availability_logged
+    if not _scunet_availability_logged:
+        _scunet_availability_logged = True
+        if not scunet_enabled_env:
+            logger.info("[DENOISE] AI denoise (SCUNet ONNX) disabled via RAWVIEWER_EXPORT_SCUNET_ONNX=0")
+        elif not scunet_model_present:
+            logger.warning(
+                "[DENOISE] AI denoise model not found at %s -- falling back to legacy chroma/luma "
+                "noise reduction. It downloads the first time "
+                "AI denoise is used for an export.",
+                model_path,
+            )
+        else:
+            logger.info("[DENOISE] AI denoise model found at %s", model_path)
+    if not (scunet_enabled_env and scunet_model_present):
+        return img, False
+
+    downscale = 1 if os.environ.get("RAWVIEWER_AI_DENOISE_FULLRES", "0") == "1" else 2
+    if preview:
+        downscale = max(downscale, 2)
+    detail_gain = float(merged.get("DenoiseDetail", 50.0)) / 100.0
+    logger.info(
+        "[DENOISE] Using AI denoise (model=%s, %s, detail=%.0f%%, amount=%.0f%%) for this %s",
+        os.path.basename(model_path),
+        "full-res" if downscale == 1 else "half-res+detail-restore",
+        detail_gain * 100.0,
+        amount * 100.0,
+        "preview" if preview else "export",
+    )
+    scunet = SCUNetONNX(model_path)
+
+    def _denoise_progress(frac: float) -> None:
+        if progress_cb is not None:
+            progress_cb(frac)
+
+    original = img
+    denoised = scunet.process(
+        img,
+        cancel_check=cancel_check,
+        progress_callback=_denoise_progress,
+        downscale=downscale,
+        detail_gain=detail_gain,
+    )
+    if amount < 1.0 - 1e-4:
+        return original * (1.0 - amount) + denoised * amount, True
+    return denoised, True
 
 
 def _process_linear_edit_tail(
@@ -463,72 +536,20 @@ def _process_linear_edit_tail(
     nr_amount = float(merged.get("ColorNoiseReduction", 0.0))
     method = int(float(merged.get("DenoiseMethod", 0.0)))
 
+    preview_ai = preview and float(merged.get("_preview_ai_denoise", 0.0) or 0.0) > 0.5
+    want_ai = bool(use_ai_denoise) or preview_ai
     use_scunet = False
-    model_path = ""
-    if not preview and use_ai_denoise:
-        from onnx_scunet import SCUNetONNX, is_valid_onnx_model_file, scunet_model_path
-
-        model_path = scunet_model_path()
-        scunet_enabled_env = (
-            os.environ.get("RAWVIEWER_EXPORT_SCUNET_ONNX", os.environ.get("RAWVIEWER_EXPORT_RESTORMER_ONNX", "1")) == "1"
+    if want_ai:
+        img, use_scunet = _apply_ai_denoise_blend(
+            img, merged, preview=preview, cancel_check=cancel_check, progress_cb=progress_cb
         )
-        scunet_model_present = is_valid_onnx_model_file(model_path) if model_path else False
-        # AI denoise is export-only and opt-in: the Adjust panel's Chroma NR
-        # dropdown (Bilateral/Guided/Off) always applies as selected, live in
-        # preview and by default at export -- use_ai_denoise (set by the Export
-        # menu's "AI Denoise" toggle) is what additionally switches the export
-        # pass over to SCUNet/NAFNet instead of the legacy method.
-        use_scunet = scunet_enabled_env and scunet_model_present
+        if use_scunet:
+            # Legacy luma NR still applies on top if the user set it explicitly.
+            luma_nr_amount = float(merged.get("LuminanceNoiseReduction", 0.0))
+            if luma_nr_amount > 1e-4:
+                img = apply_luma_denoise(img, strength=luma_nr_amount / 100.0, method=method, preview=preview)
 
-    global _scunet_availability_logged
-    if not preview and use_ai_denoise and not _scunet_availability_logged:
-        _scunet_availability_logged = True
-        if not scunet_enabled_env:
-            logger.info("[DENOISE] AI denoise (SCUNet ONNX) disabled via RAWVIEWER_EXPORT_SCUNET_ONNX=0")
-        elif not scunet_model_present:
-            logger.warning(
-                "[DENOISE] AI denoise model not found at %s -- falling back to legacy chroma/luma "
-                "noise reduction. It downloads the first time "
-                "AI denoise is used for an export.",
-                model_path,
-            )
-        else:
-            logger.info("[DENOISE] AI denoise model found at %s", model_path)
-
-    if use_scunet:
-        # The AI Denoise export submenu is explicit user intent: run the model
-        # unconditionally. (Previously gated on nr_amount/do_denoise, which
-        # silently exported a non-denoised file when the NR sliders were 0.)
-        # Default: half-res denoise + edge-weighted detail restore (~5x faster,
-        # measured to match full-res on noise/detail metrics). Set
-        # RAWVIEWER_AI_DENOISE_FULLRES=1 to force full-resolution inference.
-        downscale = 1 if os.environ.get("RAWVIEWER_AI_DENOISE_FULLRES", "0") == "1" else 2
-        detail_gain = float(merged.get("DenoiseDetail", 50.0)) / 100.0
-        logger.info(
-            "[DENOISE] Using AI denoise (model=%s, %s, detail=%.0f%%) for this export",
-            os.path.basename(model_path),
-            "full-res" if downscale == 1 else "half-res+detail-restore",
-            detail_gain * 100.0,
-        )
-        scunet = SCUNetONNX(model_path)
-
-        def _denoise_progress(frac: float) -> None:
-            if progress_cb is not None:
-                progress_cb(frac)
-
-        img = scunet.process(
-            img,
-            cancel_check=cancel_check,
-            progress_callback=_denoise_progress,
-            downscale=downscale,
-            detail_gain=detail_gain,
-        )
-
-        # Legacy luma NR still applies on top if the user set it explicitly.
-        luma_nr_amount = float(merged.get("LuminanceNoiseReduction", 0.0))
-        if luma_nr_amount > 1e-4:
-            img = apply_luma_denoise(img, strength=luma_nr_amount / 100.0, method=method, preview=preview)
-    else:
+    if not use_scunet:
         if nr_amount > 1e-4:
             img = apply_chroma_denoise(
                 img, strength=min(1.5, nr_amount / 100.0 * 1.25), method=method, preview=preview
@@ -561,14 +582,15 @@ def _process_linear_edit_buffer_banded(
     progress_cb=None,
 ) -> np.ndarray:
     """Row-band parallel version of process_linear_edit_buffer's WB/exposure/denoise/tone tail."""
-    if use_ai_denoise and not preview:
+    preview_ai = preview and float(merged.get("_preview_ai_denoise", 0.0) or 0.0) > 0.5
+    if (use_ai_denoise and not preview) or preview_ai:
         # AI (SCUNet) denoise is not row-independent and one ONNX session per
         # band would multiply memory by n_workers -- run the tail single-pass.
         # (Previously the flag was silently DROPPED here, so AI-denoise
         # exports through the banded full-res path never denoised at all.)
         return _process_linear_edit_tail(
             img, merged, preview=preview, chroma_denoise=chroma_denoise,
-            use_ai_denoise=use_ai_denoise,
+            use_ai_denoise=use_ai_denoise or preview_ai,
             cancel_check=cancel_check, progress_cb=progress_cb,
         )
     from raw_adjustments import band_ranges, run_bands
@@ -752,6 +774,9 @@ _PRE_TONE_KEYS = (
     "ColorNoiseReduction",
     "LuminanceNoiseReduction",
     "DenoiseMethod",
+    "AIDenoiseAmount",
+    "DenoiseDetail",
+    "_preview_ai_denoise",
     _DB_MASK_KEY,
     _MASK_ACTIVE_INDEX_KEY,
     _DB_MASK_OBJ_KEY,
@@ -895,7 +920,15 @@ def process_linear_edit_buffer_staged(
             cache.reset(release=False)
             cache.base_ref = rgb_image
 
-        if is_default_adjustments(merged) and not uses_recovery_tone_map(merged):
+        preview_ai = (
+            not preview_lite
+            and float(merged.get("_preview_ai_denoise", 0.0) or 0.0) > 0.5
+        )
+        if (
+            is_default_adjustments(merged)
+            and not uses_recovery_tone_map(merged)
+            and not preview_ai
+        ):
             # Fast path bypasses pre_tone/tone entirely, so it must still
             # stamp a distinct "tone" key -- otherwise a later call landing
             # back on this fast path (or the transition into it) would leave
@@ -1023,6 +1056,13 @@ def process_linear_edit_buffer_staged(
                 luma_nr_amount = float(merged.get("LuminanceNoiseReduction", 0.0))
                 if luma_nr_amount > 1e-4:
                     img = apply_luma_denoise(img, strength=luma_nr_amount / 100.0, method=method, preview=preview)
+
+                preview_ai = (
+                    not preview_lite
+                    and float(merged.get("_preview_ai_denoise", 0.0) or 0.0) > 0.5
+                )
+                if preview_ai:
+                    img, _applied = _apply_ai_denoise_blend(img, merged, preview=True)
 
             cache.stage_out["pre_tone"] = img
             cache.stage_keys["pre_tone"] = pre_key

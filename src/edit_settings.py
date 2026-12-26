@@ -90,7 +90,7 @@ SETTING_GROUPS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
         "Sharpening & Noise",
         (
             "Sharpness", "LuminanceNoiseReduction", "ColorNoiseReduction",
-            "DenoiseMethod", "DenoiseDetail",
+            "DenoiseMethod", "DenoiseDetail", "AIDenoiseAmount",
         ),
     ),
     ("look", "Look (LUT) & Camera Match",
@@ -177,7 +177,7 @@ def modified_groups(adj: Dict) -> Tuple[str, ...]:
         for key in keys:
             if key == "Temperature":
                 changed = not _is_as_shot(adj or {})
-            elif key in (LUT_SPACE_KEY, "DenoiseDetail", "PostCropVignetteMidpoint",
+            elif key in (LUT_SPACE_KEY, "DenoiseDetail", "AIDenoiseAmount", "PostCropVignetteMidpoint",
                          "DenoiseMethod", "GrainSize", "GrainFrequency",
                          GRADE_BALANCE_KEY, GRADE_BLENDING_KEY):
                 continue  # qualifies another setting; no effect on its own

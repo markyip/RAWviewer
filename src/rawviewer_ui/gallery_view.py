@@ -1276,6 +1276,9 @@ class JustifiedGallery(QWidget):
         widget.clear()
         widget.original_pixmap = None
         widget.setText("")
+        widget._tile_hovered = False
+        widget._copy_hover = False
+        widget._press_on_copy_path = False
 
     def _scale_crop_to_fit(self, pixmap: QPixmap, target_size, fast: bool = False):
         """Scale pixmap to fully cover target_size, then center-crop to exact size."""
@@ -5798,6 +5801,20 @@ class JustifiedGallery(QWidget):
                 if e.button() == Qt.MouseButton.LeftButton:
                     target_path = getattr(_w, "file_path", None)
                     pv = _g.parent_viewer
+                    if (
+                        target_path
+                        and hasattr(_w, "hits_copy_path_button")
+                        and _w.hits_copy_path_button(e.position().toPoint())
+                    ):
+                        _w._press_on_copy_path = True
+                        _w._drag_start_pos = None
+                        _w._drag_started = False
+                        e.accept()
+                        if pv is not None and hasattr(pv, "_copy_paths_to_clipboard"):
+                            pv._copy_paths_to_clipboard([target_path])
+                            if hasattr(pv, "status_bar"):
+                                pv.status_bar.showMessage("Path copied to clipboard", 2500)
+                        return
                     if target_path and pv is not None:
                         mods = (
                             pv._gallery_event_modifiers(e)
@@ -5840,6 +5857,12 @@ class JustifiedGallery(QWidget):
                 return
             if e.button() != Qt.MouseButton.LeftButton:
                 ThumbnailLabel.mouseReleaseEvent(_w, e)
+                return
+            if getattr(_w, "_press_on_copy_path", False):
+                _w._press_on_copy_path = False
+                _w._drag_start_pos = None
+                _w._drag_started = False
+                e.accept()
                 return
             pv = _g.parent_viewer
             mods = (
