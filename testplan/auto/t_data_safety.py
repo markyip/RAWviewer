@@ -214,6 +214,37 @@ def test_delete_and_discard(d):
     check("a sidecar already there is not replaced",
           get(D + "s.xmp") == b"left there" and get(D + "s_discarded_1.xmp") == b"mine")
 
+    from photo_files import discard_photos, restore_photos
+
+    put(d + "/f.CR3"), put(d + "/f.xmp", b"edit f")
+    real_rename = os.rename
+
+    def sidecar_fails(src, dst):
+        if str(src).endswith(".xmp"):
+            raise OSError("sidecar locked")
+        return real_rename(src, dst)
+
+    os.rename = sidecar_fails
+    try:
+        try:
+            discard_photos([d + "/f.CR3"])
+            check("a sidecar failure raises", False)
+        except OSError:
+            check(
+                "a sidecar failure puts the photo back",
+                os.path.exists(d + "/f.CR3")
+                and get(d + "/f.xmp") == b"edit f"
+                and not os.path.exists(D + "f.CR3"),
+            )
+    finally:
+        os.rename = real_rename
+    moves = discard_photos([d + "/f.CR3"])
+    restore_photos(moves)
+    check(
+        "Undo still restores after a sidecar failure",
+        os.path.exists(d + "/f.CR3") and get(d + "/f.xmp") == b"edit f",
+    )
+
     # RAW + JPEG: b.xmp is the RAW's, b.JPG.xmp the JPEG's.
     for n in ("b.CR3", "b.JPG", "b.xmp", "b.JPG.xmp"):
         put(f"{d}/{n}")

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
+use mask_kernels::plane_len;
+
 mod demosaic_kernels;
 mod edit_pixels;
 mod effect_kernels;
@@ -648,6 +650,9 @@ pub unsafe extern "C" fn rv_encode_bt709_u16(
     if display_ptr.is_null() || curve16_ptr.is_null() || dst_ptr.is_null() || count == 0 {
         return -1;
     }
+    if count % 3 != 0 || plane_len(count, 1).is_none() {
+        return -1;
+    }
     let display = slice::from_raw_parts(display_ptr, count);
     let curve16 = slice::from_raw_parts(curve16_ptr, 65536);
     let dst = slice::from_raw_parts_mut(dst_ptr, count);
@@ -926,9 +931,18 @@ pub unsafe extern "C" fn rv_apply_cube_lut_f32(
     {
         return -1;
     }
-    let src = slice::from_raw_parts(src_ptr, n_pixels * 3);
-    let dst = slice::from_raw_parts_mut(dst_ptr, n_pixels * 3);
-    let lut = slice::from_raw_parts(lut_ptr, lut_size * lut_size * lut_size * 3);
+    let Some(src_len) = plane_len(n_pixels, 3) else {
+        return -1;
+    };
+    let Some(lut_len) = plane_len(lut_size, lut_size)
+        .and_then(|n| plane_len(n, lut_size))
+        .and_then(|n| plane_len(n, 3))
+    else {
+        return -1;
+    };
+    let src = slice::from_raw_parts(src_ptr, src_len);
+    let dst = slice::from_raw_parts_mut(dst_ptr, src_len);
+    let lut = slice::from_raw_parts(lut_ptr, lut_len);
     let dmin = slice::from_raw_parts(dmin_ptr, 3);
     let dmax = slice::from_raw_parts(dmax_ptr, 3);
 
@@ -1125,6 +1139,9 @@ pub unsafe extern "C" fn rv_encode_bt709_u8(
     n_threads: u32,
 ) -> i32 {
     if linear_ptr.is_null() || gamma_lut_u8_ptr.is_null() || out_ptr.is_null() || n_vals == 0 {
+        return -1;
+    }
+    if n_vals % 3 != 0 || plane_len(n_vals, 1).is_none() {
         return -1;
     }
     let src = slice::from_raw_parts(linear_ptr, n_vals);

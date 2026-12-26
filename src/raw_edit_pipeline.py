@@ -107,8 +107,8 @@ def _linear_float_from_buffer(rgb_image: np.ndarray) -> np.ndarray:
             try:
                 if float(rgb_image.min()) >= 0.0:
                     return rgb_image
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Could not read the edit-base minimum; clipping instead: %s", exc)
         return _fast_clip(rgb_image, 0.0, None)
     if rgb_image.dtype == np.uint8:
         return _bt709_u8_to_linear_lut()[rgb_image]
@@ -149,8 +149,8 @@ def _apply_wb_tint(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
             rust_out = rust_wb_exposure_db_f32(img, r_mul, g_mul, b_mul)
             if rust_out is not None:
                 return rust_out
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Rust white balance failed; using the NumPy path: %s", exc)
     # A new array, like the Rust kernel: img can be the shared edit base.
     return img * np.array([r_mul, g_mul, b_mul], dtype=np.float32)
 
@@ -198,8 +198,8 @@ def _apply_saturation_vibrance(img: np.ndarray, merged: dict[str, float]) -> np.
             )
             if rust_out is not None:
                 return rust_out
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Rust saturation failed; using the OpenCV path: %s", exc)
 
     rgb_lin = np.clip(img.astype(np.float32), 0.0, 1.0)
     rgb_enc = _encode_srgb_float01(rgb_lin)
@@ -688,6 +688,7 @@ class PreviewStageCache:
                 self.encode_key = None
                 self.encode_src = None
                 self.encode_out = None
+                self.display_generation = 0
                 self.preferred = "tone"
             finally:
                 self.lock.release()
@@ -1128,6 +1129,9 @@ def _apply_display_stage_staged(
                 img = _apply_grain_stage(img, merged)
             cache.stage_out[name] = img
             cache.stage_keys[name] = keys[name]
+        if start < len(stages):
+            # A new display picture, even when it reused the previous buffer.
+            cache.display_generation = int(getattr(cache, "display_generation", 0)) + 1
         cache.trim()
         return img
 
@@ -1197,13 +1201,10 @@ def render_adjust_preview_uint8(
     from raw_tone_curve import CHANNEL_CURVE_KEYS
     from camera_match import CAMERA_MATCH_KEY
 
-    h, w = int(display.shape[0]), int(display.shape[1])
     encode_key = (
         display.shape,
         str(display.dtype),
-        float(display[0, 0, 0]),
-        float(display[h // 2, w // 2, 1]),
-        float(display[h - 1, w - 1, 2]),
+        int(getattr(cache, "display_generation", 0)),
         tuple((k, merged.get(k)) for k in LUT_KEYS),
         tuple((k, merged.get(k)) for k in CHANNEL_CURVE_KEYS),
         merged.get(CAMERA_MATCH_KEY),
@@ -1212,8 +1213,8 @@ def render_adjust_preview_uint8(
         int(output_bps),
     )
     # The buffer itself, not its id(): once trim() drops the final stage, the
-    # next render can land at the same address, and an edit that misses the
-    # three sampled pixels would return the previous picture.
+    # next render can land at the same address. The generation changes whenever
+    # the display stage writes a new picture, including an in-place rewrite.
     with cache.lock:
         if (
             cache.encode_key == encode_key
@@ -1235,7 +1236,8 @@ def render_adjust_preview_uint8(
             from rawviewer_core_bridge import rust_encode_bt709_u8
 
             encoded = rust_encode_bt709_u8(display, _gamma_lut8())
-        except Exception:
+        except Exception as exc:
+            logger.warning("Rust preview encode failed; using the NumPy path: %s", exc)
             encoded = None
         if encoded is None:
             idx = _quantize_linear16(display)
@@ -1362,8 +1364,8 @@ def _encode_dithered_uint8(display: np.ndarray) -> np.ndarray:
         out = rust_encode_dithered_u8(display, gamma_curve16(), _dither_tile_256())
         if out is not None:
             return out
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Rust dithered encode failed; using the Python path: %s", exc)
     n_workers = _linear_pipeline_worker_count(display.shape[0])
     if n_workers <= 1:
         return _encode_dithered_uint8_rows(display, 0)
@@ -1493,8 +1495,8 @@ def _encode_uint16_srgb_banded(display: np.ndarray) -> np.ndarray:
         out = rust_encode_bt709_u16(display, curve)
         if out is not None:
             return out
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Rust 16-bit encode failed; using the Python path: %s", exc)
     n_workers = _linear_pipeline_worker_count(display.shape[0])
     if n_workers <= 1:
         return curve[_quantize_linear16(display)]
@@ -1643,7 +1645,8 @@ def _xmp_extratags(embed_xmp_path: Optional[str], *, strip_gps: bool = False) ->
 
             xmp_bytes = strip_gps_from_xmp_text(xmp_bytes.decode("utf-8", errors="replace")).encode("utf-8")
         except Exception:
-            pass
+            logger.warning("Could not strip GPS from export XMP", exc_info=True)
+            raise
     return [(700, "B", len(xmp_bytes), xmp_bytes, False)]
 
 
@@ -1682,6 +1685,7 @@ def _export_exif_bytes(
         data = exif.tobytes() if hasattr(exif, "tobytes") else None
         return data or None
     except Exception:
+        logger.warning("Could not read export EXIF from %s", source_path, exc_info=True)
         return None
 
 
@@ -1945,24 +1949,23 @@ def export_adjusted_tiff16(
             progress_cb(0.85)
     out = _finished_pixels(processed, adj, rotate_degrees, resize, output_sharpen, deep=True)
     if watermark_text or watermark_signature:
-        try:
-            # Apply watermark onto a uint8 preview of the image and transfer
-            # only the modified watermark pixels into uint16 so 16-bit
-            # precision is preserved everywhere outside the watermark stamp.
-            u8_base = (out >> 8).astype(np.uint8)
-            u8_wm = _watermark_uint8(
-                u8_base,
-                watermark_text=watermark_text,
-                watermark_signature=watermark_signature,
-                watermark_font=watermark_font,
-                watermark_corner=watermark_corner,
-            )
-            changed = np.any(u8_wm != u8_base, axis=-1)
-            if np.any(changed):
-                out = out.copy()
-                out[changed] = u8_wm[changed].astype(np.uint16) * np.uint16(257)
-        except Exception:
-            pass
+        # Apply watermark onto a uint8 preview of the image and transfer
+        # only the modified watermark pixels into uint16 so 16-bit
+        # precision is preserved everywhere outside the watermark stamp.
+        # A failure must fail the export: a TIFF without the requested mark
+        # is not the file the user asked to write.
+        u8_base = (out >> 8).astype(np.uint8)
+        u8_wm = _watermark_uint8(
+            u8_base,
+            watermark_text=watermark_text,
+            watermark_signature=watermark_signature,
+            watermark_font=watermark_font,
+            watermark_corner=watermark_corner,
+        )
+        changed = np.any(u8_wm != u8_base, axis=-1)
+        if np.any(changed):
+            out = out.copy()
+            out[changed] = u8_wm[changed].astype(np.uint16) * np.uint16(257)
     if progress_cb is not None:
         try:
             progress_cb(0.5, "encode")

@@ -222,18 +222,20 @@ def _plan(raw: Any, params: dict, file_path: str) -> Optional[tuple]:
 
 
 @pooled
-def postprocess(raw: Any, params: dict, file_path: str, used: Optional[dict] = None) -> np.ndarray:
+def postprocess(raw: Any, params: dict, file_path: str, used: Optional[dict] = None) -> Optional[np.ndarray]:
     """``raw.postprocess(**params)``, faster when highlights are rebuilt.
 
     ``used["white_balance"]`` receives the multipliers when LibRaw was not needed.
     """
+    rebuilt = False
     if os.environ.get("RAWVIEWER_FAST_HIGHLIGHTS", "1") != "0":
         try:
             from rust_mask_kernels import rebuild_highlights, rebuild_highlights_ready
 
             if rebuild_highlights_ready() and _rebuilds(params):
+                rebuilt = True
                 source = raw
-                if _demosaics(params, file_path):
+                if _demosaics(params, file_path) and not getattr(raw, "_from_unpack_stash", False):
                     from sensor_decode import read_sensor
 
                     source = read_sensor(file_path, raw) or raw
@@ -241,7 +243,7 @@ def postprocess(raw: Any, params: dict, file_path: str, used: Optional[dict] = N
                 if plan is not None:
                     plan, mul = plan
                     camera = _camera_picture(source, params, mul, file_path)
-                    if camera is None:
+                    if camera is None and hasattr(raw, "postprocess"):
                         import rawpy
 
                         camera = raw.postprocess(
@@ -259,6 +261,94 @@ def postprocess(raw: Any, params: dict, file_path: str, used: Optional[dict] = N
                             if used is not None:
                                 used["white_balance"] = [float(v) for v in mul]
                             return out
+                        logger.warning(
+                            "Highlight rebuild returned no picture for %s; using LibRaw",
+                            os.path.basename(file_path),
+                        )
+                    else:
+                        logger.warning(
+                            "Highlight rebuild had no camera picture for %s; using LibRaw",
+                            os.path.basename(file_path),
+                        )
+                else:
+                    logger.warning(
+                        "Highlight rebuild does not cover %s; using LibRaw",
+                        os.path.basename(file_path),
+                    )
         except Exception as exc:
+            rebuilt = True
             logger.warning("Fast highlight rebuild skipped for %s: %s", os.path.basename(file_path), exc)
+    if not hasattr(raw, "postprocess"):
+        logger.warning(
+            "Highlight rebuild could not finish from the unpack stash for %s",
+            os.path.basename(file_path),
+        )
+        return None
+    if rebuilt:
+        logger.warning(
+            "Highlight rebuild fell back to LibRaw for %s",
+            os.path.basename(file_path),
+        )
     return raw.postprocess(**params)
+
+
+class _StashRaw:
+    """Browse unpack stash, under the names the highlight rebuild reads.
+
+    Colour metadata comes from the same source the reopen path would use
+    (own sensor reader, else LibRaw). The mosaic is the one already unpacked.
+    Browse repair of black is not applied: Reconstruct reads the source levels.
+    """
+
+    num_colors = 3
+    _from_unpack_stash = True
+
+    def __init__(self, unpacked: Any, source: Any):
+        from sensor_decode import Sensor
+
+        self.raw_image_visible = unpacked.mosaic
+        if isinstance(source, Sensor):
+            self.raw_pattern = self.raw_colors_visible = source.raw_pattern
+        else:
+            # rawpy unpacks on raw_colors_visible; the stash already has that pattern.
+            self.raw_pattern = source.raw_pattern
+            self.raw_colors_visible = unpacked.pattern
+        self.black_level_per_channel = list(source.black_level_per_channel)
+        self.white_level = source.white_level
+        self.camera_whitebalance = list(source.camera_whitebalance)
+        self.rgb_xyz_matrix = source.rgb_xyz_matrix
+        self.color_matrix = source.color_matrix
+        self.sizes = source.sizes
+        if hasattr(source, "raw_color"):
+            self.raw_color = source.raw_color
+
+
+def postprocess_from_unpacked(
+    unpacked: Any, params: dict, file_path: str, used: Optional[dict] = None
+) -> Optional[np.ndarray]:
+    """Reconstruct from a browse unpack stash. None means open the file again."""
+    if unpacked is None or getattr(unpacked, "mosaic", None) is None:
+        return None
+    try:
+        from rawpy_gil import rawpy_imread_warm
+        from sensor_decode import read_sensor
+
+        # Open for sizes and colour metadata only. Do not read
+        # raw_image_visible: that would unpack the file a second time.
+        with rawpy_imread_warm(file_path) as raw:
+            source = None
+            if _demosaics(params, file_path):
+                source = read_sensor(file_path, raw)
+            if source is None:
+                # Touch levels LibRaw already knows after open, not the mosaic.
+                _ = raw.black_level_per_channel
+                source = raw
+            view = _StashRaw(unpacked, source)
+            return postprocess(view, params, file_path, used)
+    except Exception as exc:
+        logger.warning(
+            "Unpack stash decode failed for %s: %s",
+            os.path.basename(file_path),
+            exc,
+        )
+        return None

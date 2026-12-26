@@ -104,6 +104,8 @@ run "filmstrip tile of the open photo" testplan/auto/t_filmstrip_own_tile.py
 run "search bar animation" testplan/auto/t_search_bar_animation.py
 run "gpu return_linear" testplan/auto/t_gpu_return_linear.py
 run "edit GPU policy" testplan/auto/t_edit_gpu_policy.py
+run "edit-base stash highlight comparison" testplan/auto/t_edit_base_stash_highlights.py
+run "phase A export and refine" testplan/auto/t_phase_a_export_refine.py
 run "startup splash copy" testplan/auto/t_splash_copy.py
 run "release update what's new" testplan/auto/t_release_update_notes.py
 run "banded worker cap" testplan/auto/t_banded_workers.py
