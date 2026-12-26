@@ -30,3 +30,4 @@ if [ "$(uname -s)" = "Darwin" ]; then
   codesign -f -s - "$OUT_DIR/$LIB" >/dev/null 2>&1 || true
 fi
 echo "[rust] Installed $OUT_DIR/$LIB"
+bash "$REPO_ROOT/scripts/build_rust_meta.sh"

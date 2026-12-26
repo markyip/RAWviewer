@@ -249,17 +249,17 @@ def main() -> int:
             check("portrait RAW exports upright", b is not None and b.shape[:2] == a.shape[:2] and a.shape[0] > a.shape[1], f"{None if b is None else b.shape} vs {a.shape}")
 
     # 5. Export options: strip GPS / copy metadata are honoured.
-    import pyexiv2
+    from metadata_backend import exiv2_image
     from PIL import Image
 
     jpg = os.path.join(tmp, "gps.jpg")
     Image.fromarray((rng.random((64, 64, 3)) * 255).astype("uint8")).save(jpg)
-    with pyexiv2.Image(jpg) as im:
+    with exiv2_image(jpg, write=True) as im:
         im.modify_exif({"Exif.GPSInfo.GPSLatitudeRef": "N", "Exif.GPSInfo.GPSLatitude": "51/1 30/1 0/1", "Exif.Photo.DateTimeOriginal": "2026:01:02 03:04:05"})
     small = (rng.random((64, 64, 3)) * 0.8).astype(np.float32)
 
     def _exif(path):
-        with pyexiv2.Image(path) as im:
+        with exiv2_image(path) as im:
             return im.read_exif()
 
     p1, p2, p3 = (os.path.join(tmp, n) for n in ("keep.dng", "nogps.dng", "nometa.dng"))

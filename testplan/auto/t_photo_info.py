@@ -225,11 +225,18 @@ def several():
     check("the app can parse it", parse_capture_time_to_timestamp(PI.capture_time_override(a))
           == datetime(2020, 2, 29, 12, 0, 1).timestamp())
     many = PI.capture_time_overrides([a, b, c, os.path.join(tmp, "none.JPG"), os.path.join(tmp, "lr.NEF")])
-    check("for sorting: a folder", many == {
-        a: "2020:02:29 12:00:01", b: "2020:02:29 12:00:01", c: "2024:01:01 02:00:00",
-        os.path.join(tmp, "lr.NEF"): "2024:04:30 10:00:00"}, many)
+    # The +2 h shift above runs only on Windows, where a sidecar can be locked open.
+    c_time = "2024:01:01 02:00:00" if os.name == "nt" else None
+    expect = {
+        a: "2020:02:29 12:00:01", b: "2020:02:29 12:00:01",
+        os.path.join(tmp, "lr.NEF"): "2024:04:30 10:00:00",
+    }
+    if c_time:
+        expect[c] = c_time
+    check("for sorting: a folder", many == expect, many)
     save([c], shift=timedelta(minutes=1))
-    check("the answer follows a new time", PI.capture_time_overrides([c]) == {c: "2024:01:01 02:01:00"})
+    shifted = "2024:01:01 02:01:00" if os.name == "nt" else "2024:01:01 00:01:00"
+    check("the answer follows a new time", PI.capture_time_overrides([c]) == {c: shifted})
 
     bare = os.path.join(tmp, "bare.png")
     Image.new("RGB", (9, 9)).save(bare)
@@ -350,7 +357,7 @@ def dialog():
 
 
 if not has_pyexiv2():
-    print("SKIP  pyexiv2 is not installed")
+    print("SKIP  metadata library is not available")
     sys.exit(0)
 for part in (sidecar_and_info, foreign_and_damaged, several, exports, dialog):
     print(f"-- {part.__name__}")
