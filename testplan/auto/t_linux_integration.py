@@ -147,6 +147,14 @@ for name in ("libstdc++.so.6", "libglib-2.0.so.0", "libQt6Core.so.6", "wheel.lib
 check("system libraries are left out, a wheel's own stay",
       B.drop_linux_system_libraries(built) == ["libglib-2.0.so.0", "libstdc++.so.6"]
       and (built / "_internal/wheel.libs/libstdc++.so.6").exists() and (built / "_internal/libQt6Core.so.6").exists())
+env_lib = tmp / "env"
+env_lib.mkdir()
+for name in ("libexpat.so.1", "libQt6Core.so.6", "libstdc++.so.6", "libother.so"):
+    (env_lib / name).write_text("newer")
+check("Python gets the libraries it was built with, and no others",
+      B.use_environment_libraries(built, env_lib) == ["libQt6Core.so.6", "libexpat.so.1"]
+      and (built / "_internal/libexpat.so.1").read_text() == "newer"
+      and not (built / "_internal/libstdc++.so.6").exists())
 if os.name != "nt":
     with tarfile.open(B.package_linux(built)) as tar:
         tar.extractall(tmp / "kit", filter="data")

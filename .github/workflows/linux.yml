@@ -83,6 +83,12 @@ jobs:
           tar -xzf dist/RAWviewer-*-linux-x86_64.tar.gz -C /tmp/kit --strip-components=1
           bash /tmp/kit/install.sh
           desktop-file-validate "$HOME/.local/share/applications/rawviewer.desktop"
+          # Python's modules must find every function they need in the packed libraries.
+          app="$HOME/.local/opt/RAWviewer/_internal"
+          for so in "$app"/python3*/lib-dynload/*.so; do
+            LD_LIBRARY_PATH="$app" ldd -r "$so" 2>&1 | grep -E "not found|undefined symbol: [^_P]|undefined symbol: _[^P]" | sed "s|^|$(basename "$so"): |" || true
+          done | tee /tmp/missing.txt
+          test ! -s /tmp/missing.txt
           cp testplan/fixtures/phone_portrait.heic testplan/fixtures/phone_portrait.jpg /tmp/photos/
           pixi run python testplan/linux_package_check.py "$HOME/.local/bin/rawviewer" /tmp/photos/phone_portrait.heic /tmp/window.png
           printf 'y\nn\n' | bash "$HOME/.local/opt/RAWviewer/uninstall.sh"
@@ -91,9 +97,12 @@ jobs:
         if: always()
         with:
           name: RAWviewer-linux-x86_64
-          path: |
-            dist/RAWviewer-*.tar.gz
-            /tmp/window.png
-            /tmp/window.log
+          path: dist/RAWviewer-*.tar.gz
           if-no-files-found: warn
           compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: /tmp/window.*
+          if-no-files-found: warn

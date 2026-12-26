@@ -1523,6 +1523,28 @@ def drop_linux_system_libraries(app_dir: Path) -> list[str]:
     return dropped
 
 
+def use_environment_libraries(app_dir: Path, env_lib: Path) -> list[str]:
+    """Give the packaged Python the libraries it was built with.
+
+    PyInstaller may pack the build system's copy, or leave a library to the user's
+    system. Python's own modules need the environment's newer ones and fail to load.
+    """
+    internal = app_dir / "_internal"
+    wanted = {p.name for p in internal.iterdir() if ".so" in p.name and p.is_file()}
+    wanted |= {"libexpat.so.1"}
+    copied = []
+    for name in sorted(wanted):
+        source, target = env_lib / name, internal / name
+        if name.startswith(LINUX_SYSTEM_LIBRARIES) or not source.is_file():
+            continue
+        if target.exists() and target.read_bytes() == source.read_bytes():
+            continue
+        target.unlink(missing_ok=True)
+        shutil.copy2(source, target)
+        copied.append(name)
+    return copied
+
+
 def package_linux(app_dir: Path) -> Path:
     """Put the app, its install scripts and icon into dist/RAWviewer-<version>-linux-x86_64.tar.gz."""
     import io
@@ -2174,6 +2196,8 @@ def main():
             run_command(['xattr', '-cr', str(exe_path)])
         if platform.system() == "Linux":
             print(f"[INFO] Left to the system: {', '.join(drop_linux_system_libraries(exe_path))}")
+            copied = use_environment_libraries(exe_path, Path(sys.prefix) / "lib")
+            print(f"[INFO] Taken from the Python environment: {', '.join(copied) or 'nothing'}")
             package_linux(exe_path)
     else:
         print("[ERROR] Executable was not created!")
