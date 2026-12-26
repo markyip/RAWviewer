@@ -373,24 +373,18 @@ def new_share_dir(stem: str = "photo") -> str:
 
 
 def write_clean_preview(src_path: str, dest_path: str) -> bool:
-    """Write a preview-size JPEG holding pixels and color profile only.
+    """Write a preview-size JPEG holding sRGB pixels only.
 
     No EXIF or XMP is copied, so the place a photo was taken never reaches the
     assistant. On any failure ``dest_path`` is removed: nothing is shared.
     """
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
 
-        with Image.open(src_path) as im:
-            profile = im.info.get("icc_profile")
-            im = ImageOps.exif_transpose(im)
-            if im.mode != "RGB":
-                im = im.convert("RGB")
-            im.thumbnail((PREVIEW_LONG_EDGE, PREVIEW_LONG_EDGE), Image.Resampling.LANCZOS)
-            clean = Image.new("RGB", im.size)
-            clean.paste(im)
-        extra = {"icc_profile": profile} if profile else {}
-        clean.save(dest_path, format="JPEG", quality=90, optimize=True, **extra)
+        from common_image_loader import upright_rgb8
+
+        clean = Image.fromarray(upright_rgb8(src_path, PREVIEW_LONG_EDGE))
+        clean.save(dest_path, format="JPEG", quality=90, optimize=True)
         return is_jpeg_file(dest_path)
     except Exception:
         try:
@@ -408,9 +402,9 @@ def bake_preview_jpeg(src_path: str, dest_path: str) -> bool:
     if dest_dir:
         os.makedirs(dest_dir, exist_ok=True)
     try:
-        from share_payload import needs_jpeg_proxy, write_jpeg_proxy
+        from share_payload import share_needs_copy, write_jpeg_proxy
 
-        if needs_jpeg_proxy(src_path):
+        if share_needs_copy(src_path):
             if not write_jpeg_proxy(src_path, dest_path):
                 return False
             src_path = dest_path

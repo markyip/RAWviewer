@@ -646,12 +646,16 @@ def _yunet_model_path() -> str:
             "[VISION] Downloading YuNet ONNX face detection model (353 KB)..."
         )
         url = (
-            "https://github.com/opencv/opencv_zoo/raw/main/models/"
+            "https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/"
             "face_detection_yunet/face_detection_yunet_2023mar.onnx"
         )
         from ssl_certs import urlretrieve
 
-        urlretrieve(url, model_path)
+        urlretrieve(
+            url,
+            model_path,
+            sha256="8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+        )
         logging.getLogger(__name__).info("[VISION] YuNet ONNX model downloaded successfully.")
     return model_path
 
@@ -1354,6 +1358,9 @@ def copy_bgra_into_cvpixelbuffer(
         return False
 
 
+_CLIP_VOCAB_SHA256 = "924691ac288e54409236115652ad4aa250f48203de50a9e4722a6ecd48d6804a"
+
+
 class MobileCLIPCoreMLBackend:
     """Optional macOS Core ML backend for MobileCLIP.
 
@@ -1383,6 +1390,13 @@ class MobileCLIPCoreMLBackend:
     IMAGE_MODEL_FILE = "mobileclip_s2_image.mlpackage"
     TEXT_MODEL_FILE = "mobileclip_s2_text.mlpackage"
     TOKENIZER_URL = "https://openaipublic.azureedge.net/clip/bpe_simple_vocab_16e6.txt.gz"
+    # Of the Hub LFS objects at HUB_REVISION; the package manifests have none.
+    COREML_SHA256 = {
+        "mobileclip_s2_image.mlpackage/Data/com.apple.CoreML/model.mlmodel": "2aeb3359f6cde65e9f9248ec2a742e9939bd4bbf48c2f55fcd255b4504d96a1b",
+        "mobileclip_s2_image.mlpackage/Data/com.apple.CoreML/weights/weight.bin": "6cbc7fb06b6072c1cae9c4496d67e0e6217adbf726dfeb82e44d4efe87c34c00",
+        "mobileclip_s2_text.mlpackage/Data/com.apple.CoreML/model.mlmodel": "b8651b6d030bae419a9548b41c8fae11f96b59cfa21b6e532a4c4434522b4b80",
+        "mobileclip_s2_text.mlpackage/Data/com.apple.CoreML/weights/weight.bin": "8e8d5454f104b6cbb58d98bf11e038ff1f1943599efea111260a832f094cd0ce",
+    }
     SUPPORTS_HUB_DOWNLOAD = True
 
     _COREML_BUNDLE_PAIRS: tuple[tuple[str, str], ...] = (
@@ -1562,6 +1576,7 @@ class MobileCLIPCoreMLBackend:
                 self.HUB_REVISION,
                 remote_path,
                 os.path.join(self.model_dir, *remote_path.split("/")),
+                sha256=self.COREML_SHA256.get(remote_path),
                 progress=lambda f, a=stage_start, b=stage_end: _report(a + int(f * (b - a))),
             )
             _report(stage_end)
@@ -1572,6 +1587,7 @@ class MobileCLIPCoreMLBackend:
                 self.HUB_REVISION,
                 remote_path,
                 os.path.join(self.model_dir, *remote_path.split("/")),
+                sha256=self.COREML_SHA256.get(remote_path),
             )
             pct = 85 + int((idx + 1) * 8 / max(1, len(small_files)))
             _report(min(93, pct))
@@ -1579,7 +1595,7 @@ class MobileCLIPCoreMLBackend:
         if not os.path.exists(self.tokenizer_path):
             from ssl_certs import urlretrieve
 
-            urlretrieve(self.TOKENIZER_URL, self.tokenizer_path)
+            urlretrieve(self.TOKENIZER_URL, self.tokenizer_path, sha256=_CLIP_VOCAB_SHA256)
         _report(100)
 
         err = self.availability_error()
@@ -2100,7 +2116,7 @@ class MobileCLIPONNXBackend:
         if not os.path.exists(self.tokenizer_path):
             from ssl_certs import urlretrieve
 
-            urlretrieve(self.TOKENIZER_URL, self.tokenizer_path)
+            urlretrieve(self.TOKENIZER_URL, self.tokenizer_path, sha256=_CLIP_VOCAB_SHA256)
         _report(100)
 
         return self.model_dir
@@ -2698,6 +2714,7 @@ class SemanticImageIndex:
                 "webp",
                 "heic",
                 "heif",
+                "hif",
                 "avif",
                 "raw",
             }
@@ -3559,7 +3576,9 @@ class SemanticImageIndex:
             dur_dims = 0.0
             dur_geo = 0.0
             dur_cache = 0.0
-            result["capture_time"] = self._tag_text(
+            from photo_info import capture_time_override
+
+            result["capture_time"] = capture_time_override(file_path) or self._tag_text(
                 tags,
                 "EXIF DateTimeOriginal",
                 "EXIF DateTimeDigitized",
@@ -6695,8 +6714,8 @@ class SemanticImageIndex:
             return frozenset({"jpg", "jpeg", "jpe"})
         if s in ("tif", "tiff"):
             return frozenset({"tif", "tiff"})
-        if s in ("heic", "heif"):
-            return frozenset({"heic", "heif"})
+        if s in ("heic", "heif", "hif"):
+            return frozenset({"heic", "heif", "hif"})
         if s == "raw":
             return cls._RAW_FILE_EXTENSIONS
         return frozenset({s})

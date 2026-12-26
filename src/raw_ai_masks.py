@@ -64,9 +64,10 @@ logger = logging.getLogger(__name__)
 # SHA-256 below is what makes a third-party host safe to depend on, since a
 # substituted file fails verification and is discarded rather than loaded.
 #
-# The tradeoff is that upstream can move a file. That is a 404 on first use
-# with a clear log line, not a corrupt install -- and every URL here is
-# re-checkable with scripts/fetch_ai_mask_models.py.
+# Each URL names a commit, so a new upstream upload cannot break the hash. The
+# tradeoff left is that upstream can delete a repository. That is a 404 on
+# first use with a clear log line, not a corrupt install -- and every URL here
+# is re-checkable with scripts/fetch_ai_mask_models.py.
 #
 # "archive_member" means the publisher ships the model inside a zip rather
 # than as a loose file; the download path extracts that one member and
@@ -76,17 +77,16 @@ logger = logging.getLogger(__name__)
 # single download serves both.
 _MOBILESAM_ZIP = (
     "https://huggingface.co/vietanhdev/segment-anything-onnx-models"
-    "/resolve/main/mobile_sam_20230629.zip"
+    "/resolve/9effc01a9e135621d710d49159f1ffb0b6f724dc/mobile_sam_20230629.zip"
 )
 
-# SHA-256 of each published .onnx. Empty string = "not yet published";
-# _download_verified() then warns and accepts the download unverified so
-# development builds work before the weights are committed. Fill these in
-# (scripts/fetch_ai_mask_models.py prints them) before shipping.
+# sha256 is that of the .onnx itself (scripts/fetch_ai_mask_models.py prints
+# it). An empty one is accepted unverified, for trying a model during
+# development; never ship that.
 _MODELS = {
     "subject": {
         "filename": "birefnet.onnx",
-        "url": "https://huggingface.co/onnx-community/BiRefNet_lite/resolve/main/onnx/model.onnx",
+        "url": "https://huggingface.co/onnx-community/BiRefNet_lite/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
         "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
         "input_size": 1024,
         # ImageNet mean/std, the normalization BiRefNet was trained with.
@@ -125,7 +125,7 @@ _MODELS = {
         # (ORT_ENABLE_ALL) and quantising that reaches 147 MB. Worth doing
         # only on a platform whose runtime is fast at int8 -- x86 with VNNI,
         # or DirectML -- which would mean a per-platform model choice here.
-        "url": "https://huggingface.co/voyagerfromeast/skyseg/resolve/main/skyseg_fp16.onnx",
+        "url": "https://huggingface.co/voyagerfromeast/skyseg/resolve/d76f97cf68f049654f087d78d071dfd7505b2561/skyseg_fp16.onnx",
         "sha256": "74d87f4a69378a610a6be662f859c38cfbdfdd75ff74bbfc54842965ed6fc9f7",
         "input_size": 320,
         "mean": (0.485, 0.456, 0.406),
@@ -134,68 +134,41 @@ _MODELS = {
         "download_mb": 84,
     },
     "depth": {
-        "filename": "depth_anything_3_small.onnx",
-        # Depth Anything 3 Small (DA3-SMALL, Apache-2.0, ~105 MB): cleaner edges
-        # and stronger foreground/background separation than V2 Small. Falls back
-        # seamlessly to an already-downloaded depth_anything_v2_vits.onnx if DA3
-        # is not yet on disk.
-        "fallback_filename": "depth_anything_v2_vits.onnx",
+        # Depth Anything V2 Small. onnx-community publishes V3 Small only with
+        # its weights in a second file, which _download_verified does not fetch.
+        "filename": "depth_anything_v2_vits.onnx",
         "url": (
-            "https://huggingface.co/onnx-community/depth-anything-v3-small-ONNX"
-            "/resolve/main/onnx/model.onnx"
-        ),
-        "fallback_url": (
             "https://huggingface.co/onnx-community/depth-anything-v2-small"
-            "/resolve/main/onnx/model.onnx"
+            "/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
         ),
-        "sha256": "",
-        "fallback_sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
+        "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
         # Longest side, multiple of 14 (ViT patch size) -- see _depth_feed_size.
         "input_size": 518,
         "mean": (0.485, 0.456, 0.406),
         "std": (0.229, 0.224, 0.225),
         "label": "Depth",
-        "download_mb": 105,
-        # DA3 outputs relative/metric depth (larger = farther), whereas V2
-        # outputs disparity (larger = nearer). Invert primary DA3 output so
-        # estimate_depth always obeys 1.0 = nearest, 0.0 = farthest.
-        "invert_primary_depth": True,
+        "download_mb": 99,
     },
     "sam_encoder": {
-        "filename": "sam2.1_hiera_tiny_encoder.onnx",
-        # SAM 2.1 Hiera-Tiny (Apache-2.0): major jump in click-selection edge
-        # accuracy over MobileSAM, with seamless fallback to already-downloaded
-        # mobilesam_encoder.onnx when present on disk.
-        "fallback_filename": "mobilesam_encoder.onnx",
-        "url": (
-            "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models"
-            "/resolve/main/sam2.1_hiera_tiny.encoder.onnx"
-        ),
-        "fallback_url": _MOBILESAM_ZIP,
-        "fallback_archive_member": "mobile_sam.encoder.onnx",
-        "sha256": "",
-        "fallback_sha256": "20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209",
+        "filename": "mobilesam_encoder.onnx",
+        "url": _MOBILESAM_ZIP,
+        "archive_member": "mobile_sam.encoder.onnx",
+        "sha256": "20deef402855b31222b528f52b04807e41ebe47216ac0e39a0729f43491a0209",
         "input_size": 1024,
-        # SAM / SAM 2.1 normalize with ImageNet / 0-255 constants.
+        # SAM normalizes with ImageNet / 0-255 constants.
         "mean": (123.675 / 255.0, 116.28 / 255.0, 103.53 / 255.0),
         "std": (58.395 / 255.0, 57.12 / 255.0, 57.375 / 255.0),
         "label": "Click",
-        "download_mb": 108,
+        "download_mb": 37,
     },
     "sam_decoder": {
-        "filename": "sam2.1_hiera_tiny_decoder.onnx",
-        "fallback_filename": "mobilesam_decoder.onnx",
-        "url": (
-            "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models"
-            "/resolve/main/sam2.1_hiera_tiny.decoder.onnx"
-        ),
-        "fallback_url": _MOBILESAM_ZIP,
-        "fallback_archive_member": "sam_vit_h_4b8939.decoder.onnx",
-        "sha256": "",
-        "fallback_sha256": "22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325",
+        "filename": "mobilesam_decoder.onnx",
+        "url": _MOBILESAM_ZIP,
+        "archive_member": "sam_vit_h_4b8939.decoder.onnx",
+        "sha256": "22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325",
         "input_size": 0,  # decoder takes embeddings, not an image
         "label": "Click",
-        "download_mb": 17,
+        "download_mb": 0,  # in the encoder's archive
     },
 }
 
@@ -218,25 +191,26 @@ def _models_dir() -> str:
         return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models")
 
 
+# Newer models that the app once offered from addresses which no longer work.
+# They are not downloaded any more, but whoever has the files keeps using them:
+# estimate_depth and SamPredictor read which kind it is from the graph. Both
+# halves of a Click model have to be of the same kind.
+_OPTIONAL_FILES = {
+    "depth": {"depth": "depth_anything_3_small.onnx"},
+    "click": {
+        "sam_encoder": "sam2.1_hiera_tiny_encoder.onnx",
+        "sam_decoder": "sam2.1_hiera_tiny_decoder.onnx",
+    },
+}
+
+
 def model_path(kind: str) -> str:
-    """Absolute path to the primary model file (or existing fallback on disk)."""
-    spec = _MODELS[kind]
-    primary = os.path.join(_models_dir(), spec["filename"])
-    if os.path.exists(primary):
-        return primary
-    fb_name = spec.get("fallback_filename")
-    if fb_name:
-        fallback = os.path.join(_models_dir(), fb_name)
-        if os.path.exists(fallback):
-            return fallback
-    return primary
-
-
-def _is_primary_model_active(kind: str) -> bool:
-    """True when the primary (upgraded) model file is on disk rather than legacy fallback."""
-    spec = _MODELS[kind]
-    primary = os.path.join(_models_dir(), spec["filename"])
-    return os.path.exists(primary)
+    """Absolute path of a model's file, whether it is downloaded yet or not."""
+    folder = _models_dir()
+    for files in _OPTIONAL_FILES.values():
+        if kind in files and all(os.path.isfile(os.path.join(folder, f)) for f in files.values()):
+            return os.path.join(folder, files[kind])
+    return os.path.join(folder, _MODELS[kind]["filename"])
 
 
 def _sha256_of_file(path: str) -> str:
@@ -249,7 +223,9 @@ def _sha256_of_file(path: str) -> str:
     return digest.hexdigest()
 
 
-def _download_verified(url: str, dest: str, sha256: str, archive_member: str = "") -> bool:
+def _download_verified(
+    url: str, dest: str, sha256: str, archive_member: str = "", siblings: Sequence = ()
+) -> bool:
     """Download to a temp file, verify, then move into place.
 
     Verifying before the rename means a failed or tampered download never
@@ -260,7 +236,12 @@ def _download_verified(url: str, dest: str, sha256: str, archive_member: str = "
     member to extract. The hash is checked against that member's bytes, not
     the archive's, so re-compression upstream does not spuriously fail while
     a substituted model still does.
+
+    siblings: more (dest, sha256, member) to save from the same archive, so
+    that a model in two halves is not downloaded twice. Each is verified the
+    same way, and one that fails is left for its own download.
     """
+    import hashlib
     import urllib.request
 
     tmp = dest + ".part"
@@ -279,6 +260,13 @@ def _download_verified(url: str, dest: str, sha256: str, archive_member: str = "
             try:
                 with zipfile.ZipFile(tmp) as archive:
                     payload = archive.read(archive_member)
+                    for other_dest, other_sha, other_member in siblings:
+                        other = archive.read(other_member)
+                        if hashlib.sha256(other).hexdigest() != other_sha.lower():
+                            continue
+                        with open(other_dest + ".part", "wb") as fh:
+                            fh.write(other)
+                        os.replace(other_dest + ".part", other_dest)
             except (zipfile.BadZipFile, KeyError):
                 logger.warning(
                     "[AIMASK] %s does not contain member %s", url, archive_member, exc_info=True
@@ -318,22 +306,14 @@ def ensure_model_downloaded(kind: str) -> bool:
     if os.path.exists(path):
         return True
     spec = _MODELS[kind]
-    primary = os.path.join(_models_dir(), spec["filename"])
-    if _download_verified(
-        spec["url"], primary, spec["sha256"], spec.get("archive_member", "")
-    ):
-        return True
-    fb_url = spec.get("fallback_url")
-    fb_name = spec.get("fallback_filename")
-    if fb_url and fb_name:
-        fallback = os.path.join(_models_dir(), fb_name)
-        return _download_verified(
-            fb_url,
-            fallback,
-            spec.get("fallback_sha256", ""),
-            spec.get("fallback_archive_member", ""),
-        )
-    return False
+    siblings = [
+        (model_path(k), other["sha256"], other["archive_member"])
+        for k, other in _MODELS.items()
+        if k != kind and other["url"] == spec["url"] and not os.path.exists(model_path(k))
+    ]
+    return _download_verified(
+        spec["url"], path, spec["sha256"], spec.get("archive_member", ""), siblings
+    )
 
 
 def ai_masks_enabled() -> bool:
@@ -784,7 +764,7 @@ def segment_subject_smart(
     Sources (each only if available, none downloaded implicitly):
       * Apple Vision foreground instances (macOS 14+), else BiRefNet --
         whichever ``segment_subject`` would already use, so cost is unchanged;
-      * SAM 2.1 point prompts at the camera AF point and at face centres,
+      * SAM point prompts at the camera AF point and at face centres,
         when the Click model is on disk (one encoder pass, cached per image);
       * face centres (``face_points`` in ``target_hw`` space; detected here
         with face_analysis when None) as prompts for the vote.
@@ -1070,10 +1050,10 @@ def estimate_depth(
 ) -> Optional[np.ndarray]:
     """Near-to-far depth as a mask alpha: 1.0 nearest, 0.0 farthest.
 
-    Supports Depth Anything 3 Small (DA3-SMALL, Apache-2.0, primary) as well as
-    Depth Anything V2 Small fallback. Handles both 4D ``[1, 3, H, W]`` and DA3
-    5D ``[1, 1, 3, H, W]`` inputs, normalizes linearly to ``[0, 1]`` (inverting
-    DA3's distance output so 1.0 is always nearest), and applies a fast
+    Made for Depth Anything V2 Small, and also runs a Depth Anything 3 graph.
+    Handles both 4D ``[1, 3, H, W]`` and DA3's 5D ``[1, 1, 3, H, W]`` inputs,
+    normalizes linearly to ``[0, 1]`` (inverting DA3's distance output so 1.0
+    is always nearest), and applies a fast
     Guided Filter edge-snap pass for clean Blur Background boundaries.
     """
     session = _get_session("depth")
@@ -1096,7 +1076,8 @@ def estimate_depth(
         inp = session.get_inputs()[0]
         inp_shape = getattr(inp, "shape", ()) or ()
         # DA3 multi-view ONNX exports declare 5D [B, S, 3, H, W] (S=1 single view).
-        if len(inp_shape) == 5:
+        is_da3 = len(inp_shape) == 5
+        if is_da3:
             tensor = tensor[:, np.newaxis, ...]
         outputs = session.run(None, {inp.name: tensor})
     except Exception:
@@ -1117,9 +1098,9 @@ def estimate_depth(
         return None
     depth = (depth - lo) / (hi - lo)
 
-    # DA3 outputs relative/metric depth (larger = farther); invert to match our
-    # 1.0 = nearest, 0.0 = farthest convention when DA3 weights are active.
-    if spec.get("invert_primary_depth") and _is_primary_model_active("depth"):
+    # DA3 outputs distance (larger = farther) where V2 outputs disparity
+    # (larger = nearer); invert it to match our 1.0 = nearest convention.
+    if is_da3:
         depth = 1.0 - depth
 
     th, tw = int(target_hw[0]), int(target_hw[1])

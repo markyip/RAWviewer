@@ -310,6 +310,11 @@ RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 X_NS = "adobe:ns:meta/"
 XMP_NS = "http://ns.adobe.com/xap/1.0/"
 DC_NS = "http://purl.org/dc/elements/1.1/"
+EXIF_NS = "http://ns.adobe.com/exif/1.0/"
+PHOTOSHOP_NS = "http://ns.adobe.com/photoshop/1.0/"
+# Registered once here, so every writer below keeps the usual prefixes.
+ET.register_namespace("exif", EXIF_NS)
+ET.register_namespace("photoshop", PHOTOSHOP_NS)
 
 
 @dataclass(frozen=True)
@@ -1196,6 +1201,163 @@ def write_keywords_for_file(image_path: str, keywords: list[str]) -> None:
     if not xmp_path:
         raise ValueError("Invalid image path")
     write_xmp_keywords(xmp_path, keywords)
+
+
+# Photo information: what each field is called in dc:.
+PHOTO_INFO_TEXTS = {
+    "title": "title",
+    "caption": "description",
+    "creator": "creator",
+    "copyright": "rights",
+}
+# Where Lightroom keeps the capture time, in the order it is trusted here.
+_CAPTURE_TIME_NAMES = (
+    (EXIF_NS, "DateTimeOriginal"),
+    (PHOTOSHOP_NS, "DateCreated"),
+    (XMP_NS, "CreateDate"),
+)
+_XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+
+def _dc_text_of(el: ET.Element) -> str:
+    """The text of a dc: element: its x-default language, or its names joined."""
+    items = list(el.iter(f"{{{RDF_NS}}}li"))
+    if not items:
+        return (el.text or "").strip()
+    if el.tag == f"{{{DC_NS}}}creator":
+        return "; ".join(t for t in ((li.text or "").strip() for li in items) if t)
+    chosen = next((li for li in items if li.get(_XML_LANG, "").lower() == "x-default"), items[0])
+    return (chosen.text or "").strip()
+
+
+def photo_info_from_xmp_root(root) -> Dict[str, str]:
+    """Title, caption, creator, copyright and capture time an XMP tree states.
+
+    A field it does not mention is left out; "" is one that was emptied on
+    purpose. The time is as written: ``2024-05-01T10:20:30.25+08:00``.
+    """
+    out: Dict[str, str] = {}
+    descs = _top_descriptions(root)
+    for field, local in PHOTO_INFO_TEXTS.items():
+        name = f"{{{DC_NS}}}{local}"
+        for desc in descs:
+            el = desc.find(name)
+            if el is not None:
+                out[field] = _dc_text_of(el)
+                break
+            if name in desc.attrib:
+                out[field] = desc.attrib[name].strip()
+                break
+    # xmp:CreateDate alone is when the file was digitised or made, not taken.
+    for uri, local in _CAPTURE_TIME_NAMES[:2]:
+        name = f"{{{uri}}}{local}"
+        for desc in descs:
+            value = (desc.get(name) or desc.findtext(name) or "").strip()
+            if "T" in value and "capture_time" not in out:  # a date alone is no time
+                out["capture_time"] = value
+    return out
+
+
+def parse_xmp_photo_info(xmp_path: str) -> Dict[str, str]:
+    root = _cached_xmp_root(xmp_path)
+    return {} if root is None else photo_info_from_xmp_root(root)
+
+
+def load_photo_info_for_file(image_path: str) -> Dict[str, str]:
+    """Photo information in the image's sidecar (see photo_info_from_xmp_root)."""
+    return parse_xmp_photo_info(resolve_xmp_path(image_path))
+
+
+def write_xmp_photo_info(xmp_path: str, changes: Dict[str, "str | None"]) -> None:
+    """Change the named photo information fields; every other field stays.
+
+    ``None`` takes a field out of the sidecar, so what the photo file says
+    counts again. "" keeps it there as empty, which hides the file's own text.
+    """
+    if not xmp_path:
+        raise ValueError("Invalid xmp path")
+    unknown = set(changes) - set(PHOTO_INFO_TEXTS) - {"capture_time"}
+    if unknown:
+        raise ValueError(f"Unknown photo information: {sorted(unknown)}")
+    if not changes:
+        return
+    with _xmp_write_lock(xmp_path):
+        _write_xmp_photo_info_locked(xmp_path, changes)
+
+
+def _write_xmp_photo_info_locked(xmp_path: str, changes: Dict[str, "str | None"]) -> None:
+    _register_xmp_namespaces()
+    root = None
+    if os.path.isfile(xmp_path):
+        root = _parse_sidecar_for_update(xmp_path)
+    if root is None:
+        if all(value is None for value in changes.values()):
+            return
+        root = ET.Element(f"{{{X_NS}}}xmpmeta")
+        rdf = ET.SubElement(root, f"{{{RDF_NS}}}RDF")
+        desc = ET.SubElement(rdf, f"{{{RDF_NS}}}Description")
+        desc.set(f"{{{RDF_NS}}}about", "")
+    else:
+        desc = _find_or_create_rdf_description(root)
+    descs = _top_descriptions(root) or [desc]
+    for field, value in changes.items():
+        if field == "capture_time":
+            for uri, local in _CAPTURE_TIME_NAMES:
+                name = f"{{{uri}}}{local}"
+                _drop_field(descs, name)
+                if value:
+                    desc.set(name, value)
+        else:
+            _set_dc_text(descs, desc, PHOTO_INFO_TEXTS[field], value)
+    if _sidecar_is_empty(root):
+        if os.path.isfile(xmp_path):
+            os.remove(xmp_path)
+            forget_cached_sidecar(xmp_path)
+        return
+    _write_xmp_tree_atomic(root, xmp_path)
+
+
+def _drop_field(descs: list, name: str) -> None:
+    for d in descs:
+        d.attrib.pop(name, None)
+        for child in d.findall(name):
+            d.remove(child)
+
+
+def _set_dc_text(descs: list, desc: ET.Element, local: str, value: "str | None") -> None:
+    name = f"{{{DC_NS}}}{local}"
+    li_tag = f"{{{RDF_NS}}}li"
+    if value and local != "creator":
+        # Other languages in there are not ours: only the default one changes.
+        alt = next((a for d in descs for a in d.findall(f"{name}/{{{RDF_NS}}}Alt")), None)
+        if alt is not None and len(alt):
+            li = next((x for x in alt if x.get(_XML_LANG, "").lower() == "x-default"), None)
+            if li is None:
+                li = ET.Element(li_tag, {_XML_LANG: "x-default"})
+                alt.insert(0, li)
+            old = li.text
+            for x in alt:
+                if x is li or (old and x.text == old):  # XMP repeats the default under its language
+                    x.text = value
+            return
+    _drop_field(descs, name)
+    if value is None:
+        return
+    el = ET.SubElement(desc, name)
+    if local == "creator":
+        seq = ET.SubElement(el, f"{{{RDF_NS}}}Seq")
+        for person in [p.strip() for p in value.split(";") if p.strip()] or [""]:
+            ET.SubElement(seq, li_tag).text = person
+    else:
+        alt = ET.SubElement(el, f"{{{RDF_NS}}}Alt")
+        ET.SubElement(alt, li_tag, {_XML_LANG: "x-default"}).text = value
+
+
+def write_photo_info_for_file(image_path: str, changes: Dict[str, "str | None"]) -> None:
+    xmp_path = resolve_xmp_path(image_path)
+    if not xmp_path:
+        raise ValueError("Invalid image path")
+    write_xmp_photo_info(xmp_path, changes)
 
 
 # Per-path memo for read_as_shot_temperature: the value is a per-file constant

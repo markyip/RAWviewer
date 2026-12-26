@@ -86,8 +86,8 @@ def test_pure(card: str) -> None:
     check("type RAW", names(r) == ["F_raw.CR3"], str(names(r)))
     r0 = filter_ingest_files(files, IngestFilter(kinds=frozenset({"__none__"})), infos=cache)
     check("every file type unticked copies nothing (dialog's none-sentinel)", r0 == [], str(len(r0)))
-    src_main = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "main.py"), encoding="utf-8").read()
-    check("Ingest dialog maps 'none ticked' to the sentinel", 'kinds = frozenset({"__none__"})' in src_main)
+    src_dlg = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "rawviewer_ui", "card_import_dialog.py"), encoding="utf-8").read()
+    check("Ingest dialog maps 'none ticked' to the sentinel", 'kinds = frozenset({"__none__"})' in src_dlg)
     r = filter_ingest_files(files, IngestFilter(kinds=frozenset({KIND_JPEG})), infos=cache)
     check("type JPEG", len(r) == 5, str(names(r)))
     r = filter_ingest_files(files, IngestFilter(protected_only=True), infos=cache)
@@ -112,6 +112,9 @@ def test_dialog(card: str, dest: str) -> None:
 
     class Stub(QWidget):
         loaded = None
+
+        def get_settings(self):
+            return None
 
         def load_folder_images(self, p):
             Stub.loaded = p

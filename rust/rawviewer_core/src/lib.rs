@@ -21,6 +21,10 @@ mod mask_kernels;
 mod nikon_check;
 mod xtrans_kernels;
 mod sensor_decode;
+mod canon_crx;
+mod buffer_pool;
+mod workers;
+mod tone_kernels;
 
 const CORE_ABI_VERSION: u32 = 1;
 
@@ -31,7 +35,9 @@ fn hardware_workers() -> usize {
     thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .min(8)
+        // 16 instead of 8 drew previews 7 to 15% faster on an i5-13600KF
+        // (6 fast and 8 slow cores). Not measured on other systems.
+        .min(if cfg!(windows) { 16 } else { 8 })
 }
 
 /// How many pieces to cut the work into; `rows` is the most that is worthwhile.
@@ -78,14 +84,8 @@ fn scope<'a>(fill: impl FnOnce(&Jobs<'a>)) {
             }
         }
     };
-    thread::scope(|threads| {
-        for _ in 1..jobs.len().min(hardware_workers()) {
-            if thread::Builder::new().spawn_scoped(threads, drain).is_err() {
-                break;
-            }
-        }
-        drain();
-    });
+    let helpers = jobs.len().min(hardware_workers()).saturating_sub(1);
+    workers::run_with(helpers, &drain);
 }
 
 // A band is already running on the application's persistent worker pool.
@@ -1437,6 +1437,52 @@ pub unsafe extern "C" fn rv_chroma_blend_f32(
     0
 }
 
+#[inline(always)]
+fn tone_gain(y: f32, y1: f32, eps: f32, floor: f32, ceiling: f32) -> f32 {
+    let eps_safe = eps.max(0.0);
+    let span = ceiling - 4.0;
+    let mut r = (y1 + eps_safe) / (y + eps_safe);
+    if r < floor { r = floor; }
+    if r > 4.0 {
+        if span > 1e-6 {
+            r = 4.0 + span * ((r - 4.0) / span).tanh();
+        } else {
+            r = r.min(ceiling.max(floor));
+        }
+    }
+    let t = ((y - 0.001) * (1.0 / 0.011)).clamp(0.0, 1.0);
+    let lifted = 1.0 + (r - 1.0) * (t * t * (3.0 - 2.0 * t));
+    if r > 1.0 { lifted } else { r }
+}
+
+/// `rv_tone_ratio_f32` without the ratio plane, on `rgb` itself, followed by
+/// `np.maximum(rgb, 0)`: one pass instead of two and no second picture.
+///
+/// # Safety
+/// `rgb` has `n * 3` f32 that nothing else is using, `y0` and `y1` have `n`.
+#[no_mangle]
+pub unsafe extern "C" fn rv_tone_scale_f32(
+    rgb: *mut f32, y0: *const f32, y1: *const f32,
+    n: usize, eps: f32, floor: f32, ceiling: f32, threads: u32,
+) -> i32 {
+    if !valid_rgb_len(n) || rgb.is_null() || y0.is_null() || y1.is_null() {
+        return -1;
+    }
+    let y0 = slice::from_raw_parts(y0, n);
+    let y1 = slice::from_raw_parts(y1, n);
+    mask_kernels::rows(slice::from_raw_parts_mut(rgb, n * 3), 3, threads, |first, part| {
+        let ys = y0[first..].iter().zip(&y1[first..]);
+        for (px, (&y0, &y1)) in part.chunks_exact_mut(3).zip(ys) {
+            let r = tone_gain(y0, y1, eps, floor, ceiling);
+            for x in px {
+                let v = *x * r;
+                *x = if v <= 0.0 { 0.0 } else { v };
+            }
+        }
+    });
+    0
+}
+
 /// # Safety
 /// src/dst are RGB, y0/y1 and optional ratio are planes. Outputs must not overlap
 /// each other or inputs. All pointers except ratio must be valid and aligned.
@@ -1452,23 +1498,7 @@ pub unsafe extern "C" fn rv_tone_ratio_f32(
     let dst = slice::from_raw_parts_mut(dst, n * 3);
     let y0 = slice::from_raw_parts(y0, n);
     let y1 = slice::from_raw_parts(y1, n);
-    let eps_safe = eps.max(0.0);
-    let span = ceiling - 4.0;
-    let gain = |i: usize| {
-        let y = y0[i];
-        let mut r = (y1[i] + eps_safe) / (y + eps_safe);
-        if r < floor { r = floor; }
-        if r > 4.0 {
-            if span > 1e-6 {
-                r = 4.0 + span * ((r - 4.0) / span).tanh();
-            } else {
-                r = r.min(ceiling.max(floor));
-            }
-        }
-        let t = ((y - 0.001) * (1.0 / 0.011)).clamp(0.0, 1.0);
-        let lifted = 1.0 + (r - 1.0) * (t * t * (3.0 - 2.0 * t));
-        if r > 1.0 { lifted } else { r }
-    };
+    let gain = |i: usize| tone_gain(y0[i], y1[i], eps, floor, ceiling);
     if n >= 256 * 1024 {
         let threads = resolve_threads(0, (n / 131072).min(8));
         let chunk = n.div_ceil(threads);

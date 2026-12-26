@@ -20,9 +20,19 @@ def cv2_imread(path: str, flags: int):
 
     On Windows OpenCV cannot open a path such as ``D:\\照片\\a.jpg``, so the file is
     read here and only decoded there. None when it is not a readable picture.
+    ``IMREAD_UNCHANGED`` leaves turning to the caller, for TIFF files too.
     """
     import cv2
 
+    if flags == cv2.IMREAD_UNCHANGED and is_tiff_file(path):
+        at, turn = _tiff_orientation(path)
+        if 2 <= turn <= 8:
+            # OpenCV 5 turns these by itself, or fails when that swaps the sides.
+            import numpy as np
+
+            data = np.fromfile(path, dtype=np.uint8)
+            data[at : at + 2] = (1, 0) if data[0] == ord("I") else (0, 1)
+            return cv2.imdecode(data, flags)
     if os.name != "nt" or str(path).isascii():
         return cv2.imread(path, flags)
     import numpy as np
@@ -32,6 +42,58 @@ def cv2_imread(path: str, flags: int):
     except OSError:
         return None
     return cv2.imdecode(data, flags) if data.size else None
+
+
+def _tiff_orientation(path: str) -> tuple:
+    """Where a TIFF's first page says how it is turned, and how: (0, 1) if it does not."""
+    import struct
+
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+            order = {b"II": "<", b"MM": ">"}.get(head[:2])
+            if order is None:
+                return 0, 1
+            version = struct.unpack(order + "H", head[2:4])[0]
+            # Offset of the first page, entry count, entry size, value in an entry;
+            # 43 is BigTIFF, for files over 4 GB.
+            if version == 42:
+                start, number, size, value_at = struct.unpack(order + "I", head[4:8])[0], "H", 12, 8
+            elif version == 43:
+                start, number, size, value_at = struct.unpack(order + "Q", head[8:])[0], "Q", 20, 12
+            else:
+                return 0, 1
+            fh.seek(start)
+            first = start + struct.calcsize(order + number)
+            count = struct.unpack(order + number, fh.read(first - start))[0]
+            entries = fh.read(size * min(count, 65535))
+        for i in range(0, len(entries) - size + 1, size):
+            if struct.unpack_from(order + "H", entries, i)[0] == 274:
+                value = struct.unpack_from(order + "H", entries, i + value_at)[0]
+                return first + i + value_at, value if 1 <= value <= 8 else 1
+    except (OSError, struct.error):
+        pass
+    return 0, 1
+
+
+def file_orientation(path: str) -> int:
+    """The EXIF orientation (1-8) in a JPEG, PNG, WebP or TIFF file itself.
+
+    Not the one kept in the cache: that says 1 as soon as turned pixels are stored.
+    """
+    if is_tiff_file(path):
+        return _tiff_orientation(path)[1]
+    try:
+        from PIL import Image
+
+        Image.MAX_IMAGE_PIXELS = 200_000_000
+        exif = Image.Exif()
+        with Image.open(path) as im:
+            exif.load(im.info.get("exif") or b"")
+        value = int(exif.get(274, 1) or 1)
+        return value if 1 <= value <= 8 else 1
+    except Exception:
+        return 1
 
 
 def cv2_imwrite(path: str, image, params=None) -> bool:
@@ -232,6 +294,11 @@ def normalize_capture_time_string(capture_time: Optional[str]) -> Optional[str]:
 def probe_capture_timestamp_from_file(file_path: str) -> float:
     """Lightweight EXIF DateTime probe when cache has no capture_time."""
     try:
+        from photo_info import capture_time_override
+
+        corrected = parse_capture_time_to_timestamp(capture_time_override(file_path))
+        if corrected > 0:
+            return corrected
         import metadata_backend
 
         tags = metadata_backend.process_file_from_path(file_path, details=False)
@@ -605,7 +672,7 @@ def dng_prefers_embedded_preview_first(file_path: str) -> bool:
 
 
 _NON_TIFF_FAST_EXTS = frozenset(
-    {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".avif"}
+    {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".hif", ".avif"}
 )
 
 
@@ -646,10 +713,8 @@ def load_qimage_safe(file_path: str, max_edge: int = 0):
     convert once it reaches the GUI thread.
 
     Deliberately narrower than load_pixmap_safe: QImageReader for the common
-    formats, PIL for TIFF and as the fallback. HDR/EDR paths are NOT
-    replicated -- they set module state about the last load and belong on the
-    GUI thread -- so this returns a null QImage for anything it cannot handle
-    plainly, and the caller decides what to do.
+    formats, PIL for TIFF and as the fallback. It returns a null QImage for
+    anything it cannot handle plainly, and the caller decides what to do.
 
     Returns a null QImage on failure; never raises.
     """
@@ -673,7 +738,9 @@ def load_qimage_safe(file_path: str, max_edge: int = 0):
                 reader.setScaledSize(QSize(sw, sh))
         img = reader.read()
         if img is not None and not img.isNull():
-            return img
+            from color_profiles import file_profile, image_to_srgb
+
+            return image_to_srgb(img, file_profile(file_path))
     except Exception:
         pass
     try:
@@ -682,31 +749,137 @@ def load_qimage_safe(file_path: str, max_edge: int = 0):
         return QImage()
 
 
-def _pil_file_to_qimage(file_path: str, max_edge: int = 0):
-    """PIL load -> QImage, orientation applied. The QPixmap-free half of
-    _pil_file_to_qpixmap, so worker threads can use it."""
+def holds_light(image_format) -> bool:
+    """Whether Qt reads a file as floating-point light, which looks dark as it is."""
+    F = QImage.Format
+    return image_format in (
+        F.Format_RGBX16FPx4, F.Format_RGBA16FPx4, F.Format_RGBA16FPx4_Premultiplied,
+        F.Format_RGBX32FPx4, F.Format_RGBA32FPx4, F.Format_RGBA32FPx4_Premultiplied,
+    )
+
+
+def deep_tiff_rgb(file_path: str, max_edge: int = 0) -> Optional[np.ndarray]:
+    """A 16-bit or float TIFF as upright 8-bit sRGB pixels; None for other files.
+
+    The values are shown as they stand, as Adjust and other programs do: a
+    16-bit TIFF is an ordinary picture with finer steps, not an HDR one.
+    """
+    from PIL import Image
+
+    try:
+        with Image.open(file_path) as im:
+            depth = im.tag_v2.get(258, 1)  # BitsPerSample
+            if max(depth if isinstance(depth, tuple) else (depth,)) <= 8:
+                return None
+            from color_profiles import picture_profile, to_srgb
+
+            profile = picture_profile(im)
+    except Exception:
+        # Pillow cannot open some of them (float RGB): let OpenCV try.
+        profile = None
+    try:
+        import cv2
+
+        orientation = _tiff_orientation(file_path)[1]
+        arr = cv2_imread(file_path, cv2.IMREAD_UNCHANGED)
+        if arr is None or arr.dtype not in (np.uint16, np.float32, np.float64):
+            return None
+        if arr.dtype == np.float64:
+            arr = arr.astype(np.float32)
+        h, w = arr.shape[:2]
+        if 0 < max_edge < max(w, h):
+            k = max_edge / max(w, h)
+            size = (max(1, int(w * k)), max(1, int(h * k)))
+            arr = cv2.resize(arr, size, interpolation=cv2.INTER_AREA)
+        if arr.ndim == 2:
+            arr = cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB)
+        else:
+            arr = cv2.cvtColor(
+                arr, cv2.COLOR_BGRA2RGB if arr.shape[2] == 4 else cv2.COLOR_BGR2RGB
+            )
+        if arr.dtype != np.uint16:
+            # Float files hold linear light, 1.0 being white (see
+            # unified_image_processor._normalise_raster_edit_base).
+            from fast_raw_decode import gamma_curve16
+
+            light = np.clip(np.nan_to_num(arr), 0.0, 1.0)
+            arr = gamma_curve16()[(light * 65535.0 + 0.5).astype(np.uint16)]
+        elif profile:
+            arr = to_srgb(arr, profile)
+        arr = cv2.convertScaleAbs(arr, alpha=255.0 / 65535.0)
+        return _turned(arr, orientation) if orientation != 1 else arr
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Failed to load 16-bit TIFF %s", os.path.basename(file_path), exc_info=True
+        )
+        return None
+
+
+def _deep_heif_pixels(file_path: str) -> Optional[np.ndarray]:
+    """All the steps of a 10-bit HEIC, as upright RGB uint16; None if it is not one."""
+    try:
+        import pillow_heif
+
+        photo = pillow_heif.open_heif(file_path, convert_hdr_to_8bit=False)
+        # Copied while ``photo`` is alive: the pixels are freed with it.
+        pixels = np.array(photo, copy=True)
+    except Exception:
+        return None
+    if pixels.dtype != np.uint16 or pixels.ndim != 3 or pixels.shape[2] < 3:
+        return None
+    return pixels[..., :3]
+
+
+def upright_rgb8(file_path: str, max_edge: int = 0) -> np.ndarray:
+    """An ordinary picture as upright 8-bit sRGB pixels, as the viewer shows it.
+
+    Raises when it cannot be read. Safe on any thread.
+    """
+    if is_tiff_file(file_path):
+        deep = deep_tiff_rgb(file_path, max_edge=max_edge)
+        if deep is not None:
+            return deep
     from PIL import Image, ImageFile, ImageOps
+
+    from color_profiles import is_hdr, picture_profile, to_srgb
 
     ImageFile.LOAD_TRUNCATED_IMAGES = True
     Image.MAX_IMAGE_PIXELS = 200_000_000
-    with Image.open(file_path) as pil_image:
-        pil_image = ImageOps.exif_transpose(pil_image)
-        if max_edge > 0:
-            w, h = pil_image.size
-            if max(w, h) > max_edge:
-                pil_image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-        if pil_image.mode != "RGB":
-            pil_image = pil_image.convert("RGB")
-        width, height = pil_image.size
-        import numpy as np
+    with Image.open(file_path) as im:
+        profile = picture_profile(im)
+        # 8-bit PQ and HLG have too few steps in the dark, so read all of them.
+        deep = _deep_heif_pixels(file_path) if is_hdr(profile) else None
+        if deep is None:
+            im = ImageOps.exif_transpose(im)
+            if 0 < max_edge < max(im.size):
+                im.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+            if im.mode.startswith("I"):
+                # 16-bit grey: Pillow makes everything above 255 white.
+                grey = np.asarray(im)
+                if grey.max(initial=0) > 255:
+                    grey = grey / 257.0 + 0.5
+                im = Image.fromarray(np.clip(grey, 0, 255).astype(np.uint8))
+            if im.mode != "RGB":
+                im = im.convert("RGB")
+            return np.ascontiguousarray(to_srgb(np.asarray(im), profile))
+    import cv2
 
-        arr = np.ascontiguousarray(np.asarray(pil_image))
-        qimage = QImage(
-            arr.data, width, height, width * 3, QImage.Format.Format_RGB888
-        )
-        # copy(): the QImage above borrows the numpy buffer, and this one
-        # crosses a thread boundary where the array's lifetime is not ours.
-        return qimage.copy()
+    h, w = deep.shape[:2]
+    if 0 < max_edge < max(w, h):
+        k = max_edge / max(w, h)
+        size = (max(1, int(w * k)), max(1, int(h * k)))
+        deep = cv2.resize(deep, size, interpolation=cv2.INTER_AREA)
+    return cv2.convertScaleAbs(to_srgb(deep, profile), alpha=255.0 / 65535.0)
+
+
+def _pil_file_to_qimage(file_path: str, max_edge: int = 0):
+    """``upright_rgb8`` as a QImage, for the GUI thread and workers alike."""
+    arr = upright_rgb8(file_path, max_edge)
+    h, w = arr.shape[:2]
+    # copy(): the QImage borrows the numpy buffer, whose lifetime is not ours.
+    return QImage(arr.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
 
 
 def _pil_file_to_qpixmap(file_path: str, max_edge: int = 0) -> QPixmap:
@@ -715,34 +888,7 @@ def _pil_file_to_qpixmap(file_path: str, max_edge: int = 0) -> QPixmap:
 
     logger = logging.getLogger(__name__)
     try:
-        from PIL import Image, ImageOps, ImageFile
-
-        ImageFile.LOAD_TRUNCATED_IMAGES = True
-        Image.MAX_IMAGE_PIXELS = 200_000_000
-        with Image.open(file_path) as pil_image:
-            pil_image = ImageOps.exif_transpose(pil_image)
-            if max_edge > 0:
-                w, h = pil_image.size
-                if max(w, h) > max_edge:
-                    pil_image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-            if pil_image.mode not in ("RGB", "L"):
-                pil_image = pil_image.convert("RGB")
-            if pil_image.mode == "L":
-                pil_image = pil_image.convert("RGB")
-            width, height = pil_image.size
-            import numpy as np
-            arr = np.asarray(pil_image)
-            qimage = QImage(
-                arr.data,
-                width,
-                height,
-                width * 3,
-                QImage.Format.Format_RGB888,
-            )
-            qimage.ndarr = arr  # Keep array alive
-            if qimage.isNull():
-                return QPixmap()
-            return QPixmap.fromImage(qimage)
+        return QPixmap.fromImage(_pil_file_to_qimage(file_path, max_edge=max_edge))
     except Exception as e:
         logger.debug(
             "PIL load failed for %s: %s", os.path.basename(file_path), e
@@ -818,37 +964,13 @@ def load_pixmap_safe(file_path: str, max_edge: int = 0) -> QPixmap:
         preview_max = max_edge if max_edge > 0 else 2048
         return load_raw_preview_pixmap(file_path, max_size=preview_max)
     
-    # Check if this is an HDR HEIF/AVIF or TIFF
-    hdr_pixmap = try_load_hdr_image_pixmap(file_path, max_edge=max_edge)
-    if hdr_pixmap is not None:
-        _last_load_used_edr = is_macos_edr_enabled()
-        cache.put_pixmap(file_path, hdr_pixmap)
-        return hdr_pixmap
     # 對於 TIFF 文件，使用 PIL 避免 Qt 警告
     if is_tiff_file(file_path):
         try:
-            from PIL import Image, ImageOps
-            with Image.open(file_path) as pil_image:
-                # Apply EXIF orientation correction
-                pil_image = ImageOps.exif_transpose(pil_image)
-                
-                if pil_image.mode not in ('RGB', 'L'):
-                    pil_image = pil_image.convert('RGB')
-                if pil_image.mode == 'L':
-                    pil_image = pil_image.convert('RGB')
-                
-                width, height = pil_image.size
-                import numpy as np
-                arr = np.asarray(pil_image)
-                qimage = QImage(arr.data,
-                               width, height, width * 3,
-                               QImage.Format.Format_RGB888)
-                qimage.ndarr = arr  # Keep array alive
-
-                if not qimage.isNull():
-                    pixmap = QPixmap.fromImage(qimage)
-                    cache.put_pixmap(file_path, pixmap)
-                    return pixmap
+            pixmap = QPixmap.fromImage(_pil_file_to_qimage(file_path, max_edge=max_edge))
+            if not pixmap.isNull():
+                cache.put_pixmap(file_path, pixmap)
+                return pixmap
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)
@@ -875,7 +997,13 @@ def load_pixmap_safe(file_path: str, max_edge: int = 0) -> QPixmap:
                         sh = max_edge
                         sw = max(1, int(w * max_edge / max(h, 1)))
                     reader.setScaledSize(QSize(sw, sh))
-        pixmap = QPixmap.fromImageReader(reader)
+        from color_profiles import file_profile, image_to_srgb
+
+        profile = file_profile(file_path)
+        if profile:
+            pixmap = QPixmap.fromImage(image_to_srgb(reader.read(), profile))
+        else:
+            pixmap = QPixmap.fromImageReader(reader)
         if not pixmap.isNull():
             try:
                 cached_exif = cache.get_exif(file_path)
@@ -1027,6 +1155,15 @@ def _turned(image: np.ndarray, orientation: int) -> np.ndarray:
         2: (True, 0), 3: (False, 2), 4: (True, 2), 5: (True, 1),
         6: (False, 3), 7: (True, 3), 8: (False, 1),
     }[orientation]
+    if image.size >= 3 << 20:  # OpenCV turns on one core
+        try:
+            from rust_mask_kernels import turn_picture
+
+            out = turn_picture(image, mirror, turns)
+            if out is not None:
+                return out
+        except Exception:
+            pass
     # OpenCV drops a single-channel axis and refuses some types.
     if (image.size and image.dtype in (np.uint8, np.uint16, np.float32)
             and (image.ndim == 2 or (image.ndim == 3 and image.shape[2] in (3, 4)))):
@@ -2341,7 +2478,7 @@ def use_raw_edr_for_display() -> bool:
 # - Windows HDR output for custom content needs QRhi swapchain formats
 #   (HDRExtendedSrgbLinear scRGB or HDR10 PQ) on a QWindow — unlike macOS CALayer EDR
 #   (setWantsExtendedDynamicRangeContent_) there is no one-line widget hook.
-# - try_load_hdr_image_pixmap() tone-maps to SDR uint8 on non-macOS; RAW stays RGB888.
+# - 16-bit TIFFs are shown as 8-bit sRGB (deep_tiff_rgb); RAW stays RGB888.
 # - A future Windows path would probe DXGI OUTPUT_DESC1 + optional QRhi viewport (large scope).
 def is_windows_hdr_display_available() -> bool:
     """Best-effort HDR display probe for future Windows 10-bit work (not wired yet)."""
@@ -2408,258 +2545,3 @@ def decode_raw_edr_pixmap(
         return None
     pixmap = linear_edr_float_to_qpixmap(rgb_edr, max_edge=max_edge)
     return pixmap if not pixmap.isNull() else None
-
-
-def pq_to_linear(v: np.ndarray) -> np.ndarray:
-    m1 = 2610.0 / 16384.0
-    m2 = (2523.0 / 32.0) * 128.0
-    c1 = 3424.0 / 4096.0
-    c2 = (2413.0 / 4096.0) * 32.0
-    c3 = (2392.0 / 4096.0) * 32.0
-    
-    v_pow = np.power(v, 1.0 / m2)
-    numerator = np.maximum(v_pow - c1, 0.0)
-    denominator = c2 - c3 * v_pow
-    # Avoid divide by zero
-    denominator = np.where(denominator == 0.0, 1e-8, denominator)
-    linear = np.power(numerator / denominator, 1.0 / m1)
-    return linear
-
-
-def hlg_to_linear(v: np.ndarray) -> np.ndarray:
-    a = 0.17883277
-    b = 0.28466892
-    c = 0.55991073
-    
-    linear = np.zeros_like(v, dtype=np.float32)
-    mask_low = v <= 0.5
-    linear[mask_low] = (v[mask_low] ** 2) / 3.0
-    
-    mask_high = ~mask_low
-    # Avoid domain error in exp
-    exponent = np.clip((v[mask_high] - c) / a, -80.0, 80.0)
-    linear[mask_high] = (np.exp(exponent) + b) / 12.0
-    return linear
-
-
-def linear_to_srgb(l: np.ndarray) -> np.ndarray:
-    srgb = np.zeros_like(l, dtype=np.float32)
-    mask_low = l <= 0.0031308
-    srgb[mask_low] = 12.92 * l[mask_low]
-    mask_high = ~mask_low
-    srgb[mask_high] = 1.055 * np.power(np.maximum(l[mask_high], 0.0), 1.0 / 2.4) - 0.055
-    return np.clip(srgb, 0.0, 1.0)
-
-
-def tone_map_reinhard(img_float: np.ndarray, exposure: float = 1.0) -> np.ndarray:
-    img_exposed = img_float * exposure
-    mapped = img_exposed / (1.0 + img_exposed)
-    return np.clip(mapped, 0.0, 1.0)
-
-
-def try_load_hdr_image_pixmap(file_path: str, max_edge: int = 0) -> Optional[QPixmap]:
-    """Try to decode HEIF/AVIF/TIFF HDR images with EDR on macOS or SDR tone-mapping."""
-    import os
-    from PIL import Image
-    
-    ext = file_path.lower()
-    
-    is_heif_or_avif = ext.endswith(('.heic', '.heif', '.avif'))
-    is_tiff = ext.endswith(('.tif', '.tiff'))
-    
-    if not (is_heif_or_avif or is_tiff):
-        return None
-
-    try:
-        bit_depth = 8
-        transfer = 2
-        icc_profile = b""
-        arr = None
-        channels = 3
-        h, w = 0, 0
-
-        if is_heif_or_avif:
-            import pillow_heif
-            heif_file = pillow_heif.read_heif(file_path)
-            bit_depth = heif_file.info.get("bit_depth", 8)
-            nclx = heif_file.info.get("nclx", {})
-            if nclx:
-                transfer = nclx.get("transfer_characteristics", 2)
-            icc_profile = heif_file.info.get("icc_profile", b"")
-            w, h = heif_file.size
-            channels = 4 if heif_file.mode == 'RGBA' else 3
-            
-            # Check if HDR
-            is_hdr = (bit_depth > 8) or (transfer in (16, 18))
-            if not is_hdr:
-                return None
-                
-            if bit_depth > 8:
-                arr = np.frombuffer(heif_file.data, dtype=np.uint16)
-                arr = arr.reshape((h, w, channels))
-            else:
-                arr = np.frombuffer(heif_file.data, dtype=np.uint8)
-                arr = arr.reshape((h, w, channels))
-
-        elif is_tiff:
-            with Image.open(file_path) as pil_img:
-                # Check BitsPerSample tag 258
-                bits = pil_img.tag.get(258)
-                is_16bit = False
-                if bits:
-                    if isinstance(bits, tuple):
-                        is_16bit = any(b > 8 for b in bits)
-                    else:
-                        is_16bit = bits > 8
-                if not is_16bit:
-                    is_16bit = pil_img.mode in ("I;16", "I;16L", "I;16B", "RGBA;16", "RGB;16")
-                
-                if not is_16bit:
-                    return None
-                icc_profile = pil_img.info.get("icc_profile", b"")
-                w, h = pil_img.size
-                
-            import cv2
-            arr = cv2_imread(file_path, cv2.IMREAD_UNCHANGED)
-            if arr is None:
-                return None
-            bit_depth = 16
-            
-            if len(arr.shape) == 3:
-                channels = arr.shape[2]
-                if channels == 3:
-                    arr = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB)
-                elif channels == 4:
-                    arr = cv2.cvtColor(arr, cv2.COLOR_BGRA2RGBA)
-            else:
-                channels = 1
-
-        if arr is None:
-            return None
-
-        # Determine the [0,1] float denominator from the FULL-resolution
-        # array before any downsizing. INTER_AREA block-averaging can only
-        # ever pull arr.max() down (never up), so computing this heuristic
-        # AFTER a downsize can misjudge a true-16-bit image (native peak just
-        # above 4095) as 10/12-bit if its bright content is sparse enough to
-        # get averaged below the threshold -- picking a denominator dozens of
-        # times too small and rendering the preview badly over-bright.
-        if arr.dtype == np.uint16:
-            max_val = 65535.0 if arr.max() > 4095 else ((2 ** bit_depth) - 1)
-        else:
-            max_val = 255.0
-
-        # Perform downsizing early to save memory and processing time
-        if max_edge > 0 and max(w, h) > max_edge:
-            import cv2
-            if w >= h:
-                sw = max_edge
-                sh = max(1, int(h * max_edge / max(w, 1)))
-            else:
-                sh = max_edge
-                sw = max(1, int(w * max_edge / max(h, 1)))
-            arr = cv2.resize(arr, (sw, sh), interpolation=cv2.INTER_AREA)
-            w, h = sw, sh
-            if len(arr.shape) == 2:
-                arr = arr.reshape((h, w, 1))
-
-        # Determine float representation [0.0, 1.0]
-        img_float = arr.astype(np.float32) / max_val
-
-        from PyQt6.QtGui import QColorSpace
-        from PyQt6.QtCore import Qt
-        
-        # 1. macOS Native EDR path
-        if is_macos_edr_enabled():
-            # Pad to 4 channels for QImage RGBX64 or RGBA64
-            if channels == 3:
-                padded = np.empty((h, w, 4), dtype=np.uint16)
-                if arr.dtype == np.uint16:
-                    padded[:, :, :3] = arr
-                else:
-                    padded[:, :, :3] = (img_float[:, :, :3] * 65535.0).astype(np.uint16)
-                padded[:, :, 3] = 65535
-                arr_64 = padded
-                q_format = QImage.Format.Format_RGBX64
-            elif channels == 4:
-                if arr.dtype == np.uint16:
-                    arr_64 = arr
-                else:
-                    arr_64 = (img_float * 65535.0).astype(np.uint16)
-                q_format = QImage.Format.Format_RGBA64
-            else:  # Grayscale -> RGBX64
-                padded = np.empty((h, w, 4), dtype=np.uint16)
-                val_16 = (img_float[:, :, 0] * 65535.0).astype(np.uint16) if len(img_float.shape) == 3 else (img_float * 65535.0).astype(np.uint16)
-                padded[:, :, 0] = val_16
-                padded[:, :, 1] = val_16
-                padded[:, :, 2] = val_16
-                padded[:, :, 3] = 65535
-                arr_64 = padded
-                q_format = QImage.Format.Format_RGBX64
-
-            arr_64 = np.ascontiguousarray(arr_64)
-            qimage = QImage(
-                arr_64.data,
-                w,
-                h,
-                w * 8,
-                q_format
-            )
-            qimage.ndarr = arr_64  # Keep array alive
-
-            # Set the color space so Quartz/Metal rendering will treat values correctly
-            if icc_profile:
-                cs = QColorSpace.fromIccProfile(icc_profile)
-                if cs.isValid():
-                    qimage.setColorSpace(cs)
-            else:
-                # Fallback: assume standard PQ/HLG space
-                if transfer == 16:
-                    # PQ
-                    qimage.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
-                else:
-                    # default sRGB
-                    qimage.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
-
-        # 2. Windows / SDR Tone-mapping path
-        else:
-            rgb_float = img_float[:, :, :3] if channels >= 3 else (np.stack([img_float]*3, axis=-1) if len(img_float.shape) == 2 else np.stack([img_float[:, :, 0]]*3, axis=-1))
-            
-            # Linearize
-            if transfer == 16:
-                linear = pq_to_linear(rgb_float)
-            elif transfer == 18:
-                linear = hlg_to_linear(rgb_float)
-            else:
-                linear = np.power(rgb_float, 2.2)
-                
-            # Tone-map using Reinhard
-            sdr_linear = tone_map_reinhard(linear, exposure=1.0)
-            # Gamma correct to sRGB
-            sdr_rgb = linear_to_srgb(sdr_linear)
-            sdr_uint8 = (sdr_rgb * 255.0).astype(np.uint8)
-
-            if channels == 4:
-                sdr_rgba = np.empty((h, w, 4), dtype=np.uint8)
-                sdr_rgba[:, :, :3] = sdr_uint8
-                sdr_rgba[:, :, 3] = (img_float[:, :, 3] * 255.0).astype(np.uint8)
-                out_arr = sdr_rgba
-                q_format = QImage.Format.Format_RGBA8888
-            else:
-                out_arr = sdr_uint8
-                q_format = QImage.Format.Format_RGB888
-
-            out_arr = np.ascontiguousarray(out_arr)
-            qimage = QImage(out_arr.data, w, h, w * out_arr.shape[2], q_format)
-            qimage.ndarr = out_arr  # Keep array alive
-            qimage.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
-
-        return QPixmap.fromImage(qimage)
-
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"Failed to load HDR image {os.path.basename(file_path)}: {e}")
-        return None
-
-
-

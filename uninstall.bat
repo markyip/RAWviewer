@@ -119,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$exts = @(" ^
   "  '.cr2','.cr3','.crn','.nef','.nefx','.arw','.dng','.orf','.rw2','.pef','.srw','.x3f','.raf'," ^
   "  '.3fr','.fff','.iiq','.cap','.erf','.mef','.mos','.nrw','.rwl','.srf'," ^
-  "  '.jpeg','.jpg','.png','.gif','.webp','.heif','.heic','.avif','.tif','.tiff'" ^
+  "  '.jpeg','.jpg','.png','.gif','.webp','.heif','.heic','.hif','.avif','.tif','.tiff'" ^
   ");" ^
   "foreach ($ext in $exts) {" ^
   "  $owp = \"HKCU:\\Software\\Classes\\$ext\\OpenWithProgids\";" ^

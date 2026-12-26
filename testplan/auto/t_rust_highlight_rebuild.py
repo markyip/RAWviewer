@@ -117,13 +117,22 @@ check("a DNG's own matrix is used as it is", np.array_equal(H._camera_matrix(pho
 # Real photos against LibRaw.
 folders = [d for d in os.environ.get("RAWVIEWER_SAMPLE_DIRS", "").split(os.pathsep) if d]
 if folders:
+    # LibRaw's threads race on X-Trans, so two of its own pictures differ; one thread repeats.
+    os.environ["OMP_NUM_THREADS"] = "1"
     import rawpy
 
     from raw_tone_recovery import edit_base_decode_params, recovery_decode_params
 
+    def readable(path):
+        try:
+            with rawpy.imread(path) as raw:
+                return raw.raw_image is not None
+        except rawpy.LibRawError:  # a kind this LibRaw cannot decode, such as Nikon HE
+            return False
+
     for folder in folders:
         found = sorted(glob.glob(os.path.join(folder, "**", "*"), recursive=True))
-        for path in [next((f for f in found if f.lower().endswith(kind)), None)
+        for path in [next((f for f in found if f.lower().endswith(kind) and readable(f)), None)
                      for kind in (".cr3", ".nef", ".arw", ".raf", ".dng", ".orf", ".3fr", ".rw2")]:
             if path is None:
                 continue

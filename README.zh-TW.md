@@ -14,9 +14,11 @@
   <a href="https://github.com/markyip/RAWviewer/releases/latest"><strong>⬇&nbsp; 下載 Windows 版</strong></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/markyip/RAWviewer/releases/latest"><strong>⬇&nbsp; 下載 macOS 版</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/markyip/RAWviewer/releases/latest"><strong>⬇&nbsp; 下載 Linux 版</strong></a>
 </p>
 
-<p align="center">免費 · 開放原始碼（MIT）· 離線運作——相片絕不離開你的電腦</p>
+<p align="center">免費 · 開放原始碼（MIT）· 離線運作——除非你主動分享，相片都留在你的電腦</p>
 
 <p align="center">
   <img src="https://img.shields.io/github/v/release/markyip/RAWviewer?style=flat-square&labelColor=2b2925&color=96897a&label=版本" alt="最新版本">
@@ -36,7 +38,7 @@
 - **以拍攝的速度瀏覽。** 開啟一個 RAW 資料夾，用方向鍵全螢幕翻閱——不必匯入、沒有目錄庫、無需等待。
 - **用手指篩片，不用滑鼠。** **1–5** 給留下的照片打星、**↓** 移至淘汰資料夾、**0** 清除星級、**C** 讓相似的幾張並排比較並同步縮放。
 - **秒速找到任何相片。** 點擊圖庫頂部半透明懸浮**搜尋膠囊**，輸入地點（`tokyo`）、相機（`sony`）、日期（`2024`）、人物（`person:Alice`）、閉眼篩選（`has:blink`／`no:blink`）或日常描述（`sunset on beach`）——也可在自動展開的**智慧篩選抽屜**直接點擊偵測到的**人物頭像**、**地點**、**自訂模型標籤**與快速篩選。拖曳圖庫捲軸時會顯示目前位置的拍攝日期。
-- **顯影而不動原始檔。** 按 **E** 開啟 Adjust 面板，它浮在相片上，讓畫面保持最大：曝光、白平衡、顏色分級、裁切、Dodge & Burn、修復筆刷、底片負片、LUT，以及 Lightroom 等級的局部遮罩（筆刷、線性／放射漸層、亮度／色彩範圍、AI 主體／天空／景深／SAM 2.1，與 0 MB **人臉／人像遮罩**）。所有編輯寫入 XMP sidecar，RAW 檔永遠保持原樣。
+- **顯影而不動原始檔。** 按 **E** 開啟 Adjust 面板，它浮在相片上，讓畫面保持最大：曝光、白平衡、顏色分級、裁切、Dodge & Burn、修復筆刷、底片負片、LUT，以及 Lightroom 等級的局部遮罩（筆刷、線性／放射漸層、亮度／色彩範圍、AI 主體／天空／景深／點擊選取，與 0 MB **人臉／人像遮罩**）。所有編輯寫入 XMP sidecar，RAW 檔永遠保持原樣。
 
 <p align="center">
   <img src="docs/images/single-view.jpg" alt="全螢幕單張檢視，含底片列與星級評分" width="900">
@@ -48,26 +50,19 @@
   <br><em>Adjust 面板（前後對比分割）：非破壞顯影，寫入 XMP</em>
 </p>
 
-## 3.0 新功能
+## 4.0 新功能
 
-- **明顯快過 2.5** — Windows 冷啟動套件（每次清快取）：圖庫就緒約 **2.7–2.9×**（**8.6 秒 → 約 3 秒**）；RAW 全解析度導航中位數約 **1.6–1.7×**（**0.95 秒 → 約 0.6 秒**）。Standard 與 Plus 共用 3.0 管線，篩片關鍵路徑皆勝過 2.5 — 見 [`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)
-- **Adjust 面板** — 非破壞顯影：色調、白平衡預設、裁切、Dodge & Burn、修復筆刷、暈影／去霧、Creative LUT 與可儲存的預設；匯出 JPEG／WebP／16 位元 TIFF
-- **星級評分** — 用數字鍵 1–5 評分；圖庫可依最低星級篩選
-- **Nikon 高效率（HE/HE\*）檔案**現可瀏覽與篩片
-- **更精簡的 Standard 版**，適合在意安裝大小的機器
+**4.0** 以**單一版本**取代 Standard 與 Plus，帶來全新 Adjust 面板、局部遮罩、快得多的 RAW 編輯、AI 助理協助，並在 Windows 與 macOS 之外新增 **Linux** 版。完整變更說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)。
 
-完整變更說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)
+主要亮點：
 
-## 3.2.0（單一整合版、Lightroom 與人像遮罩、自訂模型、圖庫 UX 與 Rust 核心）
-
-**3.2.0** 將 RAWviewer 整合為**單一模組化版本**，並把完整 **3.2 功能車次**連同 **3.1.0 與後續更新**的穩定度、**Rust 混合運算核心**、**LibRaw 202611** 原生解碼與篩片升級一併合併至 **`main`**。完整變更說明：[`RELEASE_NOTES.zh-TW.md`](RELEASE_NOTES.zh-TW.md)。
-
-`main` 主要出貨亮點：
-
+- **RAW 編輯快得多** — 在 Adjust 開啟 RAW 相片快 2 至 4 倍，Nikon 無損壓縮檔不到 0.1 秒即可開啟，Fujifilm X-Trans 相片的全尺寸處理約快 4 倍（以 M1 Mac 測量）。
+- **AI 助理** — **分享給 AI 代理**與**工具 → 用 AI 編修此資料夾…** 可讓 Claude Code、Gemini CLI 或 Cursor 以 RAWviewer 的工具調整相片，**還原 AI 編修**可一次還原整個資料夾。見 [`docs/MCP.md`](docs/MCP.md) 與[你的相片只屬於你](#你的相片只屬於你)。
+- **包含子資料夾** — **檔案 → 包含子資料夾** 會把資料夾與其中各層資料夾的相片一起顯示。
 - **全新 Adjust 面板** — 從一排圖示挑選工具，一次只顯示一項：光線、色彩／白平衡、色調曲線、色彩混合、顏色分級、細節、效果、變形、局部、遮罩、外觀與常用。面板浮在相片上，可以拖曳；點一下亮起的圖示會收合到只剩圖示，再點任何圖示就會展開。圖示欄底部有還原與重做按鈕。遮罩以預覽圖顯示，點一下即可編輯。在 **設定 → 一般 → Adjust 面板** 可切換「圖示，浮在相片上」（預設）、「圖示，在相片旁」與「傳統清單」。
 - **更多編輯工具** — 顏色分級、點顏色、紋理與顆粒；**底片負片**（把翻拍的負片轉成正片並去除橘色色偏）；裁切建議（三分法、黃金比例、置中）；畫線校正的**參考線校正**；**尋找灰塵**；為同一張相片儲存多個具名**版本**；**常用**（把你選的滑桿集中在一處）；一鍵**遠景霧**、**近景打光**與**遠景打光**；外觀支援 `.cube`、`.3dl` 與 HaldCLUT `.png`；並可把編輯設定複製貼到整批圖庫選取。
 - **Lightroom 等級局部遮罩系統** — 遮罩分頁以 **`Overlay (O)`** 顯示或隱藏彩色疊加，右鍵 Overlay 可選 5 種疊色，遮罩樹**滑鼠懸停即時預覽（Hover-to-Peek）**、明確 **`+ Add`／`− Subtract`／`∩ Intersect`** 元件合成流程、互動式**線性與放射漸層工具**（支援 XMP 持久化）、雙環筆刷游標與按住 **`Alt`/`Option`** 暫時切換繪製↔擦除、**主強度滑桿（Amount `0–200%`）**、**複製並反轉遮罩**、**重設遮罩滑桿**、跨照片**複製／貼上遮罩**、**復原＋重做（`Ctrl/Cmd+Z`／`Ctrl/Cmd+Shift+Z`）**，以及放大時 `Space`＋拖曳平移。
-- **AI 遮罩、人臉／人像遮罩與閉眼偵測** — **macOS Apple Vision** 即時多主體挑選器（約 25 ms、0 MB 下載）與**人臉／人像遮罩**（透過 76 點人臉關鍵點一鍵建立 `臉部肌膚`、`眼睛`、`眉毛`、`嘴唇`、`牙齒`、`整張臉` 遮罩，macOS 0 MB，其他平台自動回退 OpenCV）、**Depth Anything 3 Small（`DA3-SMALL`）**、**SAM 2.1 Hiera-Tiny＋負向點擊（右鍵／`Alt+點擊`）**、零額外空間 **Guided Filter 邊緣吸附**，以及旋轉不變的**眨眼／閉眼偵測**（連拍清晰度排序自動優先張眼銳利幀、`Tools → Scan Folder for Blinks / Closed Eyes…`、掃描後在圖庫縮圖顯示閉眼標記、`has:blink`／`no:blink` 搜尋）。
+- **AI 遮罩、人臉／人像遮罩與閉眼偵測** — **macOS Apple Vision** 即時多主體挑選器（約 25 ms、0 MB 下載）與**人臉／人像遮罩**（透過 76 點人臉關鍵點一鍵建立 `臉部肌膚`、`眼睛`、`眉毛`、`嘴唇`、`牙齒`、`整張臉` 遮罩，macOS 0 MB，其他平台自動回退 OpenCV）、**Depth Anything V2 Small** 景深遮罩、**MobileSAM 點擊選取＋負向點擊（右鍵／`Alt+點擊`）**、零額外空間 **Guided Filter 邊緣吸附**，以及旋轉不變的**眨眼／閉眼偵測**（連拍清晰度排序自動優先張眼銳利幀、`Tools → Scan Folder for Blinks / Closed Eyes…`、掃描後在圖庫縮圖顯示閉眼標記、`has:blink`／`no:blink` 搜尋）。
 - **圖庫頂部半透明懸浮搜尋、智慧篩選抽屜與捲動日期** — 常駐圖庫上方中央的細長半透明**搜尋膠囊**，聚焦時平滑展開為動態**智慧篩選抽屜**（一鍵 **Scan Faces in Folder**、圓形人物頭像晶片、GPS 地點標籤、自訂模型標籤與快速篩選）；拖曳圖庫捲軸時顯示拍攝日期，以及 60 fps 暗房微動畫按鈕回饋。
 - **單一整合版、App 內設定與自訂 ONNX 模型（相容 SkySpotter）** — 將 Standard（Lite）與 Plus 合併為**單一 `RAWviewer`**，**設定視窗（`Cmd+,`／`Ctrl+,`）**分為五頁：一般、圖庫與工作流程、記憶體與儲存、**AI 與模型**、**相機**。可逐項開關內建 AI 功能（*語意搜尋*、*人臉與人物*、*AI 遮罩*、*AI 匯出增強*）並一鍵移除已下載模型（含 MobileCLIP）。**設定 → 相機**保存 ColorChecker 機身描述檔。支援匯入自訂 **ONNX 分類模型**（`.onnx`、含 `labels.txt`/`config.json` 資料夾或 `.zip`，例如 [SkySpotter](https://github.com/markyip/SkySpotter)），提供可選 Stage-1 對焦偏向主體裁切、逐模型開關（預設手動觸發）、搜尋整合與**魔術棒（`✦`）**自動分類歸檔至 `<Label>/` 子資料夾（同步搬移 `.xmp` sidecar）。
 - **計算攝影合成、動態補償 HDR 與鏡頭畸變** — **對焦疊加**（純 OpenCV Guided Filter、16-bit 暗部清晰度）、**HDR 合成**新增**動態補償去鬼影**（DIS 光流＋殘影抑制）、**全景拼接**（球面／柱面／平面）、**HDR 全景**即時微調對話框、**lensfunpy** 畸變比對＋手動畸變、變形鏡頭反壓平，以及完整**點陣顯影**（JPEG／TIFF／WebP／PNG／BMP + XMP）。ColorChecker 校正放在**設定 → 相機**。
@@ -105,6 +100,14 @@ bash install_macos_app.sh
    - 在終端機執行：`bash clear_macos_cache.sh`
 
 RAWviewer 會複製到「應用程式」資料夾。這個一次性的終端機步驟是讓 macOS 信任這個 App——之後就和一般 App 一樣直接開啟。要移除時請使用 zip 內的 **`Uninstall RAWviewer.command`**（只丟垃圾桶會殘留快取檔）。完整步驟見壓縮檔內的 **Start Here.txt**。
+
+### Linux（64 位元 Intel 與 AMD）
+
+1. 從 [Releases](https://github.com/markyip/RAWviewer/releases/latest) 下載 **`RAWviewer-<版本>-linux-x86_64.tar.gz`** 並解壓。需要 Ubuntu 22.04、Debian 12、Fedora 36 或更新版本。
+2. 在終端機進入解壓出的資料夾，執行 `bash install.sh`。只為你自己安裝，不需要管理員密碼。
+3. 從應用程式選單開啟 **RAWviewer**。
+
+想先試用而不安裝，可直接執行解壓資料夾內的 `RAWviewer/RAWviewer`。要移除時執行 `bash ~/.local/opt/RAWviewer/uninstall.sh`。
 
 **按需下載 AI 模型：** 內建 AI 模型只在你啟用對應功能（或在 **設定 → AI 與模型** 點擊下載）時才從網路下載一次，之後完全離線運作；不需要的模型可隨時關閉並從磁碟刪除。
 
@@ -230,18 +233,18 @@ Adjust 面板開啟時（**E**）：
 
 ## 單一 RAWviewer 與模組化 AI 模型
 
-從 **3.2.0** 起，原本的 **Standard（Lite）** 與 **Plus** 已合併為**單一 `RAWviewer`**。不需重裝即可切換功能：開啟 **設定 → AI 與模型**（`Cmd+,`／`Ctrl+,`），即可逐項開關 AI 模組，並隨時刪除不需要的模型權重釋放磁碟空間。
+從 **4.0** 起，原本的 **Standard（Lite）** 與 **Plus** 已合併為**單一 `RAWviewer`**。不需重裝即可切換功能：開啟 **設定 → AI 與模型**（`Cmd+,`／`Ctrl+,`），即可逐項開關 AI 模組，並隨時刪除不需要的模型權重釋放磁碟空間。
 
 | 模組（可於設定自由開關） | 解鎖功能 | 儲存空間／後端 |
 |---|---|---|
 | **核心檢視、篩片與顯影** *（常駐）* | 圖庫、捲動日期、並排比較、星級、GPS 地圖、中繼資料搜尋、Lightroom 與人臉／人像遮罩（macOS 0 MB）、合成與匯出 | 內建 · Rust + CPU Fast RAW |
 | **語意搜尋（Semantic Search）** | 以日常文字找相片（`sunset on beach`） | MobileCLIP ONNX（約 150 MB，可移除） |
 | **人臉偵測與人物（Face & People）** | 人物分群（`Shift+P`）、`person:<name>`、搜尋抽屜人物頭像、閉眼偵測 | Apple Vision（macOS 0 MB）／ONNX + YuNet |
-| **AI 遮罩（AI Masks）** | 主體、天空、景深（`DA3-SMALL`）、點擊選取（`SAM 2.1`） | Apple Vision（macOS 0 MB 主體）＋按需 ONNX |
+| **AI 遮罩（AI Masks）** | 主體、天空、景深（Depth Anything V2 Small）、點擊選取（MobileSAM） | Apple Vision（macOS 0 MB 主體）＋按需 ONNX |
 | **AI 匯出增強（AI Export Enhance）** | SCUNet AI 降噪＋Real-ESRGAN 2× 放大（含 0–100% 強度滑桿） | 按需 ONNX（約 100 MB+，可移除） |
 | **自訂 ONNX 模型** | 匯入 `.onnx`／模型資料夾／`.zip` 分類器（如 [SkySpotter](https://github.com/markyip/SkySpotter)）；預設手動觸發＋**魔術棒（`✦`）**自動歸檔至 `<Label>/` 資料夾 | 使用者管理於 `~/.rawviewer/custom_models/` |
 
-**不需安裝 PyTorch。** 所有內建與自訂 AI 模型皆透過 ONNX Runtime（macOS Core ML、Windows DirectML／CPU）或 macOS 原生 Apple Vision 離線執行。Windows CUDA 建置仍保留選用的 NVIDIA CuPy GPU demosaic（單張 HQ demosaic 約快 1.25–1.4×）。
+**不需安裝 PyTorch。** 所有內建與自訂 AI 模型皆透過 ONNX Runtime（macOS Core ML、Windows DirectML／CPU、Linux CPU）或 macOS 原生 Apple Vision 離線執行。Windows CUDA 建置仍保留選用的 NVIDIA CuPy GPU demosaic（單張 HQ demosaic 約快 1.25–1.4×）。
 
 
 ## 相機與格式
@@ -257,9 +260,9 @@ Adjust 面板開啟時（**E**）：
 
 | 品牌 | 支援 |
 |------|------|
-| Canon CR2/CR3、Nikon NEF、Sony ARW、Olympus ORF、Panasonic RW2 | 是 |
+| Canon CR2/CR3、Nikon NEF、Sony ARW、Fujifilm RAF、Olympus ORF、Panasonic RW2 | 是 |
 | JPEG / TIFF / HEIF | 有時（相機有記錄主體區域時） |
-| Fujifilm RAF、Hasselblad 3FR、Pentax PEF、Samsung SRW、Sigma X3F | 否 |
+| Hasselblad 3FR、Pentax PEF、Samsung SRW、Sigma X3F | 否 |
 | 常見 Adobe DNG | 通常否 |
 
 </details>
@@ -272,7 +275,14 @@ Adjust 面板開啟時（**E**）：
 
 ## 你的相片只屬於你
 
-RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電腦上執行。唯二需要網路的情況都是可選的：完整版的一次性 AI 模型下載，以及開啟地圖時載入圖磚。本機縮圖快取用於加速圖庫，僅存於你的電腦，且 30 天未使用會自動清除。
+RAWviewer 不需要帳號、沒有追蹤，也不會自行上傳你的相片。搜尋、地名與內建 AI 功能全部在你的電腦上執行。只有以下情況會使用網路：
+
+- **檢查更新：** 啟動時向 GitHub 查詢最新版本號，只送出 RAWviewer 本身的版本，不含任何關於你或相片的資料。可在**設定 → 一般 → 啟動時自動檢查新版本**關閉。
+- **AI 模型：** 每個模型只在你第一次使用該功能時下載一次。
+- **地圖圖磚：** 開啟地圖時，地圖服務會知道你在看哪個區域。
+- **你主動選擇的分享：** **分享給 AI 代理**與**用 AI 編修此資料夾…** 會把相片預覽（最大 2048 px，不含位置）、你的指示與編輯設定交給你選的 AI 助理，例如 Claude Code、Gemini CLI 或 Cursor。該助理通常會把內容送到其公司的伺服器，並適用該公司的條款。原始檔不會交出去。
+
+本機縮圖快取用於加速圖庫，僅存於你的電腦，且 30 天未使用會自動清除。
 
 ### 從舊版升級
 
@@ -291,7 +301,7 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 
 ## 疑難排解
 
-**系統需求：** Windows 10+ · macOS 15+ · 8 GB RAM（Plus + 大型資料夾建議 16 GB+）。
+**系統需求：** Windows 10+ · macOS 15+ · Linux（Ubuntu 22.04、Debian 12、Fedora 36 或更新）· 8 GB RAM（在大型資料夾使用 AI 搜尋建議 16 GB+）。
 
 <details>
 <summary><strong>所有平台</strong></summary>
@@ -299,7 +309,7 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 | 問題 | 處理方式 |
 |------|----------|
 | GPS 地圖不顯示 | 單張檢視按 **M**；僅含 GPS 的相片會顯示地圖 |
-| HDR HEIC/TIFF 偏平或偏暗 | v3.0 設計上會將 HDR 靜態影像轉為標準亮度 |
+| HDR HEIC/TIFF 偏平或偏暗 | 設計上會將 HDR 靜態影像轉為標準亮度 |
 | **P** / **J** 無效 | **P**/**J** 僅 RAW/DNG 單張；**P** 是符合模式的 Reconstruct 復原預覽，不是 Highlights／Shadows 滑桿 |
 | 大型資料夾首次開圖庫較慢 | 正常——等待拍攝時間排序以確保順序；中繼資料已快取時瞬間完成 |
 | 升級後搜尋／圖庫仍偏慢 | 執行一次 **`clear_cache`**（見[從舊版升級](#從舊版升級)），再重開資料夾 |
@@ -314,14 +324,14 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 | 問題 | 處理方式 |
 |------|----------|
 | SmartScreen 警告 | 詳細資訊 → 仍要執行 |
-| AI 搜尋慢（**Plus**） | 兩個 Plus 版本的 AI 搜尋都走 DirectML——換版本不會讓搜尋變快。若要在 NVIDIA 上略加快 RAW HQ 瀏覽，可試 **Plus（CUDA）**（demosaic 約比 CPU 快 1.25–1.4×） |
-| 安裝卡在「Downloading models」（**Plus**） | 模型約 700 MB，可能需數分鐘。失敗時檢查防火牆、VPN 或 Proxy——瀏覽仍可用；稍後開圖庫 **Search** 重試 |
+| AI 搜尋慢 | 在 Windows 上，AI 功能透過 DirectML 使用任何較新的顯示卡，包括 NVIDIA。安裝程式的 **NVIDIA GPU** 選項可在處理器較慢的電腦上加快 RAW 處理（較新的處理器往往一樣快），不會加快搜尋；**CUDA for AI** 選項則對搜尋略有幫助 |
+| 安裝停在「Downloading components」 | 可能需數分鐘。失敗時檢查防火牆、VPN 或 Proxy |
 | 又開啟 Setup 而非程式 | 從桌面捷徑啟動 **RAWviewer**——不是 **`RAWviewer_Setup.exe`** |
-| 安裝後無 AI 搜尋（**Plus**） | 開圖庫 **Search** → 接受下載提示 |
+| 安裝後無 AI 搜尋 | 開圖庫 **Search** → 接受下載提示 |
 | 開啟方式沒有 RAWviewer | 重新執行安裝（修復）或重裝 |
 | 解除安裝後殘留快取 | 再執行 **`uninstall.bat`**，或手動刪除 `%USERPROFILE%\.rawviewer_cache` |
-| AI 索引時記憶體不足 | 8 GB 機器請用 **Standard**，或見[記憶體調校](docs/DEVELOPING.md#automatic-memory-tuning) |
-| 低記憶體機在重啟還原上次資料夾時 OOM／退出 | **還原上次資料夾／檔案是預期功能**。8 GB 機器壓力大時請用 **Standard**，或設 `RAWVIEWER_DISABLE_SESSION_RESTORE=1` 關閉還原 |
+| AI 索引時記憶體不足 | 8 GB 電腦請在**設定 → AI 與模型**關閉**語意搜尋**，或見[記憶體調校](docs/DEVELOPING.md#automatic-memory-tuning) |
+| 低記憶體機在重啟還原上次資料夾時 OOM／退出 | **還原上次資料夾／檔案是預期功能**。8 GB 電腦記憶體壓力大時可設 `RAWVIEWER_DISABLE_SESSION_RESTORE=1` 關閉 |
 | RAW 總是顯示 demosaic 而非內嵌 JPEG | 切換至**內嵌 JPEG 工作流程** |
 | 當機 | 一般執行**不會**寫入工作階段日誌。設 `RAWVIEWER_FILE_LOG=1` 或用 **`run_with_debug_log.bat`** 啟用後，再查 `%LOCALAPPDATA%\RAWviewer\logs\` |
 | 需要從**安裝版**抓凍結／圖庫 log | 雙擊安裝目錄內 **`run_with_debug_log.bat`**（或 repo 根目錄同名腳本）。重現問題後關閉 App，把 `%LOCALAPPDATA%\RAWviewer\logs\rawviewer_latest.log` 傳出即可 |
@@ -336,13 +346,13 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 | 系統阻擋（「損毀」/ 無法開啟） | 在解壓資料夾執行 `bash install_macos_app.sh`（見上方安裝步驟） |
 | `bash: command not found` | 輸入 `cd `，將解壓資料夾拖入終端機，按 Return，再執行指令 |
 | 無法讀取桌面 / 文件 | 系統設定 → 隱私權 → **完整磁碟存取** → 加入 RAWviewer |
-| 搜尋提示缺少模型（**Plus**） | 開圖庫搜尋，出現提示時點 **Download**（需網路一次） |
-| 匯出選單沒有 **AI denoise** | 請確認使用 **Plus** 版本（Standard 不含 AI 降噪）。首次選用 AI 降噪匯出會自動下載 NAFNet ONNX 模型（需一次網路連線與 `onnxruntime`）。 |
+| 搜尋提示缺少模型 | 開圖庫搜尋，出現提示時點 **Download**（需網路一次） |
+| 匯出選單沒有 **AI denoise** | 在**設定 → AI 與模型**開啟 **AI 匯出增強**。首次使用 AI 降噪或放大匯出時會下載模型（約 70–120 MB，需網路一次） |
 | 下載失敗（SSL / 憑證） | 企業 VPN / Proxy 請將根憑證加入**鑰匙圈**並設為**永遠信任** |
 | 需完整解除安裝 | 使用壓縮檔內 **`Uninstall RAWviewer.command`**——勿只丟垃圾桶 |
 | 找不到解除安裝腳本 | 從 [Releases](https://github.com/markyip/RAWviewer/releases/latest) 重新下載；腳本在解壓資料夾內 |
-| 索引時記憶體不足 / 大量 swap | 8 GB Mac 建議 **Standard** 或待索引完成；見[記憶體調校](docs/DEVELOPING.md#automatic-memory-tuning) |
-| 重開被終止（終端機顯示 `Killed: 9`） | **還原上次資料夾是預期功能**。8 GB Mac 記憶體壓力大時可試 **Standard**、`RAWVIEWER_DISABLE_SESSION_RESTORE=1`（關閉還原）或 `RAWVIEWER_ENABLE_SEMANTIC_SEARCH=0` |
+| 索引時記憶體不足 / 大量 swap | 8 GB Mac 請關閉**語意搜尋**或待索引完成；見[記憶體調校](docs/DEVELOPING.md#automatic-memory-tuning) |
+| 重開被終止（終端機顯示 `Killed: 9`） | **還原上次資料夾是預期功能**。8 GB Mac 記憶體壓力大時可試 `RAWVIEWER_DISABLE_SESSION_RESTORE=1`（關閉還原）或 `RAWVIEWER_ENABLE_SEMANTIC_SEARCH=0` |
 | 大型資料夾圖庫仍卡頓 | 執行 **`clear_cache.sh`** 後重開資料夾 |
 
 </details>
@@ -351,15 +361,11 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 
 ## 展望
 
-**3.2 車次**已合併進 **`main`**（經由 `3.1-followups`），與穩定度、LibRaw 202611 及 Rust 混合核心一併整合。
-
-原則：**只要 Plus 版能交付就算可行**，即使 Standard 因大小／無 ML 而必須省略。
-
-### 已於 `main` 完成（v3.2.0）
+### 已於 4.0 完成
 
 | 範圍 | 狀態 | 說明 |
 |------|------|------|
-| **遮罩分頁＋AI 智慧分割** | 已完成 | 筆刷、亮度、色彩、反轉、群組（含 Add/Subtract 元件切換、群組/反轉筆刷繪製與擦除、Undo/Redo）；**macOS Apple Vision** 即時多主體挑選器（0 MB）、**Depth Anything 3 Small**、**SAM 2.1 Hiera-Tiny＋負向點擊（右鍵／Alt+點擊）**、**Guided Filter 邊緣吸附** |
+| **遮罩分頁＋AI 智慧分割** | 已完成 | 筆刷、亮度、色彩、反轉、群組（含 Add/Subtract 元件切換、群組/反轉筆刷繪製與擦除、Undo/Redo）；**macOS Apple Vision** 即時多主體挑選器（0 MB）、**Depth Anything V2 Small**、**MobileSAM＋負向點擊（右鍵／Alt+點擊）**、**Guided Filter 邊緣吸附** |
 | **Adjust 面板與編輯工具** | 已完成 | 圖示版面（浮在相片上或在相片旁）或傳統清單；顏色分級、點顏色、紋理、顆粒、底片負片、裁切建議、參考線校正、尋找灰塵、版本、常用、`.cube`／`.3dl`／HaldCLUT 外觀 |
 | **合成** — HDR、全景、全景 HDR、對焦疊加 | 已完成 | 純 OpenCV Guided Filter 對焦疊加、場景亮度 HDR＋去鬼影、球面／柱面／平面全景、即時 HDR 全景微調對話框 |
 | **點陣顯影與鏡頭畸變** | 已完成 | JPEG／TIFF／WebP／PNG／BMP + XMP；LibRaw 202611 原生 Nikon HE/HE\*；lensfunpy＋手動畸變＋變形鏡頭反壓平。ColorChecker 描述檔在**設定 → 相機** |
@@ -394,13 +400,14 @@ RAWviewer 不上傳任何東西。搜尋、地圖、AI 功能全部在你的電�
 
 | 平台 | 指令 | 產出 |
 |------|------|------|
-| **Windows** | `scripts\Launch\windows\build_windows.bat` | `dist/RAWviewer_Setup.exe`（精靈可選 Standard／Plus DirectML／Plus CUDA） |
+| **Windows** | `scripts\Launch\windows\build_windows.bat` | `dist/RAWviewer_Setup.exe`（單一版本；安裝時偵測 NVIDIA 顯示卡支援） |
 | **macOS Plus** | `./scripts/Launch/macos/build_macos_full.sh` | `dist/RAWviewer.app` + 發行 zip |
 | **macOS Standard** | `./scripts/Launch/macos/build_macos_lite.sh` | `dist/RAWviewer_Lite.app` + 發行 zip |
+| **Linux** | `pixi run python build.py --profile full --skip-deps`（[說明](scripts/Launch/README.md)） | `dist/RAWviewer-<版本>-linux-x86_64.tar.gz` |
 
 日常開發不必打包：`pixi install && pixi run build-rust && pixi run start`（Rust 混合核心為選用，未編譯會自動走 Python/OpenCV），或 `scripts\Launch\windows\run_debug.bat menu`／`./scripts/Launch/macos/launch_dev_full.sh`。
 
-**Plus（CUDA）** 安裝 `cupy-cuda12x` 做 GPU demosaic（序列化；單張通常比 CPU Fast RAW 快約 1.25–1.4×；不再捆綁數 GB 的 PyTorch）。**Plus（DirectML）** 與 **Standard** 使用 CPU Fast RAW。Windows 兩個 Plus 版本的 AI 搜尋都走 ONNX DirectML；macOS Plus 用 Core ML。
+有 NVIDIA 顯示卡時，Windows 安裝程式可加裝 `cupy-cuda12x` 與所需的 NVIDIA 檔案（約 350 MB，不需 CUDA toolkit）做 GPU demosaic。此選項預設不勾選，因為較新的處理器往往一樣快。未安裝時使用 CPU Fast RAW。AI 功能在 Windows 使用 ONNX DirectML（必要時改用 CPU），macOS 搜尋使用 Core ML。在 NVIDIA 電腦上還可加裝 **CUDA for AI features**（預設不勾選，約 2.2 GB；電腦上已有可用的 CUDA 12 toolkit 與 cuDNN 9 時約 0.4 GB）：AI 遮罩與 AI 降噪快得多，AI 放大則較慢。CUDA 無法啟動時，RAWviewer 會提示並改用 DirectML。
 
 ## 支援
 
@@ -415,8 +422,8 @@ RAWviewer 建立在出色的開源專案之上，包括：
 - **[LibRaw](https://www.libraw.org/)** / **[rawpy](https://github.com/letmaik/rawpy)** —— RAW 解碼
 - **[MobileCLIP](https://github.com/apple/ml-mobileclip)**（Apple）—— 裝置端相片描述搜尋（完整版）
 - **[Qt / PyQt6](https://www.riverbankcomputing.com/software/pyqt/)** —— 應用程式框架
-- **[CuPy](https://cupy.dev/)** —— Windows Plus（CUDA）可選的 NVIDIA GPU demosaic
-- **[onnxruntime](https://onnxruntime.ai/)** —— MobileCLIP ONNX 推論（Windows Plus）
+- **[CuPy](https://cupy.dev/)** —— Windows 可選的 NVIDIA GPU demosaic
+- **[onnxruntime](https://onnxruntime.ai/)** —— AI 模型推論
 
 ## 授權
 

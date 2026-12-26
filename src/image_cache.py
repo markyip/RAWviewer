@@ -1989,6 +1989,32 @@ class PersistentThumbnailCache:
                 pass
         return freed
 
+    def remove_pictures_not_raw(self) -> None:
+        """Remove what is stored for files other than RAW photos."""
+        from raw_file_extensions import RAW_FILE_EXTENSIONS
+
+        with self.lock:
+            self._flush_locked()
+            conn = self._get_connection()
+            gone = [
+                (key, cache_file)
+                for key, cache_file in conn.execute(
+                    "SELECT file_path, cache_file FROM thumbnail_cache"
+                ).fetchall()
+                if os.path.splitext(key)[1].lower().lstrip(".") not in RAW_FILE_EXTENSIONS
+            ]
+            for _key, cache_file in gone:
+                stored = self._jailed_cache_file(cache_file)
+                try:
+                    if stored:
+                        os.remove(stored)
+                except OSError:
+                    pass
+            conn.executemany(
+                "DELETE FROM thumbnail_cache WHERE file_path = ?", [(key,) for key, _f in gone]
+            )
+            conn.commit()
+
     def clear(self) -> None:
         """Remove all disk thumbnail cache files and database rows."""
         with self.lock:
@@ -2422,6 +2448,7 @@ class ImageCache(QObject):
             self._purge_stale_oriented_pixel_caches(cache_dir)
             self._purge_stale_edit_baked_pixel_caches(cache_dir)
             self._purge_stale_libraw_pixel_caches(cache_dir)
+            self._purge_unconverted_picture_caches(cache_dir)
         else:
             # Trial mode: keep all acceleration in RAM and never create/write local cache files.
             self.exif_cache = MemoryOnlyPersistentCache()
@@ -2561,6 +2588,33 @@ class ImageCache(QObject):
                 fh.write(str(int(self.EDIT_BAKE_PIXEL_VER)))
         except Exception:
             pass
+
+    def _purge_unconverted_picture_caches(self, cache_dir: str) -> None:
+        """Once per version: drop thumbnails of JPEG, HEIC, PNG, WebP and TIFF pictures.
+
+        Those saved before colour profiles were applied (1) show Display P3 and
+        Adobe RGB photos dull, and before PQ and HLG were (2) HDR photos grey.
+        RAW files keep theirs.
+        """
+        version = "2"
+        marker = os.path.join(cache_dir, "picture_color_ver.txt")
+        try:
+            with open(marker, "r", encoding="utf-8") as fh:
+                if fh.read().strip() == version:
+                    return
+        except OSError:
+            pass
+        try:
+            for cache in (
+                self.disk_thumbnail_cache,
+                self.disk_grid_cache,
+                self.disk_preview_cache,
+            ):
+                cache.remove_pictures_not_raw()
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write(version)
+        except Exception:
+            logger.warning("Old picture thumbnails were not cleared", exc_info=True)
 
     def _purge_stale_libraw_pixel_caches(self, cache_dir: str) -> None:
         """Purge demosaic/preview pixel tiers when the LibRaw binary changes.

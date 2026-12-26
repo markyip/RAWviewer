@@ -304,27 +304,21 @@ class SessionMixin:
         except Exception:
             pass
 
-    def _remove_file_from_active_image_list(self, file_path: str) -> None:
-        """Remove ``file_path`` from ``image_files`` with a cheap path when it's the current index."""
-        if not file_path or not self.image_files:
-            return
+    def _remove_group_from_active_image_list(self, paths: list) -> None:
+        """Drop ``paths``. The index stays on its photo, or on the one after it."""
+        gone = {_norm_path(p) for p in paths}
+        files = self.image_files or []
         i = self.current_file_index
-        if 0 <= i < len(self.image_files) and self.image_files[i] == file_path:
-            del self.image_files[i]
-            return
-        try:
-            self.image_files.remove(file_path)
-        except ValueError:
-            pass
+        if 0 <= i < len(files):
+            self.current_file_index = sum(_norm_path(f) not in gone for f in files[:i])
+        self.image_files = [f for f in files if _norm_path(f) not in gone]
 
     def _drop_discarded_from_semantic_corpus(self, file_path: str) -> None:
-        lst = getattr(self, "_semantic_search_corpus_files", None)
-        if not lst:
-            return
-        try:
-            lst.remove(file_path)
-        except ValueError:
-            pass
+        # The backup is what clearing a search or filter goes back to.
+        for name in ("_semantic_search_corpus_files", "_semantic_search_backup_files"):
+            lst = getattr(self, name, None)
+            if lst and file_path in lst:
+                lst.remove(file_path)
 
     def save_session_state(self):
         settings = self.get_settings()
@@ -334,8 +328,11 @@ class SessionMixin:
         settings.setValue("window_state", self.saveState())
         
         if self.current_folder and self.current_file_index >= 0 and self.image_files:
-            filename = os.path.basename(
-                self.image_files[self.current_file_index])
+            filename = self.image_files[self.current_file_index]
+            if self._belongs_to_open_folder(filename):  # maybe in a subfolder
+                filename = os.path.relpath(filename, self.current_folder)
+            else:
+                filename = os.path.basename(filename)
             settings.setValue("last_session_folder", self.current_folder)
             settings.setValue("last_session_file", filename)
             # Save view mode so we can restore it
@@ -423,7 +420,7 @@ class SessionMixin:
                     settings.remove("last_session_file")
                     return False
                 
-                if file in files:
+                if file in files or os.path.isfile(os.path.join(folder, file)):
                     try:
                         # Restore view mode before loading folder
                         # If last view mode was 'gallery', open in 'single' mode instead

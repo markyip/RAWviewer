@@ -36,7 +36,7 @@ def _luma_unclipped(img: np.ndarray) -> np.ndarray:
 
 
 def _gaussian_blur_luma(y: np.ndarray, sigma: float) -> np.ndarray:
-    y = np.ascontiguousarray(y.astype(np.float32))
+    y = np.ascontiguousarray(y, dtype=np.float32)
     try:
         import cv2
 
@@ -106,13 +106,32 @@ def _multiply_by_2d_factor(rgb: np.ndarray, factor2d: np.ndarray) -> np.ndarray:
     return out
 
 
+_SHARP_SIGMA = 0.9
+_CLARITY_SIGMA = 10.0
+
+
+def _sharp_strength(val: float) -> float:
+    return (val / 150.0) * 1.35
+
+
+def _clarity_strength(val: float) -> float:
+    return (val / 100.0) * 0.75
+
+
+def _texture_sigma(long_edge: int) -> float:
+    return float(np.clip(long_edge / 1500.0, 0.8, 8.0))
+
+
+def _texture_boost(val: float) -> float:
+    return 1.8 if val > 0 else 1.0
+
+
 def apply_sharpness(display_linear: np.ndarray, amount: float) -> np.ndarray:
     """Lightroom-style sharpening on display-linear RGB (0–150)."""
     val = float(amount)
     if val <= 0.0:
         return display_linear
-    strength = (val / 150.0) * 1.35
-    return _unsharp_luma(display_linear, sigma=0.9, amount=strength)
+    return _unsharp_luma(display_linear, sigma=_SHARP_SIGMA, amount=_sharp_strength(val))
 
 
 def apply_clarity2012(display_linear: np.ndarray, amount: float) -> np.ndarray:
@@ -120,8 +139,7 @@ def apply_clarity2012(display_linear: np.ndarray, amount: float) -> np.ndarray:
     val = float(amount)
     if abs(val) < 1e-4:
         return display_linear
-    strength = (val / 100.0) * 0.75
-    return _unsharp_luma(display_linear, sigma=10.0, amount=strength)
+    return _unsharp_luma(display_linear, sigma=_CLARITY_SIGMA, amount=_clarity_strength(val))
 
 
 def apply_texture(
@@ -135,12 +153,12 @@ def apply_texture(
     val = float(amount)
     if abs(val) < 1e-4:
         return display_linear
-    img = np.clip(display_linear.astype(np.float32, copy=False), 0.0, None)
+    from rust_mask_kernels import clip
+
+    img = clip(display_linear.astype(np.float32, copy=False), 0.0, None)
     y = _luma_unclipped(img)
-    long_edge = int(long_edge or max(img.shape[:2]))
-    sigma = float(np.clip(long_edge / 1500.0, 0.8, 8.0))
-    base = _gaussian_blur_luma(y, sigma)
-    boost = 1.8 if val > 0 else 1.0
+    base = _gaussian_blur_luma(y, _texture_sigma(int(long_edge or max(img.shape[:2]))))
+    boost = _texture_boost(val)
     try:
         from rust_mask_kernels import texture_inplace
 
@@ -227,6 +245,34 @@ def apply_defringe(display_linear: np.ndarray, amount: float) -> np.ndarray:
     return out
 
 
+def _sharp_texture_clarity(img, sharp: float, texture: float, clarity: float, long_edge) -> np.ndarray | None:
+    """The three in a row with fewer passes over the picture: each step leaves the
+    luminance the next one blurs, and all after the first work in place."""
+    try:
+        from rust_mask_kernels import clip, detail_step
+
+        steps = []
+        if sharp > 0.0:
+            steps.append((_SHARP_SIGMA, _sharp_strength(sharp), None))
+        if abs(texture) > 1e-4:
+            sigma = _texture_sigma(int(long_edge or max(img.shape[:2])))
+            steps.append((sigma, texture / 100.0, _texture_boost(texture)))
+        if abs(clarity) > 1e-4:
+            steps.append((_CLARITY_SIGMA, _clarity_strength(clarity), None))
+        if len(steps) < 2:
+            return None
+        texture_first = steps[0][2] is not None
+        out = clip(img, 0.0, None) if texture_first else img
+        y = _luma_unclipped(out) if texture_first else _luma(out)
+        for i, (sigma, amount, boost) in enumerate(steps):
+            out = detail_step(out, y, _gaussian_blur_luma(y, sigma), amount, boost, inplace=i > 0 or texture_first)
+            if out is None:
+                return None
+        return out
+    except Exception:
+        return None
+
+
 def apply_detail_enhancements(
     display_linear: np.ndarray, merged: dict[str, float], *, long_edge: int | None = None
 ) -> np.ndarray:
@@ -239,13 +285,17 @@ def apply_detail_enhancements(
     sharp = float(merged.get("Sharpness", 0.0))
     clarity = float(merged.get("Clarity2012", 0.0))
     defringe = float(merged.get("Defringe", 0.0))
-    if sharp > 0.0:
-        out = apply_sharpness(out, sharp)
     texture = float(merged.get("Texture", 0.0) or 0.0)
-    if abs(texture) > 1e-4:
-        out = apply_texture(out, texture, long_edge=long_edge)
-    if abs(clarity) > 1e-4:
-        out = apply_clarity2012(out, clarity)
+    fused = _sharp_texture_clarity(out, sharp, texture, clarity, long_edge)
+    if fused is not None:
+        out = fused
+    else:
+        if sharp > 0.0:
+            out = apply_sharpness(out, sharp)
+        if abs(texture) > 1e-4:
+            out = apply_texture(out, texture, long_edge=long_edge)
+        if abs(clarity) > 1e-4:
+            out = apply_clarity2012(out, clarity)
     if defringe > 0.0:
         out = apply_defringe(out, defringe)
     return out

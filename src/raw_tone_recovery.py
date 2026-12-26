@@ -136,8 +136,10 @@ def linearize_reconstruct_edit_base(rgb, cam_mul, *, gain: float | None = None) 
     """uint16 Reconstruct postprocess → scene-linear float32 at browse scale."""
     if gain is None:
         gain = edit_base_highlight_brightness_gain(cam_mul)
+    from rust_mask_kernels import scale_u16
+
     # One pass, one buffer: converting first would need a second full copy.
-    return np.multiply(rgb, np.float32(gain / 65535.0), dtype=np.float32)
+    return scale_u16(rgb, gain / 65535.0)
 
 
 def edit_base_decode_params(

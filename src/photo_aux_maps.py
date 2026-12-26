@@ -178,16 +178,19 @@ def load(path: str, kind: str) -> Optional[np.ndarray]:
 def _load_heif(path: str, kind: str, entry: tuple) -> Tuple[np.ndarray, tuple, tuple]:
     import pillow_heif
 
-    # pillow-heif turns the photo and its maps upright together.
+    # pillow-heif turns the photo and its maps upright together. The arrays are
+    # copied: the library frees the pixels with the image they came from, and
+    # reading them after that crashed the app.
     photo = pillow_heif.open_heif(path)
     if kind != "depth":
-        return np.asarray(photo.get_aux_image(entry[0])), (), photo.size
+        item = photo.get_aux_image(entry[0])
+        return np.array(item, copy=True), (), photo.size
     item = photo.info["depth_images"][0]
     meta = item.info.get("metadata") or {}
     # Representation 2 stores distance; 0, 1 and 3 store disparity.
     is_distance = int(meta.get("representation_type", 1) or 0) == 2
     lo, hi = _to_float(meta.get("z_near")), _to_float(meta.get("z_far"))
-    return np.asarray(item), (is_distance, lo, hi), photo.size
+    return np.array(item, copy=True), (is_distance, lo, hi), photo.size
 
 
 def _load_jpeg(path: str, entry: tuple) -> Tuple[np.ndarray, tuple, tuple]:

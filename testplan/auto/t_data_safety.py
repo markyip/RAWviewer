@@ -250,8 +250,8 @@ def test_delete_and_discard(d):
 
     R = M.RAWImageViewer
     for fn, call in (("_delete_path_to_trash", "trash_photo("), ("delete_gallery_selection", "trash_photo("),
-                     ("_move_path_to_discard", "move_photo_to_discard("),
-                     ("discard_gallery_selection", "move_photo_to_discard(")):
+                     ("_move_path_to_discard", "_discard_group("), ("discard_gallery_selection", "_discard_group("),
+                     ("_discard_group", "discard_photos(")):
         check(f"{fn} goes through it", call in inspect.getsource(getattr(R, fn)))
 
 

@@ -723,9 +723,12 @@ def _jpeg_file_thumbnail(file_path: str, max_size: int) -> Optional[np.ndarray]:
         with Image.open(file_path) as im:
             if im.format not in ("JPEG", "MPO") or im.mode not in ("RGB", "L"):
                 return None
+            from color_profiles import picture_profile, to_srgb
+
+            profile = picture_profile(im)
             im.draft(im.mode, (max_size, max_size))
             im.thumbnail((max_size, max_size), Image.Resampling.HAMMING)
-            return np.array(ImageOps.exif_transpose(im).convert("RGB"))
+            return to_srgb(np.array(ImageOps.exif_transpose(im).convert("RGB")), profile)
     except Exception:
         return None
 
@@ -953,7 +956,17 @@ class ThumbnailExtractor(QObject):
             size = reader.size()
             if size.isValid() and size.width() > 0 and size.height() > 0:
                 w, h = size.width(), size.height()
-                
+
+                from common_image_loader import deep_tiff_rgb, holds_light
+
+                if holds_light(reader.imageFormat()):
+                    if target_size is not None and target_size.isValid():
+                        cover = max(target_size.width() / w, target_size.height() / h)
+                        max_size = int(np.ceil(max(w, h) * cover))
+                    light = deep_tiff_rgb(file_path, max_edge=max_size)
+                    if light is not None:
+                        return light
+
                 # OPTIMIZATION: If we have a target_size, scale directly to it during decode.
                 # Use KeepAspectRatioByExpanding so we have enough pixels to crop later
                 # without stretching (which happens if we just set target_size directly).
@@ -985,14 +998,19 @@ class ThumbnailExtractor(QObject):
                         image = image.scaled(target_size, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
                 elif image.width() > max_size or image.height() > max_size:
                     image = image.scaled(max_size, max_size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                
-                return image
+
+                from color_profiles import file_profile, image_to_srgb
+
+                return image_to_srgb(image, file_profile(file_path))
         except Exception:
             pass
 
         try:
             from PIL import Image, ImageOps
+            from color_profiles import picture_profile, to_srgb
+
             with Image.open(file_path) as img:
+                profile = picture_profile(img)
                 img = ImageOps.exif_transpose(img)
                 if target_size is not None and isinstance(target_size, QSize):
                     img.thumbnail((target_size.width(), target_size.height()), Image.Resampling.HAMMING)
@@ -1001,7 +1019,7 @@ class ThumbnailExtractor(QObject):
                 
                 if img.mode != 'RGB':
                     img = img.convert('RGB')
-                return np.array(img)
+                return to_srgb(np.array(img), profile)
         except Exception:
             pass
 
@@ -1357,6 +1375,15 @@ class EXIFExtractor(QObject):
                     rating = cat_rating
                 color_label = color_label or ""
                 keywords = keywords or []
+            except Exception:
+                pass
+
+            try:
+                from photo_info import capture_time_override
+
+                corrected = capture_time_override(file_path)
+                if corrected:
+                    exif_dict['EXIF DateTimeOriginal'] = corrected
             except Exception:
                 pass
 

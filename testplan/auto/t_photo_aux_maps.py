@@ -114,7 +114,7 @@ def main() -> int:
     # --- the window's own methods ---
     import pillow_heif
 
-    rgb = (np.asarray(pillow_heif.open_heif(HEIC))[..., :3].astype(np.float32) / 255.0) ** 2.2
+    rgb = (np.array(pillow_heif.open_heif(HEIC))[..., :3].astype(np.float32) / 255.0) ** 2.2
     adj = {}
     host = make_host(HEIC, rgb, adj)
     person = host._stored_mask_map("person", rgb.shape[:2])

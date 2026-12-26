@@ -25,8 +25,13 @@ Checks:
      output instead of sigmoiding it, and reports a flat map as nothing
      found rather than as a half-strength full-frame mask.
 """
+import hashlib
 import os
+import pathlib
+import re
 import sys
+import tempfile
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
@@ -453,16 +458,74 @@ def test_postprocess_helpers():
     check("binarize is 0/1", set(np.unique(hard)).issubset({0.0, 1.0}))
 
 
+def test_downloads_are_pinned_and_verified():
+    for kind, spec in aim._MODELS.items():
+        check(f"{kind}: has a sha256", len(spec["sha256"]) == 64)
+        check(f"{kind}: names a commit", re.search(r"/resolve/[0-9a-f]{40}/", spec["url"]) is not None)
+
+
+def test_old_optional_files_are_still_used():
+    """Not offered any more, but not to be replaced by a download either."""
+    old = aim._models_dir
+    with tempfile.TemporaryDirectory() as tmp:
+        aim._models_dir = lambda: tmp
+
+        def put(name):
+            open(os.path.join(tmp, name), "wb").close()
+
+        def used(kind):
+            return os.path.basename(aim.model_path(kind))
+
+        try:
+            check("nothing on disk: the offered model", used("depth") == "depth_anything_v2_vits.onnx")
+            put("depth_anything_3_small.onnx")
+            check("Depth Anything 3 on disk is used", used("depth") == "depth_anything_3_small.onnx")
+            check("and nothing is downloaded", aim.op_is_ready("depth") and aim.ensure_op_available("depth"))
+            put("sam2.1_hiera_tiny_encoder.onnx")
+            check("half a SAM 2.1 is not mixed with MobileSAM", used("sam_encoder") == "mobilesam_encoder.onnx")
+            put("sam2.1_hiera_tiny_decoder.onnx")
+            check("a whole SAM 2.1 is used", (used("sam_encoder"), used("sam_decoder"))
+                  == ("sam2.1_hiera_tiny_encoder.onnx", "sam2.1_hiera_tiny_decoder.onnx"))
+            check("and is ready", aim.op_is_ready("click"))
+        finally:
+            aim._models_dir = old
+
+
+def test_click_archive_is_fetched_once():
+    """Both SAM halves are in one zip; each is saved only if its hash fits."""
+    enc, dec = b"encoder" * 100, b"decoder" * 100
+    with tempfile.TemporaryDirectory() as tmp:
+        zpath = os.path.join(tmp, "sam.zip")
+        with zipfile.ZipFile(zpath, "w") as z:
+            z.writestr("e.onnx", enc)
+            z.writestr("d.onnx", dec)
+        url = pathlib.Path(zpath).as_uri()
+
+        def spec(name, member, data):
+            return {"filename": name, "url": url, "archive_member": member, "sha256": hashlib.sha256(data).hexdigest()}
+
+        def names(folder):
+            return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+        old = aim._MODELS, aim._models_dir
+        try:
+            for case, dec_data, want in (("good", dec, ["d.bin", "e.bin"]), ("other half tampered", b"x", ["e.bin"])):
+                folder = os.path.join(tmp, case)
+                aim._models_dir = lambda folder=folder: folder
+                aim._MODELS = {"sam_encoder": spec("e.bin", "e.onnx", enc), "sam_decoder": spec("d.bin", "d.onnx", dec_data)}
+                check(f"{case}: encoder arrives", aim.ensure_model_downloaded("sam_encoder"))
+                check(f"{case}: files on disk", names(folder) == want, str(names(folder)))
+        finally:
+            aim._MODELS, aim._models_dir = old
+
+
 def test_op_download_mb_is_per_model():
     """The wait dialog used to claim every first use was 214 MB."""
     expected_subject = 0 if aim._apple_vision_subject_available() else 214
     check("subject is platform-appropriate", aim.op_download_mb("subject") == expected_subject)
     check("sky is the compact one", aim.op_download_mb("sky") == 84)
-    check("depth is DA3-SMALL size", aim.op_download_mb("depth") == 105)
-    check(
-        "click sums SAM 2.1 encoder and decoder",
-        aim.op_download_mb("click") == 108 + 17,
-    )
+    check("depth is Depth Anything V2 Small", aim.op_download_mb("depth") == 99)
+    check("click is the one MobileSAM archive", aim.op_download_mb("click") == 37)
     check("unknown op is zero", aim.op_download_mb("nope") == 0)
 
 
@@ -481,6 +544,9 @@ def main():
     test_depth_feed_size()
     test_depth_normalization()
     test_postprocess_helpers()
+    test_downloads_are_pinned_and_verified()
+    test_old_optional_files_are_still_used()
+    test_click_archive_is_fetched_once()
     test_op_download_mb_is_per_model()
 
     print("")

@@ -50,6 +50,8 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 - **Filmstrip:** the photo you have open no longer sometimes stays on "..." in the filmstrip.
 - **No more long waits for large RAW photos on Windows:** a 100 MP Fujifilm file that could take over 6 s to appear in Adjust now takes under 2 s, and other photos appear sooner too, as each is loaded and drawn once instead of twice.
 - **The next photo is ready sooner:** with Adjust open, moving to the next RAW takes 0.4 to 0.7 s instead of 1.0 to 2.9 s. This is off on computers with little memory.
+- **Canon CR3 photos open in Adjust about twice as fast:** 0.13 s instead of 0.22 s for 45 MP, 0.06 s instead of 0.11 s for 24 MP (i5-13600KF). C-RAW files and photos from a few models open as before. Turning portrait photos is quicker for every camera.
+- **Adjust redraws more than twice as fast on Windows:** dragging a slider takes 22 ms per picture instead of 60 ms, and the sharp picture after letting go 112 ms instead of 260 ms (i5-13600KF). Exports take about 16% less time. The result is identical; drawing uses up to 0.8 GB more memory for a moment.
 - **AI features make room for each other on the graphics card (Windows):** denoising after using an AI mask took 34 s on a 12 GB NVIDIA card and now takes 2.4 s.
 - **Exports are about a quarter to a third faster,** and the finished preview after you let go of a slider about 40% faster.
 - **The Mac app is 92 MB smaller** (212 MB), and starts with fewer libraries. A few icons (settings, trash, search) now match the rest.
@@ -65,6 +67,16 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 - **Place names in Chinese and Japanese** work in search, also offline.
 - **Closed-eye badge** on gallery thumbnails, once the folder has been scanned (**Tools → Scan Folder for Blinks / Closed Eyes…**).
 - **16-bit display** for RAW browsing and the Adjust preview, for smoother gradients on screens that support it.
+- **Include Subfolders** shows the photos of a folder and of all folders inside it together.
+- **HDR photos** (HEIC, HIF and AVIF from recent cameras) show natural brightness and colours instead of looking grey, also in Adjust and exports. They are shown and exported in standard range. Canon's `.hif` files are now listed.
+- **Damaged photos:** when the end of a file is missing, a note under the photo says so.
+
+**Files, card import and export**
+
+- **Export size and quality:** set the long or short edge, width and height, percent or megapixels, plus sharpening, JPEG and WebP quality, pixels per inch, or a largest file size to stay under.
+- **Photo information** (Tools menu or right-click in the gallery): title, caption, creator and copyright, for one photo or many. You can also correct the capture time when the camera clock was wrong. It is saved in the XMP sidecar, never in the photo, and written into exports that keep camera metadata.
+- **Rename photos** in a batch by date, time, camera, original name and number, with a preview and Ctrl+Z (⌘Z). RAW, JPEG and sidecar keep the same name.
+- **Card import** can save a second copy to another drive, checks every copy against the card, and can rename photos on the way in.
 
 **AI assistants**
 
@@ -94,6 +106,15 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 - **Export:** WebP files are saved up to 15 times faster. JPEG and WebP exports keep the camera, date and lens of RAW photos, portrait photos stay upright, and the size in the file details is no longer that of the original.
 - **Clear Cache** keeps names given to people and the export signature picture.
 - RAW photos edited outside the Adjust panel no longer turn too dark in the gallery, and AI assistants now see them as bright as you do. A "Loading Image…" message no longer sticks over the gallery after such an edit.
+- **RAW + JPEG pairs** stay together when you delete or discard one in the single view; the JPEG used to stay behind on its own.
+- **Discard can be undone** with Ctrl+Z (⌘Z on a Mac), one photo or a whole gallery selection, until you quit.
+- **When files cannot be deleted or discarded,** a message names them and says why. In the gallery nothing used to be said.
+- **Colours:** JPEG, HEIC, TIFF, PNG and WebP photos in Display P3, Adobe RGB or ProPhoto RGB show their real colours instead of looking dull, and exports carry an sRGB profile.
+- **16-bit TIFFs** no longer look flat and dull when browsing, and turned ones open in Adjust.
+- **Rotating a photo** now also turns it in Adjust, exports and shared copies. On a turned photo, crop, masks and the white balance picker land where you click.
+- **Transparent and turned pictures:** PNG, WebP, TIFF and AVIF files open the right way up in Adjust, and shared copies of turned photos are turned too.
+- **Watermarks on Windows** use a proper font at the right size instead of tiny letters.
+- **Screen readers** can now read out the names of the buttons and sliders in the window and the Adjust panel.
 
 ### More improvements
 
@@ -117,7 +138,7 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 - **Face / Portrait Masks (`face_analysis.py`, `face_mask_dialog.py`):** 0 MB macOS Apple Vision `VNDetectFaceLandmarksRequest` (76-point landmarks, OpenCV YuNet/Haar fallback elsewhere) powering **Masks → Create new mask → Face / Portrait** (and compose bar) to build editable, Guided-Filter edge-snapped masks for **Face Skin** (eyes/brows/lips excluded), **Eyes**, **Eyebrows**, **Lips**, **Teeth**, and **Full Face** across All People or individual detected faces, with optional starter adjustments.
 - **Blink / Closed-Eyes Detection:** Rotation-invariant Eye Aspect Ratio (EAR) + eye sharpness scoring automatically deprioritizes blink frames in `burst_sharpness.py`, adds `Tools → Scan Folder for Blinks / Closed Eyes…` (cached in `face_blink_status` SQLite table), and enables `has:blink` / `no:blink` search filters.
 - **macOS Apple Vision Subject Separation & Multi-Instance Picker (`apple_vision_masks.py`):** Native `VNGenerateForegroundInstanceMaskRequest` runs in ~25 ms at 0 MB download; when 2+ subjects are detected, a thumbnail picker lets you mask All Subjects or pick any single subject individually (with BiRefNet connected-components fallback on Windows/Linux).
-- **Depth Anything 3 Small (`DA3-SMALL`) & SAM 2.1 Hiera-Tiny + Negative Clicks:** Upgraded Depth estimation (with DA2 fallback) and click segmentation (with MobileSAM fallback), plus **Right-click / Alt+click** negative exclusion points (`label=0`).
+- **Depth & Click Masks with Negative Clicks:** Depth estimation (Depth Anything V2 Small) and click segmentation (MobileSAM), plus **Right-click / Alt+click** negative exclusion points (`label=0`).
 - **Zero-MB Pure-OpenCV Guided Filter Edge-Snap:** Snaps upsampled AI masks (Subject, Sky, SAM, Depth, Face) onto full-resolution RAW luminance edges for cleaner hair, foliage, and horizon boundaries.
 - **Masking UX & Reliability Fixes:** Fixed painting/erasing on grouped masks and inverted masks (e.g. Blur background); added **Redo (`Ctrl+Shift+Z` / `Ctrl+Y`)** alongside Undo (`Ctrl+Z`); synced mask overlay & cleared stale SAM state on Undo, Delete, and SAM refinement; added component-level Duplicate/Delete/Move-across-groups and drag-and-drop; added `Space`+drag temporary pan while zoomed in with a mask tool armed.
 

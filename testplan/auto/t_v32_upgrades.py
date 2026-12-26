@@ -1,7 +1,7 @@
 """Regression tests for v3.2 upgrades:
 1. macOS Apple Vision subject separation & multi-instance picking
-2. Depth Anything 3 Small (DA3-SMALL) 5D input + depth inversion
-3. SAM 2.1 Hiera-Tiny multi-scale features + negative clicks (label=0)
+2. Depth Anything 3 style graphs: 5D input + depth inversion
+3. SAM 2.1 style graphs: multi-scale features; negative clicks (label=0)
 4. Pure-OpenCV Guided Filter edge-snap post-pass
 5. User-facing AI Upscale strength slider (prefs + dialog + pipeline)
 6. Cold-folder edited tile regeneration (XMP stamp tracking + baking)
@@ -93,9 +93,6 @@ class _StubSession:
 def test_da3_small_5d_input_and_depth_inversion() -> None:
     import raw_ai_masks as aim
 
-    assert aim._MODELS["depth"]["filename"] == "depth_anything_3_small.onnx"
-    assert aim._MODELS["depth"]["fallback_filename"] == "depth_anything_v2_vits.onnx"
-
     # Left half near (small metric distance 0.5), right half far (large distance 5.0).
     raw_dist = np.empty((1, 1, 28, 42), dtype=np.float32)
     raw_dist[:, :, :, :21] = 0.5
@@ -103,10 +100,8 @@ def test_da3_small_5d_input_and_depth_inversion() -> None:
     stub = _StubSession([("images", [1, 1, 3, "h", "w"])], [raw_dist])
 
     saved_sessions = dict(aim._SESSIONS)
-    orig_primary = aim._is_primary_model_active
     try:
         aim._SESSIONS["depth"] = stub
-        aim._is_primary_model_active = lambda kind: kind == "depth"
         rgb = np.zeros((80, 120, 3), dtype=np.float32)
         depth = aim.estimate_depth(rgb, (80, 120), edge_snap=False)
         assert depth is not None
@@ -116,8 +111,12 @@ def test_da3_small_5d_input_and_depth_inversion() -> None:
         # Inverted: left (near=0.5m) must be ~1.0, right (far=5.0m) must be ~0.0.
         assert float(depth[:, :50].mean()) > 0.85, f"Near side not ~1.0: {depth[:, :50].mean()}"
         assert float(depth[:, 70:].mean()) < 0.15, f"Far side not ~0.0: {depth[:, 70:].mean()}"
+
+        # Depth Anything V2 (4D) already puts large = near: not inverted.
+        aim._SESSIONS["depth"] = _StubSession([("pixel_values", ["b", 3, "h", "w"])], [raw_dist[0]])
+        depth = aim.estimate_depth(rgb, (80, 120), edge_snap=False)
+        assert depth is not None and float(depth[:, 70:].mean()) > 0.85, "V2 depth must not be inverted"
     finally:
-        aim._is_primary_model_active = orig_primary
         aim._SESSIONS.clear()
         aim._SESSIONS.update(saved_sessions)
 
@@ -130,9 +129,6 @@ def test_sam21_multiscale_and_negative_clicks() -> None:
     import raw_ai_masks as aim
     from rawviewer_ui.gpu_image_view import GpuImageView
     import main as mainmod
-
-    assert aim._MODELS["sam_encoder"]["filename"] == "sam2.1_hiera_tiny_encoder.onnx"
-    assert aim._MODELS["sam_decoder"]["filename"] == "sam2.1_hiera_tiny_decoder.onnx"
 
     hr0 = np.ones((1, 32, 256, 256), dtype=np.float32)
     hr1 = np.ones((1, 64, 128, 128), dtype=np.float32)

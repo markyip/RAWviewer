@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 _scunet_availability_logged = False
 _restormer_availability_logged = False
 
+from buffer_pool import pooled, release_idle
 from raw_adjustments import (
     DEFAULT_ADJUSTMENTS,
     RECOVERY_BASELINE_KEY,
@@ -152,6 +153,17 @@ def _apply_wb_tint(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
             pass
     # A new array, like the Rust kernel: img can be the shared edit base.
     return img * np.array([r_mul, g_mul, b_mul], dtype=np.float32)
+
+
+def _scaled(img: np.ndarray, gain: float) -> np.ndarray:
+    """``img * gain`` in a new array: ``img`` can be the shared edit base."""
+    if img.ndim == 3 and img.shape[2] == 3 and img.dtype == np.float32:
+        from rawviewer_core_bridge import rust_wb_exposure_db_f32
+
+        out = rust_wb_exposure_db_f32(img, gain, gain, gain)
+        if out is not None:
+            return out
+    return img * np.float32(gain)
 
 
 def _apply_saturation_vibrance(img: np.ndarray, merged: dict[str, float]) -> np.ndarray:
@@ -325,6 +337,7 @@ def _linear_pipeline_worker_count(height: int) -> int:
     return banded_worker_count(height)
 
 
+@pooled
 def process_linear_edit_buffer(
     rgb_image: np.ndarray,
     adj: dict[str, float],
@@ -403,7 +416,7 @@ def _process_linear_edit_tail(
 
     exp_val = float(merged.get("Exposure2012", 0.0))
     if abs(exp_val) > 1e-4:
-        img = img * (2.0 ** exp_val)
+        img = _scaled(img, 2.0 ** exp_val)
 
     # Dodge & burn: local per-pixel exposure, applied right after the
     # global exposure gain and before denoise/tone -- local brightness
@@ -531,7 +544,8 @@ def _process_linear_edit_tail(
         ref_long = (
             max(int(full_height), int(img.shape[1])) if full_height else None
         )
-        img = apply_pv2012_tone_rgb(img, merged, ref_long_edge=ref_long)
+        # A new array without negatives: nothing left to clip.
+        return apply_pv2012_tone_rgb(img, merged, ref_long_edge=ref_long)
     return _fast_clip(img, 0.0, None)
 
 
@@ -604,6 +618,7 @@ def _process_linear_edit_buffer_banded(
     )
     out_full = np.empty_like(img, dtype=np.float32)
 
+    @pooled
     def _process_band(band):
         y0, y1, pad_top, pad_bot = band
         src = img[y0 - pad_top : y1 + pad_bot].copy()
@@ -619,6 +634,7 @@ def _process_linear_edit_buffer_banded(
     mask_full = local_shadow_mask_lum(out_full, merged)
     toned_full = np.empty_like(out_full)
 
+    @pooled
     def _tone_band(band):
         y0, y1, pad_top, pad_bot = band
         a0, a1 = y0 - pad_top, y1 + pad_bot
@@ -654,15 +670,17 @@ class PreviewStageCache:
         self.lock = threading.RLock()
         self.budget_bytes = max(0, budget_mb) * 1024**2
         self._reset_pending = False
-        self.reset()
+        self.reset(release=False)
 
-    def reset(self) -> None:
+    def reset(self, *, release: bool = True) -> None:
+        """``release``: also give back the memory that waits for reuse."""
         # The UI can switch photos while a worker still owns the arrays.
         self._reset_pending = True
         if self.lock.acquire(blocking=False):
             try:
                 self._reset_pending = False
                 self.base_ref = None
+                self.base_linear = False  # base_ref can be used as it is
                 self.stage_keys: dict[str, tuple] = {}
                 self.stage_out: dict[str, np.ndarray] = {}
                 self.guide = None
@@ -673,6 +691,8 @@ class PreviewStageCache:
                 self.preferred = "tone"
             finally:
                 self.lock.release()
+            if release:
+                release_idle(wait=False)
 
     def trim(self, pressure=None) -> None:
         """Budget retained intermediates only. Never block the GUI on a render."""
@@ -871,7 +891,7 @@ def process_linear_edit_buffer_staged(
 
     with cache.lock:
         if cache._reset_pending or cache.base_ref is not rgb_image:
-            cache.reset()
+            cache.reset(release=False)
             cache.base_ref = rgb_image
 
         if is_default_adjustments(merged) and not uses_recovery_tone_map(merged):
@@ -892,7 +912,9 @@ def process_linear_edit_buffer_staged(
         if cache.stage_keys.get("tone") == tone_key and "tone" in cache.stage_out:
             return cache.stage_out["tone"]
         if cache.stage_keys.get("pre_tone") != pre_key or "pre_tone" not in cache.stage_out:
-            img = _linear_float_from_buffer(rgb_image)
+            # The base does not change, so look for negatives in it only once.
+            img = rgb_image if cache.base_linear else _linear_float_from_buffer(rgb_image)
+            cache.base_linear = img is rgb_image
             from raw_transform import apply_geometry
 
             # preview_lite: apply WB/exposure on the uncropped frame once, then
@@ -913,7 +935,7 @@ def process_linear_edit_buffer_staged(
                     pre = _apply_wb_tint(pre, merged)
                     exp_val = float(merged.get("Exposure2012", 0.0))
                     if abs(exp_val) > 1e-4:
-                        pre = pre * (2.0 ** exp_val)
+                        pre = _scaled(pre, 2.0 ** exp_val)
                     # Skip denoise on lite transform path — largest cost after
                     # warp; settle_fast / full path still applies NR.
                     cache.stage_out["pre_geom"] = pre
@@ -964,7 +986,7 @@ def process_linear_edit_buffer_staged(
                     # Not in place: with nothing before it to copy, img still IS
                     # the shared edit base, and every Exposure change would
                     # stack on the last one.
-                    img = img * np.float32(2.0 ** exp_val)
+                    img = _scaled(img, 2.0 ** exp_val)
 
                 mask = _resolve_db_mask(merged)
                 if mask is not None:
@@ -1012,17 +1034,38 @@ def process_linear_edit_buffer_staged(
         # the other path's tone buffer (belt-and-suspenders vs dual caches).
         if cache.stage_keys.get("tone") != tone_key or "tone" not in cache.stage_out:
             if uses_recovery_tone_map(merged):
-                toned = pre_tone_out
+                toned = _fast_clip(pre_tone_out, 0.0, None)
             else:
+                # A new array without negatives.
                 toned = apply_pv2012_tone_rgb(
                     pre_tone_out,
                     merged,
                     preview_lite=bool(preview_lite),
                     settle_fast=bool(settle_fast),
                 )
-            cache.stage_out["tone"] = _fast_clip(toned, 0.0, None)
+            cache.stage_out["tone"] = toned
             cache.stage_keys["tone"] = tone_key
         return cache.stage_out["tone"]
+
+
+def _preview_dehaze_guide(img: np.ndarray):
+    """``compute_dehaze_guide(img, preview=True)``. ``img`` is display-linear
+    without negatives, so it is shrunk directly, without the clipped copy."""
+    import cv2
+    from raw_effects import compute_dehaze_guide
+    from rust_mask_kernels import shrink_area
+
+    h, w = img.shape[:2]
+    scale = min(1.0, 480.0 / max(h, w))
+    if scale >= 0.999:
+        return compute_dehaze_guide(img, preview=True)
+    small = shrink_area(img, (max(8, int(w * scale)), max(8, int(h * scale))))
+    if max(small.shape[:2]) > 480:
+        return compute_dehaze_guide(img, preview=True)
+    guide = compute_dehaze_guide(small, preview=True)
+    if guide is None:
+        return None
+    return cv2.resize(guide[0], (w, h), interpolation=cv2.INTER_LINEAR), guide[1]
 
 
 def _apply_display_stage_staged(
@@ -1035,7 +1078,7 @@ def _apply_display_stage_staged(
         tone_key = cache.stage_keys.get("tone")
 
         from raw_effects import (VIGNETTE_MIDPOINT_DEFAULT, VIGNETTE_MIDPOINT_KEY,
-                                 apply_dehaze, apply_vignette, compute_dehaze_guide)
+                                 apply_dehaze, apply_vignette)
 
         keys = {"tonemap": (tone_key,)}
         previous = "tonemap"
@@ -1068,7 +1111,7 @@ def _apply_display_stage_staged(
                 value = float(merged.get("Dehaze") or 0)
                 if abs(value) > 1e-3:
                     if cache.guide is None:
-                        cache.guide = compute_dehaze_guide(img, preview=True)
+                        cache.guide = _preview_dehaze_guide(img)
                         cache.guide_key = keys["sat_vib"]
                     img = apply_dehaze(img, value, preview=True, guide=cache.guide)
             elif name == "vignette":
@@ -1108,6 +1151,7 @@ def render_adjust_preview_uint16(
     )
 
 
+@pooled
 def render_adjust_preview_uint8(
     rgb_image: np.ndarray,
     adj: dict[str, float],
@@ -1334,6 +1378,7 @@ def _encode_dithered_uint8(display: np.ndarray) -> np.ndarray:
     return np.concatenate(parts, axis=0)
 
 
+@pooled
 def linear_to_display_uint8(img: np.ndarray, adj: dict[str, float] | None = None) -> np.ndarray:
     # dcraw BT.709 encode, NOT the IEC sRGB OETF: browse renders encode with
     # this exact curve, and the two differ most in the toe (12.92x vs 4.5x
@@ -1418,6 +1463,7 @@ def _apply_display_stage_banded(
     bands = band_ranges(total_h, n_workers, pad_px=_BAND_PAD_PX)
     out_full = np.empty_like(img, dtype=np.float32)
 
+    @pooled
     def _process_band(band):
         y0, y1, pad_top, pad_bot = band
         a0, a1 = y0 - pad_top, y1 + pad_bot
@@ -1463,6 +1509,7 @@ def _encode_uint16_srgb_banded(display: np.ndarray) -> np.ndarray:
     return np.concatenate(parts, axis=0)
 
 
+@pooled
 def linear_to_export_uint16_srgb(img: np.ndarray, adj: dict[str, float] | None = None) -> np.ndarray:
     """Display-referred 16-bit export, same dcraw BT.709 curve as display.
 
@@ -1600,7 +1647,14 @@ def _xmp_extratags(embed_xmp_path: Optional[str], *, strip_gps: bool = False) ->
     return [(700, "B", len(xmp_bytes), xmp_bytes, False)]
 
 
-def _export_exif_bytes(source_path: str, *, strip_gps: bool, copy_metadata: bool) -> bytes | None:
+def _set_ppi(exif, ppi: int) -> None:
+    exif[0x011A] = exif[0x011B] = float(ppi)  # XResolution, YResolution
+    exif[0x0128] = 2  # per inch
+
+
+def _export_exif_bytes(
+    source_path: str, *, strip_gps: bool, copy_metadata: bool, ppi: int = 0
+) -> bytes | None:
     if not copy_metadata:
         return None
     try:
@@ -1615,8 +1669,16 @@ def _export_exif_bytes(source_path: str, *, strip_gps: bool, copy_metadata: bool
             exif.pop(tag, None)
         for tag in (0xA002, 0xA003):  # PixelXDimension, PixelYDimension
             exif.get_ifd(0x8769).pop(tag, None)
+        # Exports are sRGB, whatever the source was: ColorSpace says so, and
+        # the "Adobe RGB" mark (Interoperability) goes.
+        photo = exif.get_ifd(0x8769)
+        if 0xA001 in photo:
+            photo[0xA001] = 1
+        photo.pop(0xA005, None)
         if strip_gps:
             strip_gps_from_pil_exif(exif)
+        if ppi:
+            _set_ppi(exif, ppi)
         data = exif.tobytes() if hasattr(exif, "tobytes") else None
         return data or None
     except Exception:
@@ -1675,12 +1737,14 @@ _CAMERA_EXIF = frozenset({
 
 
 def _copy_source_exif(
-    source_path: str, output_path: str, *, strip_gps: bool, camera_only: bool = False
+    source_path: str, output_path: str, *, strip_gps: bool, camera_only: bool = False,
+    keep_ppi: bool = False,
 ) -> None:
     """Copy the source's EXIF into an exported photo (best effort).
 
     ``camera_only`` keeps camera, exposure, lens and place; a JPEG has room for
     64 KB of EXIF, and the export is sRGB whatever the camera was set to.
+    ``keep_ppi``: the pixel density in the exported photo was chosen by the user.
     """
     if not source_path or not os.path.isfile(source_path):
         return
@@ -1696,9 +1760,16 @@ def _copy_source_exif(
                 continue
             if strip_gps and key.startswith("Exif.GPSInfo."):
                 continue
+            if keep_ppi and key.startswith("Exif.Image.") and "Resolution" in key:
+                continue
+            # The export is sRGB; "Interoperability" is how cameras mark Adobe RGB.
+            if key.startswith("Exif.Iop.") or key == "Exif.Photo.InteroperabilityTag":
+                continue
+            if key == "Exif.Photo.ColorSpace":
+                value = "1"
             if camera_only and (
                 not (key in _CAMERA_EXIF or key.startswith(("Exif.Photo.", "Exif.GPSInfo.")))
-                or key in ("Exif.Photo.ColorSpace", "Exif.Photo.InteroperabilityTag")
+                or key == "Exif.Photo.ColorSpace"
                 or len(str(value)) >= 512
             ):
                 continue
@@ -1716,6 +1787,7 @@ def _write_16bit_rgb_tiff(
     *,
     embed_xmp_path: Optional[str] = None,
     strip_gps: bool = False,
+    ppi: int = 0,
 ) -> None:
     """
     Write a genuine 16-bit-per-channel, 3-sample RGB TIFF via ``tifffile``.
@@ -1734,6 +1806,8 @@ def _write_16bit_rgb_tiff(
     """
     import tifffile
 
+    from color_profiles import srgb_icc
+
     extratags = _xmp_extratags(embed_xmp_path, strip_gps=strip_gps)
     _ensure_parent_dir(output_path)
     tifffile.imwrite(
@@ -1741,8 +1815,98 @@ def _write_16bit_rgb_tiff(
         rgb_uint16,
         photometric="rgb",
         compression="deflate",
+        iccprofile=srgb_icc(),
         extratags=extratags or None,
+        **({"resolution": (ppi, ppi), "resolutionunit": "INCH"} if ppi else {}),
     )
+
+
+def turn_clockwise(rgb: np.ndarray, degrees: int) -> np.ndarray:
+    """The picture turned by the user's rotation (0, 90, 180 or 270)."""
+    orientation = {90: 6, 180: 3, 270: 8}.get(int(degrees or 0) % 360)
+    if orientation is None:
+        return rgb
+    from common_image_loader import _turned
+
+    return _turned(rgb, orientation)
+
+
+_SHARPEN_AMOUNTS = {"off": 0.0, "standard": 0.35, "strong": 0.8}
+
+
+def _finished_pixels(
+    processed: np.ndarray, adj: dict, rotate_degrees: int, resize, output_sharpen: str, deep: bool = False
+) -> np.ndarray:
+    """The edited photo turned and in its final size: 8-bit, or 16-bit if ``deep``.
+
+    ``output_sharpen`` "auto" sharpens the photos that get smaller.
+    """
+    from export_options import export_size
+
+    size = processed.shape[1::-1]
+    if int(rotate_degrees or 0) % 180:
+        size = size[::-1]
+    target = export_size(*size, resize)
+    if output_sharpen == "auto":
+        output_sharpen = "off" if target == size else "standard"
+    amount = _SHARPEN_AMOUNTS[output_sharpen or "off"]
+    if target == size and not amount:
+        encode = linear_to_export_uint16_srgb if deep else linear_to_display_uint8
+        return turn_clockwise(encode(processed, adj), rotate_degrees)
+    out = turn_clockwise(linear_to_export_uint16_srgb(processed, adj), rotate_degrees)
+    if target != size:
+        out = _make_smaller(out, target)
+    return _sharpen_and_store(out, amount, deep)
+
+
+def _make_smaller(encoded: np.ndarray, size: tuple) -> np.ndarray:
+    """16-bit RGB in fewer pixels, averaged as light so that fine bright detail
+    keeps its brightness."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import cv2
+    from PIL import Image
+
+    from fast_raw_decode import gamma_curve16
+    from unified_image_processor import _encoded_uint16_to_linear
+
+    filters = (Image.Resampling.LANCZOS, Image.Resampling.HAMMING)
+    out = np.empty((size[1], size[0], 3), np.uint16)
+    with ThreadPoolExecutor(2) as pool:
+        for c in range(3):
+            light = Image.fromarray(_encoded_uint16_to_linear(encoded[..., c]))
+            sharp, soft = pool.map(
+                lambda f: np.asarray(light.resize(size, f, reducing_gap=3.0)), filters
+            )
+            # Lanczos keeps the most detail but draws a dark line along bright
+            # edges: hold it within what the plain average has nearby.
+            near = np.ones((3, 3), np.uint8)
+            sharp = np.clip(sharp, cv2.erode(soft, near), cv2.dilate(soft, near))
+            out[..., c] = gamma_curve16()[_quantize_linear16(sharp)]
+    return out
+
+
+def _sharpen_and_store(encoded: np.ndarray, amount: float, deep: bool) -> np.ndarray:
+    """Sharpen the brightness of 16-bit RGB for its final size; 8-bit unless ``deep``."""
+    import cv2
+
+    edges = 0.0
+    if amount:
+        luma = cv2.cvtColor(encoded, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        edges = (luma - cv2.GaussianBlur(luma, (0, 0), 0.8)) * np.float32(amount)
+    elif deep:
+        return encoded
+    h, w = encoded.shape[:2]
+    if not deep:
+        # As _encode_dithered_uint8_rows: smooth skies stay smooth in 8 bits.
+        tile = _dither_tile_256()
+        rows = tile[np.arange(h) % tile.shape[0]]
+        edges = edges + rows[:, np.arange(w) % tile.shape[1]]
+    out = np.empty(encoded.shape, np.uint16 if deep else np.uint8)
+    for c in range(3):
+        plane = np.clip(encoded[..., c] + edges, 0.0, 65535.0)
+        out[..., c] = plane + 0.5 if deep else plane.astype(np.uint16) >> 8
+    return out
 
 
 def export_adjusted_tiff16(
@@ -1763,6 +1927,10 @@ def export_adjusted_tiff16(
     watermark_corner: str = "",
     source_path: str = "",
     copy_metadata: bool = True,
+    rotate_degrees: int = 0,
+    resize: Optional[tuple] = None,
+    output_sharpen: str = "off",
+    ppi: int = 0,
 ) -> None:
     """Bake adjustments to 16-bit sRGB TIFF; optionally embed XMP packet."""
     processed = _process_for_export(
@@ -1775,7 +1943,7 @@ def export_adjusted_tiff16(
             progress_cb(0.5, "tonemap")
         except TypeError:
             progress_cb(0.85)
-    out = linear_to_export_uint16_srgb(processed, adj)
+    out = _finished_pixels(processed, adj, rotate_degrees, resize, output_sharpen, deep=True)
     if watermark_text or watermark_signature:
         try:
             # Apply watermark onto a uint8 preview of the image and transfer
@@ -1801,10 +1969,103 @@ def export_adjusted_tiff16(
         except TypeError:
             progress_cb(0.95)
     _write_16bit_rgb_tiff(
-        output_path, out, embed_xmp_path=embed_xmp_path, strip_gps=strip_gps
+        output_path, out, embed_xmp_path=embed_xmp_path, strip_gps=strip_gps, ppi=ppi
     )
     if copy_metadata:
-        _copy_source_exif(source_path, output_path, strip_gps=strip_gps)
+        _copy_source_exif(source_path, output_path, strip_gps=strip_gps, keep_ppi=bool(ppi))
+        _copy_photo_info(source_path, output_path)
+
+
+def _copy_photo_info(source_path: str, output_path: str) -> None:
+    """Title, caption, creator, copyright and corrected time from the sidecar."""
+    if not source_path:
+        return
+    try:
+        from photo_info import info_for_export, write_info_to_export
+
+        write_info_to_export(output_path, info_for_export(source_path))
+    except Exception:
+        logger.warning("Photo information not written to %s", output_path, exc_info=True)
+
+
+def _save_with_metadata(
+    im, output_path: str, save_kw: dict, source_path: str, *, strip_gps: bool,
+    copy_metadata: bool, ppi: int, max_bytes: int, cancel_check,
+) -> None:
+    """Write a JPEG or WebP with the source's EXIF.
+
+    ``max_bytes``: lower the quality as far as needed for the file to fit.
+    """
+    from PIL import Image
+
+    exif_bytes = _export_exif_bytes(
+        source_path, strip_gps=strip_gps, copy_metadata=copy_metadata, ppi=ppi
+    )
+    from_raw = copy_metadata and not exif_bytes  # Pillow cannot open most RAW files
+    if ppi:
+        save_kw["dpi"] = (ppi, ppi)
+        if not exif_bytes:  # the only place for it in a WebP
+            exif = Image.Exif()
+            _set_ppi(exif, ppi)
+            exif_bytes = exif.tobytes()
+    if exif_bytes:
+        save_kw["exif"] = exif_bytes
+
+    def add_metadata() -> None:
+        if from_raw:
+            _copy_source_exif(
+                source_path, output_path, strip_gps=strip_gps, camera_only=True, keep_ppi=bool(ppi)
+            )
+        if copy_metadata:
+            _copy_photo_info(source_path, output_path)
+
+    if not max_bytes:
+        im.save(output_path, **save_kw)
+        add_metadata()
+        return
+    room = max_bytes
+    for _ in range(3):
+        data = _encode_to_fit(im, save_kw, room, cancel_check)
+        with open(output_path, "wb") as fh:
+            fh.write(data)
+        add_metadata()
+        size = os.path.getsize(output_path)
+        if size <= max_bytes:
+            return
+        room = max_bytes - (size - len(data))  # leave space for what was added
+    raise RuntimeError(_TOO_BIG)
+
+
+_TOO_BIG = "The photo does not fit in this file size. Choose a smaller size in pixels or a larger limit."
+_LOWEST_QUALITY = 10  # below this a photo falls apart into blocks
+
+
+def _encode_to_fit(im, save_kw: dict, max_bytes: int, cancel_check) -> bytes:
+    """The file with the highest quality, up to the chosen one, within ``max_bytes``."""
+    import io
+
+    def encode(quality: int) -> bytes:
+        if cancel_check is not None and cancel_check():
+            raise ExportCancelled()
+        buf = io.BytesIO()
+        im.save(buf, **{**save_kw, "quality": quality})
+        return buf.getvalue()
+
+    high = save_kw["quality"]
+    best = encode(high)
+    if len(best) <= max_bytes:
+        return best
+    best, low = None, min(_LOWEST_QUALITY, high)
+    while low < high:  # ``high`` itself is known to be too big
+        middle = (low + high) // 2
+        data = encode(middle)
+        if len(data) <= max_bytes:
+            best, low = data, middle + 1
+        else:
+            high = middle
+    if best is None:
+        raise RuntimeError(_TOO_BIG)
+    return best
 
 
 def export_adjusted_jpeg(
@@ -1813,6 +2074,7 @@ def export_adjusted_jpeg(
     output_path: str,
     *,
     quality: int = 92,
+    max_bytes: int = 0,
     use_ai_denoise: bool = False,
     use_ai_upscale: bool = False,
     ai_upscale_strength: Optional[float] = None,
@@ -1825,6 +2087,10 @@ def export_adjusted_jpeg(
     watermark_corner: str = "",
     source_path: str = "",
     copy_metadata: bool = True,
+    rotate_degrees: int = 0,
+    resize: Optional[tuple] = None,
+    output_sharpen: str = "off",
+    ppi: int = 0,
 ) -> None:
     """Bake adjustments to 8-bit JPEG."""
     processed = _process_for_export(
@@ -1837,11 +2103,13 @@ def export_adjusted_jpeg(
             progress_cb(0.5, "tonemap")
         except TypeError:
             progress_cb(0.85)
-    out = linear_to_display_uint8(processed, adj)
+    out = _finished_pixels(processed, adj, rotate_degrees, resize, output_sharpen)
     out = _watermark_uint8(
         out, watermark_text, watermark_signature, watermark_font, watermark_corner
     )
     from PIL import Image
+
+    from color_profiles import srgb_icc
 
     im = Image.fromarray(out, mode="RGB")
     _ensure_parent_dir(output_path)
@@ -1854,15 +2122,12 @@ def export_adjusted_jpeg(
         "format": "JPEG",
         "quality": max(1, min(100, int(quality))),
         "subsampling": 0,
+        "icc_profile": srgb_icc(),
     }
-    exif_bytes = _export_exif_bytes(
-        source_path, strip_gps=strip_gps, copy_metadata=copy_metadata
+    _save_with_metadata(
+        im, output_path, save_kw, source_path, strip_gps=strip_gps,
+        copy_metadata=copy_metadata, ppi=ppi, max_bytes=max_bytes, cancel_check=cancel_check,
     )
-    if exif_bytes:
-        save_kw["exif"] = exif_bytes
-    im.save(output_path, **save_kw)
-    if copy_metadata and not exif_bytes:  # Pillow cannot open most RAW files
-        _copy_source_exif(source_path, output_path, strip_gps=strip_gps, camera_only=True)
 
 
 def export_adjusted_webp(
@@ -1871,6 +2136,7 @@ def export_adjusted_webp(
     output_path: str,
     *,
     quality: int = 95,
+    max_bytes: int = 0,
     use_ai_denoise: bool = False,
     use_ai_upscale: bool = False,
     ai_upscale_strength: Optional[float] = None,
@@ -1883,6 +2149,10 @@ def export_adjusted_webp(
     watermark_corner: str = "",
     source_path: str = "",
     copy_metadata: bool = True,
+    rotate_degrees: int = 0,
+    resize: Optional[tuple] = None,
+    output_sharpen: str = "off",
+    ppi: int = 0,
 ) -> None:
     """Bake adjustments to 8-bit WebP.
 
@@ -1899,11 +2169,13 @@ def export_adjusted_webp(
             progress_cb(0.5, "tonemap")
         except TypeError:
             progress_cb(0.85)
-    out = linear_to_display_uint8(processed, adj)
+    out = _finished_pixels(processed, adj, rotate_degrees, resize, output_sharpen)
     out = _watermark_uint8(
         out, watermark_text, watermark_signature, watermark_font, watermark_corner
     )
     from PIL import Image
+
+    from color_profiles import srgb_icc
 
     im = Image.fromarray(out, mode="RGB")
     _ensure_parent_dir(output_path)
@@ -1918,15 +2190,12 @@ def export_adjusted_webp(
         # 6 takes up to 15 times as long on a detailed 30 MP photo, for a file 3-17%
         # smaller of the same quality.
         "method": 2,
+        "icc_profile": srgb_icc(),
     }
-    exif_bytes = _export_exif_bytes(
-        source_path, strip_gps=strip_gps, copy_metadata=copy_metadata
+    _save_with_metadata(
+        im, output_path, save_kw, source_path, strip_gps=strip_gps,
+        copy_metadata=copy_metadata, ppi=ppi, max_bytes=max_bytes, cancel_check=cancel_check,
     )
-    if exif_bytes:
-        save_kw["exif"] = exif_bytes
-    im.save(output_path, **save_kw)
-    if copy_metadata and not exif_bytes:  # Pillow cannot open most RAW files
-        _copy_source_exif(source_path, output_path, strip_gps=strip_gps, camera_only=True)
 
 
 EXPORT_FORMAT_TIFF16 = "tiff16"
@@ -1957,8 +2226,22 @@ def export_adjusted_image(
     watermark_corner: str = "",
     source_path: str = "",
     copy_metadata: bool = True,
+    rotate_degrees: int = 0,
+    resize: Optional[tuple] = None,
+    output_sharpen: str = "off",
+    ppi: int = 0,
+    quality: Optional[int] = None,
+    max_bytes: int = 0,
 ) -> None:
-    """Dispatch baked export (TIFF16 / JPEG / WebP)."""
+    """Dispatch baked export (TIFF16 / JPEG / WebP).
+
+    ``rotate_degrees``: the user's clockwise rotation of the photo, applied
+    last (before the watermark), as the viewer shows it.
+    ``resize``: see ``export_options.export_size``. ``output_sharpen``: "off",
+    "standard", "strong" or "auto" (sharpen what gets smaller). ``ppi``: written
+    into the file; 0 leaves it as it was. ``quality`` (1-100; None: 92 for JPEG,
+    95 for WebP) and ``max_bytes`` (0: any) are for JPEG and WebP.
+    """
     fmt = (export_format or EXPORT_FORMAT_TIFF16).strip().lower()
     if rgb_linear is None:
         raise RuntimeError("Full-resolution RAW decode failed")
@@ -1983,7 +2266,15 @@ def export_adjusted_image(
         watermark_corner=watermark_corner,
         source_path=source_path,
         copy_metadata=copy_metadata,
+        rotate_degrees=rotate_degrees,
+        resize=resize,
+        output_sharpen=output_sharpen,
+        ppi=ppi,
     )
+    if fmt in (EXPORT_FORMAT_JPEG, EXPORT_FORMAT_WEBP):
+        extra["max_bytes"] = max_bytes
+        if quality is not None:
+            extra["quality"] = quality
     if fmt == EXPORT_FORMAT_JPEG:
         export_adjusted_jpeg(rgb_linear, adj, output_path, **extra)
     elif fmt == EXPORT_FORMAT_WEBP:

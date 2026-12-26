@@ -22,6 +22,8 @@ from typing import Any, Optional
 
 import numpy as np
 
+from buffer_pool import pooled
+
 logger = logging.getLogger(__name__)
 
 # Where every sample photo gave LibRaw's picture (t_rust_demosaic.py).
@@ -219,6 +221,7 @@ def _plan(raw: Any, params: dict, file_path: str) -> Optional[tuple]:
     return (clip, int(np.argmax(mul)), 2 if params.get("half_size") else 4, matrix), given
 
 
+@pooled
 def postprocess(raw: Any, params: dict, file_path: str, used: Optional[dict] = None) -> np.ndarray:
     """``raw.postprocess(**params)``, faster when highlights are rebuilt.
 

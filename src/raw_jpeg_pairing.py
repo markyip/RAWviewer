@@ -36,9 +36,8 @@ def _norm(path: str) -> str:
 
 
 def stem_key(path: str) -> str:
-    base = os.path.basename(path or "")
-    stem, _ext = os.path.splitext(base)
-    return os.path.normcase(stem)
+    """Folder and name without the ending: IMG_1 in two folders is two photos."""
+    return _norm(os.path.splitext(path or "")[0])
 
 
 def is_jpeg_file(path: str) -> bool:

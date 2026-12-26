@@ -6,6 +6,7 @@ import os
 from typing import Dict, List, Optional, Set, Tuple
 
 from common_image_loader import parse_capture_time_to_timestamp
+from folder_scan import by_folder
 
 BURST_MIN_COUNT = 3  # Avoid stacking RAW+JPEG pairs; real bursts are usually 3+ frames/s
 DEFAULT_BURST_GAP_SECONDS = 1.0
@@ -99,6 +100,21 @@ def burst_groups_for_folder(
     visible = [p for p in paths if p and _norm(p) not in rejected]
     if not visible:
         return [], {}, {}
+
+    folders = by_folder(visible)
+    if len(folders) > 1:
+        # Copies in two folders share their times, but are no burst.
+        stacks: List[List[str]] = []
+        groups_of: Dict[str, List[str]] = {}
+        covers: Dict[str, str] = {}
+        for members in folders.values():
+            found = burst_groups_for_folder(
+                members, capture_times, gap_sec=gap_sec, min_count=min_count, rejected=rejected
+            )
+            stacks.extend(found[0])
+            groups_of.update(found[1])
+            covers.update(found[2])
+        return stacks, groups_of, covers
 
     by_time = sort_paths_by_capture_time(visible, capture_times)
     groups: List[List[str]] = []

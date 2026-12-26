@@ -48,7 +48,6 @@ SOURCES = {
     kind: (
         spec["filename"],
         spec["url"],
-        spec.get("fallback_url", ""),
         spec.get("archive_member", ""),
         spec["sha256"],
     )
@@ -136,7 +135,7 @@ def main():
     hashes = {}
     failed = []
     for kind in kinds:
-        filename, url, fallback_url, archive_member, expected = SOURCES[kind]
+        filename, url, archive_member, expected = SOURCES[kind]
         dest = os.path.join(MODELS_DIR, filename)
         print(f"\n{kind} -> models/{filename}")
         present = os.path.exists(dest) and not is_lfs_pointer(dest)
@@ -147,19 +146,10 @@ def main():
         elif present and not args.force:
             print("  already present (use --force to re-download)")
         else:
-            urls = [u for u in (url, fallback_url) if u]
-            ok = False
-            last_exc = None
-            for cand_url in urls:
-                try:
-                    download(cand_url, dest, archive_member)
-                    ok = True
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    last_exc = exc
-                    print(f"  [WARN] failed from {cand_url}: {exc}")
-            if not ok:
-                print(f"  [ERROR] download failed: {last_exc}")
+            try:
+                download(url, dest, archive_member)
+            except Exception as exc:  # noqa: BLE001
+                print(f"  [ERROR] download failed: {exc}")
                 failed.append(kind)
                 continue
         verify_loads(dest)

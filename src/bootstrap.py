@@ -559,6 +559,7 @@ def _file_association_extensions() -> list[str]:
             ".webp",
             ".heif",
             ".heic",
+            ".hif",
             ".avif",
             ".tif",
             ".tiff",

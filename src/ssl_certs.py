@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import ssl
@@ -39,12 +40,27 @@ def urlretrieve(
     timeout: int = 120,
     user_agent: str = "RAWviewer",
     progress=None,
+    sha256: str = "",
 ) -> None:
     """Download *url* to *dest_path* using certifi when available.
 
     ``progress(done_bytes, total_bytes)`` is called as data arrives (total is 0
-    when unknown); raising from it stops the download.
+    when unknown); raising from it stops the download. With ``sha256`` the file
+    only appears under its name once it is complete and matches.
     """
+    if sha256:
+        part = dest_path + ".part"
+        try:
+            urlretrieve(url, part, timeout=timeout, user_agent=user_agent, progress=progress)
+            with open(part, "rb") as fh:
+                got = hashlib.file_digest(fh, "sha256").hexdigest()
+            if got != sha256.lower():
+                raise ValueError(f"{url} does not match its expected SHA-256")
+            os.replace(part, dest_path)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+        return
     configure_ssl_certificates()
     parent = os.path.dirname(dest_path)
     if parent:

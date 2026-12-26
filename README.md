@@ -14,9 +14,11 @@
   <a href="https://github.com/markyip/RAWviewer/releases/latest"><strong>⬇&nbsp; Download for Windows</strong></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/markyip/RAWviewer/releases/latest"><strong>⬇&nbsp; Download for macOS</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/markyip/RAWviewer/releases/latest"><strong>⬇&nbsp; Download for Linux</strong></a>
 </p>
 
-<p align="center">Free · Open source (MIT) · Works offline — your photos never leave your machine</p>
+<p align="center">Free · Open source (MIT) · Works offline — your photos stay on your computer unless you share them</p>
 
 <p align="center">
   <img src="https://img.shields.io/github/v/release/markyip/RAWviewer?style=flat-square&labelColor=2b2925&color=96897a&label=version" alt="Latest version">
@@ -36,7 +38,7 @@
 - **Browse at shooting speed.** Open a folder of RAWs and flick through full-screen previews with the arrow keys — no import, no catalog, no waiting.
 - **Cull with your fingers, not your mouse.** **1–5** rates a keeper, **↓** moves it to a Discard folder, **0** clears the rating, **C** compares similar frames side by side with synchronized zoom.
 - **Find any photo fast.** Click the floating top **Search** pill to type places (`tokyo`), cameras (`sony`), dates (`2024`), people (`person:Alice`), blink checks (`has:blink` / `no:blink`), or plain descriptions like `sunset on beach` — or click detected **People** faces, **Places**, **Custom Model** tags, and quick filter chips in the Smart Facets drawer. Drag the gallery scrollbar to see the capture date of the photos under the thumb.
-- **Develop without touching your files.** Press **E** for the Adjust panel, which floats over the photo so the picture stays large: exposure, white balance, colour grading, crop, dodge & burn, healing, film negatives, LUTs, and Lightroom-grade local masks (brush, linear/radial gradients, luminance/colour range, AI Subject/Sky/Depth/SAM 2.1, and 0 MB **Face / Portrait** masks). Every edit is saved to an XMP sidecar; your RAW is never modified.
+- **Develop without touching your files.** Press **E** for the Adjust panel, which floats over the photo so the picture stays large: exposure, white balance, colour grading, crop, dodge & burn, healing, film negatives, LUTs, and Lightroom-grade local masks (brush, linear/radial gradients, luminance/colour range, AI Subject/Sky/Depth/Click, and 0 MB **Face / Portrait** masks). Every edit is saved to an XMP sidecar; your RAW is never modified.
 
 <p align="center">
   <img src="docs/images/single-view.jpg" alt="Full-screen single-image view with film strip and star rating" width="900">
@@ -48,26 +50,19 @@
   <br><em>The Adjust panel with before/after split: develop non-destructively, saved to XMP</em>
 </p>
 
-## New in 3.0
+## New in 4.0
 
-- **Much faster than 2.5** — cold Windows suite (cache cleared each run): gallery ready **~2.7–2.9×** sooner (**8.6s → ~3s**); RAW full-res navigation median **~1.6–1.7×** sooner (**0.95s → ~0.6s**). Standard and Plus share the same 3.0 pipeline and both beat 2.5 on cull paths — see [`RELEASE_NOTES.md`](RELEASE_NOTES.md)
-- **Adjust panel** — develop RAWs non-destructively: tone, white-balance presets, crop, dodge & burn, healing, vignette/dehaze, creative LUTs, and savable presets, with **Local** dodge / burn / heal brushes (Mask (M) shows their own coverage), **Masks**, and **Looks** (a preview grid of your photo through each look); export JPEG / WebP / 16-bit TIFF
-- **Star ratings** — rate 1–5 with the number keys; filter the gallery by minimum rating
-- **Nikon High Efficiency (HE/HE*) files** now open for browsing and culling
-- **Lean Standard edition** for machines where install size matters
+**4.0** is **one edition** in place of Standard and Plus, with a new Adjust panel, local masks, much faster RAW editing, help from AI assistants, and a **Linux** version next to Windows and macOS. Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
 
-Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md)
+Highlights:
 
-## 3.2.0 (Unified Edition, Lightroom & Face Masking, Custom Models, Gallery UX & Rust Core)
-
-**3.2.0** unifies RAWviewer into a **single modular edition** and ships the full **3.2 feature train** together with the **3.1.0 + follow-ups** stability, **hybrid Rust compute core**, **LibRaw 202611** native decoding, and culling upgrades onto **`main`**. Full changelog: [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
-
-Highlights shipped on `main`:
-
+- **Much faster RAW editing** — RAW photos open in Adjust 2 to 4 times faster, Nikon lossless files in under 0.1 s, and full-size processing of Fujifilm X-Trans photos is about 4 times faster (measured on an M1 Mac).
+- **AI assistants** — **Share to AI agent** and **Tools → Edit this folder with AI…** let Claude Code, Gemini CLI or Cursor adjust your photos with RAWviewer's own tools, and **Undo AI edits** puts a folder back. See [`docs/MCP.md`](docs/MCP.md) and [Your photos stay yours](#your-photos-stay-yours).
+- **Include Subfolders** — **File → Include Subfolders** shows the photos of a folder and of the folders inside it together.
 - **New Adjust Panel** — Pick a tool from a column of icons and see only that tool: Light, Color / WB, Tone Curve, Color Mixer, Color Grading, Detail, Effects, Transform, Local, Masks, Looks and Favorites. The panel floats over the photo and can be dragged; click the lit icon to fold it down to the icons, and any icon to open it again. Undo and redo buttons sit at the foot of the column. Masks show as previews you click to edit. **Settings → General → Adjust panel** switches between *Icons, floating over the photo* (default), *Icons, beside the photo* and *Classic list*.
 - **More Editing Tools** — Color Grading, Point Color, Texture and Grain; **Film negative** (turns a photographed negative into a positive and removes the orange cast); crop suggestions (thirds, golden ratio, centre); **Guided Upright** from lines you draw; **Find Dust**; named **Versions** of an edit; **Favorites** (your chosen sliders in one place); one-press **Distant fog**, **Light near** and **Light far**; looks from `.cube`, `.3dl` and HaldCLUT `.png` files; and copy / paste of edit settings onto a whole gallery selection.
 - **Lightroom-Grade Local Masking** — Colour-tint mask overlay (`Overlay (O)`; right-click it for one of 5 tint colours), mask sliders shown once you pick a mask, **Hover-to-Peek** in the mask tree, explicit **`+ Add` / `− Subtract` / `∩ Intersect`** component workflow, interactive **Linear & Radial Gradients** (XMP-persisted) with Lightroom-style handles: drag the pin to move, the centre line (or just outside a radial) to rotate, the outer lines to feather, a radial's side handles to resize; **Shift** snaps angles to 15°, joined **Brush | Erase** pair (Erase is the brush's eraser; Subtract cuts a new shape out), dual-ring brush cursor with **`Alt`/`Option`-hold** Paint ↔ Erase flip, **Duplicate & Invert** (also on the right-click menu), **Copy / Paste Mask Settings** (a mask's sliders onto another mask, also across photos), create tools always at the top of the Masks tab (short labels once a mask exists), every shortcut under **Settings → Shortcuts**, **Undo + Redo (`Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`)**, and zoomed-in `Space`+drag pan.
-- **AI Masking, Face / Portrait Masks & Blink Detection** — **macOS Apple Vision** instant multi-instance subject picker (~25 ms, 0 MB download) + **Face / Portrait Masks** (`Face Skin`, `Eyes`, `Eyebrows`, `Lips`, `Teeth`, `Full Face` via 76-point landmarks, 0 MB on macOS, OpenCV fallback elsewhere), **Depth Anything 3 Small (`DA3-SMALL`)**, **SAM 2.1 Hiera-Tiny + negative clicks (`Right-click` / `Alt+click`)**, zero-MB **Guided Filter edge-snap**, plus rotation-invariant **Blink / Closed-Eyes Detection** (deprioritizes blinks in burst sharpness ranking, `Tools → Scan Folder for Blinks / Closed Eyes…`, a closed-eye badge on gallery thumbnails after the scan, `has:blink` / `no:blink`).
+- **AI Masking, Face / Portrait Masks & Blink Detection** — **macOS Apple Vision** instant multi-instance subject picker (~25 ms, 0 MB download) + **Face / Portrait Masks** (`Face Skin`, `Eyes`, `Eyebrows`, `Lips`, `Teeth`, `Full Face` via 76-point landmarks, 0 MB on macOS, OpenCV fallback elsewhere), **Depth Anything V2 Small** depth masks, **MobileSAM click masks + negative clicks (`Right-click` / `Alt+click`)**, zero-MB **Guided Filter edge-snap**, plus rotation-invariant **Blink / Closed-Eyes Detection** (deprioritizes blinks in burst sharpness ranking, `Tools → Scan Folder for Blinks / Closed Eyes…`, a closed-eye badge on gallery thumbnails after the scan, `has:blink` / `no:blink`).
 - **Floating Top Gallery Search, Smart Facets & Scroll Date** — Always-visible translucent top **Search** pill that smoothly expands into a dynamic **Smart Facets Drawer** (1-click **Scan Faces in Folder**, circular People avatar chips, detected Geotag Places, Custom Model labels, and Quick Filters), a capture-date bubble while you drag the gallery scrollbar, and 60 fps darkroom hover/press button micro-animations.
 - **Unified Edition, In-App Settings & Custom ONNX Models (SkySpotter-Compatible)** — Consolidated Standard/Lite and Plus into **one unified `RAWviewer`** with a 5-tab **Settings** dialog (`Cmd+,` / `Ctrl+,`): General, Gallery & Workflow, Memory & Storage, **AI & Models**, and **Camera**. Per-feature built-in AI toggles (*Semantic Search*, *Face Detection & People*, *AI Masks*, *AI Export Enhance*) and one-click removal of any downloaded model (including MobileCLIP). **Settings → Camera** holds ColorChecker camera-body profiles. Import your own **Custom ONNX classification models** (`.onnx`, folder with `labels.txt`/`config.json`, or `.zip` — e.g. [SkySpotter](https://github.com/markyip/SkySpotter)) with optional Stage-1 AF-biased subject crop, per-model toggles (manual trigger by default), gallery search integration, and **Magic Wand (`✦`)** auto-sort into `<Label>/` subfolders with `.xmp` sidecar co-moving.
 - **Computational Merges, Motion-Compensated HDR & Lens/Distortion** — **Focus Stacking** (pure-OpenCV Guided Filter, 16-bit dark sharpness), **HDR Merge** with **Motion-Compensated Deghosting** (DIS optical flow + temporal ghost-bleed suppression), **Panorama** (Spherical/Cylindrical/Planar), **HDR Panorama** live tuning dialog, **lensfunpy** distortion matching + manual distortion, anamorphic desqueeze, and full **Raster Develop** (JPEG/TIFF/WebP/PNG/BMP + XMP). ColorChecker calibration lives in **Settings → Camera**.
@@ -105,6 +100,14 @@ bash install_macos_app.sh
    - In Terminal: `bash clear_macos_cache.sh`
 
 RAWviewer is copied to your Applications folder. This one-time Terminal step is what lets macOS trust the app — after that it opens like any other app. To remove it later, use **`Uninstall RAWviewer.command`** from the same zip (dragging to Trash leaves cache files behind). See **Start Here.txt** in the zip for the full checklist.
+
+### Linux (64-bit Intel and AMD)
+
+1. Download **`RAWviewer-<version>-linux-x86_64.tar.gz`** from [Releases](https://github.com/markyip/RAWviewer/releases/latest) and extract it. It needs Ubuntu 22.04, Debian 12, Fedora 36 or newer.
+2. In a terminal, in the extracted folder, run `bash install.sh`. It installs for you only and needs no administrator password.
+3. Open **RAWviewer** from your applications menu.
+
+To try it without installing, run `RAWviewer/RAWviewer` in the extracted folder. To remove it, run `bash ~/.local/opt/RAWviewer/uninstall.sh`.
 
 **On-demand AI models:** AI features stay completely offline once downloaded. Built-in models download only when you use a feature (or click Download in **Settings → AI & Models**), and any model can be toggled off or deleted from disk at any time.
 
@@ -230,18 +233,18 @@ Click the floating top **Search** pill to open the **Smart Facets Drawer** — i
 
 ## Unified RAWviewer & Modular AI Models
 
-Starting in **3.2.0**, the former **Standard (Lite)** and **Plus** builds are consolidated into **one unified `RAWviewer`**. You never have to reinstall to switch editions: open **Settings → AI & Models** (`Cmd+,` / `Ctrl+,`) to toggle individual AI features on or off and remove any downloaded weights to reclaim disk space.
+Starting in **4.0**, the former **Standard (Lite)** and **Plus** builds are consolidated into **one unified `RAWviewer`**. You never have to reinstall to switch editions: open **Settings → AI & Models** (`Cmd+,` / `Ctrl+,`) to toggle individual AI features on or off and remove any downloaded weights to reclaim disk space.
 
 | Module (toggleable in Settings) | What it unlocks | Storage / Backend |
 |---|---|---|
 | **Core Viewer, Cull & Adjust** *(always on)* | Gallery, scroll date bubble, Compare, star ratings, GPS maps, metadata search, Lightroom-grade & Face/Portrait masks (0 MB on macOS), merges, export | Included · Rust + CPU Fast RAW |
 | **Semantic Search** | Natural-language photo search (`sunset on beach`) | MobileCLIP ONNX (~150 MB, removable) |
 | **Face Detection & People** | Face clustering (`Shift+P`), `person:<name>`, Smart Facets face avatars, blink detection | Apple Vision (0 MB on macOS) / ONNX + YuNet |
-| **AI Masks** | Subject, Sky, Depth (`DA3-SMALL`), Interactive Click (`SAM 2.1`) | Apple Vision (0 MB Subject on macOS) + on-demand ONNX |
+| **AI Masks** | Subject, Sky, Depth (Depth Anything V2 Small), Interactive Click (MobileSAM) | Apple Vision (0 MB Subject on macOS) + on-demand ONNX |
 | **AI Export Enhance** | SCUNet AI noise reduction + Real-ESRGAN 2× upscale (with 0–100% strength slider) | On-demand ONNX (~100 MB+, removable) |
 | **Custom ONNX Models** | Import `.onnx` / model folder / `.zip` classifiers (e.g. [SkySpotter](https://github.com/markyip/SkySpotter)); manual trigger by default + **Magic Wand (`✦`)** auto-sort into `<Label>/` folders | User-managed in `~/.rawviewer/custom_models/` |
 
-**No PyTorch required.** All built-in and custom AI models run locally through ONNX Runtime (Core ML on macOS, DirectML/CPU on Windows) or native Apple Vision on macOS. Optional NVIDIA CuPy GPU demosaic remains available for Windows CUDA builds (`~1.25–1.4×` faster single-frame HQ demosaic).
+**No PyTorch required.** All built-in and custom AI models run locally through ONNX Runtime (Core ML on macOS, DirectML/CPU on Windows, CPU on Linux) or native Apple Vision on macOS. Optional NVIDIA CuPy GPU demosaic remains available for Windows CUDA builds (`~1.25–1.4×` faster single-frame HQ demosaic).
 
 
 ## Cameras & formats
@@ -257,9 +260,9 @@ Starting in **3.2.0**, the former **Standard (Lite)** and **Plus** builds are co
 
 | Brand | Support |
 |-------|---------|
-| Canon CR2/CR3, Nikon NEF, Sony ARW, Olympus ORF, Panasonic RW2 | Yes |
+| Canon CR2/CR3, Nikon NEF, Sony ARW, Fujifilm RAF, Olympus ORF, Panasonic RW2 | Yes |
 | JPEG / TIFF / HEIF | Sometimes (when the camera records a subject area) |
-| Fujifilm RAF, Hasselblad 3FR, Pentax PEF, Samsung SRW, Sigma X3F | No |
+| Hasselblad 3FR, Pentax PEF, Samsung SRW, Sigma X3F | No |
 | Typical Adobe DNG | Usually no |
 
 </details>
@@ -272,13 +275,20 @@ To map an entire album at once, or add locations to photos that don't have GPS, 
 
 ## Your photos stay yours
 
-RAWviewer never uploads anything. Search, maps, and AI features all run on your computer. The only network use is optional: one-time AI model downloads and fetching map tiles when you open the map. A local thumbnail cache speeds up the gallery; it stays on your machine and cleans itself up after 30 days of inactivity.
+RAWviewer has no account and no tracking, and it never uploads your photos on its own. Search, place names, and the built-in AI features all run on your computer. It uses the network only for:
+
+- **Update check:** on launch it asks GitHub for the latest version number. It sends RAWviewer's own version, nothing about you or your photos. Turn it off with **Settings → General → Automatically check for new releases on launch**.
+- **AI models:** each is downloaded once, when you first use its feature.
+- **Map tiles:** when you open the map, the map service sees which area you look at.
+- **Sharing, when you choose it:** **Share to AI agent** and **Edit this folder with AI…** hand previews of the photos (at most 2048 px, without location), your instructions, and the edit settings to the AI assistant you pick, such as Claude Code, Gemini CLI or Cursor. That assistant usually sends them to its own company's servers, under that company's terms. The original files are not handed over.
+
+A local thumbnail cache speeds up the gallery; it stays on your machine and cleans itself up after 30 days of inactivity.
 
 ### Upgrading from an older version
 
 Most caches keep working after an update. Stale thumbnails and EXIF rows refresh **automatically** the first time you reopen a folder (may feel slower once).
 
-**Search / indexing speed** is different: if you already have a `~/.rawviewer_cache` from before v3, RAWviewer keeps the older (safer) performance mode so upgrades stay predictable. To unlock the newer, faster defaults:
+**Search / indexing speed** is different: if you already have a `~/.rawviewer_cache` from before version 3, RAWviewer keeps the older (safer) performance mode so upgrades stay predictable. To unlock the newer, faster defaults:
 
 1. Quit RAWviewer.
 2. **Windows:** check **Clear existing cache** in the Setup wizard when reinstalling/upgrading, or run **`clear_cache.bat`** next to `RAWviewer.exe`.
@@ -291,7 +301,7 @@ This clears local cache and session state only — **not** your photos or XMP si
 
 ## Troubleshooting
 
-**Requirements:** Windows 10+ · macOS 15+ · 8 GB RAM (16 GB+ recommended for AI search in large folders).
+**Requirements:** Windows 10+ · macOS 15+ · Linux (Ubuntu 22.04, Debian 12, Fedora 36 or newer) · 8 GB RAM (16 GB+ recommended for AI search in large folders).
 
 <details>
 <summary><strong>All platforms</strong></summary>
@@ -299,7 +309,7 @@ This clears local cache and session state only — **not** your photos or XMP si
 | Problem | What to do |
 |---------|------------|
 | GPS map not showing | Press **M** in single-image view; the map only appears when the photo has embedded GPS coordinates |
-| HDR HEIC/TIFF looks flat or too dark | HDR stills are tone-mapped to standard brightness by design in v3.0 |
+| HDR HEIC/TIFF looks flat or too dark | HDR stills are tone-mapped to standard brightness by design |
 | **P** / **J** no effect | **P**/**J** are RAW/DNG single view only; **P** is a fit-only Reconstruct preview, not the Highlights/Shadows sliders |
 | Gallery slow on a huge folder (first open) | Normal — RAWviewer waits for capture-time sorting so gallery order is correct; instant when metadata is cached |
 | Upgraded but search / gallery still feels slow | Run **`clear_cache`** once (see [Upgrading from an older version](#upgrading-from-an-older-version)), then reopen the folder |
@@ -353,15 +363,11 @@ To clear cache: **`scripts\Launch\windows\clear_cache.bat`** (Windows) · **`scr
 
 ## Looking ahead
 
-The **3.2 train** has been merged into **`main`** (via `3.1-followups`) alongside the stability, LibRaw 202611, and Rust hybrid core work.
-
-Rule of thumb: **if it can ship in Plus, it counts as feasible** even when Standard must omit it (size / no ML).
-
-### Shipped on `main` (v3.2.0)
+### Shipped in 4.0
 
 | Area | Status | Notes |
 |------|--------|-------|
-| **Masks tab + AI Segmentation** | Shipped | Brush, luminance, colour, invert, grouping (with Add/Subtract components, component paint/erase/dup/delete, Undo + Redo); **macOS Apple Vision** instant multi-instance subject picker (0 MB), **Depth Anything 3 Small**, **SAM 2.1 Hiera-Tiny + negative clicks (`Right-click` / `Alt+click`)**, **Guided Filter edge-snap** |
+| **Masks tab + AI Segmentation** | Shipped | Brush, luminance, colour, invert, grouping (with Add/Subtract components, component paint/erase/dup/delete, Undo + Redo); **macOS Apple Vision** instant multi-instance subject picker (0 MB), **Depth Anything V2 Small**, **MobileSAM + negative clicks (`Right-click` / `Alt+click`)**, **Guided Filter edge-snap** |
 | **Adjust panel & editing tools** | Shipped | Icon layout (floating or beside the photo) or classic list; Color Grading, Point Color, Texture, Grain, film negative, crop suggestions, Guided Upright, Find Dust, Versions, Favorites, `.cube` / `.3dl` / HaldCLUT looks |
 | **Merges** — HDR, panorama, panorama HDR, focus stack | Shipped | Pure-OpenCV Guided Filter focus stack, scene-luma HDR + deghosting, Spherical/Cylindrical/Planar panorama, live HDR Panorama tuning dialog |
 | **Raster develop & Lens / Distortion** | Shipped | JPEG / TIFF / WebP / PNG / BMP + XMP; native LibRaw 202611 Nikon HE/HE\*; lensfunpy + manual distortion + anamorphic desqueeze. ColorChecker profiles live in **Settings → Camera** |
@@ -399,6 +405,7 @@ Build scripts, environment variables, memory tuning, and architecture notes: **[
 | **Windows** | `scripts\Launch\windows\build_windows.bat` | `dist/RAWviewer_Setup.exe` (one edition; NVIDIA GPU support detected at install) |
 | **macOS Plus** | `./scripts/Launch/macos/build_macos_full.sh` | `dist/RAWviewer.app` + release zip |
 | **macOS Standard** | `./scripts/Launch/macos/build_macos_lite.sh` | `dist/RAWviewer_Lite.app` + release zip |
+| **Linux** | `pixi run python build.py --profile full --skip-deps` ([details](scripts/Launch/README.md)) | `dist/RAWviewer-<version>-linux-x86_64.tar.gz` |
 
 Day-to-day without packaging: `pixi install && pixi run build-rust && pixi run start` (running from source works without the Rust hybrid core, only slower; `build.py` requires an up-to-date one), or `scripts\Launch\windows\run_debug.bat menu` / `./scripts/Launch/macos/launch_dev_full.sh`.
 

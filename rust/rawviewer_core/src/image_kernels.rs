@@ -135,3 +135,79 @@ pub unsafe extern "C" fn rv_floor_zero_f32(a: *mut f32, n: usize, threads: u32) 
     });
     0
 }
+
+/// `src * gain` as f32, exactly as `np.multiply(src, np.float32(gain), dtype=np.float32)`.
+///
+/// # Safety
+/// `src` has `n` u16 and `dst` `n` f32 that nothing else is using.
+#[no_mangle]
+pub unsafe extern "C" fn rv_scale_u16_f32(src: *const u16, dst: *mut f32, n: usize, gain: f32, threads: u32) -> i32 {
+    if src.is_null() || dst.is_null() || n == 0 || n > isize::MAX as usize / 4 {
+        return -1;
+    }
+    let src = std::slice::from_raw_parts(src, n);
+    crate::mask_kernels::rows(std::slice::from_raw_parts_mut(dst, n), 1, threads, |first, part| {
+        for (to, &v) in part.iter_mut().zip(&src[first..]) {
+            *to = v as f32 * gain;
+        }
+    });
+    0
+}
+
+/// Pixels of `N` bytes; output pixel (x, y) is input pixel `origin + x * across + y * down`.
+unsafe fn turn<const N: usize>(
+    src: *const u8, dst: *mut u8, width: usize, height: usize, origin: i64, across: i64, down: i64, threads: u32,
+) {
+    // Small squares: a turned row takes each pixel from another input row.
+    const SIDE: usize = 32;
+    let src = std::slice::from_raw_parts(src as *const [u8; N], width * height);
+    let dst = std::slice::from_raw_parts_mut(dst as *mut [u8; N], width * height);
+    crate::mask_kernels::rows(dst, width, threads, |first, part| {
+        for (block, rows) in part.chunks_mut(SIDE * width).enumerate() {
+            let top = first + block * SIDE;
+            for left in (0..width).step_by(SIDE) {
+                let right = (left + SIDE).min(width);
+                for (y, row) in rows.chunks_exact_mut(width).enumerate() {
+                    let mut at = origin + left as i64 * across + (top + y) as i64 * down;
+                    for to in &mut row[left..right] {
+                        *to = src[at as usize];
+                        at += across;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Turns or mirrors a packed picture of `pixel` bytes per pixel (3, 6 or 12).
+/// `width` and `height` are the output's.
+///
+/// # Safety
+/// `src` and `dst` have `width * height * pixel` bytes and do not overlap.
+#[no_mangle]
+pub unsafe extern "C" fn rv_turn_picture(
+    src: *const u8, dst: *mut u8, width: usize, height: usize, pixel: usize,
+    origin: i64, across: i64, down: i64, threads: u32,
+) -> i32 {
+    let Some(count) = width.checked_mul(height).filter(|&n| n > 0 && n <= 1 << 31) else {
+        return -1;
+    };
+    if src.is_null() || dst.is_null() {
+        return -1;
+    }
+    // The steps are straight lines, so the corners bound every position.
+    let (w, h) = (width as i128 - 1, height as i128 - 1);
+    for (x, y) in [(0, 0), (w, 0), (0, h), (w, h)] {
+        let at = origin as i128 + x * across as i128 + y * down as i128;
+        if at < 0 || at >= count as i128 {
+            return -1;
+        }
+    }
+    match pixel {
+        3 => turn::<3>(src, dst, width, height, origin, across, down, threads),
+        6 => turn::<6>(src, dst, width, height, origin, across, down, threads),
+        12 => turn::<12>(src, dst, width, height, origin, across, down, threads),
+        _ => return -1,
+    }
+    0
+}

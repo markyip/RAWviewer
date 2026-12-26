@@ -249,7 +249,7 @@ viewer.current_folder = photos
 viewer.current_file_path = photo
 viewer.current_pixmap = QPixmap(photo)
 V = mainmod.RAWImageViewer
-for name in ("_share_paths_to_ai_agent", "_ai_share_preview_from_current_pixmap", "_finish_ai_share", "_on_ai_share_previews_ready", "_open_ai_share", "_tell_ai_result"):
+for name in ("_share_paths_to_ai_agent", "_ai_share_preview_from_current_pixmap", "_pixmap_as_seen", "_finish_ai_share", "_on_ai_share_previews_ready", "_open_ai_share", "_tell_ai_result"):
     setattr(viewer, name, getattr(V, name).__get__(viewer))
 mainmod._get_bg_thread_pool = lambda: RunNow()
 Dialog = dialog_module.ShareToAgentDialog

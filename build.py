@@ -264,7 +264,7 @@ def update_macos_plist(app_path, profile: str = "full"):
             
         # Define supported extensions
         image_extensions = [
-            'jpg', 'jpeg', 'png', 'bmp', 'gif', 'webp', 'tif', 'tiff', 'heic',
+            'jpg', 'jpeg', 'png', 'bmp', 'gif', 'webp', 'tif', 'tiff', 'heic', 'hif',
             'cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'orf', 'rw2', 'pef', 'srw', 'crw', 'mef', 'mrw'
         ]
         
@@ -1959,6 +1959,9 @@ def main():
         "--hidden-import", "camera_match",
         "--hidden-import", "duplicate_finder",
         "--hidden-import", "rawviewer_ui.duplicate_finder_dialog",
+        "--hidden-import", "rawviewer_ui.card_import_dialog",
+        "--hidden-import", "rawviewer_ui.photo_info_dialog",
+        "--hidden-import", "rawviewer_ui.rename_dialog",
         "--hidden-import", "rawviewer_ui.minimal_icons",
         "--hidden-import", "linear_dng",
         "--hidden-import", "noise_stacking",

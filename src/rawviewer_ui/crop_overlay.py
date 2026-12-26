@@ -6,6 +6,7 @@ Scene coordinates == image pixels. Insets are fractions of width/height
 
 from __future__ import annotations
 
+import math
 import sys
 from typing import Optional
 
@@ -218,7 +219,8 @@ class CropOverlayItem(QGraphicsObject):
         # scene size shrank to a couple of pixels on a fitted large photo.
         sc = self.scene()
         views = sc.views() if sc is not None else []
-        scale = abs(views[0].transform().m11()) if views else 1.0
+        t = views[0].transform() if views else None
+        scale = math.hypot(t.m11(), t.m12()) if t is not None else 1.0
         return _HANDLE_VIEW_PX / max(1e-3, scale)
 
     def _hit_test(self, pos: QPointF) -> str:
@@ -272,6 +274,11 @@ class CropOverlayItem(QGraphicsObject):
             getattr(v, "_space_pan_held", False) for v in sc.views()
         ):
             return  # the pan hand owns the cursor until Space is released
+        if sc is not None and sc.views():
+            t = sc.views()[0].transform()
+            if abs(t.m11()) < abs(t.m12()):  # canvas on its side: so are the arrows
+                mode = {"t": "l", "b": "r", "l": "t", "r": "b",
+                        "tl": "tr", "br": "bl", "tr": "tl", "bl": "br"}.get(mode, mode)
         # Avoid SizeFDiag/SizeBDiag/SizeVer/SizeHor bitmaps — those are the
         # shapes that go through the crashing toCGImage path on this Qt/macOS
         # combo. Cross + SizeAll are enough to signal interactive crop.

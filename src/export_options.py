@@ -25,7 +25,8 @@ def _capture_datetime(context: dict[str, Any]) -> datetime:
     if isinstance(raw, datetime):
         return raw
     text = str(raw or "").strip()
-    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+    # The last one is how the app's own cache writes it.
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%H:%M:%S %Y-%m-%d"):
         try:
             return datetime.strptime(text[:19], fmt)
         except ValueError:
@@ -100,6 +101,100 @@ def format_export_filename(template: str, context: dict[str, Any]) -> str:
     return name
 
 
+# Size, sharpening and quality ------------------------------------------------
+
+RESIZE_MODES = ("", "long", "short", "box", "percent", "megapixels")  # "" keeps the size
+OUTPUT_SHARPEN = ("auto", "off", "standard", "strong")
+MAX_EXPORT_EDGE = 65000
+MIN_FILE_LIMIT = 20_000  # bytes
+
+
+def export_size(width: int, height: int, resize=None) -> tuple[int, int]:
+    """Width and height after ``resize``, which only ever makes a photo smaller.
+
+    ``resize`` is None or ("long", px), ("short", px), ("box", width, height),
+    ("percent", p) or ("megapixels", mp); 0 in a box means "any".
+    """
+    w, h = int(width), int(height)
+    if not resize or w <= 0 or h <= 0:
+        return w, h
+    mode, *n = resize
+    n = [float(v or 0) for v in n]
+    if mode == "long":
+        k = n[0] / max(w, h)
+    elif mode == "short":
+        k = n[0] / min(w, h)
+    elif mode == "box":
+        k = min(n[0] / w or 1.0, n[1] / h or 1.0)
+    elif mode == "percent":
+        k = n[0] / 100.0
+    elif mode == "megapixels":
+        k = (n[0] * 1e6 / (w * h)) ** 0.5
+    else:
+        raise ValueError(f"unknown resize mode: {mode}")
+    if not 0.0 < k < 1.0:
+        return w, h
+    return max(1, int(w * k + 0.5)), max(1, int(h * k + 0.5))
+
+
+def edited_size(width: int, height: int, adj=None, rotate_degrees: int = 0) -> tuple[int, int]:
+    """Size of an upright photo after its crop, straightening and rotation."""
+    w, h = int(width), int(height)
+    adj = dict(adj or {})
+    edges = {k: max(0.0, min(0.45, float(adj.pop("Crop" + k, 0.0) or 0.0)))
+             for k in ("Left", "Right", "Top", "Bottom")}
+    ratio = float(adj.pop("AnamorphicRatio", 1.0) or 1.0)
+    from raw_transform import apply_geometry, has_geometry
+
+    if w > 0 and h > 0 and has_geometry(adj):  # tried out on a small blank picture
+        import numpy as np
+
+        k = max(1.0, max(w, h) / 1000.0)
+        blank = np.zeros((max(8, round(h / k)), max(8, round(w / k)), 3), np.uint8)
+        kept = apply_geometry(blank, adj, preview=True).shape
+        w, h = round(w * kept[1] / blank.shape[1]), round(h * kept[0] / blank.shape[0])
+    w -= int(w * edges["Left"]) + int(w * edges["Right"])
+    h -= int(h * edges["Top"]) + int(h * edges["Bottom"])
+    if ratio > 0.1:
+        w = max(1, round(w * ratio))
+    return (h, w) if int(rotate_degrees or 0) % 180 else (w, h)
+
+
+def resize_from_prefs(prefs: dict[str, Any]):
+    """The ``resize`` value for ``export_size`` and the export functions."""
+    mode = str(prefs.get("resize_mode") or "")
+    if mode in ("long", "short"):
+        return mode, int(prefs.get("resize_edge") or 0)
+    if mode == "box":
+        return mode, int(prefs.get("resize_width") or 0), int(prefs.get("resize_height") or 0)
+    if mode == "percent":
+        return mode, float(prefs.get("resize_percent") or 0)
+    if mode == "megapixels":
+        return mode, float(prefs.get("resize_megapixels") or 0)
+    return None
+
+
+def size_kwargs_from_prefs(prefs: dict[str, Any], export_format: str) -> dict[str, Any]:
+    """Map saved export prefs to the size, quality and ppi arguments of
+    ``export_adjusted_image``. Nothing for a linear DNG: it is never resized."""
+    fmt = str(export_format or "").strip().lower()
+    if fmt.startswith("dng"):
+        return {}
+    kwargs: dict[str, Any] = {
+        "resize": resize_from_prefs(prefs),
+        "output_sharpen": str(prefs.get("output_sharpen") or "auto"),
+        "ppi": int(prefs.get("ppi") or 0),
+    }
+    if fmt in ("jpeg", "webp"):
+        kwargs["quality"] = int(prefs.get(f"{fmt}_quality") or DEFAULT_QUALITY[fmt])
+        if prefs.get("limit_file_size"):
+            unit = 1_000_000 if prefs.get("file_limit_unit") == "mb" else 1000
+            kwargs["max_bytes"] = max(MIN_FILE_LIMIT, int(float(prefs.get("file_limit") or 0) * unit))
+    return kwargs
+
+
+DEFAULT_QUALITY = {"jpeg": 92, "webp": 95}
+
 MAX_SIGNATURE_NAME = 50
 MAX_WATERMARK_REMARK = 120
 DEFAULT_SIGNATURE_FONT = "snell"
@@ -121,6 +216,7 @@ _SIGNATURE_FONTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "/System/Library/Fonts/Supplemental/SnellRoundhand.ttc",
             "/System/Library/Fonts/Supplemental/Snell Roundhand.ttf",
+            "segoesc.ttf",  # Segoe Script, on every Windows; also stands in for the next four
         ),
     ),
     (
@@ -163,6 +259,7 @@ _SIGNATURE_FONTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "DejaVuSans.ttf",
+            "ariali.ttf",
         ),
     ),
 )
@@ -200,7 +297,7 @@ def load_signature_font(font_id: str, size: int):
             font = _try_truetype(path, size)
             if font is not None:
                 return font
-    return ImageFont.load_default()
+    return ImageFont.load_default(size)
 
 
 def list_watermark_corners() -> list[tuple[str, str]]:
@@ -217,6 +314,7 @@ def _load_remark_font(size: int):
 
     for candidate in (
         "Arial.ttf",
+        "arial.ttf",  # Windows; Pillow looks for this exact spelling
         "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "DejaVuSans.ttf",
@@ -224,7 +322,7 @@ def _load_remark_font(size: int):
         font = _try_truetype(candidate, size)
         if font is not None:
             return font
-    return ImageFont.load_default()
+    return ImageFont.load_default(size)
 
 
 def _text_metrics(draw, text, font):
@@ -490,6 +588,17 @@ def load_export_prefs(settings) -> dict[str, Any]:
             val = default
         return max(lo, min(hi, val))
 
+    def _f(key: str, default: float, lo: float, hi: float) -> float:
+        try:
+            val = float(settings.value(p + key, default))
+        except Exception:
+            val = default
+        return max(lo, min(hi, val)) if val == val else default
+
+    def _one_of(key: str, allowed, default: str) -> str:
+        val = _s(key, default)
+        return val if val in allowed else default
+
     signature = (_s("watermark_signature", "") or _s("watermark_name", "")).strip()[
         :MAX_SIGNATURE_NAME
     ]
@@ -511,6 +620,19 @@ def load_export_prefs(settings) -> dict[str, Any]:
         "queue_ai_denoise": _b("queue_ai_denoise", False),
         "queue_ai_upscale": _b("queue_ai_upscale", False),
         "ai_upscale_strength": _i("ai_upscale_strength", 100, 0, 100),
+        "resize_mode": _one_of("resize_mode", RESIZE_MODES, ""),
+        "resize_edge": _i("resize_edge", 2048, 16, MAX_EXPORT_EDGE),
+        "resize_width": _i("resize_width", 1920, 16, MAX_EXPORT_EDGE),
+        "resize_height": _i("resize_height", 1080, 16, MAX_EXPORT_EDGE),
+        "resize_percent": _i("resize_percent", 50, 1, 100),
+        "resize_megapixels": _f("resize_megapixels", 12.0, 0.1, 500.0),
+        "output_sharpen": _one_of("output_sharpen", OUTPUT_SHARPEN, "auto"),
+        "jpeg_quality": _i("jpeg_quality", DEFAULT_QUALITY["jpeg"], 1, 100),
+        "webp_quality": _i("webp_quality", DEFAULT_QUALITY["webp"], 1, 100),
+        "limit_file_size": _b("limit_file_size", False),
+        "file_limit": _f("file_limit", 5.0, 0.1, 9999.0),
+        "file_limit_unit": _one_of("file_limit_unit", ("mb", "kb"), "mb"),
+        "ppi": _i("ppi", 0, 0, 9999),
     }
 
 

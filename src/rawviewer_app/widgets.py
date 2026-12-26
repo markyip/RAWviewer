@@ -328,6 +328,12 @@ class CustomTitleBar(QFrame):
         self.close_btn.setStyleSheet(control_btn_style + "QPushButton:hover { background-color: #f44336; }")
         self.close_btn.clicked.connect(self.parent.close)
         layout.addWidget(self.close_btn)
+        from i18n import set_translated_tooltip
+
+        for button, name in (
+            (self.min_btn, "Minimize"), (self.max_btn, "Maximize"), (self.close_btn, "Close"),
+        ):
+            set_translated_tooltip(button, name)
         
         self._is_maximized = False
         self._press_global = None  # set while a press may still become a drag

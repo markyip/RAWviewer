@@ -109,6 +109,11 @@ def main() -> int:
             row_leg.get("rating") == 3,
             str(row_leg),
         )
+        for c in (c1, c2, c3, c4):  # Windows cannot delete an open database
+            c.close()
+            # close() leaves the writer connection to the end of the process.
+            if c._writer_conn is not None:
+                c._writer_conn.close()
 
     # 2. AI Denoise LFS pointer validation & Plus menu visibility
     from onnx_scunet import is_valid_onnx_model_file

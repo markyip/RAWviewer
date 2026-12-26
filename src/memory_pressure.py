@@ -411,6 +411,15 @@ def _trim_edit_base_lru() -> None:
         logger.debug("edit-base LRU trim failed", exc_info=True)
 
 
+def _shrink_buffer_pool(level: PressureLevel) -> None:
+    try:
+        from buffer_pool import apply_pressure
+
+        apply_pressure(level)
+    except Exception:
+        logger.debug("buffer pool limit failed", exc_info=True)
+
+
 def _pause_viewer_preload(viewer: object) -> None:
     cap = adjacent_preload_cap()
     if cap is not None:
@@ -479,6 +488,7 @@ def apply_backoff(level: PressureLevel, *, viewer: object | None = None) -> Pres
     _trim_image_cache()
     _cap_unpack()
     _trim_edit_base_lru()
+    _shrink_buffer_pool(level)
     if viewer is not None:
         for attr in ("_adjust_preview_stage_cache", "_adjust_preview_stage_cache_fast"):
             cache = getattr(viewer, attr, None)

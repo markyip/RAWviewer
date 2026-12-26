@@ -1,14 +1,15 @@
-"""Our own reader for sensor data: Sony ARW, Nikon NEF and DNG.
+"""Our own reader for sensor data: Sony ARW, Nikon NEF, Canon CR3 and DNG.
 
-LibRaw reads these on one core. The Rust versions (``sensor_decode.rs``,
-``lossless_jpeg.rs``) use every core and give the same samples; everything else about the photo (levels,
+LibRaw reads these on one core (CR3 on four). The Rust versions
+(``sensor_decode.rs``, ``canon_crx.rs``, ``lossless_jpeg.rs``) use every core and give the same samples; everything else about the photo (levels,
 colour matrix, white balance, picture area) still comes from LibRaw, which
 knows it as soon as it has read the header (``rawpy_gil.read_header``).
 
 Covers Sony ARW, uncompressed and compressed (not the newer lossless kind);
-Nikon NEF, lossless, 14-bit lossy and 14-bit uncompressed (not HE); and DNG
+Nikon NEF, lossless, 14-bit lossy and 14-bit uncompressed (not HE); Canon CR3,
+lossless (not C-RAW); and DNG
 with lossless JPEG data, as phones write it. Anything else, anything unusual and
-anything damaged goes to LibRaw, which already reads Canon CR3, Nikon HE and
+anything damaged goes to LibRaw, which already reads C-RAW, Nikon HE and
 compressed Fujifilm on several cores. ``RAWVIEWER_SENSOR_DECODE=0`` turns this off.
 """
 
@@ -18,7 +19,7 @@ import ctypes
 import logging
 import os
 import struct
-from typing import Any, NamedTuple, Optional
+from typing import Any, Iterator, NamedTuple, Optional
 
 import numpy as np
 
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 # The tags mostly sit at the start of the file; the sensor data is read on its own.
 _HEAD_BYTES = 1 << 21
-_EXTENSIONS = (".arw", ".dng", ".nef")
+_EXTENSIONS = (".arw", ".cr3", ".dng", ".nef")
 _SONY_CURVE = 0x7010
 _UNCOMPRESSED, _SONY_PACKED = 1, 32767
 
@@ -205,15 +206,143 @@ def _nikon(f: Any, coded: Any, height: int, width: int) -> Optional[np.ndarray]:
     return _if_whole(f, out, rc, whole)
 
 
+class _Crx(NamedTuple):
+    offset: int
+    size: int
+    bits: int
+    shape: tuple  # length of the marks, picture and tile size
+
+
+def _boxes(head: bytes, at: int, end: int) -> Iterator[tuple]:
+    """(type, content start, content end) of the MP4-style boxes in a CR3."""
+    while at + 8 <= end:
+        size, kind = struct.unpack_from(">I4s", head, at)
+        start = at + 8
+        if size == 1:
+            size, start = struct.unpack_from(">Q", head, start)[0], at + 16
+        if size < start - at:  # 0 means up to the end of the file: the picture data
+            return
+        yield kind, start, min(at + size, end)
+        at += size
+
+
+def _box(head: bytes, at: int, end: int, *names: bytes) -> Optional[tuple]:
+    for name in names:
+        found = next((b for b in _boxes(head, at, end) if b[0] == name), None)
+        if found is None:
+            return None
+        at, end = found[1:]
+    return at, end
+
+
+def _canon_parts(head: bytes, file_size: int, height: int, width: int) -> Optional[_Crx]:
+    """Where a CR3's lossless sensor data is; None for C-RAW and anything new."""
+    moov = _box(head, 0, len(head), b"moov")
+    if moov is None:
+        return None
+    for kind, at, end in _boxes(head, *moov):
+        table = _box(head, at, end, b"mdia", b"minf", b"stbl") if kind == b"trak" else None
+        about, where, sizes = ((_box(head, *table, n) for n in (b"stsd", b"co64", b"stsz")) if table else (None,) * 3)
+        codec = head.find(b"CMP1", *about) if about else -1
+        if codec < 0 or where is None or sizes is None:
+            continue
+        version, w, h, tile_w, tile_h = struct.unpack_from(">H2xIIII", head, codec + 8)
+        bits, planes, kinds, _, header = struct.unpack_from(">4BI", head, codec + 28)
+        # 0x40: four planes, red first. 0: lossless, no wavelet levels.
+        if (h, w) != (height, width) or version != 0x100 or planes != 0x40 or kinds != 0 or not 8 <= bits <= 16:
+            continue
+        if min(tile_w, tile_h) < 2 or (w | h | tile_w | tile_h) & 1 or not 0 < header < 4096:
+            return None
+        count, offset = struct.unpack_from(">I", head, where[0] + 4)[0], struct.unpack_from(">Q", head, where[0] + 8)[0]
+        size = struct.unpack_from(">I", head, sizes[0] + 4)[0] or struct.unpack_from(">I", head, sizes[0] + 12)[0]
+        if count != 1 or size <= header or offset + size > file_size:
+            return None
+        return _Crx(offset, size, bits, (header, w, h, tile_w, tile_h))
+    return None
+
+
+def _canon_planes(marks: bytes, shape: tuple, size: int) -> Optional[np.ndarray]:
+    """``Part`` of canon_crx.rs for every plane, from the marks in front of the data."""
+    start, w, h, tile_w, tile_h = shape
+    parts, at = [], 0
+    for top in range(0, h, tile_h):
+        for left in range(0, w, tile_w):
+            mark, length, tile_size = struct.unpack_from(">HHI", marks, at)
+            if (mark, length) != (0xFF01, 8):
+                return None
+            at, first = at + 12, start
+            for plane in range(4):
+                mark, length, plane_size, how = struct.unpack_from(">HHIB", marks, at)
+                # 8: predicted from the row above, without rounding.
+                if (mark, length) != (0xFF02, 8) or how != plane << 4 | 8:
+                    return None
+                mark, length, coded, detail = struct.unpack_from(">HHII", marks, at + 12)
+                filler = detail & 0x7FFFF
+                # 4: the step size that leaves the samples as they are.
+                if (mark, length) != (0xFF03, 8) or detail >> 19 != 4 or coded != plane_size or filler >= coded:
+                    return None
+                at += 24
+                parts.append((start, coded - filler, (top + plane // 2) * w + left + plane % 2,
+                              min(tile_w, w - left) // 2, min(tile_h, h - top) // 2))
+                start += coded
+            if start - first != tile_size:
+                return None
+    return np.array(parts, np.uint64) if start <= size else None
+
+
+def _canon(f: Any, found: _Crx, height: int, width: int) -> Optional[np.ndarray]:
+    data = np.empty(found.size, np.uint8)
+    if not _read_into(f, found.offset, data):
+        return None
+    parts = _canon_planes(data[: found.shape[0]].tobytes(), found.shape, found.size)
+    if parts is None:
+        return None
+    out, whole = np.empty((height, width), np.uint16), ctypes.c_uint32()
+    fn = get_rust_core().rv_canon_crx_decode
+    p, n, u = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32
+    fn.argtypes, fn.restype = [p, n, p, n, p, n, n, u, p, u], ctypes.c_int32
+    rc = fn(data.ctypes.data, data.size, parts.ctypes.data, len(parts), out.ctypes.data, width, height, found.bits,
+            ctypes.addressof(whole), _effective_threads(0))
+    return _if_whole(f, out, rc, whole)
+
+
+def _covered_black(full: np.ndarray, sizes: Any, header: Any) -> Optional[tuple]:
+    """Black per colour as LibRaw takes it from a Canon sensor (crop_masked_pixels):
+    the average of columns beside the picture that no light reaches. Which ones it
+    knows for each model; without that it is all but two on either side."""
+    top, left, width = int(sizes.top_margin), int(sizes.left_margin), int(sizes.width)
+    if header.frame != (*full.shape, int(sizes.height), width, top, left) or header.mask[2:].any():
+        return None
+    first = int(header.mask[1, 1]) + 2
+    spans = ((first, left + int(header.mask[0, 3]) - 2), (left + width + first, full.shape[1] + int(header.mask[1, 3])))
+    total, count, zeros = np.zeros(4, np.int64), np.zeros(4, np.int64), 0
+    for start, end in spans:
+        area = full[top : top + int(sizes.height), max(start, 0) : max(end, 0)]
+        if not area.size:
+            continue
+        zeros += area.size - int(np.count_nonzero(area))
+        for y in (0, 1):
+            for x in (0, 1):
+                part = area[y::2, x::2]
+                colour = header.pattern[y, (max(start, 0) - left + x) % 2]
+                total[colour] += int(part.sum(dtype=np.int64))
+                count[colour] += part.size
+    if not count.all() or zeros >= count[0]:
+        return None
+    return tuple(int(v) for v in total // count)
+
+
 def read_mosaic(file_path: str, height: int, width: int) -> Optional[np.ndarray]:
     """Every sample of the sensor as LibRaw's ``raw_image``, or None to use LibRaw."""
     kind = os.path.splitext(file_path)[1].lower()
-    if kind not in _EXTENSIONS or getattr(get_rust_core(), "rv_lossless_jpeg_tiles", None) is None:
+    newest = "rv_canon_crx_decode" if kind == ".cr3" else "rv_lossless_jpeg_tiles"
+    if kind not in _EXTENSIONS or getattr(get_rust_core(), newest, None) is None:
         return None
     try:
         with open(file_path, "rb", buffering=0) as f:
             size = os.fstat(f.fileno()).st_size
-            find, decode = {".arw": (_sony_strip, _sony), ".dng": (_dng_tiles, _dng), ".nef": (_nikon_data, _nikon)}[kind]
+            find, decode = {".arw": (_sony_strip, _sony), ".dng": (_dng_tiles, _dng), ".nef": (_nikon_data, _nikon),
+                            ".cr3": (_canon_parts, _canon)}[kind]
             head = f.read(_HEAD_BYTES)
             try:
                 found = find(head, size, height, width)
@@ -242,15 +371,23 @@ def read_sensor(file_path: str, opened: Any) -> Optional[Sensor]:
         if header is None:
             return None
         sizes = opened.sizes
+        kind = os.path.splitext(file_path)[1].lower()
         # A zero floor is a body whose level LibRaw does not know; its path repairs
-        # it. In a DNG it means the level was taken off already.
-        if min(header.black) <= 0 and not file_path.lower().endswith(".dng"):
+        # it. In a DNG it means the level was taken off already. For most CR3 LibRaw
+        # measures it after decoding, so all of them are 0 at this point.
+        measure = kind == ".cr3" and max(header.black) == 0
+        if min(header.black) <= 0 and kind != ".dng" and not measure:
             return None
         height, width = int(sizes.raw_height), int(sizes.raw_width)
         if (min(sizes.top_margin, sizes.left_margin) < 0 or min(sizes.height, sizes.width) <= 0
                 or sizes.top_margin + sizes.height > height or sizes.left_margin + sizes.width > width):
             return None
         full = read_mosaic(file_path, height, width)
+        if full is not None and measure:
+            black = _covered_black(full, sizes, header)
+            if black is None or min(black) <= 0:
+                return None
+            header = header._replace(black=black)
         return None if full is None else Sensor(full, header, sizes)
     except Exception as exc:
         logger.warning("[SENSOR] %s: using LibRaw (%s)", os.path.basename(file_path), exc)

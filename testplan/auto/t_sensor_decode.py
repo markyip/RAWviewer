@@ -1,4 +1,4 @@
-"""Our own ARW, NEF and DNG reader: the same samples as LibRaw, and no damaged picture let through."""
+"""Our own ARW, NEF, DNG and CR3 reader: the same samples as LibRaw, and no damaged picture let through."""
 
 import ctypes
 import glob
@@ -289,7 +289,170 @@ check("ARW uncompressed: every sample right", got is not None and np.array_equal
 plain[3, 3] = 16384
 check("ARW uncompressed with a sample out of range is refused", read(arw(plain.tobytes(), w, h, 14, 1), (h, w)) is None)
 check("ARW of the newer lossless kind is left to LibRaw", read(arw(data, w, h, 14, 7), (h, w)) is None)
-check("another kind of file is left to LibRaw", sd.read_mosaic("a.cr3", h, w) is None)
+check("another kind of file is left to LibRaw", sd.read_mosaic("a.raf", h, w) is None)
+
+# ---- Canon CR3, lossless: four planes per tile, median prediction, Golomb codes, run lengths
+RUNS = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+
+def crx_plane(px, bits):
+    """One plane's codes, written a sample at a time."""
+    h, w = px.shape
+    out, k, run = [], 0, 0
+
+    def golomb(d):
+        value = 2 * d if d >= 0 else -2 * d - 1
+        if value >> k < 41:
+            out.append("0" * (value >> k) + "1" + (format(value & (1 << k) - 1, f"0{k}b") if k else ""))
+        else:
+            out.append("0" * 41 + "1" + format(value, "021b"))
+        return value
+
+    def grow(value):
+        high = value >> k
+        return min(k + (high > 2) + (high > 5) - (value < (1 << k >> 1)), 15)
+
+    v = (px.astype(int) - (1 << (bits - 1))).tolist()
+    for y in range(h):
+        # The row above, one longer on both sides; above the first there is nothing.
+        up = [v[y - 1][0], *v[y - 1], v[y - 1][-1] + 1] if y else None
+        if y and y > 1:
+            up[0] = v[y - 2][0]
+        left = up[1] if y else 0
+        x = 1
+        while x <= w:
+            flat = x < w and (left == up[x] == up[x + 1] if y else left == 0)
+            predicted = up[x] if y else left
+            if flat:
+                room, count = w + 1 - x, 0
+                while count < room and v[y][x - 1 + count] == left:
+                    count += 1
+                if not count:
+                    out.append("0")
+                else:
+                    out.append("1")
+                    done = 1
+                    while done < room:
+                        step = 1 << RUNS[run]
+                        if done + step <= count or count == room:
+                            out.append("1")
+                            done += step
+                            if done > room:
+                                break
+                            run = min(run + 1, 31)
+                        else:
+                            out.append("0" + (format(count - done, f"0{RUNS[run]}b") if RUNS[run] else ""))
+                            run = max(run - 1, 0)
+                            break
+                x += count
+                if x > w:
+                    break
+                predicted = up[x] if y else 0
+            elif y:
+                a, b, c = left, up[x], up[x - 1]
+                predicted = min(max(a + b - c, min(a, b)), max(a, b))
+            here = v[y][x - 1]
+            value = golomb(here - predicted)
+            if y and x < w:
+                value = (value + 2 * abs(up[x + 1] - up[x])) >> 1
+            k = grow(value)
+            left = here
+            x += 1
+    bitsy = "".join(out)
+    bitsy += "0" * (-len(bitsy) % 8)
+    return int(bitsy, 2).to_bytes(len(bitsy) // 8, "big")
+
+
+def box(kind, *body):
+    body = b"".join(body)
+    return struct.pack(">I4s", 8 + len(body), kind) + body
+
+
+def cr3(px, tw, th, bits=14, levels=0, edit=None):
+    h, w = px.shape
+    marks, data = b"", b""
+    for top in range(0, h, th):
+        for left in range(0, w, tw):
+            tile = px[top : top + th, left : left + tw]
+            planes = [crx_plane(tile[i // 2 :: 2, i % 2 :: 2], bits) for i in range(4)]
+            if edit:
+                planes = [edit(p) for p in planes]
+            filler = [-len(p) % 8 for p in planes]
+            marks += struct.pack(">HHII", 0xFF01, 8, sum(map(len, planes)) + sum(filler), 0)
+            for i, (p, extra) in enumerate(zip(planes, filler)):
+                marks += struct.pack(">HHIB3x", 0xFF02, 8, len(p) + extra, i << 4 | 8)
+                marks += struct.pack(">HHII", 0xFF03, 8, len(p) + extra, 4 << 19 | extra)
+                data += p + bytes(extra)
+    data = marks + data
+    about = struct.pack(">H2xIIII4BI", 0x100, w, h, tw, th, bits, 0x40, levels, 0, len(marks))
+
+    def movie(offset):
+        table = box(b"stbl", box(b"stsd", bytes(20), box(b"CMP1", struct.pack(">I", 0), about)),
+                    box(b"stsz", struct.pack(">III", 0, len(data), 1)), box(b"co64", struct.pack(">IIQ", 0, 1, offset)))
+        return box(b"moov", box(b"trak", box(b"mdia", box(b"minf", table))))
+
+    front = box(b"ftyp", b"crx ")
+    offset = len(front) + len(movie(0)) + 8
+    return front + movie(offset) + box(b"mdat", data)
+
+
+path = os.path.join(tmp.name, "a.cr3")
+top = (1 << 14) - 1
+noise = np.clip(rng.normal(3000, 400, (60, 92)), 0, top).astype(np.uint16)
+wild = rng.integers(0, top + 1, (40, 64)).astype(np.uint16)
+wild[::3] = 8192
+calm = np.full((64, 300), 2048, np.uint16)  # long runs, some to the end of a row
+calm[20:40, 100:103] = 2050
+calm[50:, 299] = 9000
+calm[8, ::50] = 0
+grey = np.full((32, 64), 8192, np.uint16)
+smooth = (2000 + np.arange(80)[:, None] // 9 * 3 + np.arange(400)[None] // 40).astype(np.uint16)
+crs = {"noise": noise, "largest differences": wild, "flat areas": calm, "one grey": grey, "steps": smooth}
+for name, px in crs.items():
+    h, w = px.shape
+    for tw, th in ((w, h), (w // 4 * 2, h), (w, h // 4 * 2)):
+        got = read(cr3(px, tw, th), px.shape)
+        check(f"CR3 {name}, tiles {tw}x{th}: every sample right", got is not None and np.array_equal(got, px),
+              "refused" if got is None else f"{(got != px).sum()} wrong")
+small = (noise >> 2).astype(np.uint16)
+got = read(cr3(small, 92, 60, bits=12), small.shape)
+check("CR3 of 12 bits: every sample right", got is not None and np.array_equal(got, small))
+raw = cr3(noise, 46, 60)
+for n in (1, 3, 16):
+    sd._effective_threads = lambda _: n
+    check(f"CR3: the same on {n} threads", np.array_equal(read(raw, noise.shape), noise))
+sd._effective_threads = threads
+check("CR3 cut short is refused", read(raw[:-9], noise.shape) is None)
+check("CR3 of another size is refused", read(raw, (60, 94)) is None)
+check("C-RAW is left to LibRaw", read(cr3(noise, 46, 60, levels=3), noise.shape) is None)
+check("CR3 with a sample out of range is refused", read(cr3(noise, 92, 60, bits=12), noise.shape) is None)
+check("CR3 whose planes end early is refused", read(cr3(noise, 92, 60, edit=lambda p: p + bytes(8)), noise.shape) is None)
+check("CR3 whose planes end late is refused", read(cr3(noise, 92, 60, edit=lambda p: p[:-8]), noise.shape) is None)
+check("CR3 with a gap of zeros is refused",
+      read(cr3(noise, 92, 60, edit=lambda p: p[:300] + bytes(200) + p[500:]), noise.shape) is None)
+survived = 0
+for i in range(400):  # a flipped bit may still end where it should: samples may change, never more
+    bad = bytearray(raw)
+    for _ in range(1 + i % 3):
+        bad[int(rng.integers(0, len(raw)))] ^= 1 << int(rng.integers(8))
+    got = read(bytes(bad), noise.shape)
+    survived += got is None or got.shape == noise.shape
+check("CR3: 400 damaged files read or refused, never worse", survived == 400)
+
+# Black level from the covered columns beside the picture
+from types import SimpleNamespace  # noqa: E402
+
+full = np.full((20, 60), 5000, np.uint16)
+full[4:, :10] = np.tile([[500, 510], [520, 530]], (8, 5))
+sizes = SimpleNamespace(top_margin=4, left_margin=10, height=16, width=50)
+head = SimpleNamespace(frame=(20, 60, 16, 50, 4, 10), mask=np.zeros((8, 4), np.int32), pattern=np.array([[0, 1], [3, 2]]))
+check("CR3 black: one level per colour", sd._covered_black(full, sizes, head) == (500, 510, 530, 520),
+      str(sd._covered_black(full, sizes, head)))
+head.frame = (20, 60, 16, 50, 4, 12)
+check("CR3 black: nothing if LibRaw sees another picture area", sd._covered_black(full, sizes, head) is None)
+head.frame = (20, 60, 16, 50, 4, 10)
+full[4:, :10] = 0
+check("CR3 black: nothing from empty columns", sd._covered_black(full, sizes, head) is None)
 
 # ---- Real photos, where the sample folders exist
 photos = {}
@@ -297,8 +460,8 @@ folders = [Path(p) for p in os.environ.get("RAWVIEWER_TEST_RAWS", "").split(os.p
 folders = folders or [ROOT.parent / f"{brand}_Sample" for brand in ("Canon", "Nikon", "Sony", "DNG")]
 for folder in folders:
     for f in sorted(glob.glob(str(folder / "**" / "*"), recursive=True)):
-        if f.lower().endswith((".arw", ".dng", ".nef")):
-            photos.setdefault(os.path.basename(f)[:8], f)
+        if f.lower().endswith((".arw", ".cr3", ".dng", ".nef")):
+            photos.setdefault(os.path.basename(f)[:4 if f.lower().endswith(".cr3") else 8], f)
 if not photos:
     print("SKIP  no sample photos")
 else:
@@ -307,12 +470,14 @@ else:
     from fast_raw_decode import _visible_pattern
 
     used = 0
-    for f in list(photos.values())[:20]:
+    crs = [f for f in photos.values() if f.lower().endswith(".cr3")]
+    for f in crs[:12] + [f for f in photos.values() if f not in crs][:20]:
         with rawpy.imread(f) as raw:
             got = sd.read_sensor(f, raw)
             if got is None:
                 continue
             used += 1
+            raw.raw_image  # LibRaw knows a CR3's black level only after decoding
             same = (np.array_equal(got.raw_image_visible, raw.raw_image_visible)
                     and np.array_equal(got.raw_pattern, _visible_pattern(raw))
                     and got.black_level_per_channel == list(raw.black_level_per_channel)

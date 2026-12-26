@@ -53,6 +53,45 @@ def needs_jpeg_proxy(path: str) -> bool:
     return ext not in SHARE_DIRECT_EXTS
 
 
+def saved_view_rotation(path: str) -> int:
+    """How far the user has turned this photo clockwise in the app, in degrees."""
+    import json
+
+    try:
+        from PyQt6.QtCore import QSettings
+
+        from rawviewer_app.env import _norm_path
+
+        raw = QSettings("RAWviewer", "RAWviewer").value("visual_rotations", "")
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode("utf-8", errors="ignore")
+        return int((json.loads(raw) if raw else {}).get(_norm_path(path), 0)) % 360
+    except Exception:
+        logger.debug("saved rotation not read", exc_info=True)
+        return 0
+
+
+def share_needs_copy(path: str) -> bool:
+    """True when the file itself will not do: its format, or the user turned the photo."""
+    return needs_jpeg_proxy(path) or saved_view_rotation(path) != 0
+
+
+def _turn_jpeg_file(path: str, degrees: int, quality: int) -> None:
+    from PIL import Image
+
+    turn = {
+        90: Image.Transpose.ROTATE_270,  # Pillow turns the other way
+        180: Image.Transpose.ROTATE_180,
+        270: Image.Transpose.ROTATE_90,
+    }.get(degrees)
+    if turn is None:
+        return
+    with Image.open(path) as im:
+        keep = {k: im.info[k] for k in ("exif", "icc_profile") if im.info.get(k)}
+        turned = im.transpose(turn)
+    turned.save(path, format="JPEG", quality=max(1, min(100, int(quality))), **keep)
+
+
 def libraw_flip_to_exif_orientation(flip: int) -> int:
     """Convert LibRaw ``sizes.flip`` code to EXIF Orientation (1..8)."""
     try:
@@ -164,6 +203,7 @@ def bake_exif_orientation(
             save_kwargs = {
                 "format": "JPEG",
                 "quality": max(1, min(100, int(quality))),
+                "icc_profile": im.info.get("icc_profile"),
             }
             if exif:
                 try:
@@ -232,7 +272,13 @@ def _render_edited_jpeg(
             return False
         from camera_match import with_camera_match
 
-        export_adjusted_jpeg(base, with_camera_match(adj, src_path), dest_path, quality=quality)
+        export_adjusted_jpeg(
+            base,
+            with_camera_match(adj, src_path),
+            dest_path,
+            quality=quality,
+            rotate_degrees=saved_view_rotation(src_path),
+        )
         if not (os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0):
             return False
         if max_long_edge and max_long_edge > 0:
@@ -243,7 +289,12 @@ def _render_edited_jpeg(
                     resized = _resize_if_needed(im, max_long_edge)
                     if resized.mode != "RGB":
                         resized = resized.convert("RGB")
-                    resized.save(dest_path, format="JPEG", quality=max(1, min(100, int(quality))))
+                    resized.save(
+                        dest_path,
+                        format="JPEG",
+                        quality=max(1, min(100, int(quality))),
+                        icc_profile=im.info.get("icc_profile"),
+                    )
         return os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0
     except Exception as exc:
         logger.debug("Edited share JPEG render failed for %s: %s", src_path, exc)
@@ -259,6 +310,8 @@ def write_jpeg_proxy(
     quality: int = 92,
 ) -> bool:
     """Write a right-side-up sRGB JPEG proxy suitable for messaging apps & AirDrop.
+
+    With ``apply_edits`` it is also turned as the user turned the photo.
 
     Order of preference:
     1. If ``apply_edits`` is True and a non-default XMP sidecar exists, bake edits.
@@ -276,6 +329,17 @@ def write_jpeg_proxy(
         ):
             return True
 
+    if not _write_plain_jpeg(src_path, dest_path, max_long_edge, quality):
+        return False
+    if apply_edits:
+        _turn_jpeg_file(dest_path, saved_view_rotation(src_path), quality)
+    return True
+
+
+def _write_plain_jpeg(
+    src_path: str, dest_path: str, max_long_edge: Optional[int], quality: int
+) -> bool:
+    """Steps 2 to 4 of ``write_jpeg_proxy``."""
     if needs_jpeg_proxy(src_path):
         try:
             embedded = extract_embedded_jpeg_bytes(
@@ -293,14 +357,19 @@ def write_jpeg_proxy(
             pass
 
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
 
-        with Image.open(src_path) as im:
-            im = ImageOps.exif_transpose(im)
-            im = _resize_if_needed(im, max_long_edge)
-            if im.mode != "RGB":
-                im = im.convert("RGB")
-            im.save(dest_path, format="JPEG", quality=max(1, min(100, int(quality))))
+        from common_image_loader import upright_rgb8
+
+        im = Image.fromarray(upright_rgb8(src_path, max_long_edge or 0))
+        extra = {}
+        if not needs_jpeg_proxy(src_path):
+            # It stands in for the file itself, so it keeps the date and camera.
+            from raw_edit_pipeline import _export_exif_bytes
+
+            exif = _export_exif_bytes(src_path, strip_gps=False, copy_metadata=True)
+            extra = {"exif": exif} if exif else {}
+        im.save(dest_path, format="JPEG", quality=max(1, min(100, int(quality))), **extra)
         if os.path.isfile(dest_path) and os.path.getsize(dest_path) > 0:
             return True
     except Exception:

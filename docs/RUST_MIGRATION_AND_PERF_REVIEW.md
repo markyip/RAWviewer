@@ -157,7 +157,8 @@ In the 8-bit preview about 1 value in 100,000 differs, by at most 3 levels. Drag
 `t_rust_filter_kernels.py`, `t_rust_highlight_rebuild.py`, `t_orientation_turns.py`. Not tested on Windows.
 
 Found on the way: LibRaw's half-size X-Trans decode is not repeatable. Its threads race for the same pixel, so fine
-detail differs slightly between two openings of one photo. One thread, or full size, is stable. Not changed.
+detail differs slightly between two openings of one photo. One thread is stable. On Windows its full-size
+picture varies too (about 10,000 of 120 million values); ours in `xtrans_kernels.rs` is used where it applies. Not changed.
 
 **Should a whole third-party library be rewritten in Rust?** Not whole. For LibRaw, see the trial below:
 
@@ -202,7 +203,7 @@ demosaicing). Both are now Rust for the common cases, with LibRaw behind them. A
 | Full-size decode, Nikon lossy | 1159 ms | - | 394 ms |
 | Open for editing, phone DNG (10 / 12 MP) | 659 / 800 ms | - | 27 / 27 ms |
 | Full-size decode, phone DNG | 799 / 952 ms | - | 86 / 75 ms |
-| Open for editing, Canon CR3 (24 / 45 MP) | 199 / 314 ms | 163 / 277 ms | stays on LibRaw |
+| Open for editing, Canon CR3 (24 / 45 MP) | 199 / 314 ms | 163 / 277 ms | see "Canon CR3" below |
 | Full-size processing, X-Trans (16 / 40 MP) | 1746 / 4846 ms | 450 / 1072 ms | stays on LibRaw |
 
 **Processing: `demosaic_kernels.rs`, called from `src/raw_highlights.py`.**
@@ -228,8 +229,7 @@ demosaicing). Both are now Rust for the common cases, with LibRaw behind them. A
   lossless JPEG data, in Adjust, export and zooming. `RAWVIEWER_SENSOR_DECODE=0` turns it off.
 - **Same samples** as LibRaw on 695 photos (122 ARW, 33 NEF, 540 DNG), and the same levels, pattern, matrix and white
   balance. The DNGs all come from one phone; ten made-up ones with other levels, crops and balances agree too.
-- **Left to LibRaw because it would gain little:** it already reads Canon CR3 on 4 cores (one per colour plane, which cannot
-  be split), Nikon HE on 7 and compressed Fujifilm on 5.5. Measured 2026-12-25 as processor time over elapsed time.
+- **Left to LibRaw because it would gain little:** it already reads Nikon HE on 7 cores and compressed Fujifilm on 5.5. Measured 2026-12-25 as processor time over elapsed time.
 - **Left to LibRaw for want of samples:** Sony's newer lossless ARW, 12-bit lossy NEF, CR2, ORF, RW2 and the rest. They work
   as before.
 - **Nikon on every core:** the data is one long run of codes that has to be read from the start. Each core starts at a
@@ -244,3 +244,63 @@ demosaicing). Both are now Rust for the common cases, with LibRaw behind them. A
 - Reading alone: Nikon 257-488 to 23-43 ms (FlashRaw 0.7.0: 30-56), Sony compressed 89 to 15 (9), uncompressed 29 to 12 (5).
 - Nikon lossy 527 to 46, phone DNG 133-165 to 10-14, Nikon uncompressed 30 to 16.
 - Tests: `t_sensor_decode.py`, `t_rust_demosaic.py`, `t_xtrans.py`. Not tested on Windows.
+
+### Windows: reusing memory (2026-12-26)
+
+The same preview took about three times as long on an i5-13600KF as on an M1. The processor was not the reason: Windows takes
+every large buffer back when it is freed and hands out the next one as untouched pages. One finished redraw at 2560 px
+went through 1.9 GB of them, 456,000 page faults.
+
+- **`buffer_pool.rs`, `src/buffer_pool.py`** (Windows only): freed picture buffers wait for the next request of about
+  their size. NumPy uses the list through its own hook for allocators (NEP 49), only inside `pooled_arrays()`, and
+  OpenCV's results are NumPy arrays. Rust's large `Vec`s use it as well. At most 1/24 of the memory waits (256 MB to
+  1 GB), a quarter of that under memory pressure, nothing when it is critical. It is returned when Adjust closes or
+  after 20 s without use. `RAWVIEWER_BUFFER_POOL=0` turns it off, `RAWVIEWER_BUFFER_POOL_MB` sets the limit.
+- **`workers.rs`**: on Windows the helper threads wait for the next call instead of being started for each one.
+- **`tone_kernels.rs`** and fewer passes, on every system: contrast, black and white point in one step; the tone gain
+  on the picture itself; no clipping of what cannot be negative; exposure on all cores.
+
+i5-13600KF, dual-channel DDR4-3200, one Canon CR3, many sliders, medians, alternating old and new:
+
+| Job | Before | After |
+|---|---:|---:|
+| Dragging, 1280 px | 66 ms | 28 ms |
+| After release, 2560 px | 281 ms | 133 ms |
+| Finished, 2560 px | 357 ms | 179 ms |
+| Open for editing, Canon CR3 / Nikon NEF / Sony ARW / Fujifilm RAF | 306 / 314 / 226 / 427 ms | 276 / 313 / 203 / 434 ms |
+| Export after decoding, CR3 / RAF | 3.78 / 3.46 s | 3.19 / 2.87 s |
+
+Finished pictures are the same bytes: 78 pictures from a CR3, an NEF and an RAF (five looks; dragging, after release,
+finished, 8 and 16-bit export). For the CR3 also with the library off and with the older library. Peak memory of the
+process is about 0.8 GB higher while previews are drawn. Test: `t_perf_buffer_pool.py`.
+
+What is left is memory traffic: this PC can move about 50 GB/s, an M1 about 68, and a redraw is some 25 passes over the
+picture. More Rust pays only where it merges passes, as in the next section.
+
+### Canon CR3 and merged passes (2026-12-26)
+
+- **`canon_crx.rs`** reads lossless CR3 files, connected in `src/sensor_decode.py`. One core per colour plane and tile, as
+  LibRaw does; a plane cannot be split. The gain is in the loop itself: reading alone 125 to about 70 ms at 45 MP. A plane has to
+  end exactly where its header says, or LibRaw does the photo. A flipped bit that still ends there cannot be noticed.
+- LibRaw measures the black level of most Canon bodies from covered columns after decoding. `_covered_black` does the same
+  with LibRaw's own columns, read from its memory. **Left to LibRaw:** C-RAW, and bodies whose level it reports as zero.
+- Same samples as LibRaw in all 54 lossless sample files; levels, balance and matrix equal in the 48 that are used.
+- **`rv_detail_step_f32`**: Sharpness, Texture and Clarity in a row leave each other's luminance and work in place,
+  35 to 21 ms at 2560 px. **`rv_turn_picture`, `rv_scale_u16_f32`**: turning and scaling the edit base on every core.
+- **Threads:** Windows now uses up to 16 instead of 8, 7 to 15% faster previews. AVX2 for the whole library gained 0 to 3%,
+  within the noise, and would need a second build or drop old processors: not used.
+- **Not kept: 8 export bands instead of 4.** 16 to 18% faster, but a few rows at the seams change by up to 0.0006 of full
+  scale (6 bands: 0.012).
+
+i5-13600KF, medians, alternating the replaced steps and the new ones:
+
+| Job | Before | After |
+|---|---:|---:|
+| Open for editing, CR3 (24 / 45 MP) | 112 / 224 ms | 55 / 131 ms |
+| Open for editing, NEF (24 / 45 MP) | 70 / 93 ms | 45 / 60 ms |
+| Open for editing, Sony ARW | 143 ms | 83 ms |
+| Full-size edit base, CR3 (24 / 45 MP) | 257 / 769 ms | 141 / 413 ms |
+| Dragging / after release / finished | 27 / 136 / 174 ms | 22 / 112 / 158 ms |
+
+Export after decoding is unchanged. Finished pictures are the same bytes: 12 each from 4 CR3, 3 NEF, 2 ARW and one RAF (the RAF
+from one decode, because of LibRaw's variation). Tests: `t_sensor_decode.py`, `t_rust_merged_steps.py`. Not tested on macOS or Linux.

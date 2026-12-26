@@ -675,7 +675,8 @@ class WheelNavGate:
 class GpuImageView(QGraphicsView):
     """Hardware-accelerated single image viewport.
 
-    Coordinate model: scene units == image pixels. ``transform().m11()`` is therefore
+    Coordinate model: scene units == image pixels, whichever way the canvas is
+    turned (``view_rotation``). ``current_scale()`` is therefore
     "view pixels per image pixel"; a scale of 1.0 means 100% (actual pixels).
     """
 
@@ -777,6 +778,7 @@ class GpuImageView(QGraphicsView):
         self._color_pick_mode = False
         self._compare_active = False
         self._compare_dragging_divider = False
+        self._view_rotation = 0
 
         super().__init__(parent)
         self._scene = QGraphicsScene(self)
@@ -1289,7 +1291,7 @@ class GpuImageView(QGraphicsView):
             else:
                 q = self.mapToScene(view_pos)
                 ang = math.atan2(q.y() - c[1], q.x() - c[0])
-        deg = math.degrees(ang) % 180.0
+        deg = (math.degrees(ang) + self._view_rotation) % 180.0
         if deg < 22.5 or deg >= 157.5:
             return Qt.CursorShape.SizeHorCursor
         if deg < 67.5:
@@ -1716,7 +1718,68 @@ class GpuImageView(QGraphicsView):
             self._fit_mode = False
 
     def current_scale(self) -> float:
-        return float(self.transform().m11())
+        t = self.transform()
+        return math.hypot(t.m11(), t.m12())
+
+    def _set_zoom(self, scale: float) -> None:
+        self.resetTransform()
+        if self._view_rotation:
+            self.rotate(self._view_rotation)
+        self.scale(scale, scale)
+
+    def view_rotation(self) -> int:
+        """Clockwise quarter turns of the canvas, in degrees (0, 90, 180, 270).
+
+        Adjust turns the canvas instead of the photo, so that crop, masks,
+        guides and handles, which work in the photo's own pixels, turn with it.
+        """
+        return self._view_rotation
+
+    def set_view_rotation(self, degrees: int) -> None:
+        """Turn the canvas, keeping zoom and the point in the middle."""
+        degrees = int(degrees) % 360
+        if degrees == self._view_rotation:
+            return
+        middle = self.mapToScene(self.viewport().rect().center())
+        scale = self.current_scale()
+        fitted = self._fit_mode or self.is_at_fit_scale()
+        self._view_rotation = degrees
+        if not self._has_pixmap:
+            return
+        if fitted:
+            self.fit_to_window()
+        else:
+            self._set_zoom(scale)
+            self.centerOn(middle)
+        self.viewport().update()
+
+    def _turn_canvas(self, degrees: int) -> None:
+        """Before a picture turned by the difference replaces the one on show.
+
+        Moves the framing along: what is on screen stays where it is.
+        """
+        old, new = self._view_rotation, int(degrees) % 360
+        w, h = self._img_w, self._img_h
+        if not self._has_pixmap or w <= 0 or h <= 0:
+            self._view_rotation = new
+            return
+        middle = self.mapToScene(self.viewport().rect().center())
+        scale = self.current_scale()
+        x, y = middle.x(), middle.y()
+        quarter = (old - new) % 360
+        if quarter == 90:
+            x, y = h - y, x
+        elif quarter == 180:
+            x, y = w - x, h - y
+        elif quarter == 270:
+            x, y = y, w - x
+        if quarter in (90, 270):
+            w, h = h, w
+        self._view_rotation = new
+        self._img_w, self._img_h = w, h
+        self._scene.setSceneRect(QRectF(0, 0, w, h))
+        self._set_zoom(scale)
+        self.centerOn(QPointF(x, y))
 
     def fit_scale(self) -> float:
         """View pixels per image pixel when the image is scaled to fit the viewport."""
@@ -1724,6 +1787,8 @@ class GpuImageView(QGraphicsView):
             return self.MIN_SCALE
         vw = max(1, self.viewport().width())
         vh = max(1, self.viewport().height())
+        if self._view_rotation in (90, 270):
+            vw, vh = vh, vw
         return min(vw / self._img_w, vh / self._img_h)
 
     def image_size(self):
@@ -1942,8 +2007,15 @@ class GpuImageView(QGraphicsView):
         """Clear the displayed pixmap image but keep placeholder text hidden (e.g. during reload)."""
         self._item.setPixmap(QPixmap())
 
-    def set_pixmap(self, pixmap: QPixmap, preserve_view=None, *, exact_framing: bool = False) -> None:
-        """Set the displayed image.
+    def set_pixmap(
+        self,
+        pixmap: QPixmap,
+        preserve_view=None,
+        *,
+        exact_framing: bool = False,
+        rotation: int = 0,
+    ) -> None:
+        """Set the displayed image, on a canvas turned by ``rotation`` (view_rotation).
 
         ``preserve_view`` keeps the on-screen framing across a resolution upgrade
         (e.g. thumbnail -> full) while zoomed. Defaults to True when zoomed.
@@ -1976,6 +2048,8 @@ class GpuImageView(QGraphicsView):
         self._rgb_item.clear_rgb()
         self._item.show()
 
+        if self._view_rotation != int(rotation) % 360:
+            self._turn_canvas(rotation)
         new_w, new_h = pixmap.width(), pixmap.height()
         old_w, old_h = self._img_w, self._img_h
         had_pixmap = self._has_pixmap
@@ -2065,14 +2139,15 @@ class GpuImageView(QGraphicsView):
             s_new = max(self.MIN_SCALE, s_old * old_w / new_w)
             if is_upgrade and not exact_framing:
                 s_new = min(self.MAX_SCALE, s_new)
-        self.resetTransform()
-        self.scale(s_new, s_new)
+        self._set_zoom(s_new)
         self.centerOn(QPointF(fx * new_w, fy * new_h))
         self._log_framing("preserve/pixmap")
         self._sync_fit_mode_flag()
         self.zoomChanged.emit(self.current_scale())
 
-    def set_rgb_numpy(self, rgb, preserve_view=None, *, exact_framing: bool = False) -> bool:
+    def set_rgb_numpy(
+        self, rgb, preserve_view=None, *, exact_framing: bool = False, rotation: int = 0
+    ) -> bool:
         """Display HxWx3 uint8 or encoded uint16 RGB via ``drawImage``.
 
         uint16 frames stay in ``Format_RGBX64`` so the preview is not crushed
@@ -2094,6 +2169,8 @@ class GpuImageView(QGraphicsView):
             if new_w <= 0 or new_h <= 0:
                 return False
 
+            if self._view_rotation != int(rotation) % 360:
+                self._turn_canvas(rotation)
             old_w, old_h = self._img_w, self._img_h
             had_pixmap = self._has_pixmap
             if preserve_view is None:
@@ -2156,8 +2233,7 @@ class GpuImageView(QGraphicsView):
                 s_new = max(self.MIN_SCALE, s_old * old_w / new_w)
                 if is_upgrade and not exact_framing:
                     s_new = min(self.MAX_SCALE, s_new)
-            self.resetTransform()
-            self.scale(s_new, s_new)
+            self._set_zoom(s_new)
             self.centerOn(QPointF(fx * new_w, fy * new_h))
             self._log_framing("preserve/rgb_numpy")
             self._sync_fit_mode_flag()
@@ -2166,7 +2242,9 @@ class GpuImageView(QGraphicsView):
         except Exception:
             return False
 
-    def set_device_rgb(self, device_rgb, preserve_view=None, *, exact_framing: bool = False) -> bool:
+    def set_device_rgb(
+        self, device_rgb, preserve_view=None, *, exact_framing: bool = False, rotation: int = 0
+    ) -> bool:
         """Display a CUDA ``DeviceRgb`` via CUDA↔GL (no host download for paint).
 
         Falls back to ``set_rgb_numpy`` if interop is unavailable. Framing
@@ -2185,8 +2263,11 @@ class GpuImageView(QGraphicsView):
                     device_rgb.to_numpy(),
                     preserve_view=preserve_view,
                     exact_framing=exact_framing,
+                    rotation=rotation,
                 )
 
+            if self._view_rotation != int(rotation) % 360:
+                self._turn_canvas(rotation)
             old_w, old_h = self._img_w, self._img_h
             had_pixmap = self._has_pixmap
             if preserve_view is None:
@@ -2249,8 +2330,7 @@ class GpuImageView(QGraphicsView):
                 s_new = max(self.MIN_SCALE, s_old * old_w / new_w)
                 if is_upgrade and not exact_framing:
                     s_new = min(self.MAX_SCALE, s_new)
-            self.resetTransform()
-            self.scale(s_new, s_new)
+            self._set_zoom(s_new)
             self.centerOn(QPointF(fx * new_w, fy * new_h))
             self._log_framing("preserve/device_rgb")
             self._sync_fit_mode_flag()
@@ -2445,7 +2525,7 @@ class GpuImageView(QGraphicsView):
         # Drop the zoom-time pan margin so Fit recenters on the image itself.
         if self._img_w > 0 and self._img_h > 0:
             self._scene.setSceneRect(QRectF(0, 0, self._img_w, self._img_h))
-        self.resetTransform()
+        self._set_zoom(1.0)
         target = self._rgb_item if getattr(self, "_use_rgb_gl", False) else self._item
         self.fitInView(target, Qt.AspectRatioMode.KeepAspectRatio)
         self._log_framing("fit")
@@ -2503,8 +2583,7 @@ class GpuImageView(QGraphicsView):
         self._zoom_intent_100 = True
         x = max(0.0, min(float(scene_x), max(0, self._img_w - 1)))
         y = max(0.0, min(float(scene_y), max(0, self._img_h - 1)))
-        self.resetTransform()
-        self.scale(1.0, 1.0)
+        self._set_zoom(1.0)
 
         # Force this view's own deferred geometry-update event (posted by
         # scale()/resetTransform(), otherwise processed on the next event-loop
@@ -2545,6 +2624,7 @@ class GpuImageView(QGraphicsView):
         if pixmap is None or pixmap.isNull():
             self.set_pixmap(QPixmap())
             return
+        self._view_rotation = 0
         new_w, new_h = pixmap.width(), pixmap.height()
         self._item.setPixmap(pixmap)
         self._item.setOffset(0, 0)
@@ -2567,8 +2647,7 @@ class GpuImageView(QGraphicsView):
         s = max(fit, s)
         x = max(0.0, min(float(scene_x), max(0, new_w - 1)))
         y = max(0.0, min(float(scene_y), max(0, new_h - 1)))
-        self.resetTransform()
-        self.scale(s, s)
+        self._set_zoom(s)
 
         # See zoom_to_actual_at: flush only this view's own posted geometry
         # update so centerOn() below uses fresh scrollbar ranges, without
@@ -2608,8 +2687,7 @@ class GpuImageView(QGraphicsView):
         if self._zoom_in_blocked() and scale > fit * self._FIT_SCALE_EPS:
             return
         scale = max(fit, min(self.MAX_SCALE, scale))
-        self.resetTransform()
-        self.scale(scale, scale)
+        self._set_zoom(scale)
         self._fit_mode = False
         self.fitModeChanged.emit(False)
         self.zoomChanged.emit(self.current_scale())
@@ -2645,6 +2723,8 @@ class GpuImageView(QGraphicsView):
         vp = self.viewport().rect()
         mx = float(vp.width()) / scale
         my = float(vp.height()) / scale
+        if self._view_rotation in (90, 270):
+            mx, my = my, mx
         self._scene.setSceneRect(
             QRectF(-mx, -my, float(self._img_w) + 2.0 * mx, float(self._img_h) + 2.0 * my)
         )
@@ -3257,12 +3337,11 @@ class GpuImageView(QGraphicsView):
         """Hit-test the divider with a generous on-screen tolerance (cosmetic pen width)."""
         if not self._compare_active:
             return False
-        scene_x = self._compare_divider_scene_x()
-        divider_view_x = self.mapFromScene(QPointF(scene_x, 0)).x()
-        return abs(view_pos.x() - divider_view_x) <= 16
+        away = self.mapToScene(view_pos).x() - self._compare_divider_scene_x()
+        return abs(away) * self.current_scale() <= 16
 
-    def _set_compare_split_from_view_x(self, view_x: int) -> None:
-        scene_pt = self.mapToScene(QPoint(view_x, 0))
+    def _set_compare_split_from_view_pos(self, view_pos: QPoint) -> None:
+        scene_pt = self.mapToScene(view_pos)
         frac = 0.0 if self._img_w <= 0 else scene_pt.x() / self._img_w
         self._compare_split_frac = max(0.0, min(1.0, frac))
         self._update_compare_overlay()
@@ -3358,7 +3437,7 @@ class GpuImageView(QGraphicsView):
             pos = event.position().toPoint()
             if self._compare_divider_hit(pos):
                 self._compare_dragging_divider = True
-                self._set_compare_split_from_view_x(pos.x())
+                self._set_compare_split_from_view_pos(pos)
                 event.accept()
                 return
         if event.button() == Qt.MouseButton.LeftButton and self._fit_mode and self.file_path:
@@ -3510,12 +3589,16 @@ class GpuImageView(QGraphicsView):
             pos = event.position().toPoint()
             if self._compare_dragging_divider:
                 if event.buttons() & Qt.MouseButton.LeftButton:
-                    self._set_compare_split_from_view_x(pos.x())
+                    self._set_compare_split_from_view_pos(pos)
                     event.accept()
                     return
                 self._compare_dragging_divider = False
             if self._compare_divider_hit(pos):
-                self.viewport().setCursor(Qt.CursorShape.SplitHCursor)
+                self.viewport().setCursor(
+                    Qt.CursorShape.SplitVCursor
+                    if self._view_rotation in (90, 270)
+                    else Qt.CursorShape.SplitHCursor
+                )
             elif not (event.buttons() & Qt.MouseButton.LeftButton):
                 self.viewport().unsetCursor()
 
@@ -3942,11 +4025,10 @@ class GpuImageView(QGraphicsView):
         if not self._has_pixmap:
             return
         fit = self.fit_scale()
-        self.resetTransform()
         if scale > fit * self._FIT_SCALE_EPS:
             self._fit_mode = False
             self._zoom_intent_100 = scale >= 1.0 - 1e-4
-            self.scale(scale, scale)
+            self._set_zoom(scale)
             self.horizontalScrollBar().setValue(int(h_scroll))
             self.verticalScrollBar().setValue(int(v_scroll))
             self.fitModeChanged.emit(False)

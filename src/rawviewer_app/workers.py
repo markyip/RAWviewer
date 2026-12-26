@@ -385,7 +385,16 @@ class ImageLoadTask(QRunnable):
             
             # Read the already-scaled image (very cheap, no full decode)
             read_start = time.time()
-            scaled_image = reader.read()
+            from common_image_loader import deep_tiff_rgb, holds_light
+
+            light = None
+            if holds_light(reader.imageFormat()):
+                light = deep_tiff_rgb(self.file_path, max_edge=max(scaled_width, scaled_height))
+            if light is not None:
+                h, w = light.shape[:2]
+                scaled_image = QImage(light.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
+            else:
+                scaled_image = reader.read()
             read_time = time.time() - read_start
             
             if scaled_image.isNull():
@@ -421,7 +430,10 @@ class ImageLoadTask(QRunnable):
 
             if self.is_cancelled():
                 return
-                
+
+            from color_profiles import file_profile, image_to_srgb
+
+            scaled_image = image_to_srgb(scaled_image, file_profile(self.file_path))
             # Emit QImage to UI thread (will convert to QPixmap there)
             total_time = time.time() - task_start
             if is_raw:

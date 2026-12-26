@@ -50,16 +50,19 @@ def _nav_probe():
 
 
 def test_navigation(app):
-    os.environ["RAWVIEWER_NAV_COALESCE_MS"] = "40"
+    # A wait of 10 s would show, however busy the machine is; no events are
+    # processed here, so a step left to the timer would not arrive at all.
+    os.environ["RAWVIEWER_NAV_COALESCE_MS"] = "10000"
     probe = _nav_probe()
     t0 = time.perf_counter()
     probe._schedule_coalesced_navigation(1)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     check(
         "an isolated navigation step is dispatched immediately",
-        probe.steps == [("next", 1)] and elapsed_ms < 25.0,
+        probe.steps == [("next", 1)] and elapsed_ms < 5000.0,
         f"{elapsed_ms:.1f}ms steps={probe.steps}",
     )
+    os.environ["RAWVIEWER_NAV_COALESCE_MS"] = "40"
 
     probe.steps.clear()
     probe._schedule_coalesced_navigation(1)

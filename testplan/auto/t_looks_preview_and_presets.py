@@ -104,18 +104,24 @@ def main() -> int:
             app.processEvents()
             time.sleep(0.002)
 
+    def until_previewed(n, limit=5.0):
+        """Until ``n`` previews were asked for: later than usual on a busy machine."""
+        t = time.time()
+        while len(hovers) < n and time.time() - t < limit:
+            spin(10)
+
     row("My look.xmp")[1].hover_changed.emit(True)
     row("My look.xmp")[1].hover_changed.emit(False)
     spin(220)
     check("passing over a look renders nothing", not hovers)
     row("My look.xmp")[1].hover_changed.emit(True)
-    spin(220)
+    until_previewed(1)
     check("resting on it previews it", len(hovers) == 1 and hovers[0]["Exposure2012"] == 0.7)
     check("the sliders do not move", panel.get_adjustments()["Exposure2012"] == 0.0)
     row("My look.xmp")[1].hover_changed.emit(False)
     check("leaving ends it", hovers[-1] is None and not saved)
     row("My look.xmp")[1].hover_changed.emit(True)
-    spin(220)
+    until_previewed(len(hovers) + 1)
     panel._on_looks_item_clicked(row("My look.xmp")[0])
     check("a click applies and saves", saved and abs(saved[-1]["Exposure2012"] - 0.7) < 1e-6, [s["Exposure2012"] for s in saved])
     check("a preset of one group keeps the masks", not wiped)

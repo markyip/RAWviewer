@@ -187,6 +187,23 @@ run "Gallery zoom steps" testplan/auto/t_gallery_zoom_steps.py testplan/auto/t_g
 run "Rust depth, gain, masks, denoise and DNG parity" testplan/auto/t_rust_edit_pixels.py
 run "Rust kernel setup race" testplan/auto/t_rust_kernel_setup_race.py
 run "Rust mask, gradient, tone, heat map and clip parity" testplan/auto/t_rust_mask_kernels.py
+run "accessible names" testplan/auto/t_accessible_names.py
+run "batch rename" testplan/auto/t_batch_rename.py
+run "card import dialog" testplan/auto/t_card_import_dialog.py
+run "card ingest copies" testplan/auto/t_card_ingest_copies.py
+run "color edge cases" testplan/auto/t_color_edge_cases.py
+run "color profiles" testplan/auto/t_color_profiles.py
+run "connected features" testplan/auto/t_connected_features.py
+run "discard undo" testplan/auto/t_discard_undo.py
+run "export size" testplan/auto/t_export_size.py
+run "hdr photos" testplan/auto/t_hdr_photos.py
+run "perf buffer pool" testplan/auto/t_perf_buffer_pool.py
+run "photo health" testplan/auto/t_photo_health.py
+run "photo info" testplan/auto/t_photo_info.py
+run "rust merged steps" testplan/auto/t_rust_merged_steps.py
+run "subfolders" testplan/auto/t_subfolders.py
+run "view rotation" testplan/auto/t_view_rotation.py
+run "webp and error notice" testplan/auto/t_webp_and_error_notice.py
 run "Rust color grading, point color, grain and texture parity" testplan/auto/t_rust_effect_kernels.py testplan/auto/t_rust_image_kernels.py
 run "rust filter kernels" testplan/auto/t_rust_filter_kernels.py
 run "rust highlight rebuild" testplan/auto/t_rust_highlight_rebuild.py testplan/auto/t_rust_demosaic.py

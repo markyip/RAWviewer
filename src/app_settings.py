@@ -196,8 +196,6 @@ def load_app_settings(settings) -> Dict[str, Any]:
     out["adjust_layout"] = normalize_adjust_layout(_get(ADJUST_LAYOUT_SETTINGS_KEY, ""))
     out["adjust_tool_order"] = normalize_adjust_tool_order(_get(ADJUST_TOOL_ORDER_SETTINGS_KEY, ""))
     grid = str(_get("composition_grid_mode", "off") or "off").strip().lower()
-    if grid == "golden_spiral":
-        grid = "golden"
     valid_grids = {k for k, _ in COMPOSITION_GRIDS}
     out["composition_grid_mode"] = grid if grid in valid_grids else "off"
     out["auto_check_updates"] = _to_bool(_get("prefs/auto_check_updates", True), True)
@@ -718,19 +716,16 @@ def inspect_ai_models() -> List[AIModelInfo]:
     mask_labels = {
         "subject": "Smart Object (BiRefNet)",
         "sky": "Sky Segmentation (U²-Net)",
-        "depth": "Depth Map (DA3-SMALL)",
-        "depth_v2": "Depth Map Fallback (DA2-Small)",
-        "sam_encoder": "AI Selection Encoder (SAM 2.1)",
-        "sam_decoder": "AI Selection Decoder (SAM 2.1)",
-        "mobilesam_encoder": "AI Selection Fallback Encoder",
-        "mobilesam_decoder": "AI Selection Fallback Decoder",
+        "depth": "Depth Map (DA2-Small)",
+        "sam_encoder": "AI Selection Encoder (MobileSAM)",
+        "sam_decoder": "AI Selection Decoder (MobileSAM)",
     }
     try:
         import raw_ai_masks as ram
 
-        for key, spec in ram._MODELS.items():
+        for key in ram._MODELS:
             p = ram.model_path(key)
-            fn = spec.get("filename", os.path.basename(p))
+            fn = os.path.basename(p)
             label = mask_labels.get(key, key)
             if key == "subject" and apple_vision_on and not os.path.isfile(p):
                 rows.append(

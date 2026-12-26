@@ -234,6 +234,8 @@ def test_batched_disk_cache_commits() -> None:
         cache.flush()
         cache2 = PersistentThumbnailCache(cache_dir=os.path.join(tmp, "cache"))
         assert cache2.get(src_file) == b"\xff\xd8\xff\xd9"
+        cache.close()
+        cache2.close()
 
 
 def test_noise_stack_disk_spooling() -> None:

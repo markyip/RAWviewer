@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import posixpath
 import sys
 import tempfile
 
@@ -149,7 +150,11 @@ def test_service_jpeg_policy_and_airdrop_jxa_script() -> None:
     for title in ("Mail", "Add to Photos", "AirDrop"):
         assert service_prefers_jpeg(title) is False, f"Expected original allowed for {title}"
 
-    script = build_airdrop_jxa_script(["/tmp/a photo's \"name\".jpg"], timeout_sec=60.0)
+    native_abspath, os.path.abspath = os.path.abspath, posixpath.abspath  # Mac paths, on any system
+    try:
+        script = build_airdrop_jxa_script(["/tmp/a photo's \"name\".jpg"], timeout_sec=60.0)
+    finally:
+        os.path.abspath = native_abspath
     assert "NSApplicationActivationPolicyAccessory" in script
     assert "RAWViewerAirDropDelegate" in script
     assert "sharingService:didShareItems:" in script

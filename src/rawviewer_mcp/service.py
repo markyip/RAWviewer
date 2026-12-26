@@ -539,9 +539,19 @@ class RawviewerMcpService:
         dest: str,
         *,
         strip_gps: bool = True,
+        long_edge: Any = None,
+        quality: Any = None,
     ) -> dict[str, Any]:
         from raw_edit_pipeline import export_adjusted_image
+        from share_payload import saved_view_rotation
 
+        try:
+            edge = 0 if long_edge in (None, "") else int(long_edge)
+            q = 92 if quality in (None, "") else int(quality)
+        except (TypeError, ValueError, OverflowError):
+            raise McpToolError("long_edge and quality must be whole numbers") from None
+        if (edge and edge < 16) or not 1 <= q <= 100:
+            raise McpToolError("long_edge must be at least 16 and quality from 1 to 100")
         photo = self._photo(path)
         dest_path = ensure_parent_under_root(self.root, dest)
         _assert_safe_image_dest(dest_path, source_photo=photo)
@@ -564,6 +574,9 @@ class RawviewerMcpService:
             "watermark_text": "",
             "source_path": photo,
             "copy_metadata": True,
+            "rotate_degrees": saved_view_rotation(photo),
+            "quality": q,
+            "resize": ("long", edge) if edge else None,
         }
         export_adjusted_image("jpeg", **extra)
         return {

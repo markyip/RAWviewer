@@ -13,6 +13,7 @@ from raw_color_grade import (
     slot_swatch_rgb,
 )
 import theme
+from i18n import translate_text
 from rawviewer_ui.adjust_rail import SliderRow
 
 _ROWS = (
@@ -69,6 +70,7 @@ class PointColorWidget(QWidget):
             b.setFixedSize(22, 22)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setAccessibleName(f"{translate_text('Color')} {i + 1}")
             b.clicked.connect(lambda _c=False, n=i: self.select(n))
             row.addWidget(b)
             self.swatches.append(b)

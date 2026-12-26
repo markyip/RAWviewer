@@ -239,3 +239,71 @@ pub unsafe extern "C" fn rv_texture_f32(
     });
     0
 }
+
+/// `*mut f32` for bands that never overlap.
+#[derive(Clone, Copy)]
+struct Shared(*mut f32);
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+impl Shared {
+    fn at(self, i: usize) -> *mut f32 {
+        self.0.wrapping_add(i)
+    }
+}
+
+/// One detail step, and the luminance the next one starts from, in one pass.
+/// `kind` 0 is `rv_unsharp_luma_f32`, 1 is `rv_texture_f32`; `y` then becomes
+/// what `rv_rgb_luma_f32` gives for the result, which lies in `dst`.
+///
+/// # Safety
+/// `src` and `dst` have `n * 3` f32 and are the same buffer or do not overlap;
+/// `y` (written) and `base` have `n`. Nothing else uses `dst` or `y`.
+#[no_mangle]
+pub unsafe extern "C" fn rv_detail_step_f32(
+    src: *const f32,
+    dst: *mut f32,
+    y: *mut f32,
+    base: *const f32,
+    n: usize,
+    kind: u32,
+    amount: f32,
+    boost: f32,
+    threads: u32,
+) -> i32 {
+    if rgb_len(n).is_none() || src.is_null() || dst.is_null() || y.is_null() || base.is_null() || kind > 1 {
+        return -1;
+    }
+    let (from, to) = (Shared(src as *mut f32), Shared(dst));
+    let base = slice::from_raw_parts(base, n);
+    rows(slice::from_raw_parts_mut(y, n), 1, threads, |first, ys| {
+        let base = &base[first..first + ys.len()];
+        let run = |i: usize, y: &mut f32, f: f32, limit: bool| unsafe {
+            let (from, to) = (from.at((first + i) * 3), to.at((first + i) * 3));
+            let mut p = [*from, *from.add(1), *from.add(2)];
+            for v in &mut p {
+                *v = if limit { (v.clamp(0.0, 1.0) * f).clamp(0.0, 1.0) } else { *v * f };
+            }
+            *to = p[0];
+            *to.add(1) = p[1];
+            *to.add(2) = p[2];
+            let p = p.map(|v| v.clamp(0.0, 1.0));
+            *y = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        };
+        if kind == 0 {
+            for (i, (y, &b)) in ys.iter_mut().zip(base).enumerate() {
+                let sharp = (*y + (*y - b) * amount).clamp(0.0, 1.0);
+                let f = sharp / y.max(1e-4);
+                run(i, y, f, true);
+            }
+        } else {
+            for (i, (y, &b)) in ys.iter_mut().zip(base).enumerate() {
+                let mut d = (*y / b.max(1e-4) - 1.0).clamp(-0.9, 4.0);
+                d /= 1.0 + d.abs() * 5.0;
+                d *= *y / (*y + 0.004);
+                let f = (1.0 + d * amount * boost).clamp(0.2, 3.0);
+                run(i, y, f, false);
+            }
+        }
+    });
+    0
+}

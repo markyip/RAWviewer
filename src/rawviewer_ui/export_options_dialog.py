@@ -2,34 +2,43 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from export_options import (
     DEFAULT_FILENAME_TEMPLATE,
+    DEFAULT_QUALITY,
     DEFAULT_SIGNATURE_FONT,
     DEFAULT_WATERMARK_CORNER,
+    MAX_EXPORT_EDGE,
     MAX_SIGNATURE_NAME,
     MAX_WATERMARK_REMARK,
+    export_size,
     format_export_filename,
     list_signature_fonts,
     list_watermark_corners,
     normalize_signature_font_id,
     normalize_watermark_corner,
     queue_ai_export_availability,
+    resize_from_prefs,
     template_context_for_path,
 )
 import theme
@@ -69,8 +78,12 @@ class ExportOptionsForm(QWidget):
         show_format: bool = False,
         show_directory: bool = False,
         show_ai_upscale_strength: bool | None = None,
+        export_format: str = "",
+        photo_size: tuple | None = None,
     ):
         super().__init__(parent)
+        self._format = export_format or "jpeg"
+        self._photo_size = photo_size
         self._show_format = show_format
         self._show_directory = show_directory
         layout = QFormLayout(self)
@@ -150,6 +163,8 @@ class ExportOptionsForm(QWidget):
             self.ai_denoise = None
             self.ai_upscale = None
 
+        self._add_size_rows(layout)
+
         # User-facing AI Upscale strength slider (0% = plain Lanczos, 100% = full Real-ESRGAN).
         # Applies to both single-image Export and Export Queue whenever AI Upscale 2x is used.
         from PyQt6.QtWidgets import QSlider
@@ -211,7 +226,170 @@ class ExportOptionsForm(QWidget):
             self.dir_edit = None
 
         self._sample_path = "DSC_0001.CR3"
+        if self.format_combo is not None:
+            self.format_combo.currentIndexChanged.connect(self._refresh_size_rows)
         self._refresh_preview()
+        self._refresh_size_rows()
+
+    def _add_size_rows(self, layout: QFormLayout) -> None:
+        """Size, sharpening, quality, file size and pixel density."""
+
+        def combo(name: str, items) -> QComboBox:
+            box = QComboBox()
+            for key, label in items:
+                box.addItem(_msg(label), key)
+            box.setAccessibleName(_msg(name))
+            return box
+
+        def spin(name: str, low, high, value, suffix: str = "", decimals: int = 0):
+            box = QDoubleSpinBox() if decimals else QSpinBox()
+            if decimals:
+                box.setDecimals(decimals)
+            box.setRange(low, high)
+            box.setValue(value)
+            box.setSuffix(suffix)
+            box.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+            box.setAccessibleName(_msg(name))
+            return box
+
+        def side_by_side(*widgets) -> QWidget:
+            wrap = QWidget()
+            row = QHBoxLayout(wrap)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            for w in widgets:
+                row.addWidget(w)
+            row.addStretch(1)
+            return wrap
+
+        self.resize_mode = combo("Size", (
+            ("", "Original size"), ("long", "Long edge"), ("short", "Short edge"),
+            ("box", "Width and height"), ("percent", "Percent"), ("megapixels", "Megapixels"),
+        ))
+        self.resize_mode.setToolTip(_msg("Photos are only made smaller, never larger."))
+        self.resize_edge = spin("Size in pixels", 16, MAX_EXPORT_EDGE, 2048, " px")
+        self.resize_width = spin("Largest width", 16, MAX_EXPORT_EDGE, 1920, " px")
+        self.resize_height = spin("Largest height", 16, MAX_EXPORT_EDGE, 1080, " px")
+        self.resize_percent = spin("Percent", 1, 100, 50, " %")
+        self.resize_megapixels = spin("Megapixels", 0.1, 500.0, 12.0, " MP", decimals=1)
+        self._times = QLabel("×")
+        self._size_row = side_by_side(
+            self.resize_mode, self.resize_edge, self.resize_width, self._times,
+            self.resize_height, self.resize_percent, self.resize_megapixels,
+        )
+        self.size_label = QLabel("")
+        self.size_label.setStyleSheet(f"color: {theme.INK_MUTED}; font-size: 12px;")
+
+        self.output_sharpen = combo("Sharpening", (
+            ("auto", "Automatic"), ("off", "Off"), ("standard", "Standard"), ("strong", "Strong"),
+        ))
+        self.output_sharpen.setToolTip(_msg("Automatic sharpens a little when the photo is made smaller."))
+
+        self._quality = dict(DEFAULT_QUALITY)
+        self.quality = spin("Quality", 1, 100, self._quality["jpeg"])
+        self.quality.setToolTip(_msg("Higher looks better and makes a larger file."))
+        self.limit_file_size = QCheckBox(_msg("Keep the file under"))
+        self.limit_file_size.setToolTip(_msg("Lowers the quality as far as needed."))
+        self.file_limit = spin("Largest file size", 0.1, 9999.0, 5.0, decimals=1)
+        self.file_limit_unit = combo("Unit", (("mb", "MB"), ("kb", "KB")))
+        self.ppi = spin("Pixels per inch", 0, 9999, 0)
+        self.ppi.setSpecialValueText(_msg("Not changed"))
+        self.ppi.setToolTip(_msg("Print size written into the file. The pixels stay the same."))
+
+        layout.addRow("Size", self._size_row)
+        layout.addRow("", self.size_label)
+        layout.addRow("Sharpening", side_by_side(self.output_sharpen))
+        layout.addRow("Quality", side_by_side(self.quality))
+        layout.addRow(self.limit_file_size, side_by_side(self.file_limit, self.file_limit_unit))
+        layout.addRow("Pixels per inch", side_by_side(self.ppi))
+
+        self.setStyleSheet(f"""
+            QSpinBox, QDoubleSpinBox {{
+                background-color: {theme.RAISED}; color: {theme.INK}; font-size: 13px;
+                border: 1px solid {theme.LINE}; border-radius: 6px;
+                padding: 4px 8px; min-width: 64px; min-height: 22px;
+            }}
+            QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {theme.EMBER}; }}
+            QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled, QLabel:disabled,
+            QLineEdit:disabled {{ color: {theme.INK_FAINT}; }}
+        """)
+        self.resize_mode.currentIndexChanged.connect(self._refresh_size_rows)
+        for box in (self.resize_edge, self.resize_width, self.resize_height,
+                    self.resize_percent, self.resize_megapixels):
+            box.valueChanged.connect(self._refresh_size_rows)
+        self.quality.valueChanged.connect(self._remember_quality)
+        self.limit_file_size.toggled.connect(self._refresh_size_rows)
+        for box in self._size_row.findChildren(QWidget) + [
+            self.output_sharpen, self.quality, self.file_limit, self.file_limit_unit, self.ppi
+        ]:
+            if isinstance(box, (QComboBox, QSpinBox, QDoubleSpinBox)):
+                box.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                box.installEventFilter(self)
+
+    def full_width(self) -> int:
+        """Width with the widest kind of size chosen."""
+        shown = [self.resize_mode, self.resize_width, self._times, self.resize_height]
+        for w in shown:
+            w.ensurePolished()
+        row = sum(w.sizeHint().width() for w in shown) + 8 * len(shown)
+        now = max(self._size_row.sizeHint().width(), 0)
+        return self.sizeHint().width() + max(0, row - now)
+
+    def eventFilter(self, obj, event) -> bool:
+        # Scrolling the dialog must not change the value under the pointer.
+        if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _export_format(self) -> str:
+        if self.format_combo is not None:
+            return str(self.format_combo.currentData() or "jpeg")
+        return self._format
+
+    def _remember_quality(self, value: int) -> None:
+        fmt = self._export_format()
+        if fmt in self._quality:
+            self._quality[fmt] = int(value)
+
+    def _size_values(self) -> dict:
+        return {
+            "resize_mode": str(self.resize_mode.currentData() or ""),
+            "resize_edge": self.resize_edge.value(),
+            "resize_width": self.resize_width.value(),
+            "resize_height": self.resize_height.value(),
+            "resize_percent": self.resize_percent.value(),
+            "resize_megapixels": round(self.resize_megapixels.value(), 1),
+        }
+
+    def _refresh_size_rows(self, *_args) -> None:
+        """Show what the chosen kind of size needs; switch off what the format lacks."""
+        mode = str(self.resize_mode.currentData() or "")
+        self.resize_edge.setVisible(mode in ("long", "short"))
+        for w in (self.resize_width, self._times, self.resize_height):
+            w.setVisible(mode == "box")
+        self.resize_percent.setVisible(mode == "percent")
+        self.resize_megapixels.setVisible(mode == "megapixels")
+
+        fmt = self._export_format()
+        baked = not fmt.startswith("dng")  # a linear DNG keeps its pixels
+        lossy = fmt in self._quality
+        for w in (self._size_row, self.output_sharpen, self.ppi, self.signature_name,
+                  self.signature_font, self.watermark_text, self.watermark_corner):
+            w.setEnabled(baked)
+        for w in (self.quality, self.limit_file_size):
+            w.setEnabled(lossy)
+        for w in (self.file_limit, self.file_limit_unit):
+            w.setEnabled(lossy and self.limit_file_size.isChecked())
+        if lossy and self.quality.value() != self._quality[fmt]:
+            self.quality.setValue(self._quality[fmt])
+
+        text = ""
+        if self._photo_size and baked:
+            w, h = export_size(*self._photo_size, resize_from_prefs(self._size_values()))
+            text = _msg(f"Result: {w} × {h} px")
+        self.size_label.setText(text)
+        self.size_label.setVisible(bool(text))
 
     def _browse_dir(self) -> None:
         if self.dir_edit is None:
@@ -270,6 +448,18 @@ class ExportOptionsForm(QWidget):
             self.ai_upscale_strength_label.setText(f"{pct}%")
         if self.dir_edit is not None:
             self.dir_edit.setText(str(prefs.get("last_directory") or ""))
+        self._quality = {
+            fmt: int(prefs.get(f"{fmt}_quality") or q) for fmt, q in DEFAULT_QUALITY.items()
+        }
+        for key in ("resize_mode", "output_sharpen", "file_limit_unit"):
+            box = getattr(self, key)
+            box.setCurrentIndex(max(0, box.findData(str(prefs.get(key) or ""))))
+        for key in ("resize_edge", "resize_width", "resize_height", "resize_percent",
+                    "resize_megapixels", "file_limit", "ppi"):
+            if prefs.get(key) is not None:
+                getattr(self, key).setValue(prefs[key])
+        self.limit_file_size.setChecked(bool(prefs.get("limit_file_size", False)))
+        self._refresh_size_rows()
 
     def values(self) -> dict:
         fmt = "jpeg"
@@ -312,6 +502,13 @@ class ExportOptionsForm(QWidget):
                 else 100
             ),
             "last_directory": directory,
+            **self._size_values(),
+            "output_sharpen": str(self.output_sharpen.currentData() or "auto"),
+            **{f"{fmt}_quality": q for fmt, q in self._quality.items()},
+            "limit_file_size": self.limit_file_size.isChecked(),
+            "file_limit": round(self.file_limit.value(), 1),
+            "file_limit_unit": str(self.file_limit_unit.currentData() or "mb"),
+            "ppi": self.ppi.value(),
         }
 
 
@@ -324,8 +521,14 @@ class ExportOptionsDialog(QDialog):
         queue_mode: bool = False,
         count: int = 1,
         use_ai_upscale: bool = False,
+        export_format: str = "",
+        photo_size: tuple | None = None,
     ):
+        """``export_format`` ("jpeg", "webp", "tiff16", "dng_linear") and the
+        photo's ``photo_size`` after its edits are for a single export."""
         super().__init__(parent)
+        if photo_size and use_ai_upscale:
+            photo_size = tuple(2 * n for n in photo_size)
         self.setWindowTitle(_msg("Export queue" if queue_mode else "Export options"))
         self.setModal(True)
         self.setMinimumWidth(480)
@@ -347,10 +550,30 @@ class ExportOptionsDialog(QDialog):
             show_format=queue_mode,
             show_directory=queue_mode,
             show_ai_upscale_strength=(None if queue_mode else bool(use_ai_upscale)),
+            export_format=export_format,
+            photo_size=photo_size,
         )
         if prefs:
             self.form.set_values(prefs)
-        layout.addWidget(self.form)
+        # Scrolls on a small screen; otherwise it is all in view.
+        area = QScrollArea(self)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setStyleSheet(f"""
+            QScrollArea {{ background: transparent; }}
+            QScrollBar:vertical {{ background: transparent; width: 10px; }}
+            QScrollBar::handle:vertical {{
+                background: {theme.LINE}; border-radius: 4px; min-height: 32px; margin: 1px;
+            }}
+            QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+            QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+        """)
+        area.viewport().setAutoFillBackground(False)
+        area.setWidget(self.form)
+        self.form.setAutoFillBackground(False)
+        layout.addWidget(area)
+        self._area = area
         ok_text = "Start export" if queue_mode else "Export"
         layout.addLayout(_form_row_buttons(self, ok_text=ok_text))
         try:
@@ -360,6 +583,20 @@ class ExportOptionsDialog(QDialog):
                 retranslate_widget_tree(self)
         except Exception:
             pass
+
+    def showEvent(self, event) -> None:
+        # Measured here: fonts and styles are settled only now.
+        for w in self.form.findChildren(QWidget):
+            w.ensurePolished()
+        self.form.layout().invalidate()
+        screen = self.screen()
+        room = (screen.availableGeometry().height() if screen is not None else 800) - 220
+        wanted = self.form.sizeHint()
+        self._area.setMinimumHeight(min(wanted.height() + 4, max(240, room)))
+        self._area.setMinimumWidth(max(self.form.full_width(), self.form.minimumSizeHint().width()) + 14)
+        self.layout().activate()
+        self.resize(self.sizeHint())  # adjustSize() stops at two thirds of the screen
+        super().showEvent(event)
 
     def values(self) -> dict:
         return self.form.values()

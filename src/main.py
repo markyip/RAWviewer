@@ -669,6 +669,7 @@ def _find_file_index_in_list(files, file_path, *, default: int = -1) -> int:
 
 
 from share_payload import needs_jpeg_proxy, write_jpeg_proxy
+from rawviewer_ui.accessible_names import apply_accessible_names, name_when_shown
 
 
 def _share_logger() -> logging.Logger:
@@ -1708,6 +1709,8 @@ def global_exception_handler(exc_type, exc_value, exc_traceback):
             f.write(f"RAWviewer Crash Report - {timestamp}\n")
             f.write("="*50 + "\n\n")
             f.write(tb_text)
+        if _error_notice is not None:
+            _error_notice.saved.emit(crash_file)
     except Exception as e:
         safe_print_err(f"Could not write crash report file: {e}")
 
@@ -1716,6 +1719,34 @@ def global_exception_handler(exc_type, exc_value, exc_traceback):
 
 # Set the global exception handler
 sys.excepthook = global_exception_handler
+
+
+class _ErrorNotice(QObject):
+    """Tells the window about a saved error report, from whatever thread."""
+
+    saved = pyqtSignal(str)
+
+
+_error_notice = None  # set by the window
+
+
+def read_webp_animation(path: str) -> tuple:
+    """(frames, durations in ms) of a WebP, in sRGB. Any thread."""
+    from PIL import Image
+
+    from color_profiles import image_to_srgb, picture_profile
+
+    frames, durations = [], []
+    with Image.open(path) as img:
+        profile = picture_profile(img)
+        for i in range(getattr(img, "n_frames", 1)):
+            img.seek(i)
+            frame = img.convert("RGBA")
+            w, h = frame.size
+            qim = QImage(frame.tobytes(), w, h, w * 4, QImage.Format.Format_RGBA8888)
+            frames.append(image_to_srgb(qim, profile).copy())
+            durations.append(max(0, img.info.get("duration") or 0) or 100)
+    return frames, durations
 
 
 def _filmstrip_ui_env_int(name: str, default: int, *, minimum: int = 0) -> int:
@@ -3244,6 +3275,8 @@ class _AdjustExportWorker(QRunnable):
         watermark_corner: str = "",
         copy_metadata: bool = True,
         load_adj_from_sidecar: bool = False,
+        rotate_degrees: int = 0,
+        size_options: Optional[dict] = None,
     ):
         super().__init__()
         self.file_path = file_path
@@ -3267,6 +3300,8 @@ class _AdjustExportWorker(QRunnable):
         self.watermark_font = str(watermark_font or "")
         self.watermark_corner = str(watermark_corner or "")
         self.copy_metadata = bool(copy_metadata)
+        self.rotate_degrees = int(rotate_degrees)
+        self.size_options = dict(size_options or {})
         self.load_adj_from_sidecar = bool(load_adj_from_sidecar)
         # Set from the export progress dialog's Cancel button (main thread);
         # polled between export stages and between NN-denoise tiles.
@@ -3499,9 +3534,11 @@ class _AdjustExportWorker(QRunnable):
                 if self.cancel_event.is_set():
                     raise ExportCancelled()
                 emit_progress(92, "Writing linear DNG…")
+                from raw_edit_pipeline import turn_clockwise
+
                 write_linear_dng(
                     part,
-                    np.asarray(den, dtype=np.float32) * k,
+                    turn_clockwise(np.asarray(den, dtype=np.float32) * k, self.rotate_degrees),
                     source_path=self.file_path,
                     description="RAWviewer AI denoise (SCUNet), unedited",
                     copy_metadata=self.copy_metadata,
@@ -3557,6 +3594,8 @@ class _AdjustExportWorker(QRunnable):
                     watermark_corner=self.watermark_corner if self.watermark_corner else "",
                     source_path=self.file_path,
                     copy_metadata=self.copy_metadata,
+                    rotate_degrees=self.rotate_degrees,
+                    **self.size_options,
                 )
                 logger.info("[EXPORT] export_adjusted_image() completed without raising")
             if self.cancel_event.is_set():
@@ -3593,6 +3632,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     # been resolved (off the main thread). Carries the file path; the slot refreshes the
     # status bar if that file is still current.
     _sensor_dims_resolved = pyqtSignal(str)
+    _damage_note_ready = pyqtSignal(str, str)
     # CUDA for AI features is installed but failed; carries the technical reason.
     _ai_cuda_problem = pyqtSignal(str)
 
@@ -3720,6 +3760,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self.last_pan_point = QPoint()
         self.start_scroll_x = 0
         self.start_scroll_y = 0
+
+        global _error_notice
+        _error_notice = _ErrorNotice(self)
+        _error_notice.saved.connect(self._on_error_report_saved)
 
         # Folder scanning and file list management
         self.current_folder = None
@@ -4500,7 +4544,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return True
         filename = os.path.basename(file_path)
         logger.info(f"[LOAD] Cache hit ({from_cache}): displaying {filename}")
-        self.status_bar.showMessage(f"Loaded {filename} from cache")
+        self._show_routine_status(f"Loaded {filename} from cache")
         self._orientation_already_applied = True
         if (
             getattr(self, "_gallery_instant_display_quality", False)
@@ -5968,275 +6012,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         dlg.activateWindow()
 
     def _open_card_ingest_dialog(self) -> None:
-        """File → Ingest from Card…: verified SHA-256 copy from memory card."""
-        from PyQt6.QtCore import QThread
-        from PyQt6.QtWidgets import (
-            QCheckBox,
-            QComboBox,
-            QFormLayout,
-            QGroupBox,
-            QProgressBar,
-        )
+        """File → Ingest from Card…: verified copy from a memory card."""
+        from rawviewer_ui.card_import_dialog import run_card_import
 
-        from card_ingest import discover_ingest_files, ingest_card_folder
-
-        src_dir = QFileDialog.getExistingDirectory(
-            self, "Select Memory Card / Source Folder"
-        )
-        if not src_dir:
-            return
-        files = discover_ingest_files(src_dir)
-        if not files:
-            QMessageBox.information(
-                self, _msg("Ingest from Card"), _msg("No supported photo files found in the selected folder.")
-            )
-            return
-        dst_dir = QFileDialog.getExistingDirectory(
-            self, f"Select Destination Folder ({len(files)} photos found)"
-        )
-        if not dst_dir:
-            return
-
-        dlg = QDialog(self)
-        dlg.setWindowTitle(_msg("Ingest from Card (SHA-256 Verified)"))
-        dlg.setMinimumWidth(420)
-        v = QVBoxLayout(dlg)
-        info_lbl = QLabel(
-            _msg(f"Source: {src_dir}\nDestination: {dst_dir}\nPhotos found: {len(files)}")
-        )
-        info_lbl.setWordWrap(True)
-        v.addWidget(info_lbl)
-        dated_cb = QCheckBox(_msg("Organize into YYYY-MM-DD capture-date subfolders"))
-        dated_cb.setChecked(True)
-        v.addWidget(dated_cb)
-        verify_cb = QCheckBox(_msg("Verify every file with SHA-256 after copy"))
-        verify_cb.setChecked(True)
-        v.addWidget(verify_cb)
-
-        # --- Filters: file type, in-camera protect / rating / label -------
-        from card_ingest import (
-            KIND_HEIF,
-            KIND_JPEG,
-            KIND_OTHER,
-            KIND_RAW,
-            IngestFilter,
-            filter_ingest_files,
-        )
-
-        filt_box = QGroupBox(_msg("Only copy"))
-        fl = QFormLayout(filt_box)
-        kinds_row = QHBoxLayout()
-        kind_cbs = {}
-        present_kinds = {}
-        from card_ingest import file_kind as _file_kind
-
-        for p_ in files:
-            k_ = _file_kind(p_)
-            present_kinds[k_] = present_kinds.get(k_, 0) + 1
-        for k_, lab_ in ((KIND_RAW, "RAW"), (KIND_JPEG, "JPEG"), (KIND_HEIF, "HEIF"), (KIND_OTHER, "Other")):
-            cb_ = QCheckBox(f"{lab_} ({present_kinds.get(k_, 0)})")
-            cb_.setChecked(True)
-            cb_.setEnabled(present_kinds.get(k_, 0) > 0)
-            kind_cbs[k_] = cb_
-            kinds_row.addWidget(cb_)
-        kinds_row.addStretch(1)
-        fl.addRow("File types", kinds_row)
-        rating_combo = QComboBox()
-        rating_combo.addItem(_msg("Any"), 0)
-        for n_ in range(1, 6):
-            rating_combo.addItem("★" * n_ + ("+" if n_ < 5 else ""), n_)
-        fl.addRow("In-camera rating", rating_combo)
-        label_combo = QComboBox()
-        label_combo.addItem(_msg("Any"), "")
-        for lab_ in ("Red", "Yellow", "Green", "Blue", "Purple"):
-            label_combo.addItem(lab_, lab_)
-        fl.addRow("Colour label", label_combo)
-        protected_cb = QCheckBox(_msg("Protected (locked) in camera only"))
-        rejected_cb = QCheckBox(_msg("Skip rejected (−1)"))
-        fl.addRow(protected_cb)
-        fl.addRow(rejected_cb)
-        match_lbl = QLabel(_msg(f"{len(files)} of {len(files)} photos will be copied"))
-        fl.addRow(match_lbl)
-        v.addWidget(filt_box)
-
-        info_cache: dict = {}
-        selected: list = [list(files)]
-        filter_gen = [0]
-        # One filter scan at a time: a superseded scan stops at its next
-        # cancel_check, and pyexiv2 / info_cache are not safe to share
-        # between threads.
-        filter_lock = threading.Lock()
-
-        class _FilterSignals(QObject):
-            done = pyqtSignal(int, object)
-            progress = pyqtSignal(int, int, int)
-
-        fsig = _FilterSignals(dlg)
-
-        def _current_filter() -> "IngestFilter":
-            kinds = frozenset(k_ for k_, cb_ in kind_cbs.items() if cb_.isChecked() and cb_.isEnabled())
-            if len(kinds) == sum(1 for cb_ in kind_cbs.values() if cb_.isEnabled()):
-                kinds = frozenset()  # every type ticked: no type filter
-            elif not kinds:
-                # Every type unticked means copy nothing. An empty set means
-                # "any type" to IngestFilter, so match a kind no file has.
-                kinds = frozenset({"__none__"})
-            lab_ = str(label_combo.currentData() or "")
-            return IngestFilter(
-                min_rating=int(rating_combo.currentData() or 0),
-                protected_only=protected_cb.isChecked(),
-                labels=frozenset({lab_}) if lab_ else frozenset(),
-                kinds=kinds,
-                skip_rejected=rejected_cb.isChecked(),
-            )
-
-        def _refilter(*_a) -> None:
-            filter_gen[0] += 1
-            gen = filter_gen[0]
-            flt = _current_filter()
-            start_btn.setEnabled(False)
-            if flt.needs_metadata():
-                match_lbl.setText(_msg("Reading in-camera ratings / labels…"))
-
-            def _emit_progress(i, n):
-                try:
-                    fsig.progress.emit(gen, i, n)
-                except RuntimeError:  # dialog closed mid-scan
-                    pass
-
-            def _work():
-                with filter_lock:
-                    if filter_gen[0] != gen:
-                        return
-                    res = filter_ingest_files(
-                        files,
-                        flt,
-                        infos=info_cache,
-                        cancel_check=lambda: filter_gen[0] != gen,
-                        progress_cb=_emit_progress,
-                    )
-                if filter_gen[0] != gen:
-                    return
-                try:
-                    fsig.done.emit(gen, res)
-                except RuntimeError:
-                    pass
-
-            threading.Thread(target=_work, daemon=True, name="IngestFilter").start()
-
-        def _on_filter_progress(gen: int, i: int, n: int) -> None:
-            if gen == filter_gen[0] and i < n:
-                match_lbl.setText(_msg(f"Reading in-camera ratings / labels… {i}/{n}"))
-
-        def _on_filter_done(gen: int, res) -> None:
-            if gen != filter_gen[0]:
-                return
-            selected[0] = list(res)
-            match_lbl.setText(_msg(f"{len(res)} of {len(files)} photos will be copied"))
-            start_btn.setEnabled(bool(res) and not worker_holder)
-            prog.setRange(0, max(1, len(res)))
-
-        fsig.progress.connect(_on_filter_progress)
-        fsig.done.connect(_on_filter_done)
-        prog = QProgressBar()
-        prog.setRange(0, len(files))
-        prog.setValue(0)
-        v.addWidget(prog)
-        status_lbl = QLabel(_msg("Ready to ingest."))
-        v.addWidget(status_lbl)
-        btn_row = QHBoxLayout()
-        start_btn = QPushButton(_msg("Start Ingest"))
-        cancel_btn = QPushButton("Cancel")
-        btn_row.addStretch(1)
-        btn_row.addWidget(start_btn)
-        btn_row.addWidget(cancel_btn)
-        v.addLayout(btn_row)
-
-        for cb_ in kind_cbs.values():
-            cb_.toggled.connect(_refilter)
-        for cb_ in (protected_cb, rejected_cb):
-            cb_.toggled.connect(_refilter)
-        rating_combo.currentIndexChanged.connect(_refilter)
-        label_combo.currentIndexChanged.connect(_refilter)
-
-        cancel_ev = threading.Event()
-        result_box: list = []
-
-        class _IngestThread(QThread):
-            progressed = pyqtSignal(int, int, str)
-            completed = pyqtSignal(object)
-
-            def run(self_t):
-                res = ingest_card_folder(
-                    src_dir,
-                    dst_dir,
-                    subfolder_template="{date}" if dated_cb.isChecked() else "",
-                    verify_sha256=verify_cb.isChecked(),
-                    skip_existing=True,
-                    cancel_check=cancel_ev.is_set,
-                    progress_cb=lambda i, n, name: self_t.progressed.emit(i, n, name),
-                    files=list(selected[0]),
-                )
-                self_t.completed.emit(res)
-
-        worker_holder: list = []
-
-        def _on_start():
-            if not selected[0]:
-                return
-            start_btn.setEnabled(False)
-            dated_cb.setEnabled(False)
-            verify_cb.setEnabled(False)
-            filt_box.setEnabled(False)
-            filter_gen[0] += 1  # stop any metadata read still running
-            w = _IngestThread(dlg)
-            w.progressed.connect(
-                lambda i, n, name: (
-                    prog.setMaximum(max(1, n)),
-                    prog.setValue(i),
-                    status_lbl.setText(f"[{i}/{n}] {name}"),
-                )
-            )
-            def _on_done(summary):
-                result_box.append(summary)
-                dlg.accept()
-            w.completed.connect(_on_done)
-            worker_holder.append(w)
-            w.start()
-
-        def _on_cancel():
-            cancel_ev.set()
-            if not worker_holder:
-                dlg.reject()
-            else:
-                status_lbl.setText(_msg("Cancelling…"))
-
-        start_btn.clicked.connect(_on_start)
-        cancel_btn.clicked.connect(_on_cancel)
-        dlg.exec()
-        if worker_holder:
-            worker_holder[0].wait(5000)
-
-        if not result_box:
-            return
-        summary = result_box[0]
-        mb = summary.verified_bytes / (1024.0 * 1024.0)
-        msg = (
-            f"Copied: {summary.copied} ({mb:.1f} MB verified)\n"
-            f"Skipped existing: {summary.skipped_existing}\n"
-            f"Failed: {summary.failed}"
-        )
-        if summary.renamed:
-            msg += (
-                f"\n\nRenamed: {summary.renamed} "
-                "(a different photo with the same name was already there)"
-            )
-        if summary.cancelled:
-            msg = "Ingest cancelled\n\n" + msg
-        QMessageBox.information(self, _msg("Card Ingest Complete"), _msg(msg))
-        open_target = summary.dest_folders[0] if len(summary.dest_folders) == 1 else dst_dir
-        if open_target and os.path.isdir(open_target) and (summary.copied > 0 or summary.skipped_existing > 0):
-            self.load_folder_images(open_target)
+        folder = run_card_import(self, self.get_settings())
+        if folder:
+            self.load_folder_images(folder)
 
     def _toggle_clipping_overlay(self) -> bool:
         vm = getattr(self, "view_mode", "single")
@@ -6396,7 +6177,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 orientation = cached_exif.get("orientation", 1)
 
             # Visual rotation the user applied (clockwise degrees, non-destructive).
-            degrees = self._get_visual_rotation_degrees()
+            degrees = self._shown_pixmap_rotation()
 
             # Hint must be computed against the base (un-visually-rotated) pixmap size.
             base_pm = getattr(self, "_base_display_pixmap", None)
@@ -7254,22 +7035,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         return f"burst_rejected/{_norm_path(folder)}"
 
     def _load_burst_rejected_paths(self, folder: str) -> None:
-        import json
-
         self._burst_rejected_paths = set()
         if not folder:
             return
         try:
-            raw = self.get_settings().value(self._burst_rejected_settings_key(folder), "")
-            if not raw:
-                return
-            if isinstance(raw, (bytes, bytearray)):
-                raw = raw.decode("utf-8", errors="ignore")
-            data = json.loads(raw)
-            if isinstance(data, list):
-                self._burst_rejected_paths = {
-                    _norm_path(str(item)) for item in data if item
-                }
+            self._burst_rejected_paths = set().union(
+                *self._stored_photo_lists("burst_rejected", folder).values()
+            )
         except Exception:
             self._burst_rejected_paths = set()
 
@@ -7279,16 +7051,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._load_burst_rejected_paths(folder)
 
     def _save_burst_rejected_paths(self) -> None:
-        import json
-
         folder = getattr(self, "current_folder", None)
         if not folder:
             return
         try:
-            payload = sorted(getattr(self, "_burst_rejected_paths", set()) or set())
-            self.get_settings().setValue(
-                self._burst_rejected_settings_key(folder),
-                json.dumps(payload),
+            self._store_photo_list(
+                "burst_rejected", folder, getattr(self, "_burst_rejected_paths", set()) or set()
             )
         except Exception:
             pass
@@ -7720,6 +7488,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _reject_compare_path(self, path: str, *, move_to_discard: bool = True) -> None:
         if not path:
             return
+        if move_to_discard:
+            # Before the mark below, which hides its RAW or JPEG partner.
+            self._move_path_to_discard(path)
         key = _norm_path(path)
         rejected = getattr(self, "_burst_rejected_paths", set()) or set()
         rejected.add(key)
@@ -7732,9 +7503,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 pass  # H4 sidecar write TBC when M X2 lands
         except Exception:
             pass
-        if move_to_discard:
-            # Physically move the file to the Discard folder
-            self._move_path_to_discard(path)
         self._rebuild_burst_groups()
 
     def _enter_compare_mode(self) -> None:
@@ -8382,20 +8150,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     self_inner.signals = WebpCompareSignals()
                 def run(self_inner):
                     try:
-                        from PIL import Image
-                        frames = []
-                        durations = []
-                        with Image.open(path) as img:
-                            n_frames = getattr(img, "n_frames", 1)
-                            if n_frames <= 1:
-                                return # Static webp
-                            for frame_idx in range(n_frames):
-                                img.seek(frame_idx)
-                                from PIL.ImageQt import ImageQt
-                                qim = ImageQt(img.convert("RGBA"))
-                                frames.append(qim.copy())
-                                durations.append(img.info.get("duration", 100) or 100)
-                        self_inner.signals.ready.emit(frames, durations)
+                        frames, durations = read_webp_animation(path)
+                        if len(frames) > 1:
+                            self_inner.signals.ready.emit(frames, durations)
                     except Exception:
                         pass
             
@@ -8724,23 +8481,87 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if not session.candidate:
                 session.complete = True
 
+    def _with_hidden_partners(self, paths: List[str]) -> List[str]:
+        """``paths`` plus the RAW or JPEG that belongs to one but is not on show.
+
+        Search finds the JPEG of a pair and leaves its RAW out of the results.
+        """
+        whole = (
+            getattr(self, "_semantic_search_backup_files", None)
+            or getattr(self, "_semantic_search_corpus_files", None)
+        )
+        if not whole or not paths or not self._is_raw_jpeg_pairing_enabled():
+            return list(paths)
+        from common_image_loader import is_raw_file
+        from raw_jpeg_pairing import is_jpeg_file
+
+        kinds: Dict[str, set] = {}
+        for p in paths:
+            kinds.setdefault(_norm_path(os.path.splitext(p)[0]), set()).add(is_raw_file(p))
+        listed = {_norm_path(p) for p in self.image_files or []} | {_norm_path(p) for p in paths}
+        hidden = [
+            p for p in whole
+            if (is_raw_file(p) or is_jpeg_file(p))
+            and not is_raw_file(p) in kinds.get(_norm_path(os.path.splitext(p)[0]), {is_raw_file(p)})
+            and _norm_path(p) not in listed
+        ]
+        return list(paths) + hidden
+
+    def _removal_paths(self, file_path: str) -> List[str]:
+        """What Delete / Discard takes from single view or Compare.
+
+        A RAW and its JPEG shown as one photo go together, as in the gallery.
+        Left behind, the JPEG shows up as a photo of its own. Only this file
+        goes when the two were opened side by side to choose between them.
+        """
+        members = self._with_hidden_partners(self._catalog_paths_for_action(file_path))
+        members = [p for p in members if os.path.exists(p)]
+        if len(members) < 2:
+            return [file_path]
+        keys = {_norm_path(p) for p in members}
+        session = getattr(self, "_comparison_session", None)
+        apart: set = set()
+        if getattr(self, "view_mode", "") == "compare" and session is not None:
+            apart = {_norm_path(p) for p in session.members}
+        elif getattr(self, "_burst_group_view_active", False):
+            shown = getattr(self, "_burst_group_view_members", None) or []
+            if {_norm_path(p) for p in shown} == keys:  # this pair, not a burst
+                apart = keys
+        return [file_path] if len(keys & apart) > 1 else members
+
     def _delete_path_to_trash(self, file_to_delete: str) -> None:
         if not file_to_delete or not os.path.exists(file_to_delete):
             return
-        filename = os.path.basename(file_to_delete)
-
-        self._cancel_load_and_preload_for_path(file_to_delete)
         from image_cache import get_image_cache
-        cache = get_image_cache()
-        cache.invalidate_file(file_to_delete)
-
         from photo_files import trash_photo
 
-        trash_photo(file_to_delete)
-
-        self._drop_discarded_from_semantic_corpus(file_to_delete)
-        self._remove_file_from_active_image_list(file_to_delete)
-        self.status_bar.showMessage(f"Deleted: {filename}")
+        cache = get_image_cache()
+        gone: List[str] = []
+        try:
+            for member in self._removal_paths(file_to_delete):
+                self._cancel_load_and_preload_for_path(member)
+                cache.invalidate_file(member)
+                try:
+                    trash_photo(member)
+                except Exception as exc:
+                    if not gone:
+                        raise
+                    raise OSError(
+                        f"{os.path.basename(member)}: {exc}\n" + _msg(
+                            f"Already in the Recycle Bin: "
+                            f"{' + '.join(os.path.basename(p) for p in gone)}"
+                        )
+                    ) from exc
+                gone.append(member)
+        finally:
+            for member in gone:
+                self._drop_discarded_from_semantic_corpus(member)
+                self._visual_rotation_degrees.pop(_norm_path(member), None)
+            if gone:
+                self._save_persisted_visual_rotations()
+                self._remove_group_from_active_image_list(gone)
+        names = " + ".join(os.path.basename(p) for p in gone)
+        self._show_action_result(f"Deleted: {names}")
 
     def _compare_handle_delete(self, shift_pressed: bool) -> None:
         session = getattr(self, "_comparison_session", None)
@@ -8752,7 +8573,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
 
         # Confirm deletion (custom MD3 confirmation dialog)
-        filename = os.path.basename(path_to_delete)
+        filename = " + ".join(
+            os.path.basename(p) for p in self._removal_paths(path_to_delete)
+        )
         dialog = CustomConfirmDialog(
             parent=self,
             title="Delete Image",
@@ -8770,6 +8593,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         try:
             self._delete_path_to_trash(path_to_delete)
+        except Exception as e:
+            self.show_error("Delete Error", f"Could not delete file:\n{str(e)}")
+            if os.path.exists(path_to_delete):
+                return
+        try:
             # Now trigger the session reject transition logic on the deleted path
             # without attempting to move the already-trashed file to Discard.
             if shift_pressed:
@@ -10092,7 +9920,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._file_max_dim_map.get(_norm_path(file_path), 0), max_dim
         )
 
-        self.status_bar.showMessage(f"Loaded {os.path.basename(file_path)}")
+        self._show_routine_status(f"Loaded {os.path.basename(file_path)}")
         
         # Pending 100% zoom after half-res (double-click or spacebar) is applied inside
         # display_pixmap() using _pending_zoom_center / _pending_zoom_thumbnail_size.
@@ -10227,7 +10055,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._manager_displayed_max_dim = max(
             getattr(self, "_manager_displayed_max_dim", 0), pm_max
         )
-        self.status_bar.showMessage(f"Loaded {os.path.basename(file_path)}")
+        self._show_routine_status(f"Loaded {os.path.basename(file_path)}")
         
         # CRITICAL: Ensure metadata is updated after pixmap is displayed
         # This ensures metadata is shown even if EXIF was ready before pixmap
@@ -10650,7 +10478,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
         
         filename = os.path.basename(file_path)
-        self.status_bar.showMessage(f"{filename}: {status_message}")
+        self._show_routine_status(f"{filename}: {status_message}")
 
     def get_orientation_from_exif(self, file_path):
         """Extract orientation via EXIFExtractor (RAW fallbacks included)."""
@@ -12530,6 +12358,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         open_folder_action.triggered.connect(self.open_folder)
         file_menu.addAction(open_folder_action)
 
+        subfolders_action = QAction(tr("Include Subfolders"), self)
+        subfolders_action.setCheckable(True)
+        subfolders_action.setChecked(self._includes_subfolders())
+        subfolders_action.setStatusTip(tr("Show the photos in all folders below the open one too"))
+        subfolders_action.triggered.connect(self._set_include_subfolders)
+        file_menu.addAction(subfolders_action)
+        self._subfolders_action = subfolders_action
+
         ingest_action = QAction(tr("Ingest from Card…"), self)
         ingest_action.setShortcut("Ctrl+Shift+I")
         ingest_action.setStatusTip(tr("Copy photos from a memory card with SHA-256 verification"))
@@ -12650,6 +12486,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         keywords_action.setStatusTip(tr("Edit XMP keywords (dc:subject)"))
         keywords_action.triggered.connect(self._prompt_keywords_for_current)
         tools_menu.addAction(keywords_action)
+
+        info_action = QAction(tr("Photo information…"), self)
+        info_action.setStatusTip(tr("Edit title, caption, creator, copyright and capture time"))
+        info_action.triggered.connect(lambda _checked=False: self._edit_photo_info())
+        tools_menu.addAction(info_action)
+        rename_action = QAction(tr("Rename photos…"), self)
+        rename_action.setStatusTip(tr("Rename the selected photos with a template"))
+        rename_action.triggered.connect(lambda _checked=False: self._rename_photos_batch())
+        tools_menu.addAction(rename_action)
 
         tools_menu.addSeparator()
 
@@ -13379,6 +13224,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.status_bar.showMessage(
                 f"Language: {labels.get(resolved, resolved)}", 3000
             )
+        for widget in QApplication.topLevelWidgets():
+            apply_accessible_names(widget)
 
     def _check_for_updates_on_launch(self) -> None:
         """Silent background release check once per app launch (opt-out: RAWVIEWER_SKIP_UPDATE_CHECK=1)."""
@@ -16476,40 +16323,107 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _load_persisted_gallery_bookmarks(self, folder: str) -> set:
         """Restore bookmarked image norm paths for a folder from QSettings."""
-        import json
-
         if not folder:
             return set()
         try:
-            raw = self.get_settings().value(self._gallery_bookmarks_settings_key(folder), "")
-            if not raw:
-                return set()
-            if isinstance(raw, (bytes, bytearray)):
-                raw = raw.decode("utf-8", errors="ignore")
-            data = json.loads(raw)
-            if not isinstance(data, list):
-                return set()
-            return {_norm_path(str(p)) for p in data if p}
+            return set().union(*self._stored_photo_lists("gallery_bookmarks", folder).values())
         except Exception:
             return set()
 
-    def _save_persisted_gallery_bookmarks(self) -> None:
-        """Persist bookmarked image norm paths for the current folder."""
-        import json
+    def _includes_subfolders(self) -> bool:
+        """File > Include Subfolders."""
+        from folder_scan import subfolders_from_settings
+
+        return subfolders_from_settings(self.get_settings())
+
+    def _belongs_to_open_folder(self, path: str) -> bool:
+        from folder_scan import is_inside
+
+        folder = getattr(self, "current_folder", None) or ""
+        return is_inside(folder, path, subfolders=self._includes_subfolders())
+
+    def _set_include_subfolders(self, on: bool) -> None:
+        from folder_scan import SUBFOLDERS_KEY
 
         folder = getattr(self, "current_folder", None)
+        path = getattr(self, "current_file_path", None)
+        gallery = getattr(self, "view_mode", "") != "single"
+        self.schedule_save_session_state()
+        self.get_settings().setValue(SUBFOLDERS_KEY, bool(on))
         if not folder:
             return
-        try:
-            paths = sorted(getattr(self, "_gallery_bookmarked_paths", set()) or set())
-            key = self._gallery_bookmarks_settings_key(folder)
-            if paths:
-                self.get_settings().setValue(
-                    key,
-                    json.dumps(paths, separators=(",", ":")),
-                )
+        keep = path if path and self._belongs_to_open_folder(path) else None
+        self.current_folder = None  # its list, search and bookmarks are read anew
+        self.load_folder_images(
+            folder, start_file=None if gallery else keep, start_view="gallery" if gallery else None
+        )
+
+    def _stored_photo_lists(self, group: str, folder: str) -> dict:
+        """Photo lists kept in the settings for ``folder``, by the folder they are of.
+
+        With subfolders on, also those of the folders below it.
+        """
+        import json
+
+        from folder_scan import by_folder, is_inside
+
+        settings = self.get_settings()
+        subfolders = self._includes_subfolders()
+        found: Dict[str, set] = {}
+        if subfolders:
+            settings.beginGroup(group)
+            names = [f"{group}/{k}" for k in settings.allKeys()]
+            settings.endGroup()
+        else:
+            names = [self._photo_list_key(group, folder)]
+        for name in names:
+            try:
+                raw = settings.value(name, "")
+                if isinstance(raw, (bytes, bytearray)):
+                    raw = raw.decode("utf-8", errors="ignore")
+                data = json.loads(raw) if raw else []
+            except Exception:
+                continue
+            if not isinstance(data, list):
+                continue
+            keys = {_norm_path(str(p)) for p in data if p}
+            for sub, members in by_folder(keys).items():
+                if not subfolders or is_inside(folder, members[0], subfolders=True):
+                    found.setdefault(sub, set()).update(members)
+        return found
+
+    def _photo_list_key(self, group: str, folder: str) -> str:
+        if group == "gallery_bookmarks":
+            return self._gallery_bookmarks_settings_key(folder)
+        return self._burst_rejected_settings_key(folder)
+
+    def _store_photo_list(self, group: str, folder: str, keys) -> None:
+        """Keep a photo list in the settings, each photo under its own folder."""
+        import json
+
+        from folder_scan import by_folder
+
+        lists = {_norm_path(folder): list(keys)}
+        if self._includes_subfolders():
+            lists = {**dict.fromkeys(self._stored_photo_lists(group, folder), ()), **by_folder(keys)}
+        for sub, members in lists.items():
+            name = self._photo_list_key(group, sub)
+            if members:
+                self.get_settings().setValue(name, json.dumps(sorted(members), separators=(",", ":")))
             else:
-                self.get_settings().remove(key)
+                self.get_settings().remove(name)
+
+    def _save_persisted_gallery_bookmarks(self) -> None:
+        """Persist bookmarked image norm paths for the current folder."""
+        folder = getattr(self, "current_folder", None)
+        if folder:
+            self._store_gallery_bookmarks(
+                folder, getattr(self, "_gallery_bookmarked_paths", set()) or set()
+            )
+
+    def _store_gallery_bookmarks(self, folder: str, keys) -> None:
+        try:
+            self._store_photo_list("gallery_bookmarks", folder, keys)
         except Exception:
             pass
 
@@ -17159,27 +17073,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             class _WebpDecodeWorker(QRunnable):
                 def run(self_inner):
                     try:
-                        from PIL import Image
-
-                        frames = []
-                        durations = []
-                        with Image.open(file_path) as img:
-                            n_frames = getattr(img, "n_frames", 1)
-                            if n_frames <= 1:
-                                raise ValueError("WebP is not animated")
-                            for frame_idx in range(n_frames):
-                                img.seek(frame_idx)
-                                frame_rgba = img.convert("RGBA")
-                                w, h = frame_rgba.size
-                                data = frame_rgba.tobytes("raw", "RGBA")
-                                qim = QImage(
-                                    data, w, h, QImage.Format.Format_RGBA8888
-                                ).copy()
-                                frames.append(qim)
-                                duration = img.info.get("duration", 100)
-                                if duration <= 0:
-                                    duration = 100
-                                durations.append(duration)
+                        frames, durations = read_webp_animation(file_path)
+                        if len(frames) < 2:
+                            raise ValueError("WebP is not animated")
                     except Exception as e:
                         try:
                             from PyQt6 import sip
@@ -17523,6 +17419,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         # Update icon
         try:
             gallery_icon = _qta_icon('fa5s.th', color=theme.INK_MUTED)
+            self._ui_tip(self.view_mode_button, "Gallery")
             self.view_mode_button.setIcon(gallery_icon)
             self.view_mode_button.setIconSize(QSize(20, 20))
             self.view_mode_button.setText("")  # Clear text if using icon
@@ -18358,9 +18255,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             files = list(getattr(self, "image_files", []) or [])
             if any(_norm_path(p) == norm for p in files):
                 return False
-            folder = os.path.dirname(os.path.abspath(path))
-            current_folder = getattr(self, "current_folder", "") or ""
-            if current_folder and os.path.abspath(current_folder) != folder:
+            if getattr(self, "current_folder", None) and not self._belongs_to_open_folder(path):
                 # Written somewhere else; nothing on screen to update.
                 return False
 
@@ -18376,9 +18271,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 except ValueError:
                     pass
 
-            gj = getattr(self, "gallery_justified", None)
-            if gj is not None and hasattr(gj, "set_images"):
-                gj.set_images(list(self.image_files), force_rebuild=True)
+            for name in ("_semantic_search_corpus_files", "_semantic_search_backup_files"):
+                whole = getattr(self, name, None)
+                if whole and path not in whole:
+                    whole.insert(self._sorted_insert_index(whole, path), path)
+            self._raw_jpeg_pairs_fingerprint = None
+            self._rebuild_burst_groups()
+            self._sync_gallery_to_folder_files(scroll_to_current=False, force=True)
             self._sync_filmstrip_files()
             if select:
                 self._show_created_file(path)
@@ -18394,9 +18293,11 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _show_created_file(self, path: str) -> None:
         """Open a file this app just created, in single view."""
         try:
+            path = os.path.abspath(path)
+            inside = self._belongs_to_open_folder(path)
             self.load_folder_images(
-                os.path.dirname(os.path.abspath(path)),
-                start_file=os.path.basename(path),
+                self.current_folder if inside else os.path.dirname(path),
+                start_file=path,
                 start_view="single",
             )
         except Exception:
@@ -20589,6 +20490,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.status_bar.showMessage("No images selected in gallery", 2500)
             return
         self._stop_slideshow()
+        paths = self._with_hidden_partners(paths)
         if not self._confirm_bulk_deletion(len(paths), discard=False):
             return
         anchor = self._surviving_anchor_after_removal(paths)
@@ -20597,7 +20499,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         cache = get_image_cache()
         removed = 0
-        errors = 0
+        problems: List[str] = []
         for file_path in list(paths):
             if not os.path.exists(file_path):
                 self._remove_files_from_active_image_list([file_path])
@@ -20611,15 +20513,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self._drop_discarded_from_semantic_corpus(file_path)
                 self._remove_files_from_active_image_list([file_path])
                 removed += 1
-            except Exception:
-                errors += 1
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Could not delete %s", file_path, exc_info=True)
+                problems.append(f"{os.path.basename(file_path)}: {exc}")
         if removed:
-            self.status_bar.showMessage(
-                f"Deleted {removed} image{'s' if removed != 1 else ''}"
-                + (f" ({errors} failed)" if errors else ""),
-            )
             self._after_gallery_bulk_file_removal(anchor_path=anchor)
+            self._show_action_result(
+                f"Deleted {removed} image{'s' if removed != 1 else ''}"
+                + (f" ({len(problems)} failed)" if problems else ""),
+            )
             self.schedule_save_session_state()
+        if problems:
+            self.show_error(
+                "Delete Error",
+                f"Could not delete {len(problems)} of {len(paths)} files:\n"
+                f"{self._short_problem_list(problems)}",
+            )
 
     def discard_gallery_selection(self) -> None:
         paths = self._gallery_selected_canonical_paths()
@@ -20627,38 +20536,51 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self.status_bar.showMessage("No images selected in gallery", 2500)
             return
         self._stop_slideshow()
+        paths = self._with_hidden_partners(paths)
         if not self._confirm_bulk_deletion(len(paths), discard=True):
             return
-        from image_cache import get_image_cache
-        from photo_files import move_photo_to_discard
-
-        cache = get_image_cache()
         anchor = self._surviving_anchor_after_removal(paths)
         moved = 0
-        errors = 0
+        records: List[dict] = []
+        problems: List[str] = []
+        from raw_jpeg_pairing import pairs_for_folder
+
+        pairs = pairs_for_folder(paths)[0] if self._is_raw_jpeg_pairing_enabled() else {}
+        handled: set = set()
         for file_path in list(paths):
+            if _norm_path(file_path) in handled:
+                continue
             if not os.path.exists(file_path):
                 self._remove_files_from_active_image_list([file_path])
                 self._drop_discarded_from_semantic_corpus(file_path)
                 moved += 1
                 continue
+            # A RAW and its JPEG go under one name, so they stay a pair.
+            pair = [p for p in pairs.get(_norm_path(file_path)) or [] if os.path.exists(p)]
+            group = pair if len(pair) > 1 else [file_path]
+            handled.update(_norm_path(p) for p in group)
             try:
-                self._cancel_load_and_preload_for_path(file_path)
-                cache.invalidate_file(file_path)
-                target_path = move_photo_to_discard(file_path)
-                self._migrate_visual_rotation_path(file_path, target_path)
-                self._drop_discarded_from_semantic_corpus(file_path)
-                self._remove_files_from_active_image_list([file_path])
-                moved += 1
-            except Exception:
-                errors += 1
+                records.append(self._discard_group(group))
+                self._remove_files_from_active_image_list(group)
+                moved += len(group)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Could not discard %s", group, exc_info=True)
+                problems.extend(f"{os.path.basename(p)}: {exc}" for p in group)
+        self._remember_discard(records)
         if moved:
-            self.status_bar.showMessage(
-                f"Moved {moved} image{'s' if moved != 1 else ''} to Discard"
-                + (f" ({errors} failed)" if errors else ""),
-            )
             self._after_gallery_bulk_file_removal(anchor_path=anchor)
+            self._show_action_result(
+                f"Moved {moved} image{'s' if moved != 1 else ''} to Discard"
+                + (f" ({len(problems)} failed)" if problems else "")
+                + (f" · {self._undo_hint()}" if records else ""),
+            )
             self.schedule_save_session_state()
+        if problems:
+            self.show_error(
+                "Discard Error",
+                f"Could not move {len(problems)} of {len(paths)} files to Discard:\n"
+                f"{self._short_problem_list(problems)}",
+            )
 
     def _gallery_item_clicked(self, file_path):
         """Handle gallery item click - burst stack, single view, or selection."""
@@ -20794,6 +20716,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # Update icon
             try:
                 gallery_icon = _qta_icon('fa5s.th', color=theme.INK_MUTED)
+                self._ui_tip(self.view_mode_button, "Gallery")
                 self.view_mode_button.setIcon(gallery_icon)
                 self.view_mode_button.setIconSize(QSize(20, 20))
                 self.view_mode_button.setText("")  # Clear text if using icon
@@ -23254,8 +23177,55 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 self._cleanup_in_progress = False
                 logger.debug("[CLEANUP] Cleanup flag reset, cleanup_in_progress=False")
 
+    def _schedule_damage_check(self, file_path) -> None:
+        """Say so if the photo's end is missing; not while browsing past it."""
+        timer = getattr(self, "_damage_check_timer", None)
+        if timer is None:
+            self._damage_note_ready.connect(self._show_damage_note)
+            timer = self._damage_check_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(700)
+            timer.timeout.connect(self._start_damage_check)
+        shown = getattr(self, "_damage_note_shown", "")
+        if (
+            shown
+            and _norm_path(file_path) != _norm_path(self._damage_check_path or "")
+            and self.status_bar.currentMessage() == shown
+        ):
+            self._action_result_until = 0.0
+            self.status_bar.clearMessage()  # it was about the photo before
+            self._damage_note_shown = ""
+        self._damage_check_path = file_path
+        timer.start()
+
+    def _start_damage_check(self) -> None:
+        path = self._damage_check_path
+        if not path or _norm_path(path) != _norm_path(self.current_file_path or ""):
+            return
+        done = self._damage_note_ready
+
+        def check() -> None:
+            from photo_health import damage_note
+
+            note = damage_note(path)
+            if note:
+                try:
+                    done.emit(path, note)
+                except RuntimeError:  # the window was closed meanwhile
+                    pass
+
+        _get_bg_thread_pool().start(QRunnable.create(check))
+
+    def _show_damage_note(self, file_path: str, note: str) -> None:
+        if _norm_path(file_path) != _norm_path(self.current_file_path or ""):
+            return
+        self._action_result_until = time.monotonic() + 10.0
+        self.status_bar.showMessage(f"{os.path.basename(file_path)}: {self._ui_tr(note)}", 10000)
+        self._damage_note_shown = self.status_bar.currentMessage()
+
     def load_raw_image(self, file_path, force_reload=False):
         self._hide_welcome()
+        self._schedule_damage_check(file_path)
         import time
         import logging
         import traceback
@@ -23777,7 +23747,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 if cached_pixmap is not None:
                     logger.info(f"[LOAD] Cache hit: pixmap found for {filename}, size: {cached_pixmap.width()}x{cached_pixmap.height()}")
                     safe_print(f"[PERF] ✅ CACHE HIT: Pixmap loaded from cache in {cache_check_time*1000:.1f}ms")
-                    self.status_bar.showMessage(f"Loaded {filename} from cache")
+                    self._show_routine_status(f"Loaded {filename} from cache")
                     try:
                         # Cached pixmaps from load_pixmap_safe / load_raw_preview_pixmap already have orientation applied
                         # Set flag so display_pixmap doesn't apply it again
@@ -23827,7 +23797,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             cache_miss_time = time.time() - load_start
             logger.info(f"[LOAD] No cache hit, starting unified image load manager (elapsed: {cache_miss_time:.3f}s)")
             safe_print(f"[PERF] ❌ CACHE MISS: Starting processing (cache check took {cache_miss_time*1000:.1f}ms)")
-            self.status_bar.showMessage(f"Loading {filename}...")
+            self._show_routine_status(f"Loading {filename}...")
             # Set loading message with proper alignment (centered both vertically and horizontally)
             # Ensure label fills the viewport for proper centering
             self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
@@ -24073,7 +24043,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         ):
             if self.current_file_path:
                 name = os.path.basename(_require_str_path(self.current_file_path))
-                self.status_bar.showMessage(f"{name}: Loading preview…")
+                self._show_routine_status(f"{name}: Loading preview…")
 
     def on_thumbnail_ready(self, thumbnail):
         """Handle when thumbnail is ready for immediate display."""
@@ -24135,7 +24105,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def on_processing_progress(self, message):
         """Handle processing progress updates."""
         filename = os.path.basename(_require_str_path(self.current_file_path))
-        self.status_bar.showMessage(f"{filename}: {message}")
+        self._show_routine_status(f"{filename}: {message}")
 
     def on_exif_data_ready(self, exif_data):
         """Handle when EXIF data becomes available."""
@@ -25323,6 +25293,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if gv is not None and gv.is_dodge_burn_mode():
                 gv.set_dodge_burn_mode(False)
                 gv.set_dodge_burn_mask_overlay(None, False)
+            self._return_to_turned_pixels()
             # Leaving the editor: no in-flight edit render matters any more.
             if getattr(self, "_adjust_loading_edit_norm", None) is not None:
                 self._set_edit_loading_overlay(None)
@@ -26185,12 +26156,58 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 pass
         return None
 
+    def _shown_pixmap_rotation(self) -> int:
+        """How far the picture on show is itself turned: not what the canvas adds."""
+        gv = getattr(self, "gpu_view", None)
+        canvas = gv.view_rotation() if gv is not None else 0
+        return (self._get_visual_rotation_degrees() - canvas) % 360
+
+    def _as_seen_fraction(self, fx: float, fy: float) -> tuple[float, float]:
+        """A place on the canvas (0-1 each way) in the picture as the user sees it."""
+        gv = getattr(self, "gpu_view", None)
+        turn = gv.view_rotation() if gv is not None else 0
+        return {90: (1.0 - fy, fx), 180: (1.0 - fx, 1.0 - fy), 270: (fy, 1.0 - fx)}.get(
+            turn, (fx, fy)
+        )
+
+    def _pixmap_as_seen(self) -> QPixmap | None:
+        """``current_pixmap`` the way up the user sees it."""
+        pixmap = getattr(self, "current_pixmap", None)
+        gv = getattr(self, "gpu_view", None)
+        turn = gv.view_rotation() if gv is not None else 0
+        if pixmap is None or pixmap.isNull() or not turn:
+            return pixmap
+        return pixmap.transformed(QTransform().rotate(turn))
+
+    def _after_canvas_turned(self, before: int) -> None:
+        """Outlines and overlays are drawn in the coordinates of what is on show."""
+        gv = getattr(self, "gpu_view", None)
+        if gv is None or gv.view_rotation() == before:
+            return
+        self._sync_focus_subject_outline_after_display()
+        self._sync_clipping_overlay()
+
+    def _return_to_turned_pixels(self) -> None:
+        """Leaving Adjust: from a turned canvas back to a turned picture."""
+        gv = getattr(self, "gpu_view", None)
+        if gv is None or not gv.view_rotation() or not gv.has_pixmap():
+            return
+        pixmap = self._pixmap_as_seen()
+        if pixmap is None or pixmap.isNull():
+            return
+        before = gv.view_rotation()
+        self.current_pixmap = pixmap
+        gv.set_pixmap(
+            pixmap, preserve_view=not self._single_view_is_fit_mode(), exact_framing=True
+        )
+        self._after_canvas_turned(before)
+
     def _unrotated_display_size(self) -> tuple[int, int] | None:
         """Display size in pre-visual-rotation space (matches edit/sample buffers)."""
         disp = self._adjust_display_pixel_size()
         if disp is None:
             return None
-        deg = int(self._get_visual_rotation_degrees() or 0) % 360
+        deg = self._shown_pixmap_rotation()
         dw, dh = disp
         if deg in (90, 270):
             return dh, dw
@@ -26198,17 +26215,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _display_point_to_unrotated(self, x: float, y: float) -> tuple[float, float]:
         """Map a click on the visually-rotated pixmap back to buffer space."""
-        deg = int(self._get_visual_rotation_degrees() or 0) % 360
+        deg = self._shown_pixmap_rotation()
         disp = self._adjust_display_pixel_size()
         if disp is None or deg == 0:
             return float(x), float(y)
         dw, dh = disp
         if deg == 90:
-            return float(dh - 1 - y), float(x)
+            return float(y), float(dw - 1 - x)
         if deg == 180:
             return float(dw - 1 - x), float(dh - 1 - y)
         if deg == 270:
-            return float(y), float(dw - 1 - x)
+            return float(dh - 1 - y), float(x)
         return float(x), float(y)
 
     def _map_adjust_display_point_to_buffer(
@@ -26311,11 +26328,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 return False
             if self._should_defer_adjust_preview_paint(arr.shape[1], arr.shape[0]):
                 return False
+            turn = self._get_visual_rotation_degrees()
+            if turn and not self._adjust_overlay_visible:
+                return False  # Adjust was closed: browsing turns the pixels
+            before = gv.view_rotation()
             preserve = not self._single_view_is_fit_mode()
             self._adjust_preview_painting = True  # no upgrade on fit
             try:
-                if not gv.set_rgb_numpy(arr, preserve_view=preserve, exact_framing=True):
+                if not gv.set_rgb_numpy(
+                    arr,
+                    preserve_view=preserve,
+                    exact_framing=True,
+                    rotation=turn,
+                ):
                     return False
+                self._after_canvas_turned(before)
             finally:
                 self._adjust_preview_painting = False
             proxy = gv.pixmap()
@@ -26361,12 +26388,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         try:
             self._orientation_already_applied = True
             self._base_display_pixmap = pixmap
-            pixmap = self._apply_visual_rotation_for_current(pixmap)
+            on_canvas = self._uses_gpu_single_view()
+            # A render that lands after Adjust was closed is a browsing picture.
+            turn = self._get_visual_rotation_degrees() if self._adjust_overlay_visible else 0
+            if not (on_canvas and turn):
+                pixmap = self._apply_visual_rotation_for_current(pixmap)
             self.current_pixmap = pixmap
             path = getattr(self, "current_file_path", None)
             if path:
                 self._displayed_content_path = path
-            if self._uses_gpu_single_view():
+            if on_canvas:
                 gv = getattr(self, "gpu_view", None)
                 if gv is not None:
                     preserve = not self._single_view_is_fit_mode()
@@ -26375,7 +26406,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     # are same-content re-renders at different resolutions;
                     # without it, set_pixmap's snap-to-100% heuristic zooms
                     # the view out on every slider tick while zoomed in.
-                    gv.set_pixmap(pixmap, preserve_view=preserve, exact_framing=True)
+                    # The canvas turns, not the pixels: crop, masks, guides
+                    # and handles work in the photo's own coordinates.
+                    before = gv.view_rotation()
+                    gv.set_pixmap(
+                        pixmap,
+                        preserve_view=preserve,
+                        exact_framing=True,
+                        rotation=turn,
+                    )
+                    self._after_canvas_turned(before)
                     gv.viewport().update()
             else:
                 self.image_label.setPixmap(pixmap)
@@ -29540,6 +29580,24 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         except Exception:
             pass
 
+    def _show_action_result(self, message: str, timeout: int = 6000) -> None:
+        """What an action did, kept on screen while the next photo loads."""
+        self.status_bar.showMessage(message, timeout)
+        self._action_result_until = time.monotonic() + 4.0
+
+    def _on_error_report_saved(self, path: str) -> None:
+        """Say once that something went wrong, and where the details are."""
+        if getattr(self, "_error_report_told", False):
+            return
+        self._error_report_told = True
+        logging.getLogger(__name__).info("error report: %s", path)
+        self._show_action_result(f"Something went wrong. The details were saved in {path}", 15000)
+
+    def _show_routine_status(self, message: str, timeout: int = 0) -> None:
+        """Loading progress and the like, which gives way to an action's result."""
+        if time.monotonic() >= getattr(self, "_action_result_until", 0.0):
+            self.status_bar.showMessage(message, timeout)
+
     def _show_status(self, message: str, timeout: int = 3000) -> None:
         bar = getattr(self, "status_bar", None)
         if bar is not None:
@@ -32372,6 +32430,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         written = job["written"]
         if written:
             self._last_gallery_paste = written
+            self._last_gallery_paste_when = RAWImageViewer._tick_undo_clock(self)
         parts = [f"Edit settings pasted to {len(written)} photo(s)"]
         same = job["total"] - len(written) - job["failed"]
         if same > 0:
@@ -32848,7 +32907,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                         self.load_raw_image(photo_path, force_reload=True)
             finally:
                 self._disable_undo_tracking = False
-            self._show_status("Reloaded external XMP edits", 2500)
+            self._show_routine_status("Reloaded external XMP edits", 2500)
 
         if one_of_many:
             return
@@ -33925,7 +33984,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
         prefs = load_export_prefs(self.get_settings())
         opt_dlg = ExportOptionsDialog(
-            self, prefs=prefs, queue_mode=False, use_ai_upscale=bool(use_ai_upscale)
+            self, prefs=prefs, queue_mode=False, use_ai_upscale=bool(use_ai_upscale),
+            export_format=fmt, photo_size=self._export_photo_size(path, adj),
         )
         if not opt_dlg.exec():
             logger.info("[EXPORT] Options dialog cancelled")
@@ -34058,6 +34118,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._purge_heavy_caches_for_export()
         _opts_single = getattr(self, "_pending_export_opts", {}) or {}
         _up_pct = _opts_single.get("ai_upscale_strength")
+        from export_options import size_kwargs_from_prefs
+
         worker = _AdjustExportWorker(
             path,
             output_path,
@@ -34070,6 +34132,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             strip_gps=bool(_opts_single.get("strip_gps", True)),
             **self._export_watermark_kwargs(_opts_single),
             copy_metadata=bool(_opts_single.get("copy_metadata", True)),
+            rotate_degrees=self._get_visual_rotation_degrees(path),
+            size_options=size_kwargs_from_prefs(_opts_single, raw_fmt),
         )
         logger.info("[EXPORT] Handing off to background worker (format=%s)", raw_fmt)
         # Modal progress dialog: freezes app interaction for the duration
@@ -34129,6 +34193,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             err,
         )
         self._adjust_export_in_progress = False
+        if err is None and self._visual_rotation_degrees.pop(_norm_path(output_path), None):
+            # An older file of this name was turned; the new one is upright.
+            self._save_persisted_visual_rotations()
+            gj = getattr(self, "gallery_justified", None)
+            if gj is not None:
+                gj.on_visual_rotation_changed(output_path)
         dlg = getattr(self, "_adjust_export_dialog", None)
         if dlg is not None:
             self._adjust_export_dialog = None
@@ -34440,6 +34510,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._export_queue_failed = failed
         QTimer.singleShot(0, self._pump_export_queue)
 
+    def _export_photo_size(self, path: str, adj: dict) -> tuple[int, int] | None:
+        """Pixels of the photo as it will be exported; None when not known yet."""
+        from common_image_loader import exif_display_dimensions, file_orientation, is_raw_file
+        from export_options import edited_size
+
+        exif = self.image_cache.get_exif(path) or {}
+        w, h = exif_display_dimensions(
+            exif.get("original_width") or 0, exif.get("original_height") or 0,
+            # The cached one says 1 once a turned tile of a JPEG is stored.
+            (exif.get("orientation") or 1) if is_raw_file(path) else file_orientation(path),
+        )
+        if w <= 0 or h <= 0:
+            return None
+        return edited_size(w, h, adj, self._get_visual_rotation_degrees(path))
+
     def _launch_export_job(
         self,
         path: str,
@@ -34468,6 +34553,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._purge_heavy_caches_for_export()
         opts = getattr(self, "_pending_export_opts", {}) or {}
         _q_up_pct = opts.get("ai_upscale_strength")
+        from export_options import size_kwargs_from_prefs
+
         worker = _AdjustExportWorker(
             path,
             output_path,
@@ -34480,6 +34567,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             strip_gps=bool(opts.get("strip_gps", True)),
             **self._export_watermark_kwargs(opts),
             copy_metadata=bool(opts.get("copy_metadata", True)),
+            rotate_degrees=self._get_visual_rotation_degrees(path),
+            size_options=size_kwargs_from_prefs(opts, raw_fmt),
             load_adj_from_sidecar=load_adj_from_sidecar,
         )
         _get_bg_thread_pool().start(worker)
@@ -35172,7 +35261,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         from rawviewer_share_agent import PREVIEW_LONG_EDGE, write_clean_preview
 
         current = getattr(self, "current_file_path", None)
-        pixmap = getattr(self, "current_pixmap", None)
+        pixmap = self._pixmap_as_seen()
         if not (
             current
             and pixmap is not None
@@ -35500,6 +35589,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         kw_act = QAction(_msg("Keywords…"), self)
         kw_act.triggered.connect(lambda _checked=False: self._prompt_keywords_for_current())
         menu.addAction(kw_act)
+
+        info_act = QAction(_msg("Photo information…"), self)
+        info_act.triggered.connect(lambda _checked=False: self._edit_photo_info())
+        menu.addAction(info_act)
+        rename_act = QAction(_msg("Rename photos…"), self)
+        rename_act.triggered.connect(lambda _checked=False: self._rename_photos_batch())
+        menu.addAction(rename_act)
 
         queue_act = QAction(
             _msg(f"Add {n} to Export Queue" if n > 1 else "Add to Export Queue"), self
@@ -37119,7 +37215,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def _share_write_jpeg_proxy(self, src_path: str) -> Optional[str]:
         """JPEG WhatsApp/Signal can open; None if the original should be used."""
-        if not needs_jpeg_proxy(src_path):
+        if not needs_jpeg_proxy(src_path) and not self._get_visual_rotation_degrees(src_path):
             return None
         import tempfile
 
@@ -37128,7 +37224,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         os.close(fd)
         try:
             current = getattr(self, "current_file_path", None)
-            pixmap = getattr(self, "current_pixmap", None)
+            pixmap = self._pixmap_as_seen()
             if (
                 current
                 and pixmap is not None
@@ -37435,7 +37531,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         """Route a native NSSharingService with oriented JPEGs for messaging/chat targets."""
         from AppKit import NSURL
         from macos_share import safe_service_title, service_prefers_jpeg
-        from share_payload import has_active_xmp_edits, needs_jpeg_proxy
+        from share_payload import has_active_xmp_edits, needs_jpeg_proxy, share_needs_copy
 
         title = safe_service_title(service)
         _share_log(logging.INFO, "share menu chose native service: %s", title)
@@ -37445,7 +37541,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
 
         wants_jpeg = service_prefers_jpeg(title)
-        if not wants_jpeg and any(needs_jpeg_proxy(p) or has_active_xmp_edits(p) for p in paths):
+        if not wants_jpeg and any(share_needs_copy(p) or has_active_xmp_edits(p) for p in paths):
             # Probe whether the service actually accepts original files; if not, use JPEG.
             orig_urls, _orig_paths = self._macos_share_prepare_urls(paths)
             orig_items = _macos_share_items_array(orig_urls) if orig_urls else None
@@ -37555,7 +37651,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             is_messages_service,
             safe_service_title,
         )
-        from share_payload import has_active_xmp_edits, needs_jpeg_proxy
+        from share_payload import has_active_xmp_edits, needs_jpeg_proxy, share_needs_copy
 
         self._macos_share_log_runtime_context()
         if not self._macos_share_ensure_appkit_context(require_window=False):
@@ -37577,7 +37673,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         try:
             from AppKit import NSURL
 
-            if any(needs_jpeg_proxy(p) for p in valid_paths):
+            if any(share_needs_copy(p) for p in valid_paths):
                 probe_url = get_jpeg_probe_url()
                 probe_items = _macos_share_items_array([probe_url]) if probe_url is not None else None
             if probe_items is None:
@@ -37915,7 +38011,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not items:
             return False
         extras = []
-        if offer_jpeg and any(needs_jpeg_proxy(p) for p in paths):
+        if offer_jpeg and any(share_needs_copy(p) for p in paths):
             extras.append({"id": "jpeg", "title": _msg("Share as JPEG…"), "symbol": "photo"})
         extras.append({"id": "more", "title": _msg("More Options…"), "symbol": "ellipsis.circle"})
         anchor, upward = self._macos_share_anchor_global()
@@ -38330,48 +38426,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         transform.rotate(degrees)
         return pixmap.transformed(transform, Qt.TransformationMode.SmoothTransformation)
 
-    def _rotate_raster_pil_cw90(self, path: str) -> None:
-        from PIL import Image, ImageOps
-
-        tmp = path + ".rawviewer_rotate_tmp"
-        im = None
-        try:
-            im = Image.open(path)
-            im = ImageOps.exif_transpose(im)
-            im = im.transpose(Image.Transpose.ROTATE_270)
-            ext = os.path.splitext(path)[1].lower()
-            save_kw = {}
-            if ext in (".jpg", ".jpeg"):
-                save_kw = {"quality": 95, "subsampling": 0, "optimize": True}
-            if ext in (".jpg", ".jpeg"):
-                im.save(tmp, "JPEG", **save_kw)
-            elif ext in (".png",):
-                im.save(tmp, "PNG", optimize=True)
-            elif ext in (".webp",):
-                im.save(tmp, "WEBP", quality=95, method=6)
-            elif ext in (".bmp",):
-                im.save(tmp, "BMP")
-            elif ext in (".tif", ".tiff"):
-                im.save(tmp, "TIFF", compression="tiff_lzw")
-            else:
-                im.save(tmp)
-            os.replace(tmp, path)
-        except Exception:
-            if os.path.isfile(tmp):
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-            raise
-        finally:
-            if im is not None:
-                im.close()
-
-    def _rotate_raw_pyexiv2_meta_cw90(self, path: str) -> None:
-        from metadata_backend import rotate_exif_orientation_meta_cw90
-
-        rotate_exif_orientation_meta_cw90(path)
-
     def _rotate_current_image_clockwise_persist(self):
         """Rotate current image visually by 90° clockwise (non-destructive)."""
         path = getattr(self, "current_file_path", None)
@@ -38386,6 +38440,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._visual_rotation_degrees.pop(k, None)
         else:
             self._visual_rotation_degrees[k] = updated
+        self._quick_ev_base_path = None  # that copy of the picture is not turned
 
         gj = getattr(self, "gallery_justified", None)
         if gj is not None:
@@ -38424,7 +38479,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         cur_pm = getattr(self, "current_pixmap", None)
         if cur_pm is not None and not cur_pm.isNull():
             prev_w, prev_h = cur_pm.width(), cur_pm.height()
-        if base_pixmap is not None and not base_pixmap.isNull():
+        if self._adjust_panel_active() and self._uses_gpu_single_view():
+            self.gpu_view.set_view_rotation(self.gpu_view.view_rotation() + 90)
+        elif base_pixmap is not None and not base_pixmap.isNull():
             self.display_pixmap(base_pixmap)
             pm_max = max(base_pixmap.width(), base_pixmap.height())
             self._manager_displayed_max_dim = max(
@@ -39818,14 +39875,17 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if app is not None:
                 app.processEvents()
 
+        shown = ""
         try:
-            if hasattr(self, "status_bar") and self.status_bar:
-                self.status_bar.showMessage("Loading GPU decode backend…", 8000)
+            before = self.status_bar.currentMessage()
+            self._show_routine_status("Loading GPU decode backend…", 8000)
+            if self.status_bar.currentMessage() != before:
+                shown = self.status_bar.currentMessage()
         except Exception:
             pass
         torch_bootstrap.import_gpu_backend_on_main_thread(pump=_pump)
         try:
-            if hasattr(self, "status_bar") and self.status_bar:
+            if shown and self.status_bar.currentMessage() == shown:
                 self.status_bar.clearMessage()
         except Exception:
             pass
@@ -42018,6 +42078,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if self._is_exif_sort_ready():
                 self.toggle_view_mode()
 
+    def _note_undo_step_time(self, path: str, steps: int) -> None:
+        """Remember when the newest of a photo's ``steps`` undo steps was made."""
+        if getattr(self, "_undo_step_times", None) is None:
+            self._undo_step_times = {}
+        times = self._undo_step_times.setdefault(path, [])
+        now = RAWImageViewer._tick_undo_clock(self)
+        times[steps - 1:] = [now]
+        times[:0] = [0] * (steps - len(times))
+
     def _record_undo_step(self, path: str, before: dict) -> None:
         """Push the pre-edit state for ``path``; a new edit drops its redo branch."""
         if not hasattr(self, "_undo_stack"):
@@ -42029,6 +42098,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             history.append(snap)
             if len(history) > 50:
                 history.pop(0)
+        RAWImageViewer._note_undo_step_time(self, path, len(history))
         redo_map = getattr(self, "_redo_stack", None)
         if isinstance(redo_map, dict):
             redo_map.pop(path, None)
@@ -42048,13 +42118,23 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _shortcut_activate_undo(self) -> None:
         if self._shortcut_blocked_by_text_input():
             return
-        if getattr(self, "view_mode", "single") == "gallery" and self._undo_gallery_paste():
-            return
+        mode = getattr(self, "view_mode", "single")
         path = getattr(self, "current_file_path", None)
+        # In the editor, Undo is about the edit only.
+        discards = bool(getattr(self, "_discard_undo", None)) and not (
+            mode == "single" and getattr(self, "_adjust_overlay_visible", False)
+        )
+        if discards and self._discard_is_latest_action(path):
+            self._undo_last_discard()
+            return
+        if mode == "gallery" and self._undo_gallery_paste():
+            return
+        history = (getattr(self, "_undo_stack", None) or {}).get(path) if path else None
+        if discards and (mode != "single" or not history):
+            self._undo_last_discard()
+            return
         if not path:
             return
-        stack = getattr(self, "_undo_stack", {})
-        history = stack.get(path, [])
         if not history:
             if hasattr(self, "status_bar"):
                 self.status_bar.showMessage("Nothing to undo for this image", 2500)
@@ -42122,6 +42202,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             undo_hist.append(cur_adj)
             if len(undo_hist) > 50:
                 undo_hist.pop(0)
+            RAWImageViewer._note_undo_step_time(self, path, len(undo_hist))
         except Exception:
             pass
 
@@ -42823,11 +42904,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._restore_zoom_center = self._gpu_zoom_anchor_for_navigation_restore()
             self._restore_zoom_level = float(gv_nav.current_scale())
             self.current_zoom_level = self._restore_zoom_level
+            turned = gv_nav.view_rotation()
+            if turned:
+                w, h = gv_nav.image_size()
+                c = self._restore_zoom_center
+                fx, fy = self._as_seen_fraction(c.x() / max(1, w), c.y() / max(1, h))
+                if turned != 180:
+                    w, h = h, w
+                self._restore_zoom_center = QPoint(int(fx * w), int(fy * h))
         else:
             self._restore_zoom_center = self._zoom_anchor_for_navigation_restore()
             self._restore_zoom_level = getattr(self, "current_zoom_level", 1.0)
         if getattr(self, "current_pixmap", None):
             self._restore_pixmap_size = self.current_pixmap.size()
+            if gv_nav is not None and gv_nav.view_rotation() in (90, 270):
+                self._restore_pixmap_size = self._restore_pixmap_size.transposed()
         # Resolution-independent zoom: the displayed buffer may be any tier
         # (including a low-res interim shown overscaled), so the raw view
         # scale is meaningless across buffers. Normalize to "scale on the
@@ -42862,8 +42953,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 and self._restore_sensor_level is not None
             ):
                 c = gv_mem.mapToScene(gv_mem.viewport().rect().center())
-                fx = c.x() / max(1, gv_mem._img_w)
-                fy = c.y() / max(1, gv_mem._img_h)
+                fx, fy = self._as_seen_fraction(
+                    c.x() / max(1, gv_mem._img_w), c.y() / max(1, gv_mem._img_h)
+                )
                 self._nav_zoom_memory[_norm_path(cur)] = (
                     float(fx),
                     float(fy),
@@ -43283,13 +43375,22 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def confirm_deletion(self):
         """Show confirmation dialog for file deletion with custom MD3 design"""
-        filename = os.path.basename(_require_str_path(self.current_file_path))
+        names = [
+            os.path.basename(p)
+            for p in self._removal_paths(_require_str_path(self.current_file_path))
+        ]
+        if len(names) > 1:
+            message = f"Are you sure you want to delete {len(names)} files?"
+            detail = f"Files: {', '.join(names)}\n\nThis will move the files to the Recycle Bin."
+        else:
+            message = "Are you sure you want to delete this file?"
+            detail = f"File: {names[0]}\n\nThis will move the file to the Recycle Bin."
         
         dialog = CustomConfirmDialog(
             parent=self,
             title="Confirm Delete",
-            message="Are you sure you want to delete this file?",
-            informative_text=f"File: {filename}\n\nThis will move the file to the Recycle Bin."
+            message=message,
+            informative_text=detail,
         )
         
         self._is_delete_dialog_open = True
@@ -43301,13 +43402,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def perform_deletion(self):
         """Perform the actual file deletion"""
+        file_to_delete = _require_str_path(self.current_file_path)
         try:
-            file_to_delete = _require_str_path(self.current_file_path)
             self._delete_path_to_trash(file_to_delete)
             self.handle_post_deletion_navigation()
         except Exception as e:
             error_msg = f"Could not delete file:\n{str(e)}"
             self.show_error("Delete Error", error_msg)
+            if not os.path.exists(file_to_delete):  # the RAW went, its JPEG did not
+                self.handle_post_deletion_navigation()
 
     def handle_post_deletion_navigation(self):
         """Handle navigation after a file has been deleted"""
@@ -44735,7 +44838,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             prev_folder = getattr(self, "current_folder", None)
             if (
                 prev_folder is not None
-                and _norm_path(prev_folder) == _norm_path(folder_path)
+                and self._belongs_to_open_folder(file_path)
                 and getattr(self, "image_files", None)
             ):
                 # Folder already loaded via load_folder_images — avoid UI-thread rescan/resort
@@ -44766,35 +44869,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # Get supported extensions
             supported_extensions = self.get_supported_extensions()
 
-            # Top-level only: do not recurse into subfolders (Desktop / large trees stay fast).
-            image_files = []
-
             try:
-                with os.scandir(folder_path) as it:
-                    for entry in it:
-                        if entry.name.startswith("."):
-                            continue
-                        try:
-                            if not entry.is_file(follow_symlinks=False):
-                                continue
-                            file_ext = os.path.splitext(entry.name)[1].lower()
-                            if file_ext not in supported_extensions:
-                                continue
-                            if file_ext == ".dng":
-                                from common_image_loader import dng_prefers_embedded_preview_first
-                                if dng_prefers_embedded_preview_first(entry.path):
-                                    continue
-                            stat = entry.stat()
-                            if stat.st_size <= 0:
-                                continue
-                            image_files.append(os.path.abspath(entry.path))
-                        except (OSError, PermissionError):
-                            continue
+                os.listdir(folder_path)
             except OSError as e:
                 error_msg = f"Cannot read folder contents:\n{str(e)}"
                 logger.error(f"Error reading folder {folder_path}: {e}")
                 self.show_error("Folder Access Error", error_msg)
                 return
+            image_files = [ap for ap, _stat in self._scan_folder_image_paths(folder_path)]
 
             # Check if any images were found
             if not image_files:
@@ -45190,9 +45272,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         if not hasattr(self, 'status_metadata_label') or not hasattr(self, 'status_counter_label'):
             # Fallback to old method if UI components not initialized
             if not self.current_file_path:
-                self.status_bar.showMessage("")  # Empty message when no image loaded
+                self._show_routine_status("")  # Empty message when no image loaded
                 return
-            self.status_bar.showMessage("")
+            self._show_routine_status("")
             return
 
         if self.view_mode == "compare":
@@ -45905,6 +45987,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
     def eventFilter(self, obj, event):
         et = event.type()
+        name_when_shown(obj, et)
         drop_targets = getattr(self, "_file_drop_targets", None)
         if drop_targets and obj in drop_targets:
             if et in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
@@ -46226,29 +46309,527 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         
         return super().eventFilter(obj, event)
 
+    @staticmethod
+    def _undo_hint() -> str:
+        return "⌘Z to undo" if sys.platform == "darwin" else "Ctrl+Z to undo"
+
+    def _discard_group(self, members: List[str]) -> dict:
+        """Move a photo (or a RAW and its JPEG) to Discard; what undoing needs."""
+        from image_cache import get_image_cache
+        from photo_files import discard_photos
+
+        cache = get_image_cache()
+        for member in members:
+            # Before moving, cancel any preload / manager tasks for this file and clear cache
+            self._cancel_load_and_preload_for_path(member)
+            cache.invalidate_file(member)
+        listed = {_norm_path(f): i for i, f in enumerate(self.image_files or [])}
+        # The whole folder, when a search or filter shows only a part of it.
+        whole = (
+            getattr(self, "_semantic_search_backup_files", None)
+            or getattr(self, "_semantic_search_corpus_files", None)
+            or self.image_files
+            or []
+        )
+        in_folder = {_norm_path(f): i for i, f in enumerate(whole)}
+        bookmarks = getattr(self, "_gallery_bookmarked_paths", None) or set()
+        keys = [_norm_path(p) for p in members]
+        record = {
+            "places": [listed.get(k) for k in keys],
+            "folder_places": [in_folder.get(k) for k in keys],
+            "bookmarked": [k in bookmarks for k in keys],
+        }
+        moves = discard_photos(members)
+        record["moves"] = moves
+        record["photos"] = moves[: len(members)]
+        for old, new in record["photos"]:
+            self._migrate_visual_rotation_path(old, new)
+            self._drop_discarded_from_semantic_corpus(old)
+        return record
+
+    def _tick_undo_clock(self) -> int:
+        """Orders edits, pastes and discards, so Undo takes back the latest."""
+        self._undo_clock = int(getattr(self, "_undo_clock", 0)) + 1
+        return self._undo_clock
+
+    def _listed_scope(self) -> tuple:
+        """What ``image_files`` holds: the whole folder, or one search's results."""
+        searching = getattr(self, "_semantic_search_backup_files", None) is not None
+        return searching, (getattr(self, "_last_semantic_query", "") or "") if searching else ""
+
+    def _remember_discard(self, records: List[dict]) -> None:
+        if not records:
+            return
+        if getattr(self, "_discard_undo", None) is None:
+            self._discard_undo = []
+        self._discard_undo.append({
+            "when": self._tick_undo_clock(),
+            "scope": self._listed_scope(),
+            "sort": str(self.get_sort_preference()),
+            "records": records,
+        })
+        del self._discard_undo[:-50]
+
+    def _discard_is_latest_action(self, path: Optional[str]) -> bool:
+        """Whether Undo should bring back a discarded photo rather than an edit."""
+        stack = getattr(self, "_discard_undo", None)
+        if not stack:
+            return False
+        other = 0
+        if getattr(self, "view_mode", "single") == "gallery":
+            if getattr(self, "_last_gallery_paste", None):
+                other = int(getattr(self, "_last_gallery_paste_when", 0))
+        elif path:
+            steps = len((getattr(self, "_undo_stack", None) or {}).get(path) or [])
+            times = (getattr(self, "_undo_step_times", None) or {}).get(path) or []
+            other = times[min(steps, len(times)) - 1] if steps and times else 0
+        return stack[-1]["when"] > other
+
+    # --- photo information and batch rename ---
+
+    def _paths_for_batch(self) -> List[str]:
+        """The gallery selection, else the photo on show."""
+        if getattr(self, "view_mode", "") == "gallery" and self._gallery_has_selection():
+            return [p for p in self._gallery_selected_canonical_paths() if os.path.isfile(p)]
+        path = getattr(self, "current_file_path", None)
+        return [path] if path and os.path.isfile(path) else []
+
+    def _run_file_job(self, title: str, message: str, count: int, work, done) -> None:
+        """``work(progress, cancel)`` off the UI thread; ``done(result or exception)`` on it."""
+        if count <= 4:
+            try:
+                result = work(None, None)
+            except Exception as exc:
+                result = exc
+            done(result)
+            return
+        import threading
+
+        from rawviewer_app.widgets import ExportProgressDialog
+
+        class _Signals(QObject):
+            progress = pyqtSignal(int, int)
+            finished = pyqtSignal(object)
+
+        sigs = _Signals()
+        stop = threading.Event()
+        dlg = ExportProgressDialog(self, title=title, message=message)
+        dlg.canceled.connect(stop.set)
+
+        def _on_progress(n: int, total: int) -> None:
+            dlg.set_progress(int(100 * n / max(1, total)))
+
+        def _on_finished(result) -> None:
+            self._file_job_signals = None
+            dlg.close()
+            done(result)
+
+        class _Job(QRunnable):
+            def run(self_inner):
+                try:
+                    result = work(sigs.progress.emit, stop.is_set)
+                except Exception as exc:  # reported by done()
+                    result = exc
+                sigs.finished.emit(result)
+
+        sigs.progress.connect(_on_progress)
+        sigs.finished.connect(_on_finished)
+        self._file_job_signals = sigs  # keep alive until finished fires
+        dlg.show()
+        _get_bg_thread_pool().start(_Job())
+
+    def _edit_photo_info(self) -> None:
+        from photo_info import load_photo_infos, plan_changes
+
+        members: List[str] = []
+        leads: List[int] = []
+        seen: set = set()
+        for path in self._paths_for_batch():
+            group = [m for m in self._catalog_paths_for_action(path) if _norm_path(m) not in seen]
+            if group:
+                leads.append(len(members))
+                seen.update(_norm_path(m) for m in group)
+                members.extend(group)
+        if not members:
+            self.status_bar.showMessage("No photo selected", 2000)
+            return
+
+        def _loaded(infos) -> None:
+            if isinstance(infos, Exception):
+                self.show_error("Photo information", str(infos))
+                return
+            if not infos:
+                return  # cancelled
+            from rawviewer_ui.photo_info_dialog import PhotoInfoDialog
+
+            dlg = PhotoInfoDialog(self, infos=[infos[i] for i in leads])
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            changes = dlg.changes()
+            if changes:
+                self._write_photo_info(plan_changes(infos, changes))
+
+        self._run_file_job(
+            "Photo information", "Reading photo information…", len(members),
+            lambda progress, cancel: load_photo_infos(members, progress=progress, cancel=cancel),
+            _loaded,
+        )
+
+    def _write_photo_info(self, plan) -> None:
+        from photo_info import write_plan
+
+        def _written(result) -> None:
+            if isinstance(result, Exception):
+                self.show_error("Photo information", str(result))
+                return
+            times = [p for p, values in result.written if "capture_time" in values]
+            for path, _values in result.written:
+                RAWImageViewer._note_own_catalog_write(self, path)
+            for path in times:
+                self._note_new_capture_time(path)
+            if times:
+                self.resort_current_folder()
+            self._last_status_signature = None
+            if getattr(self, "view_mode", "") == "single":
+                self.update_status_bar()
+            message = "Photo information saved" if result.written else "Nothing to save"
+            if plan.no_time:
+                message += f" · {len(plan.no_time)} photos have no capture time"
+            self.status_bar.showMessage(message, 4000)
+            if result.failed:
+                problems = [f"{os.path.basename(p)}: {why}" for p, why in result.failed]
+                again = QMessageBox.question(
+                    self,
+                    _msg("Photo information"),
+                    _msg(f"Not saved for {len(problems)} files:\n{self._short_problem_list(problems)}")
+                    + "\n\n" + _msg("Try again?"),
+                )
+                if again == QMessageBox.StandardButton.Yes:
+                    self._write_photo_info(result.again)
+
+        self._run_file_job(
+            "Photo information", "Saving photo information…", len(plan.writes),
+            lambda progress, cancel: write_plan(plan, progress=progress, cancel=cancel),
+            _written,
+        )
+
+    def _note_new_capture_time(self, path: str) -> None:
+        """Put a corrected time (or the photo's own again) where sorting and display look."""
+        from common_image_loader import normalize_capture_time_string
+        from photo_info import load_photo_info
+
+        when = load_photo_info(path).capture_time
+        if when is None:
+            return
+        shown = normalize_capture_time_string(when.exif())
+        cache = self.image_cache
+        exif = cache.get_exif(path)
+        if exif:
+            exif = dict(exif, capture_time=shown)
+            if isinstance(exif.get("exif_data"), dict):
+                exif["exif_data"] = dict(exif["exif_data"], **{"EXIF DateTimeOriginal": when.exif()})
+            cache.put_exif(path, exif)
+        else:
+            cache.exif_memory_cache.remove(path)
+            cache.exif_cache.remove(path)
+        bulk = getattr(self, "_gallery_bulk_metadata", None)
+        if bulk is not None:
+            bulk[path] = dict(bulk.get(path) or {}, capture_time=shown)
+
+    def _rename_photos_batch(self) -> None:
+        paths = self._paths_for_batch()
+        if not paths:
+            self.status_bar.showMessage("No photo selected", 2000)
+            return
+        if getattr(self, "_export_queue_running", False) or getattr(self, "_auto_sort_busy", False):
+            self.status_bar.showMessage("Photos can be renamed when the current job has finished", 4000)
+            return
+        from photo_rename import load_rename_sources, photo_moves, rename_photos
+
+        self._stop_slideshow()
+
+        def _loaded(sources) -> None:
+            from photo_rename import RenameCancelled
+
+            if isinstance(sources, Exception):
+                if not isinstance(sources, RenameCancelled):
+                    self.show_error("Rename photos", str(sources))
+                return
+            from rawviewer_ui.rename_dialog import RenameDialog
+
+            settings = self.get_settings()
+            prefs = {k: settings.value(f"rename/{k}") for k in ("template", "start", "digits")}
+            dlg = RenameDialog(self, sources=sources, prefs={k: v for k, v in prefs.items() if v is not None})
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            for k, v in dlg.values().items():
+                settings.setValue(f"rename/{k}", v)
+            plan = dlg.plan()
+            for old, _new in photo_moves(plan.moves):
+                self._cancel_load_and_preload_for_path(old)
+
+            def _renamed(record) -> None:
+                if isinstance(record, Exception):
+                    if not isinstance(record, RenameCancelled):
+                        self.show_error("Rename photos", _msg(str(record)))
+                    return
+                if getattr(self, "_discard_undo", None) is None:
+                    self._discard_undo = []
+                self._discard_undo.append({"when": self._tick_undo_clock(), "renamed": record})
+                del self._discard_undo[:-50]
+                self._after_photos_renamed(record)
+                self._show_action_result(f"Renamed {(n := len(plan.names))} photo{'s' if n != 1 else ''} · {self._undo_hint()}")
+
+            self._run_file_job(
+                "Rename photos", "Renaming photos…", len(plan.moves),
+                lambda progress, cancel: rename_photos(sources, plan, progress=progress, cancel=cancel),
+                _renamed,
+            )
+
+        self._run_file_job(
+            "Rename photos", "Reading photo information…", len(paths),
+            lambda progress, cancel: load_rename_sources(
+                paths, info_for=self.image_cache.get_exif, progress=progress, cancel=cancel
+            ),
+            _loaded,
+        )
+
+    def _undo_rename_batch(self, batch: dict) -> None:
+        from photo_rename import photo_moves, undo_rename
+
+        for _old, new in photo_moves(batch["renamed"]):
+            self._cancel_load_and_preload_for_path(new)
+
+        def _done(moves) -> None:
+            if isinstance(moves, Exception):
+                if not batch.get("retried"):  # one more try once the cause is gone
+                    self._discard_undo.append({**batch, "retried": True})
+                self.show_error("Rename photos", _msg(str(moves)))
+                return
+            self._after_photos_renamed(moves)
+            self._show_action_result("The photos have their old names again")
+
+        self._run_file_job(
+            "Rename photos", "Renaming photos…", len(batch["renamed"]),
+            lambda progress, _cancel: undo_rename(batch["renamed"], progress=progress),
+            _done,
+        )
+
+    def _after_photos_renamed(self, moves) -> None:
+        """Follow renamed files everywhere a path is kept. ``moves``: (from, to)."""
+        from photo_rename import photo_moves
+
+        photos = photo_moves(moves)
+        # All at once: names may have swapped, so one after another would mix them up.
+        new_of = {_norm_path(old): new for old, new in photos}
+
+        def moved(path):
+            return new_of.get(_norm_path(path), path) if path else path
+
+        for old, new in photos:
+            self.image_cache.invalidate_file(old)
+            self.image_cache.invalidate_file(new)
+        done: set = set()
+        for name in (
+            "image_files", "_semantic_search_corpus_files", "_semantic_search_backup_files",
+            "_semantic_search_result_paths", "_slideshow_scope_paths",
+        ):
+            files = getattr(self, name, None)
+            if files and id(files) not in done:
+                files[:] = [moved(p) for p in files]
+                done.add(id(files))
+        for name in ("_gallery_bookmarked_paths", "_burst_rejected_paths", "_gallery_selected_paths"):
+            keys = getattr(self, name, None)
+            if keys:
+                setattr(self, name, {_norm_path(moved(k)) for k in keys})
+        self._visual_rotation_degrees = {
+            _norm_path(moved(k)): v for k, v in (self._visual_rotation_degrees or {}).items()
+        }
+        for name in (
+            "_undo_stack", "_redo_stack", "_undo_step_times", "_gallery_bulk_metadata", "_quick_folder_file_stats",
+        ):
+            table = getattr(self, name, None)
+            if table:
+                setattr(self, name, {moved(k): v for k, v in table.items()})
+        for item in getattr(self, "_export_queue", None) or []:
+            item["path"] = moved(item["path"])
+        sigs = getattr(self, "_xmp_watcher_sigs", None)
+        if sigs is not None:  # not an edit from outside
+            sidecars = [(a, b) for a, b in moves if a.lower().endswith(".xmp")]
+            for old, _new in sidecars:
+                sigs.pop(_norm_path(old), None)
+            for _old, new in sidecars:
+                sigs[_norm_path(new)] = self._xmp_stat_signature(new)
+        self._invalidate_gallery_edited_memo()
+        self._save_persisted_visual_rotations()
+        self._save_burst_rejected_paths()
+        self._save_persisted_gallery_bookmarks()
+        self._raw_jpeg_pairs_fingerprint = None
+        self._rebuild_burst_groups()
+        current = moved(getattr(self, "current_file_path", None))
+        self.current_file_path = current
+        if getattr(self, "view_mode", "single") == "single":
+            if current:
+                self.load_raw_image(current)
+        else:
+            self._sync_gallery_to_folder_files(scroll_anchor_path=current, force=True)
+        self.schedule_save_session_state()
+
+    def _undo_last_discard(self) -> bool:
+        """Take back the last Discard or batch rename. False if there is none."""
+        stack = getattr(self, "_discard_undo", None)
+        if not stack:
+            return False
+        from photo_files import restore_photos
+
+        self._stop_slideshow()
+        batch = stack.pop()
+        if "renamed" in batch:
+            self._undo_rename_batch(batch)
+            return True
+        back: List[dict] = []
+        again: List[dict] = []
+        problems: List[str] = []
+        for record in batch["records"]:
+            name = os.path.basename(record["photos"][0][0])
+            try:
+                restore_photos(record["moves"])
+                back.append(record)
+            except FileExistsError:
+                again.append(record)
+                problems.append(f"{name}: another file has this name now")
+            except FileNotFoundError:
+                problems.append(f"{name}: no longer in the Discard folder")
+            except OSError as exc:
+                again.append(record)
+                problems.append(f"{name}: {exc.strerror or exc}")
+        # One more try once the cause is gone; after that, older ones get their turn.
+        if again and not batch.get("retried"):
+            stack.append({**batch, "records": again, "retried": True})
+        if back:
+            self._relist_restored_photos(back, scope=batch["scope"], sort=batch["sort"])
+            names = [os.path.basename(old) for r in back for old, _new in r["photos"]]
+            self._show_action_result(
+                f"Brought back {len(names)} photos from Discard" if len(names) > 2
+                else f"Brought back from Discard: {' + '.join(names)}"
+            )
+        if problems:
+            self.show_error(
+                "Discard Error",
+                f"Could not bring back from Discard:\n{self._short_problem_list(problems)}",
+            )
+        return True
+
+    def _relist_restored_photos(self, records: List[dict], *, scope: tuple, sort: str) -> None:
+        """Show restored photos where they were, if their folder is still open."""
+        rejected = getattr(self, "_burst_rejected_paths", None) or set()
+        bookmarks = getattr(self, "_gallery_bookmarked_paths", None)
+        elsewhere: Dict[str, set] = {}  # bookmarks of folders not open now
+        resorted = sort != str(self.get_sort_preference())
+        now = self._listed_scope()
+        # The Discard folder itself may be open: what left it leaves the list.
+        left = {_norm_path(new) for r in records for _old, new in r["photos"]}
+        was = len(self.image_files or [])
+        files = [f for f in self.image_files or [] if _norm_path(f) not in left]
+        ghosts = was - len(files)
+        folder_lists = []
+        for name in ("_semantic_search_corpus_files", "_semantic_search_backup_files"):
+            lst = getattr(self, name, None)
+            if lst and not any(lst is seen for seen, _have in folder_lists):
+                lst[:] = [f for f in lst if _norm_path(f) not in left]
+                folder_lists.append((lst, {_norm_path(f) for f in lst}))
+        have = {_norm_path(f) for f in files}
+
+        def put(lst, taken, path, place) -> bool:
+            if _norm_path(path) in taken:
+                return False
+            if resorted:
+                place = self._sorted_insert_index(lst, path)
+            lst.insert(min(place, len(lst)), path)
+            taken.add(_norm_path(path))
+            return True
+
+        relisted: List[str] = []
+        # Each place was noted after the earlier records had gone: last out, first in.
+        for record in reversed(records):
+            olds = [old for old, _new in record["photos"]]
+            # Search results have an order of their own, so each list gets its
+            # photos back lowest place first. Places in results mean nothing in
+            # the whole folder, and another search may not match them at all.
+            in_folder = [
+                (place, old) for place, old in zip(record["folder_places"], olds)
+                if place is not None and self._belongs_to_open_folder(old)
+            ]
+            in_view = [
+                (place, old) for place, old in zip(record["places"], olds)
+                if place is not None and self._belongs_to_open_folder(old)
+            ]
+            if scope != now:
+                in_view = [] if now[0] else in_folder
+            for lst, taken in folder_lists:
+                for place, old in sorted(in_folder):
+                    put(lst, taken, old, place)
+            for place, old in sorted(in_view):
+                if put(files, have, old, place):
+                    relisted.append(old)
+            for (old, new), marked in zip(record["photos"], record["bookmarked"]):
+                key = _norm_path(old)
+                self._migrate_visual_rotation_path(new, old)
+                rejected.discard(key)
+                if not self._belongs_to_open_folder(old):
+                    if marked:
+                        elsewhere.setdefault(os.path.dirname(old), set()).add(key)
+                    continue
+                if marked and bookmarks is not None:
+                    bookmarks.add(key)
+        self._save_burst_rejected_paths()
+        self._save_persisted_gallery_bookmarks()
+        for other, keys in elsewhere.items():
+            self._store_gallery_bookmarks(other, keys | self._load_persisted_gallery_bookmarks(other))
+        if ghosts and not relisted:
+            self.image_files = files
+            self.current_file_index = min(max(self.current_file_index, 0), len(files) - 1)
+            self._raw_jpeg_pairs_fingerprint = None
+            self._rebuild_burst_groups()
+            if getattr(self, "view_mode", "single") == "single":
+                self.handle_post_deletion_navigation()
+            else:
+                self._sync_gallery_to_folder_files(force=True)
+        if not relisted:
+            return
+        self.image_files = files
+        self._raw_jpeg_pairs_fingerprint = None
+        self._rebuild_burst_groups()
+        keys = [_norm_path(f) for f in files]
+        first = _norm_path(records[0]["photos"][0][0])
+        show = keys.index(first) if first in keys else keys.index(_norm_path(relisted[-1]))
+        if getattr(self, "view_mode", "single") == "single":
+            self.current_file_index = show
+            self.load_raw_image(files[show])
+        else:
+            current = _norm_path(getattr(self, "current_file_path", None) or "")
+            if current in keys:
+                self.current_file_index = keys.index(current)
+            self._sync_gallery_to_folder_files(scroll_anchor_path=files[show], force=True)
+        self.schedule_save_session_state()
+
+    @staticmethod
+    def _short_problem_list(problems: List[str], limit: int = 5) -> str:
+        lines = list(problems[:limit])
+        if len(problems) > limit:
+            lines.append(f"… +{len(problems) - limit}")
+        return "\n".join(lines)
+
     def _move_path_to_discard(self, file_to_move: str) -> None:
         if not file_to_move or not os.path.exists(file_to_move):
             return
         try:
-            from photo_files import move_photo_to_discard
-
-            filename = os.path.basename(file_to_move)
-            # Before moving, cancel any preload / manager tasks for this file and clear cache
-            self._cancel_load_and_preload_for_path(file_to_move)
-
-            # Clear cache for this file
-            from image_cache import get_image_cache
-            cache = get_image_cache()
-            cache.invalidate_file(file_to_move)
-
-            # Now move the file, its sidecars with it
-            target_path = move_photo_to_discard(file_to_move)
-            self._migrate_visual_rotation_path(file_to_move, target_path)
-
-            self._drop_discarded_from_semantic_corpus(file_to_move)
-            # Remove from image files list
-            self._remove_file_from_active_image_list(file_to_move)
-            self.status_bar.showMessage(f"Moved to Discard: {filename}")
+            members = self._removal_paths(file_to_move)
+            record = self._discard_group(members)
+            self._remember_discard([record])
+            self._remove_group_from_active_image_list(members)
+            names = " + ".join(os.path.basename(p) for p in members)
+            self._show_action_result(f"Moved to Discard: {names} · {self._undo_hint()}")
             self.schedule_save_session_state()
         except Exception as e:
             error_msg = f"Could not move file to Discard folder:\n{str(e)}"
@@ -46282,32 +46863,6 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._restore_start_scroll_x = None
             self._restore_start_scroll_y = None
         self.handle_post_deletion_navigation()
-
-    def _scan_folder_generator(self, folder_path, extensions, discard_folder='Discard'):
-        """Yield (path, stat) for supported images in folder_path only (no subfolders)."""
-        _ = discard_folder  # unused: subfolders are not scanned (kept for API compatibility)
-        try:
-            with os.scandir(folder_path) as it:
-                for entry in it:
-                    if entry.name.startswith('.'):
-                        continue
-                    if not entry.is_file(follow_symlinks=False):
-                        continue
-                    ext = os.path.splitext(entry.name)[1].lower()
-                    if ext not in extensions:
-                        continue
-                    if ext == ".dng":
-                        from common_image_loader import dng_prefers_embedded_preview_first
-                        if dng_prefers_embedded_preview_first(entry.path):
-                            continue
-                    try:
-                        stat = entry.stat()
-                        if stat.st_size > 0:
-                            yield entry.path, stat
-                    except OSError:
-                        pass
-        except (OSError, PermissionError):
-            pass
 
     def _resolve_start_file_path(self, folder_path: str, start_file: str) -> str | None:
         """Resolve start_file (basename or path) to an absolute file path in folder_path."""
@@ -46361,10 +46916,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         return sorted(image_files, key=lambda fp: sort_keys[fp])
 
     def _scan_folder_image_paths(self, folder_path: str):
-        """Yield absolute paths and file stats for supported images (top level only)."""
+        """Yield absolute paths and file stats for supported images."""
+        from folder_scan import photo_files
+
         extensions = set(self.get_supported_extensions())
         seen_paths = set()
-        for full_path, stat_info in self._scan_folder_generator(folder_path, extensions):
+        for full_path, stat_info in photo_files(
+            folder_path, extensions, subfolders=self._includes_subfolders()
+        ):
             ap = os.path.abspath(full_path)
             if ap in seen_paths:
                 continue
@@ -46807,13 +47366,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         meta = bulk_metadata
         if meta is None:
             meta = getattr(self, "_gallery_bulk_metadata", None) or {}
-        if (
-            getattr(self, "view_mode", "") == "gallery"
-            and getattr(self, "_gallery_bookmark_filter_active", False)
-        ):
-            files = self._gallery_files_for_display()
-        else:
-            files = list(self.image_files)
+        # With its filters, and with pairs and bursts as one tile each.
+        files = self._gallery_files_for_display()
         gallery_order = list(getattr(gj, "images", []) or [])
         layout_seq = tuple(getattr(gj, "_layout_image_sequence", ()) or ())
         order_mismatch = gallery_order != files or layout_seq != tuple(files)
@@ -47004,13 +47558,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     # caller may pass full path, basename, or different casing/slashes.
                     start_file_norm = _norm_path(start_file)
                     start_file_base_norm = os.path.normcase(os.path.basename(start_file))
+                    asked = _norm_path(os.path.join(folder_path, start_file))
                     for img_file in self.image_files:
-                        if (
-                            _norm_path(img_file) == start_file_norm
-                            or os.path.normcase(os.path.basename(img_file)) == start_file_base_norm
-                        ):
+                        if _norm_path(img_file) in (start_file_norm, asked):
                             start_file_path = img_file
                             break
+                        # Two subfolders may each hold an IMG_1: keep looking.
+                        if start_file_path is None and (
+                            os.path.normcase(os.path.basename(img_file)) == start_file_base_norm
+                        ):
+                            start_file_path = img_file
                     if start_file_path is None:
                         logger.warning(
                             "[FOLDER] Requested start_file not found after scan: %s",

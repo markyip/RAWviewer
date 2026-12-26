@@ -4,9 +4,9 @@ Multi-cue Smart Object mask refinement engine.
 Combines up to five complementary cues into a single non-destructive
 ``MaskLayer.alpha`` matte:
 
-    1. AI Selection / Subject prior  (SAM 2.1 click or Apple Vision / BiRefNet)
+    1. AI Selection / Subject prior  (MobileSAM click or Apple Vision / BiRefNet)
     2. Edge Snap                     (OpenCV Guided Filter on full-res luminance)
-    3. Depth Match                   (cached DA3-Small depth band around seed)
+    3. Depth Match                   (cached depth map band around seed)
     4. Color Match                   (CIELAB chroma-weighted distance from seed)
     5. Luminance Match               (Rec. 601 luminance band around seed)
 

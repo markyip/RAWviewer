@@ -7500,7 +7500,7 @@ class ImageAdjustPanelWidget(RailLayoutMixin, QWidget):
             ),
             (
                 "depth_enabled", "depth_tolerance", "Depth", 5, 100, False, 30,
-                "Restrict mask to the clicked object's depth plane (uses cached DA3 depth map).",
+                "Restrict mask to the clicked object's depth plane (uses the photo's depth map).",
             ),
             (
                 "color_enabled", "color_tolerance", "Color", 5, 100, False, 30,

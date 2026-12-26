@@ -45,6 +45,13 @@ def main() -> int:
             app.processEvents()
             time.sleep(0.002)
 
+    def until(done, limit=5.0):
+        """Wait for something that takes longer on a busy machine."""
+        t = time.time()
+        while not done() and time.time() - t < limit:
+            app.processEvents()
+            time.sleep(0.002)
+
     def tweens():
         return [t for t in panel.findChildren(motion.Tween) if t.running()]
 
@@ -69,7 +76,7 @@ def main() -> int:
         app.processEvents()
         seen.add(s.shown_value())
     check("it is moving", any(0 < v < 200 for v in seen), seen)
-    spin(260)
+    until(lambda: not tweens())
     check("it arrives", s.shown_value() == 0.0 and not tweens())
 
     panel.set_adjustments(base)
@@ -97,14 +104,14 @@ def main() -> int:
     check("clicking again mid-way closes it", not sect._expanded and not sect.content.isVisibleTo(sect))
     check("without leaving it squashed", sect.content.maximumHeight() > 10000)
     QTest.mouseClick(sect.header, Qt.MouseButton.LeftButton)
-    spin(300)
+    until(lambda: not tweens())
     check("fully open afterwards", sect.content.maximumHeight() > 10000
           and sect.content.height() >= sect.content.minimumSizeHint().height())
 
     panel.flash_saved()
     check("Saved shows", panel._saved_lbl.isVisible() and panel._saved_lbl.text() == "Saved")
     panel._clear_saved_flash()
-    spin(300)
+    until(lambda: not panel._saved_lbl.isVisible())
     check("and goes away", not panel._saved_lbl.isVisible() and not panel._saved_lbl.text())
 
     # -- a real pointer over the looks ---------------------------------------
@@ -142,7 +149,7 @@ def main() -> int:
     row, _ = tile()
     point(row._preview)
     check("the tile answers the pointer", row._ring.value > 0)
-    spin(250)
+    until(lambda: hovers)
     check("once the photo differs, it is previewed", len(hovers) == 1 and hovers[0]["Exposure2012"] == 1.0, len(hovers))
     from PyQt6.QtWidgets import QPushButton
     point(row._title)
@@ -158,7 +165,7 @@ def main() -> int:
     spin(300)
     check("the rebuilt tile under the pointer stays quiet", len(hovers) == n, len(hovers) - n)
     point(panel._save_preset_btn)
-    spin(300)
+    until(lambda: not tweens())
     check("everything has settled", not tweens())
 
     motion._reduced = True

@@ -62,6 +62,13 @@ _SIGS = {
     "rv_edge_weight_f32": [_F, _c_sz, _c_sz, _c_f, _F, _c_u],
     "rv_chroma_damp_f32": [_F, _F, _F, _F, _F, _c_sz, _c_sz, _F, _c_sz, _c_sz, _F, _c_u],
     "rv_blur_share_f32": [_F, _F, _c_sz, _c_sz, _c_f, _c_f, _c_sz, _F, _c_u],
+    "rv_plane_op_f32": [_c_u, _F, _F, _c_f, _F, _c_sz, _c_u],
+    "rv_mul_add_f32": [_F, _F, _F, _c_sz, _c_u],
+    "rv_tone_points_f32": [_F, _c_f, _c_f, _c_f, _F, _c_sz, _c_u],
+    "rv_tone_scale_f32": [_F, _F, _F, _c_sz, _c_f, _c_f, _c_f, _c_u],
+    "rv_detail_step_f32": [_F, _F, _F, _F, _c_sz, _c_u, _c_f, _c_f, _c_u],
+    "rv_scale_u16_f32": [_U16, _F, _c_sz, _c_f, _c_u],
+    "rv_turn_picture": [ctypes.c_void_p, ctypes.c_void_p, _c_sz, _c_sz, _c_sz, *[ctypes.c_int64] * 3, _c_u],
     "rv_ramp_f32": [_F, _c_sz, _c_f, _c_f, _c_u, _F, _c_u],
     "rv_bayer_max_u16": [_U16, _c_sz, _c_sz, _c_sz, _U32, _c_u],
     "rv_xtrans_full_u16": [_U16, _c_sz, _c_sz, _c_sz, _U8, ctypes.c_int32, _F, _F, _U16, _c_u],
@@ -288,6 +295,20 @@ def texture_inplace(rgb, y, base, amount: float, boost: float) -> bool:
               _effective_threads(0)) == 0
 
 
+def detail_step(rgb, y, base, amount: float, boost: Optional[float], *, inplace: bool):
+    """Unsharp mask (``boost`` None) or Texture on ``rgb``; ``y`` becomes the result's
+    luminance, clipped to 0..1. None if the library cannot do it."""
+    fn = _fn("rv_detail_step_f32")
+    if fn is None or not _rgb(rgb) or not all(_packed(a, np.float32, rgb.shape[:2]) for a in (y, base)):
+        return None
+    if not y.flags.writeable or (inplace and not rgb.flags.writeable):
+        return None
+    out = rgb if inplace else np.empty_like(rgb)
+    rc = fn(_fp(rgb), _fp(out), _fp(y), _fp(base), y.size, int(boost is not None), _f32(amount),
+            _f32(boost or 0.0), _effective_threads(0))
+    return out if rc == 0 else None
+
+
 # --------------------------------------------------------------- histogram
 def rgb_histograms(rgb: np.ndarray):
     fn = _fn("rv_rgb_histogram_u8")
@@ -405,6 +426,100 @@ def ramp(a: np.ndarray, start: float, span: float, *, smooth: bool = False, inve
         t = t * t * (3.0 - 2.0 * t)
         t = 1.0 - t if invert else t
     return t
+
+
+def _plane_op(op: int, a: np.ndarray, b, s: float) -> Optional[np.ndarray]:
+    fn = _fn("rv_plane_op_f32")
+    if fn is None or not _packed(a, np.float32) or (b is not None and not _packed(b, np.float32, a.shape)):
+        return None
+    out = np.empty_like(a)
+    rc = fn(op, _fp(a), None if b is None else _fp(b), _f32(s), _fp(out), a.size, _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def multiply(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``a * b`` for two planes."""
+    out = _plane_op(0, a, b, 0.0)
+    return a * b if out is None else out
+
+
+def divide_where(a: np.ndarray, b: np.ndarray, above: float) -> np.ndarray:
+    """``np.where(b > above, a / b, a)``."""
+    out = _plane_op(1, a, b, above)
+    return np.where(b > above, a / b, a) if out is None else out
+
+
+def floor_add(a: np.ndarray, s: float) -> np.ndarray:
+    """``np.clip(a, 0, None) + s``."""
+    out = _plane_op(2, a, None, s)
+    return clip(a, 0.0, None) + np.float32(s) if out is None else out
+
+
+def multiply_add(a: np.ndarray, x: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``a * x + b``. ``x`` must be the caller's own: it may hold the result."""
+    fn = _fn("rv_mul_add_f32")
+    if (fn is not None and all(_packed(p, np.float32, x.shape) for p in (a, x, b)) and x.flags.writeable
+            and fn(_fp(a), _fp(b), _fp(x), x.size, _effective_threads(0)) == 0):
+        return x
+    return a * x + b
+
+
+def tone_points(y: np.ndarray, factor: float, black: float, span: float) -> Optional[np.ndarray]:
+    """Contrast around 0.5, black and white point, clip to 0..1; factor 1 and span 0 skip a step."""
+    fn = _fn("rv_tone_points_f32")
+    if fn is None or not _packed(y, np.float32):
+        return None
+    out = np.empty_like(y)
+    rc = fn(_fp(y), _f32(factor), _f32(black), _f32(span), _fp(out), y.size, _effective_threads(0))
+    return out if rc == 0 else None
+
+
+def tone_scale_inplace(rgb, y0, y1, eps: float, floor: float, ceiling: float) -> bool:
+    """PV2012 tone gain and ``maximum(rgb, 0)`` on ``rgb`` itself; the caller must own it."""
+    fn = _fn("rv_tone_scale_f32")
+    if fn is None or not _rgb(rgb) or not rgb.flags.writeable:
+        return False
+    if not all(_packed(a, np.float32, rgb.shape[:2]) for a in (y0, y1)):
+        return False
+    return fn(_fp(rgb), _fp(y0), _fp(y1), y0.size, _f32(eps), _f32(floor), _f32(ceiling),
+              _effective_threads(0)) == 0
+
+
+def any_above(a: np.ndarray, limit: float) -> bool:
+    """``np.any(a > limit)``, stopping at the first rows that have one."""
+    return any(bool((a[i : i + 64] > limit).any()) for i in range(0, len(a), 64))
+
+
+def scale_u16(a: np.ndarray, gain: float) -> np.ndarray:
+    """``a * gain`` as float32."""
+    fn = _fn("rv_scale_u16_f32")
+    if fn is not None and _packed(a, np.uint16) and a.size:
+        out = np.empty(a.shape, np.float32)
+        if fn(a.ctypes.data_as(_U16), _fp(out), a.size, _f32(gain), _effective_threads(0)) == 0:
+            return out
+    return np.multiply(a, np.float32(gain), dtype=np.float32)
+
+
+def turn_picture(image: np.ndarray, mirror: bool, turns: int) -> Optional[np.ndarray]:
+    """``np.rot90(np.fliplr(image) if mirror else image, turns)``, packed; RGB only."""
+    fn = _fn("rv_turn_picture")
+    if (fn is None or image.ndim != 3 or image.shape[2] != 3 or not image.size
+            or image.dtype not in (np.uint8, np.uint16, np.float32) or not _packed(image, image.dtype)):
+        return None
+    h, w = image.shape[:2]
+    # Where output pixel (x, y) comes from: origin + x * across + y * down.
+    origin, across, down = {
+        0: (0, 1, w), 1: (w - 1, w, -1), 2: (h * w - 1, -1, -w), 3: ((h - 1) * w, -w, 1),
+    }[turns % 4]
+    if mirror:  # column c is really w - 1 - c
+        origin, across, down = {
+            0: (w - 1, -1, w), 1: (0, w, 1), 2: ((h - 1) * w, 1, -w), 3: (h * w - 1, -w, -1),
+        }[turns % 4]
+    size = (w, h, 3) if turns % 2 else (h, w, 3)
+    out = np.empty(size, image.dtype)
+    rc = fn(image.ctypes.data, out.ctypes.data, size[1], size[0], 3 * image.itemsize, origin, across, down,
+            _effective_threads(0))
+    return out if rc == 0 else None
 
 
 def blur_share(rgb: np.ndarray, sigma_map: np.ndarray, sigma: float, tiny: float, scale: int) -> np.ndarray:

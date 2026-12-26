@@ -31,7 +31,7 @@ class _Gallery:
     def __init__(self):
         self.received = None
 
-    def set_images(self, images, force_rebuild=False):
+    def set_images(self, images, meta=None, force_rebuild=False):
         self.received = list(images)
 
 
@@ -64,6 +64,25 @@ class _Host:
 
     def _show_created_file(self, path):
         self.opened.append(path)
+
+    def _includes_subfolders(self):
+        return False
+
+    def _belongs_to_open_folder(self, path):
+        import main as mainmod
+
+        return mainmod.RAWImageViewer._belongs_to_open_folder(self, path)
+
+    def _sync_gallery_to_folder_files(self, **kwargs):
+        import main as mainmod
+
+        mainmod.RAWImageViewer._sync_gallery_to_folder_files(self, **kwargs)
+
+    def _gallery_files_for_display(self):
+        return list(self.image_files)
+
+    def _rebuild_burst_groups(self):
+        pass
 
 
 def _touch(folder, name, mtime):

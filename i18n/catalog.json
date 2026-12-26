@@ -3929,9 +3929,9 @@
       "ref": "tooltip"
     },
     "tip.125": {
-      "en": "Restrict mask to the clicked object's depth plane (uses cached DA3 depth map).",
-      "zh_TW": "將遮罩限制在所點物件的深度平面（使用快取的 DA3 深度圖）。",
-      "ja": "クリックしたオブジェクトの深度面にマスクを制限します（キャッシュ済み DA3 深度マップを使用）。",
+      "en": "Restrict mask to the clicked object's depth plane (uses the photo's depth map).",
+      "zh_TW": "將遮罩限制在所點物件的深度平面（使用相片的深度圖）。",
+      "ja": "クリックしたオブジェクトの深度面にマスクを制限します（写真の深度マップを使用）。",
       "ref": "tooltip"
     },
     "tip.126": {
@@ -11112,6 +11112,894 @@
       "en": "Detected {0} faces ({1} blinks detected)",
       "zh_TW": "偵測到 {0} 張臉（{1} 張眨眼）",
       "ja": "{0}人の顔を検出（まばたき{1}人）",
+      "ref": "message"
+    },
+    "msg.undo00": {
+      "en": "Files: {0}\n\nThis will move the files to the Recycle Bin.",
+      "zh_TW": "檔案：{0}\n\n這些檔案會移至資源回收筒。",
+      "ja": "ファイル：{0}\n\nこれらのファイルはごみ箱へ移動します。",
+      "ref": "message"
+    },
+    "msg.undo01": {
+      "en": "Ctrl+Z to undo",
+      "zh_TW": "按 Ctrl+Z 還原",
+      "ja": "Ctrl+Zで取り消せます",
+      "ref": "message"
+    },
+    "msg.undo02": {
+      "en": "⌘Z to undo",
+      "zh_TW": "按 ⌘Z 還原",
+      "ja": "⌘Zで取り消せます",
+      "ref": "message"
+    },
+    "msg.undo03": {
+      "en": "Moved {0} image{1} to Discard ({2} failed)",
+      "zh_TW": "已將 {0} 張照片移至淘汰資料夾（{2} 張失敗）",
+      "ja": "{0}枚の写真を不採用フォルダーへ移動しました（{2}枚は失敗）",
+      "ref": "message"
+    },
+    "msg.undo04": {
+      "en": "Deleted {0} image{1} ({2} failed)",
+      "zh_TW": "已刪除 {0} 張照片（{2} 張失敗）",
+      "ja": "{0}枚の写真を削除しました（{2}枚は失敗）",
+      "ref": "message"
+    },
+    "msg.undo05": {
+      "en": "Could not delete {0} of {1} files:\n{2}",
+      "zh_TW": "{1} 個檔案中有 {0} 個無法刪除：\n{2}",
+      "ja": "{1}個のファイルのうち{0}個を削除できませんでした：\n{2}",
+      "ref": "message"
+    },
+    "msg.undo06": {
+      "en": "Could not move {0} of {1} files to Discard:\n{2}",
+      "zh_TW": "{1} 個檔案中有 {0} 個無法移至淘汰資料夾：\n{2}",
+      "ja": "{1}個のファイルのうち{0}個を不採用フォルダーへ移動できませんでした：\n{2}",
+      "ref": "message"
+    },
+    "msg.undo07": {
+      "en": "Could not bring back from Discard:\n{0}",
+      "zh_TW": "無法從淘汰資料夾移回：\n{0}",
+      "ja": "不採用フォルダーから戻せませんでした：\n{0}",
+      "ref": "message"
+    },
+    "msg.undo08": {
+      "en": "Brought back {0} photos from Discard",
+      "zh_TW": "已從淘汰資料夾移回 {0} 張照片",
+      "ja": "{0}枚の写真を不採用フォルダーから戻しました",
+      "ref": "message"
+    },
+    "msg.undo09": {
+      "en": "Brought back from Discard: {0}",
+      "zh_TW": "已從淘汰資料夾移回：{0}",
+      "ja": "不採用フォルダーから戻しました：{0}",
+      "ref": "message"
+    },
+    "msg.undo10": {
+      "en": "{0}: another file has this name now",
+      "zh_TW": "{0}：現在已有同名的檔案",
+      "ja": "{0}：同じ名前のファイルがすでにあります",
+      "ref": "message"
+    },
+    "msg.undo11": {
+      "en": "{0}: no longer in the Discard folder",
+      "zh_TW": "{0}：已不在淘汰資料夾中",
+      "ja": "{0}：不採用フォルダーにありません",
+      "ref": "message"
+    },
+    "msg.loc00": {
+      "en": "Include Subfolders",
+      "zh_TW": "包含子資料夾",
+      "ja": "サブフォルダーを含める",
+      "ref": "message"
+    },
+    "msg.loc01": {
+      "en": "Show the photos in all folders below the open one too",
+      "zh_TW": "同時顯示目前資料夾底下所有子資料夾的照片",
+      "ja": "開いているフォルダーより下のすべてのフォルダーの写真も表示します",
+      "ref": "message"
+    },
+    "msg.loc02": {
+      "en": "Already in the Recycle Bin: {0}",
+      "zh_TW": "已移至資源回收筒：{0}",
+      "ja": "すでにごみ箱に移動済み：{0}",
+      "ref": "message"
+    },
+    "msg.loc03": {
+      "en": "Something went wrong. The details were saved in {0}",
+      "zh_TW": "發生問題。詳細資料已儲存於 {0}",
+      "ja": "問題が発生しました。詳細は {0} に保存されました",
+      "ref": "message"
+    },
+    "msg.card00": {
+      "en": "Source",
+      "zh_TW": "來源",
+      "ja": "コピー元",
+      "ref": "message"
+    },
+    "msg.card01": {
+      "en": "Destination",
+      "zh_TW": "目的地",
+      "ja": "コピー先",
+      "ref": "message"
+    },
+    "msg.card02": {
+      "en": "Choose the destination folder",
+      "zh_TW": "選擇目的地資料夾",
+      "ja": "コピー先フォルダーを選択",
+      "ref": "message"
+    },
+    "msg.card03": {
+      "en": "Make a second copy in another folder",
+      "zh_TW": "在另一個資料夾建立第二份複本",
+      "ja": "別のフォルダーに2つ目のコピーを作成",
+      "ref": "message"
+    },
+    "msg.card04": {
+      "en": "Both copies are written in one pass and checked separately.",
+      "zh_TW": "兩份複本會一次寫入，並分別檢查。",
+      "ja": "2つのコピーを一度に書き込み、それぞれ確認します。",
+      "ref": "message"
+    },
+    "msg.card05": {
+      "en": "Folder on a backup drive",
+      "zh_TW": "備份磁碟上的資料夾",
+      "ja": "バックアップドライブのフォルダー",
+      "ref": "message"
+    },
+    "msg.card06": {
+      "en": "Folder for the second copy",
+      "zh_TW": "第二份複本的資料夾",
+      "ja": "2つ目のコピーのフォルダー",
+      "ref": "message"
+    },
+    "msg.card07": {
+      "en": "Rename photos",
+      "zh_TW": "重新命名照片",
+      "ja": "写真の名前を変更",
+      "ref": "message"
+    },
+    "msg.card08": {
+      "en": "RAW, JPEG and XMP files of one photo keep the same name.",
+      "zh_TW": "同一張照片的 RAW、JPEG 與 XMP 檔會使用相同名稱。",
+      "ja": "同じ写真のRAW、JPEG、XMPファイルは同じ名前になります。",
+      "ref": "message"
+    },
+    "msg.card09": {
+      "en": "Name for the photos",
+      "zh_TW": "照片名稱",
+      "ja": "写真の名前",
+      "ref": "message"
+    },
+    "msg.card10": {
+      "en": "Insert",
+      "zh_TW": "插入",
+      "ja": "挿入",
+      "ref": "message"
+    },
+    "msg.card11": {
+      "en": "Date",
+      "zh_TW": "日期",
+      "ja": "日付",
+      "ref": "message"
+    },
+    "msg.card12": {
+      "en": "Time",
+      "zh_TW": "時間",
+      "ja": "時刻",
+      "ref": "message"
+    },
+    "msg.card13": {
+      "en": "Original name",
+      "zh_TW": "原始檔名",
+      "ja": "元の名前",
+      "ref": "message"
+    },
+    "msg.card14": {
+      "en": "Counter",
+      "zh_TW": "流水號",
+      "ja": "連番",
+      "ref": "message"
+    },
+    "msg.card15": {
+      "en": "Counter starts at",
+      "zh_TW": "流水號起始值",
+      "ja": "連番の開始値",
+      "ref": "message"
+    },
+    "msg.card16": {
+      "en": "Other",
+      "zh_TW": "其他",
+      "ja": "その他",
+      "ref": "message"
+    },
+    "msg.card17": {
+      "en": "Import progress",
+      "zh_TW": "匯入進度",
+      "ja": "読み込みの進行状況",
+      "ref": "message"
+    },
+    "msg.card18": {
+      "en": "Checking free space…",
+      "zh_TW": "正在檢查可用空間…",
+      "ja": "空き容量を確認中…",
+      "ref": "message"
+    },
+    "msg.card19": {
+      "en": "Choose a destination folder.",
+      "zh_TW": "請選擇目的地資料夾。",
+      "ja": "コピー先フォルダーを選択してください。",
+      "ref": "message"
+    },
+    "msg.card20": {
+      "en": "Choose a folder for the second copy.",
+      "zh_TW": "請選擇第二份複本的資料夾。",
+      "ja": "2つ目のコピーのフォルダーを選択してください。",
+      "ref": "message"
+    },
+    "msg.card21": {
+      "en": "The second folder was not found. Connect the drive or choose another folder.",
+      "zh_TW": "找不到第二個資料夾。請連接磁碟，或選擇其他資料夾。",
+      "ja": "2つ目のフォルダーが見つかりません。ドライブを接続するか、別のフォルダーを選択してください。",
+      "ref": "message"
+    },
+    "msg.card22": {
+      "en": "The second folder and the source folder must be separate, not one inside the other.",
+      "zh_TW": "第二個資料夾與來源資料夾必須分開，不能一個在另一個裡面。",
+      "ja": "2つ目のフォルダーとコピー元フォルダーは別々にしてください。一方をもう一方の中に置くことはできません。",
+      "ref": "message"
+    },
+    "msg.card23": {
+      "en": "The second folder and the destination folder must be separate, not one inside the other.",
+      "zh_TW": "第二個資料夾與目的地資料夾必須分開，不能一個在另一個裡面。",
+      "ja": "2つ目のフォルダーとコピー先フォルダーは別々にしてください。一方をもう一方の中に置くことはできません。",
+      "ref": "message"
+    },
+    "msg.card24": {
+      "en": "Enter a name for the photos.",
+      "zh_TW": "請輸入照片名稱。",
+      "ja": "写真の名前を入力してください。",
+      "ref": "message"
+    },
+    "msg.card25": {
+      "en": "Unknown placeholder: {0}",
+      "zh_TW": "無法辨識的預留位置：{0}",
+      "ja": "不明なプレースホルダー：{0}",
+      "ref": "message"
+    },
+    "msg.card26": {
+      "en": "Not enough free space in {0}: {1} GB needed, {2} GB free.",
+      "zh_TW": "{0} 的可用空間不足：需要 {1} GB，剩餘 {2} GB。",
+      "ja": "{0}の空き容量が足りません：{1} GB必要ですが、空きは{2} GBです。",
+      "ref": "message"
+    },
+    "msg.card27": {
+      "en": "Not enough free space.",
+      "zh_TW": "可用空間不足。",
+      "ja": "空き容量が足りません。",
+      "ref": "message"
+    },
+    "msg.card28": {
+      "en": "The second folder is not available.",
+      "zh_TW": "無法使用第二個資料夾。",
+      "ja": "2つ目のフォルダーを使用できません。",
+      "ref": "message"
+    },
+    "msg.card29": {
+      "en": "The folder is gone.",
+      "zh_TW": "資料夾已不存在。",
+      "ja": "フォルダーがなくなりました。",
+      "ref": "message"
+    },
+    "msg.card30": {
+      "en": "The import stopped: {0}",
+      "zh_TW": "匯入已停止：{0}",
+      "ja": "読み込みが停止しました：{0}",
+      "ref": "message"
+    },
+    "msg.card31": {
+      "en": "Copied: {0} ({1} MB, not verified)\nSkipped existing: {2}\nFailed: {3}",
+      "zh_TW": "已複製：{0}（{1} MB，未驗證）\n略過已存在：{2}\n失敗：{3}",
+      "ja": "コピー：{0}（{1} MB、未検証）\n既存のためスキップ：{2}\n失敗：{3}",
+      "ref": "message"
+    },
+    "msg.card32": {
+      "en": "Second copy",
+      "zh_TW": "第二份複本",
+      "ja": "2つ目のコピー",
+      "ref": "message"
+    },
+    "msg.card33": {
+      "en": "Two verified copies: {0} of {1} photos",
+      "zh_TW": "兩份皆已驗證：{1} 張照片中的 {0} 張",
+      "ja": "2つとも検証済み：{1}枚中{0}枚",
+      "ref": "message"
+    },
+    "msg.card34": {
+      "en": "Not in the destination:",
+      "zh_TW": "未複製到目的地：",
+      "ja": "コピー先にないファイル：",
+      "ref": "message"
+    },
+    "msg.card35": {
+      "en": "No second copy:",
+      "zh_TW": "沒有第二份複本：",
+      "ja": "2つ目のコピーがないファイル：",
+      "ref": "message"
+    },
+    "msg.card36": {
+      "en": "…and {0} more",
+      "zh_TW": "…還有 {0} 個",
+      "ja": "…ほか{0}個",
+      "ref": "message"
+    },
+    "msg.card37": {
+      "en": "Photos not copied because of the cancel: {0}",
+      "zh_TW": "因取消而未複製的照片：{0}",
+      "ja": "キャンセルのためコピーされなかった写真：{0}",
+      "ref": "message"
+    },
+    "msg.card38": {
+      "en": "Select Memory Card / Source Folder",
+      "zh_TW": "選擇記憶卡／來源資料夾",
+      "ja": "メモリーカード／コピー元フォルダーを選択",
+      "ref": "message"
+    },
+    "msg.card39": {
+      "en": "Select Destination Folder ({0} photos found)",
+      "zh_TW": "選擇目的地資料夾（找到 {0} 張照片）",
+      "ja": "コピー先フォルダーを選択（{0}枚の写真が見つかりました）",
+      "ref": "message"
+    },
+    "msg.card40": {
+      "en": "SHA-256 verification failed for {0} (src={1} dst={2})",
+      "zh_TW": "{0} 的 SHA-256 驗證失敗（來源={1} 複本={2}）",
+      "ja": "{0}のSHA-256検証に失敗しました（コピー元={1} コピー先={2}）",
+      "ref": "message"
+    },
+    "msg.card41": {
+      "en": "{0} changed while it was copied",
+      "zh_TW": "{0} 在複製期間有變動",
+      "ja": "{0}はコピー中に変更されました",
+      "ref": "message"
+    },
+    "msg.info00": {
+      "en": "Photo information",
+      "zh_TW": "照片資訊",
+      "ja": "写真の情報",
+      "ref": "message"
+    },
+    "msg.info01": {
+      "en": "Photo information…",
+      "zh_TW": "照片資訊…",
+      "ja": "写真の情報…",
+      "ref": "message"
+    },
+    "msg.info02": {
+      "en": "Edit title, caption, creator, copyright and capture time",
+      "zh_TW": "編輯標題、說明、作者、版權與拍攝時間",
+      "ja": "タイトル、説明、作成者、著作権、撮影日時を編集します",
+      "ref": "message"
+    },
+    "msg.info03": {
+      "en": "For {0} photos. Only the fields you change are saved.",
+      "zh_TW": "共 {0} 張照片。只會儲存您變更的欄位。",
+      "ja": "{0}枚の写真が対象です。変更した項目だけを保存します。",
+      "ref": "message"
+    },
+    "msg.info04": {
+      "en": "Saved in the XMP sidecar. The photo file is not changed.",
+      "zh_TW": "儲存在 XMP 附屬檔中，不會變更照片檔案。",
+      "ja": "XMPサイドカーに保存します。写真ファイルは変更しません。",
+      "ref": "message"
+    },
+    "msg.info05": {
+      "en": "Title",
+      "zh_TW": "標題",
+      "ja": "タイトル",
+      "ref": "message"
+    },
+    "msg.info06": {
+      "en": "Caption",
+      "zh_TW": "說明",
+      "ja": "説明",
+      "ref": "message"
+    },
+    "msg.info07": {
+      "en": "Creator",
+      "zh_TW": "作者",
+      "ja": "作成者",
+      "ref": "message"
+    },
+    "msg.info08": {
+      "en": "Copyright",
+      "zh_TW": "版權",
+      "ja": "著作権",
+      "ref": "message"
+    },
+    "msg.info09": {
+      "en": "Separate several names with a semicolon.",
+      "zh_TW": "多個姓名請以分號分隔。",
+      "ja": "複数の名前はセミコロンで区切ります。",
+      "ref": "message"
+    },
+    "msg.info10": {
+      "en": "(different values)",
+      "zh_TW": "（內容不同）",
+      "ja": "（異なる値）",
+      "ref": "message"
+    },
+    "msg.info11": {
+      "en": "(will be removed from all photos)",
+      "zh_TW": "（將從所有照片移除）",
+      "ja": "（すべての写真から削除されます）",
+      "ref": "message"
+    },
+    "msg.info12": {
+      "en": "Capture time",
+      "zh_TW": "拍攝時間",
+      "ja": "撮影日時",
+      "ref": "message"
+    },
+    "msg.info13": {
+      "en": "Do not change",
+      "zh_TW": "不變更",
+      "ja": "変更しない",
+      "ref": "message"
+    },
+    "msg.info14": {
+      "en": "Shift by",
+      "zh_TW": "調整",
+      "ja": "ずらす",
+      "ref": "message"
+    },
+    "msg.info15": {
+      "en": "For photos taken while the camera's clock was wrong.",
+      "zh_TW": "適用於相機時鐘不準時拍攝的照片。",
+      "ja": "カメラの時計がずれていたときに撮った写真に使います。",
+      "ref": "message"
+    },
+    "msg.info16": {
+      "en": "Direction",
+      "zh_TW": "方向",
+      "ja": "方向",
+      "ref": "message"
+    },
+    "msg.info17": {
+      "en": "Later",
+      "zh_TW": "延後",
+      "ja": "遅らせる",
+      "ref": "message"
+    },
+    "msg.info18": {
+      "en": "Earlier",
+      "zh_TW": "提前",
+      "ja": "早める",
+      "ref": "message"
+    },
+    "msg.info19": {
+      "en": "days",
+      "zh_TW": "天",
+      "ja": "日",
+      "ref": "message"
+    },
+    "msg.info20": {
+      "en": "hours",
+      "zh_TW": "小時",
+      "ja": "時間",
+      "ref": "message"
+    },
+    "msg.info21": {
+      "en": "minutes",
+      "zh_TW": "分鐘",
+      "ja": "分",
+      "ref": "message"
+    },
+    "msg.info22": {
+      "en": "Set to",
+      "zh_TW": "設為",
+      "ja": "指定する",
+      "ref": "message"
+    },
+    "msg.info23": {
+      "en": "Back to the time in the photo file",
+      "zh_TW": "恢復為照片檔案中的時間",
+      "ja": "写真ファイルの日時に戻す",
+      "ref": "message"
+    },
+    "msg.info24": {
+      "en": "No capture time to shift",
+      "zh_TW": "沒有可調整的拍攝時間",
+      "ja": "ずらせる撮影日時がありません",
+      "ref": "message"
+    },
+    "msg.info25": {
+      "en": "No photo selected",
+      "zh_TW": "未選取照片",
+      "ja": "写真が選択されていません",
+      "ref": "message"
+    },
+    "msg.info26": {
+      "en": "Reading photo information…",
+      "zh_TW": "正在讀取照片資訊…",
+      "ja": "写真の情報を読み込み中…",
+      "ref": "message"
+    },
+    "msg.info27": {
+      "en": "Saving photo information…",
+      "zh_TW": "正在儲存照片資訊…",
+      "ja": "写真の情報を保存中…",
+      "ref": "message"
+    },
+    "msg.info28": {
+      "en": "Photo information saved",
+      "zh_TW": "已儲存照片資訊",
+      "ja": "写真の情報を保存しました",
+      "ref": "message"
+    },
+    "msg.info29": {
+      "en": "Nothing to save",
+      "zh_TW": "沒有需要儲存的變更",
+      "ja": "保存する変更はありません",
+      "ref": "message"
+    },
+    "msg.info30": {
+      "en": "{0} photos have no capture time",
+      "zh_TW": "{0} 張照片沒有拍攝時間",
+      "ja": "{0}枚の写真に撮影日時がありません",
+      "ref": "message"
+    },
+    "msg.info31": {
+      "en": "Not saved for {0} files:\n{1}",
+      "zh_TW": "有 {0} 個檔案未能儲存：\n{1}",
+      "ja": "{0}個のファイルを保存できませんでした：\n{1}",
+      "ref": "message"
+    },
+    "msg.info32": {
+      "en": "Try again?",
+      "zh_TW": "要再試一次嗎？",
+      "ja": "もう一度試しますか？",
+      "ref": "message"
+    },
+    "msg.info33": {
+      "en": "Rename photos…",
+      "zh_TW": "重新命名照片…",
+      "ja": "写真の名前を変更…",
+      "ref": "message"
+    },
+    "msg.info34": {
+      "en": "Rename the selected photos with a template",
+      "zh_TW": "以範本重新命名所選照片",
+      "ja": "選択した写真の名前をテンプレートで変更します",
+      "ref": "message"
+    },
+    "msg.info35": {
+      "en": "Renames {0} photo{1}. A RAW, its JPEG and their sidecars get the same name.",
+      "zh_TW": "將重新命名 {0} 張照片。RAW、同名的 JPEG 與附屬檔會使用相同名稱。",
+      "ja": "{0}枚の写真の名前を変更します。RAWとそのJPEG、サイドカーは同じ名前になります。",
+      "ref": "message"
+    },
+    "msg.info36": {
+      "en": "New name",
+      "zh_TW": "新名稱",
+      "ja": "新しい名前",
+      "ref": "message"
+    },
+    "msg.info37": {
+      "en": "Number",
+      "zh_TW": "編號",
+      "ja": "番号",
+      "ref": "message"
+    },
+    "msg.info38": {
+      "en": "Insert {0}",
+      "zh_TW": "插入 {0}",
+      "ja": "{0}を挿入",
+      "ref": "message"
+    },
+    "msg.info39": {
+      "en": "First number",
+      "zh_TW": "起始編號",
+      "ja": "開始番号",
+      "ref": "message"
+    },
+    "msg.info40": {
+      "en": "Digits",
+      "zh_TW": "位數",
+      "ja": "桁数",
+      "ref": "message"
+    },
+    "msg.info41": {
+      "en": "Preview",
+      "zh_TW": "預覽",
+      "ja": "プレビュー",
+      "ref": "message"
+    },
+    "msg.info42": {
+      "en": "These are the names the photos have now.",
+      "zh_TW": "照片目前就是這些名稱。",
+      "ja": "写真は現在この名前です。",
+      "ref": "message"
+    },
+    "msg.info43": {
+      "en": "Type a name first",
+      "zh_TW": "請先輸入名稱",
+      "ja": "先に名前を入力してください",
+      "ref": "message"
+    },
+    "msg.info44": {
+      "en": "The new name is empty",
+      "zh_TW": "新名稱是空的",
+      "ja": "新しい名前が空です",
+      "ref": "message"
+    },
+    "msg.info45": {
+      "en": "The new name is too long",
+      "zh_TW": "新名稱太長",
+      "ja": "新しい名前が長すぎます",
+      "ref": "message"
+    },
+    "msg.info46": {
+      "en": "{0} is not allowed as a file name",
+      "zh_TW": "{0} 不能作為檔名",
+      "ja": "{0}はファイル名に使えません",
+      "ref": "message"
+    },
+    "msg.info47": {
+      "en": "{0} already exists",
+      "zh_TW": "{0} 已存在",
+      "ja": "{0}はすでにあります",
+      "ref": "message"
+    },
+    "msg.info48": {
+      "en": "More than one photo would be named {0}. Add {seq} to number them.",
+      "zh_TW": "會有多張照片命名為 {0}。請加入 {seq} 來編號。",
+      "ja": "複数の写真が{0}という名前になります。{seq}を追加して番号を付けてください。",
+      "ref": "message"
+    },
+    "msg.info49": {
+      "en": "{0} is no longer there",
+      "zh_TW": "{0} 已不存在",
+      "ja": "{0}が見つかりません",
+      "ref": "message"
+    },
+    "msg.info50": {
+      "en": "{0} is in use, or its folder is read-only",
+      "zh_TW": "{0} 正在使用中，或其資料夾為唯讀",
+      "ja": "{0}は使用中か、フォルダーが読み取り専用です",
+      "ref": "message"
+    },
+    "msg.info51": {
+      "en": "These files could not be renamed back: {0}",
+      "zh_TW": "無法恢復這些檔案的原名稱：{0}",
+      "ja": "次のファイルを元の名前に戻せませんでした：{0}",
+      "ref": "message"
+    },
+    "msg.info52": {
+      "en": "Renaming photos…",
+      "zh_TW": "正在重新命名照片…",
+      "ja": "写真の名前を変更中…",
+      "ref": "message"
+    },
+    "msg.info53": {
+      "en": "Renamed {0} photo{1}",
+      "zh_TW": "已重新命名 {0} 張照片",
+      "ja": "{0}枚の写真の名前を変更しました",
+      "ref": "message"
+    },
+    "msg.info54": {
+      "en": "The photos have their old names again",
+      "zh_TW": "照片已恢復原名稱",
+      "ja": "写真を元の名前に戻しました",
+      "ref": "message"
+    },
+    "msg.info55": {
+      "en": "Photos can be renamed when the current job has finished",
+      "zh_TW": "目前的工作完成後才能重新命名照片",
+      "ja": "現在の処理が終わると写真の名前を変更できます",
+      "ref": "message"
+    },
+    "msg.size00": {
+      "en": "Original size",
+      "zh_TW": "原始大小",
+      "ja": "元のサイズ",
+      "ref": "message"
+    },
+    "msg.size01": {
+      "en": "Long edge",
+      "zh_TW": "長邊",
+      "ja": "長辺",
+      "ref": "message"
+    },
+    "msg.size02": {
+      "en": "Short edge",
+      "zh_TW": "短邊",
+      "ja": "短辺",
+      "ref": "message"
+    },
+    "msg.size03": {
+      "en": "Width and height",
+      "zh_TW": "寬與高",
+      "ja": "幅と高さ",
+      "ref": "message"
+    },
+    "msg.size04": {
+      "en": "Percent",
+      "zh_TW": "百分比",
+      "ja": "パーセント",
+      "ref": "message"
+    },
+    "msg.size05": {
+      "en": "Megapixels",
+      "zh_TW": "百萬像素",
+      "ja": "メガピクセル",
+      "ref": "message"
+    },
+    "msg.size06": {
+      "en": "Photos are only made smaller, never larger.",
+      "zh_TW": "只會縮小相片，不會放大。",
+      "ja": "写真は縮小のみで、拡大はしません。",
+      "ref": "message"
+    },
+    "msg.size07": {
+      "en": "Size in pixels",
+      "zh_TW": "像素大小",
+      "ja": "ピクセルサイズ",
+      "ref": "message"
+    },
+    "msg.size08": {
+      "en": "Largest width",
+      "zh_TW": "最大寬度",
+      "ja": "最大の幅",
+      "ref": "message"
+    },
+    "msg.size09": {
+      "en": "Largest height",
+      "zh_TW": "最大高度",
+      "ja": "最大の高さ",
+      "ref": "message"
+    },
+    "msg.size10": {
+      "en": "Sharpening",
+      "zh_TW": "銳利化",
+      "ja": "シャープ",
+      "ref": "message"
+    },
+    "msg.size11": {
+      "en": "Automatic",
+      "zh_TW": "自動",
+      "ja": "自動",
+      "ref": "message"
+    },
+    "msg.size12": {
+      "en": "Standard",
+      "zh_TW": "標準",
+      "ja": "標準",
+      "ref": "message"
+    },
+    "msg.size13": {
+      "en": "Strong",
+      "zh_TW": "強",
+      "ja": "強",
+      "ref": "message"
+    },
+    "msg.size14": {
+      "en": "Automatic sharpens a little when the photo is made smaller.",
+      "zh_TW": "「自動」會在縮小相片時稍微銳利化。",
+      "ja": "「自動」は写真を縮小するときに軽くシャープをかけます。",
+      "ref": "message"
+    },
+    "msg.size15": {
+      "en": "Quality",
+      "zh_TW": "品質",
+      "ja": "画質",
+      "ref": "message"
+    },
+    "msg.size16": {
+      "en": "Higher looks better and makes a larger file.",
+      "zh_TW": "數值越高畫質越好，檔案也越大。",
+      "ja": "高いほどきれいになり、ファイルも大きくなります。",
+      "ref": "message"
+    },
+    "msg.size17": {
+      "en": "Keep the file under",
+      "zh_TW": "檔案大小上限",
+      "ja": "ファイルサイズの上限",
+      "ref": "message"
+    },
+    "msg.size18": {
+      "en": "Lowers the quality as far as needed.",
+      "zh_TW": "會視需要降低品質。",
+      "ja": "必要なだけ画質を下げます。",
+      "ref": "message"
+    },
+    "msg.size19": {
+      "en": "Largest file size",
+      "zh_TW": "最大檔案大小",
+      "ja": "最大ファイルサイズ",
+      "ref": "message"
+    },
+    "msg.size20": {
+      "en": "Unit",
+      "zh_TW": "單位",
+      "ja": "単位",
+      "ref": "message"
+    },
+    "msg.size21": {
+      "en": "Pixels per inch",
+      "zh_TW": "每英吋像素",
+      "ja": "1インチあたりのピクセル数",
+      "ref": "message"
+    },
+    "msg.size22": {
+      "en": "Not changed",
+      "zh_TW": "不變更",
+      "ja": "変更しない",
+      "ref": "message"
+    },
+    "msg.size23": {
+      "en": "Print size written into the file. The pixels stay the same.",
+      "zh_TW": "寫入檔案的列印尺寸資訊，像素不變。",
+      "ja": "ファイルに書き込む印刷サイズの情報です。ピクセルは変わりません。",
+      "ref": "message"
+    },
+    "msg.size24": {
+      "en": "Result: {0} × {1} px",
+      "zh_TW": "結果：{0} × {1} px",
+      "ja": "結果：{0} × {1} px",
+      "ref": "message"
+    },
+    "msg.size25": {
+      "en": "The photo does not fit in this file size. Choose a smaller size in pixels or a larger limit.",
+      "zh_TW": "相片無法壓縮到這個檔案大小。請選擇較小的像素尺寸或較大的上限。",
+      "ja": "写真をこのファイルサイズに収められません。ピクセルサイズを小さくするか、上限を大きくしてください。",
+      "ref": "message"
+    },
+    "msg.health00": {
+      "en": "This file is empty (0 bytes).",
+      "zh_TW": "這個檔案是空的（0 位元組）。",
+      "ja": "このファイルは空です（0 バイト）。",
+      "ref": "message"
+    },
+    "msg.health01": {
+      "en": "This file contains no picture data.",
+      "zh_TW": "這個檔案不含影像資料。",
+      "ja": "このファイルには画像データがありません。",
+      "ref": "message"
+    },
+    "msg.health02": {
+      "en": "This file is damaged: its end is missing, so part of the photo cannot be shown.",
+      "zh_TW": "這個檔案已損毀：檔案結尾遺失，因此部分相片無法顯示。",
+      "ja": "このファイルは破損しています。末尾が欠けているため、写真の一部を表示できません。",
+      "ref": "message"
+    },
+    "msg.health03": {
+      "en": "Depth Map (DA2-Small)",
+      "zh_TW": "深度圖（DA2-Small）",
+      "ja": "深度マップ（DA2-Small）",
+      "ref": "message"
+    },
+    "msg.health04": {
+      "en": "AI Selection Encoder (MobileSAM)",
+      "zh_TW": "AI 選取編碼器（MobileSAM）",
+      "ja": "AI選択エンコーダー（MobileSAM）",
+      "ref": "message"
+    },
+    "msg.health05": {
+      "en": "AI Selection Decoder (MobileSAM)",
+      "zh_TW": "AI 選取解碼器（MobileSAM）",
+      "ja": "AI選択デコーダー（MobileSAM）",
+      "ref": "message"
+    },
+    "msg.win00": {
+      "en": "Minimize",
+      "zh_TW": "最小化",
+      "ja": "最小化",
+      "ref": "message"
+    },
+    "msg.win01": {
+      "en": "Maximize",
+      "zh_TW": "最大化",
+      "ja": "最大化",
       "ref": "message"
     }
   }

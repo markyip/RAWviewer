@@ -2,6 +2,7 @@
 """The Linux pieces, testable on any system: opening photos in other programs, the
 clipboard, links, terminals, the package and its install scripts, and the CI file."""
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -46,11 +47,13 @@ apps = [a for a in ld.photo_apps() if a.app_id in ("darktable", "gimp", "firefox
 check("photo programs are found, the user's entry first", [a.name for a in apps] == ["darktable", "My GIMP"], apps)
 
 two = ["/a b/1.NEF", "/a b/2.NEF"]
+native_abspath, os.path.abspath = os.path.abspath, posixpath.abspath  # Linux paths, on any system
 check("a list of files", ld.expand_exec("gimp -n %F", two) == [["gimp", "-n", *two]])
 check("a list of links", ld.expand_exec("darktable %U", two) == [["darktable", "file:///a%20b/1.NEF", "file:///a%20b/2.NEF"]])
 check("one file at a time", ld.expand_exec("one %f", two) == [["one", two[0]], ["one", two[1]]])
 check("no placeholder, icon codes and quotes", ld.expand_exec('"/x y/app" --name %c 5%%', two[:1]) == [["/x y/app", "--name", "5%", two[0]]])
 check("a broken command starts nothing", ld.expand_exec('"open', two) == [] and not ld.open_with(ld.DesktopApp("x", "x", '"'), two))
+os.path.abspath = native_abspath
 
 # --- the environment of started programs --------------------------------------
 saved = dict(os.environ)
@@ -102,7 +105,7 @@ try:
     V._share_paths_os(window, [str(photo)])
     mime = QApplication.clipboard().mimeData()
     link = QUrl.fromLocalFile(str(photo)).toEncoded().data().decode()
-    check("sharing copies the photo itself", [u.toLocalFile() for u in mime.urls()] == [str(photo)])
+    check("sharing copies the photo itself", [u.toLocalFile() for u in mime.urls()] == [photo.as_posix()])
     check("in the file managers' form too", bytes(mime.data("x-special/gnome-copied-files")).decode() == f"copy\n{link}", link)
     check("and reports success", messages and messages[-1].startswith("File copied to clipboard"), messages)
 

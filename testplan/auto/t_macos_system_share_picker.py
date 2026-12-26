@@ -8,6 +8,7 @@ out after ~2s without a click).
 """
 
 import os
+import posixpath
 import subprocess
 import sys
 import types
@@ -17,10 +18,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from macos_share import build_share_picker_jxa_script, parse_share_picker_result  # noqa: E402
 
+native_abspath, os.path.abspath = os.path.abspath, posixpath.abspath  # Mac paths, on any system
 js = build_share_picker_jxa_script(
     ["/tmp/a b.CR3"], (120.5, 900.0), extras=[{"id": "jpeg", "title": "Share as JPEG…"}],
     open_upward=True, timeout_sec=2,
 )
+os.path.abspath = native_abspath
 assert '"/tmp/a b.CR3"' in js and "Share as JPEG" in js and "$.NSMaxYEdge" in js
 assert "__" not in js.replace("__n", ""), "unfilled template placeholder"
 assert parse_share_picker_result("CHOSEN:AirDrop\n") == ("chosen", "AirDrop")

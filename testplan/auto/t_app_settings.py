@@ -205,6 +205,18 @@ def test_settings_dialog_ui_and_i18n() -> None:
     print("  PASS  SettingsDialog 6 tabs, Apply/Reset signals, and live i18n")
 
 
+def test_every_composition_grid_survives_a_restart() -> None:
+    from app_settings import COMPOSITION_GRIDS, load_app_settings, save_app_settings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ini = os.path.join(tmp, "grids.ini")
+        for grid, _label in COMPOSITION_GRIDS:
+            save_app_settings(QSettings(ini, QSettings.Format.IniFormat), {"composition_grid_mode": grid})
+            got = load_app_settings(QSettings(ini, QSettings.Format.IniFormat))["composition_grid_mode"]
+            assert got == grid, f"{grid} is read back as {got}"
+    print("  PASS  every composition grid survives a restart")
+
+
 def test_main_wiring_present() -> None:
     src = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
     assert 'menubar.addMenu(tr("Tools"))' in src, "Tools menu missing"
@@ -227,8 +239,9 @@ def main() -> int:
     test_settings_persistence_and_runtime_apply()
     test_telemetry_cleanup_and_model_inspection()
     test_settings_dialog_ui_and_i18n()
+    test_every_composition_grid_survives_a_restart()
     test_main_wiring_present()
-    print("\nALL 4 APP SETTINGS CHECKS PASSED")
+    print("\nALL 5 APP SETTINGS CHECKS PASSED")
     return 0
 
 

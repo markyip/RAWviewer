@@ -7,6 +7,7 @@
 
 import os
 import sys
+from buffer_pool import pooled
 from rawpy_gil import rawpy_imread_warm
 from collections import OrderedDict
 
@@ -193,31 +194,36 @@ def _decode_heif_edit_base(file_path: str):
     try:
         import pillow_heif
 
+        from color_profiles import is_hdr, picture_profile, to_srgb
+
         hf = pillow_heif.open_heif(file_path, convert_hdr_to_8bit=False)
         # Copy while ``hf`` is alive: np.asarray only wraps libheif's decoded
         # buffer, which is freed with ``hf``. For 8-bit RGB nothing below
         # copies, so the edit base pointed at freed memory -- read by luck on
         # macOS, an access violation on Windows (pillow-heif 1.4.0).
         arr = np.array(hf, copy=True)
+        profile = picture_profile(hf)
         del hf
     except Exception:
         return None
     if arr.ndim != 3 or arr.shape[2] < 3:
         return None
     arr = arr[..., :3]
+    if arr.dtype == np.uint8 and is_hdr(profile):
+        arr = arr.astype(np.uint16) * 257  # the tone curve needs finer steps
     if arr.dtype == np.uint16:
-        return _encoded_uint16_to_linear(arr)
-    return np.ascontiguousarray(arr.astype(np.uint8, copy=False))
+        return _encoded_uint16_to_linear(to_srgb(arr, profile))
+    return np.ascontiguousarray(to_srgb(arr.astype(np.uint8, copy=False), profile))
 
 
-def _normalise_raster_edit_base(img):
+def _normalise_raster_edit_base(img, profile=None):
     """Coerce a decoded raster into the edit base contract.
 
     RGB, and either uint8 (8-bit sources, unchanged) or scene-linear float32
     in [0, 1] (anything deeper): the pipeline reads every float as linear.
     IMREAD_UNCHANGED gives back whatever the file holds -- grayscale, BGRA,
     16-bit, even float -- so the shapes and depths are reconciled here rather
-    than downstream.
+    than downstream. ``profile`` is the file's colour profile, if not sRGB.
     """
     import cv2
 
@@ -232,6 +238,10 @@ def _normalise_raster_edit_base(img):
     else:
         return None
 
+    if profile and img.dtype in (np.uint8, np.uint16):
+        from color_profiles import to_srgb
+
+        img = to_srgb(img, profile)
     if img.dtype == np.uint8:
         return img
     if img.dtype == np.uint16:
@@ -910,6 +920,7 @@ class UnifiedImageProcessor:
             slot["done"] = True
             slot["event"].set()
 
+    @pooled
     def _decode_raw_edit_base_impl(
         self,
         file_path: str,
@@ -957,28 +968,27 @@ class UnifiedImageProcessor:
                         heif = _decode_heif_edit_base(file_path)
                         # Upright already (libheif applies irot/imir): skip
                         # the EXIF rotation below, which would turn it twice.
+                        if heif is None:
+                            from common_image_loader import upright_rgb8
+
+                            heif = upright_rgb8(file_path)  # AVIF, with Pillow's reader
                         return heif
                     raw_img = cv2_imread(file_path, cv2.IMREAD_UNCHANGED)
-                    img = _normalise_raster_edit_base(raw_img)
+                    from color_profiles import file_profile
+                    from common_image_loader import _turned, file_orientation, upright_rgb8
+
+                    img = _normalise_raster_edit_base(raw_img, file_profile(file_path))
                     if img is None:
                         # Unreadable that way, or a depth this cannot place
-                        # (int32, and so on). An 8-bit read is worse than the
-                        # file but far better than refusing to open it.
-                        img = cv2_imread(file_path, cv2.IMREAD_COLOR)
-                        if img is not None:
-                            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                    if img is not None:
-                        try:
-                            exif = self.exif_extractor.extract_exif_data(file_path)
-                            orient = int((exif or {}).get("orientation", 1) or 1)
-                        except Exception:
-                            orient = 1
-                            exif = None
-                        if orient != 1:
-                            img = self._apply_orientation_correction(img, orient, exif)
-                        if img is not None and not img.flags["C_CONTIGUOUS"]:
-                            img = np.ascontiguousarray(img)
-                        return img
+                        # (int32, 16-bit CMYK, and so on). An 8-bit read, as in
+                        # the viewer, is far better than refusing to open it.
+                        return upright_rgb8(file_path)
+                    # From the file: the cached EXIF says "upright" as soon as
+                    # the gallery has stored a turned tile of this photo.
+                    orient = file_orientation(file_path)
+                    if orient != 1:
+                        img = _turned(img, orient)
+                    return np.ascontiguousarray(img)
                 except Exception as exc:
                     logger.warning("Failed to decode raster edit base for %s: %s", file_path, exc)
                     return None

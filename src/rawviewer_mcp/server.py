@@ -218,6 +218,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "description": "Destination JPEG path relative to the folder root",
                 },
                 "strip_gps": {"type": "boolean", "default": True},
+                "long_edge": {
+                    "type": "integer",
+                    "minimum": 16,
+                    "description": "Longest side in pixels; the photo is only made smaller. Omit for full size",
+                },
+                "quality": {"type": "integer", "minimum": 1, "maximum": 100, "default": 92},
             },
             "required": ["path", "dest"],
         },
@@ -308,7 +314,13 @@ def dispatch_tool(svc: RawviewerMcpService, name: str, arguments: dict[str, Any]
         strip = args.get("strip_gps")
         if strip is None:
             strip = True
-        return svc.export_jpeg(args.get("path", ""), args.get("dest", ""), strip_gps=bool(strip))
+        return svc.export_jpeg(
+            args.get("path", ""),
+            args.get("dest", ""),
+            strip_gps=bool(strip),
+            long_edge=args.get("long_edge"),
+            quality=args.get("quality"),
+        )
     if name == "save_derivative":
         return svc.save_derivative(
             str(args.get("dest") or ""),

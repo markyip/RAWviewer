@@ -111,6 +111,8 @@ class RawHeader(NamedTuple):
     white: int
     xyz_to_cam: np.ndarray  # 4x3
     cam_to_rgb: np.ndarray  # 3x4, a DNG's own matrix; else zeros
+    frame: tuple  # raw height and width, height, width, top and left margin
+    mask: np.ndarray  # 8x4, LibRaw's hints on which columns no light reaches
 
 
 def read_header(file_path: str) -> Optional[RawHeader]:
@@ -162,8 +164,12 @@ def read_header(file_path: str) -> Optional[RawHeader]:
             per_channel[6 : 6 + repeats] = 0
         if per_channel[6:4103].any() or not np.isfinite(xyz_to_cam).all() or not np.isfinite(cam_to_rgb).all():
             return None
+        # libraw_image_sizes_t follows one pointer: raw height and width, height,
+        # width, top and left margin, ..., and at 36 mask[8][4].
+        frame = tuple(int(v) for v in np.frombuffer(memory, np.uint16, 6, 8))
+        mask = np.frombuffer(memory, np.int32, 32, 8 + 36).reshape(8, 4).copy()
         return RawHeader(tuple(float(v) for v in cam), pattern, tuple(int(v) + black for v in per_channel[:4]),
-                         white, xyz_to_cam, cam_to_rgb)
+                         white, xyz_to_cam, cam_to_rgb, frame, mask)
     finally:
         lib.libraw_close(raw)
 

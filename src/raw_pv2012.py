@@ -19,7 +19,10 @@ from raw_tone_curve import apply_tone_curve_perceptual
 from rawviewer_core_bridge import rust_chroma_blend, rust_regional_gain, rust_tone_ratio
 
 # Threaded Rust for packed float32; each falls back to NumPy / OpenCV itself.
-from rust_mask_kernels import chroma_damp, clip as _fast_clip, floor_zero as _floor_zero, ramp, shrink_area
+from rust_mask_kernels import (
+    any_above, chroma_damp, clip as _fast_clip, divide_where, floor_add, floor_zero as _floor_zero,
+    multiply, multiply_add, ramp, shrink_area, tone_points, tone_scale_inplace,
+)
 
 PROCESS_VERSION = "11.0"
 TONE_CURVE_NAME_2012 = "Linear"
@@ -170,7 +173,7 @@ def _local_log_lum_base(
     """
     import cv2
 
-    L = cv2.log(np.ascontiguousarray(_fast_clip(lum, 0.0, None), dtype=np.float32) + np.float32(1e-4))
+    L = cv2.log(floor_add(np.ascontiguousarray(lum, dtype=np.float32), 1e-4))
     r = _local_base_radius_px(ref_long_edge or max(L.shape[:2]))
     # Coefficients at reduced resolution (fast guided filter). Safe because
     # this always runs on a WHOLE image (the banded export precomputes it via
@@ -197,7 +200,7 @@ def _local_log_lum_base(
         size = (L.shape[1], L.shape[0])
         a = cv2.resize(np.ascontiguousarray(a), size, interpolation=cv2.INTER_LINEAR)
         b = cv2.resize(np.ascontiguousarray(b), size, interpolation=cv2.INTER_LINEAR)
-    return a * L + b
+    return multiply_add(np.ascontiguousarray(a), L, np.ascontiguousarray(b))
 
 
 def _local_mask_lum_from_lum(
@@ -390,13 +393,16 @@ def _scene_to_perceptual(lum: np.ndarray) -> np.ndarray:
     return _apply_base_curve(t)
 
 
-def _apply_pv2012_contrast(y: np.ndarray, contrast_val: float) -> np.ndarray:
+def _contrast_factor(contrast_val: float) -> float:
     c = contrast_val / 100.0
-    factor = (259.0 * (c * 100.0 + 255.0)) / (255.0 * (259.0 - c * 100.0))
-    return (y - 0.5) * factor + 0.5
+    return (259.0 * (c * 100.0 + 255.0)) / (255.0 * (259.0 - c * 100.0))
 
 
-def _apply_whites_blacks(y: np.ndarray, whites: float, blacks: float) -> np.ndarray:
+def _apply_pv2012_contrast(y: np.ndarray, contrast_val: float) -> np.ndarray:
+    return (y - 0.5) * _contrast_factor(contrast_val) + 0.5
+
+
+def _black_point_and_span(whites: float, blacks: float) -> tuple[float, float]:
     """
     Whites raises the input needed to hit output 1.0 (more headroom = less
     clipping = darker at the top when whites > 0 is wrong -- whites > 0 must
@@ -415,7 +421,11 @@ def _apply_whites_blacks(y: np.ndarray, whites: float, blacks: float) -> np.ndar
     # still comfortably away from a degenerate/near-zero span).
     white_pt = 1.0 - w * 0.25
     black_pt = -b * 0.25
-    span = max(white_pt - black_pt, 1e-6)
+    return black_pt, max(white_pt - black_pt, 1e-6)
+
+
+def _apply_whites_blacks(y: np.ndarray, whites: float, blacks: float) -> np.ndarray:
+    black_pt, span = _black_point_and_span(whites, blacks)
     return _fast_clip((y - black_pt) / span, 0.0, 1.0)
 
 
@@ -477,12 +487,19 @@ def _apply_pv2012_perceptual(
     whites: float = 0.0,
     blacks: float = 0.0,
 ) -> np.ndarray:
+    move_points = abs(whites) > 1e-4 or abs(blacks) > 1e-4
+    if abs(highlights) <= 1e-4 and abs(shadows) <= 1e-4:
+        black_pt, span = _black_point_and_span(whites, blacks) if move_points else (0.0, 0.0)
+        factor = _contrast_factor(contrast) if abs(contrast) > 1e-4 else 1.0
+        fused = tone_points(y, factor, black_pt, span)
+        if fused is not None:
+            return fused
     out = y.copy()
     if abs(contrast) > 1e-4:
         out = _apply_pv2012_contrast(out, contrast)
     if abs(highlights) > 1e-4 or abs(shadows) > 1e-4:
         out = _apply_highlights_shadows(out, highlights, shadows)
-    if abs(whites) > 1e-4 or abs(blacks) > 1e-4:
+    if move_points:
         out = _apply_whites_blacks(out, whites, blacks)
     return _fast_clip(out, 0.0, 1.0)
 
@@ -533,7 +550,7 @@ def apply_pv2012_tone_rgb(
     if (
         linear_gain is not None
         and not skip_chroma_damp
-        and np.any(linear_gain > 1.0 + 1e-3)
+        and any_above(linear_gain, 1.0 + 1e-3)
     ):
         lum_lifted = _luminance(img)
         # Normalize lift amount against the max shadow stops so damp ramps
@@ -544,7 +561,7 @@ def apply_pv2012_tone_rgb(
         # with the inverse of how much we still consider "shadow" after lift
         # by reusing the scene-linear shadow mask on the *unlifted* estimate
         # lum/gain (gain>=1 in lifted areas).
-        lum_pre = np.where(linear_gain > 1e-6, lum_lifted / linear_gain, lum_lifted)
+        lum_pre = divide_where(lum_lifted, linear_gain, 1e-6)
         sw = _shadow_mask_scene_linear(lum_pre)
         img = _damp_chroma_after_lift(
             img, luma_2d=lum_lifted, region_weight=sw, lift_frac=lift_frac
@@ -572,16 +589,12 @@ def apply_pv2012_tone_rgb(
     # touch specifically for noise-scale jitter, not a substitute for the
     # region-scale chroma damp below.
     if preview_lite:
-        y0 = _fast_clip(y0_raw.astype(np.float32, copy=False), 0.0, None)
+        y0 = y0_raw.astype(np.float32, copy=False)  # never below 0: it is a table value
     else:
         from raw_chroma_denoise import apply_guided_filter
 
         y0_f32 = y0_raw.astype(np.float32, copy=False)
-        y0 = _fast_clip(
-            apply_guided_filter(y0_f32, y0_f32, 2, 0.0005),
-            0.0,
-            None,
-        )
+        y0 = _floor_zero(apply_guided_filter(y0_f32, y0_f32, 2, 0.0005))
     # y0 must stay the true pre-curve, pre-PV2012 baseline: it's the ratio's
     # denominator below. Reassigning it to the curve-adjusted value here (as
     # this used to do) makes the point tone curve's effect appear in *both*
@@ -601,6 +614,11 @@ def apply_pv2012_tone_rgb(
         blacks=float(adj.get("Blacks2012", 0.0)),
     )
 
+    # After the regional gain ``img`` is this function's own array.
+    if skip_chroma_damp and linear_gain is not None and tone_scale_inplace(
+        img, y0, y1, _RATIO_EPS, _MIN_TONE_RATIO, _MAX_TONE_RATIO
+    ):
+        return img
     out, ratio = _tone_ratio(img, y0, y1, not skip_chroma_damp)
     if skip_chroma_damp:
         return _floor_zero(out)
@@ -660,7 +678,7 @@ def _finish_tone(out, ratio, lum, y_curve):
     # _apply_whites_blacks), and gating on `sh` left a Blacks-only push
     # completely undamped -- the exact same colored-speckle failure mode,
     # just reachable without touching Shadows at all.
-    if np.any(ratio > 1.0 + 1e-6):
+    if any_above(ratio, 1.0 + 1e-6):
         sw = _region_weight_shadows(y_curve)
         # Anchor on the POST-lift luminance: with the pre-lift ``lum`` here,
         # a lifted neutral pixel's uniform (out - lum) offset -- which is the
@@ -673,7 +691,7 @@ def _finish_tone(out, ratio, lum, y_curve):
         # cap: noise amplification is already a problem well before max
         # lift, so damp strength should ramp up early, not only at the tail.
         lift_frac = ramp(ratio, 1.0, 3.0)
-        luma_2d = lum * ratio
+        luma_2d = multiply(lum, ratio)
         out = _damp_chroma_after_lift(
             out, luma_2d=luma_2d, region_weight=sw, lift_frac=lift_frac
         )

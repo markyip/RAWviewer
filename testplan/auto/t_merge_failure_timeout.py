@@ -13,6 +13,7 @@ import glob
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -222,15 +223,24 @@ try:
         raise AssertionError(f"{name}: cancel was swallowed (progress calls: {calls['n']})")
 
     # 4. unwritable folder
-    if os.geteuid() != 0:
+    # Windows ignores the write bit of a folder; there it takes a deny entry
+    # (S-1-1-0 is Everyone in every language, WD/AD: new files and folders).
+    def deny(on):
+        if os.name == "nt":
+            args = ["/deny", "*S-1-1-0:(WD,AD)"] if on else ["/remove:d", "*S-1-1-0"]
+            subprocess.run(["icacls", tmp, *args], check=True, capture_output=True)
+        else:
+            os.chmod(tmp, stat.S_IRUSR | stat.S_IXUSR if on else stat.S_IRWXU)
+
+    if os.name == "nt" or os.geteuid() != 0:
         dialogs.clear()
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IXUSR)
+        deny(True)
         try:
             w = Win()
             w._start_hdr_panorama_worker("noise_stack", paths, True, {})
             assert wait(lambda: not w._stitch_in_progress)
         finally:
-            os.chmod(tmp, stat.S_IRWXU)
+            deny(False)
         assert not w.registered, w.registered
         assert dialogs and "could not save" in dialogs[-1][1].lower(), dialogs
         print("  OK   read-only folder reports a save error")
