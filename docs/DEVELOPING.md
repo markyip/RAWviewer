@@ -88,6 +88,13 @@ rawpy's stamp matches the pin and macOS target, and re-installs after a
 re-pin, a target change, or a `pixi install` that restored stock rawpy
 (LibRaw 0.22). Run it by hand with `pixi run ensure-libraw`.
 
+On Windows the same command (and `pixi run start`) runs `ensure_libraw_windows.py`. It installs the wheel that
+`build_libraw_windows.ps1` left in `.cache/libraw_master/windows/wheels`; without that wheel dev runs keep stock rawpy.
+
+`pixi.lock` holds the same library versions for every system. After `pixi update` on one of them, run
+`pixi update --no-install --platform <other>` for the rest as well. The Windows installer does not use the lock file: it gets
+the newest versions `pixi.toml` allows on that day.
+
 ## Automatic memory tuning
 
 On every launch, RAWviewer reads **installed system RAM** (not free RAM at that moment) and applies conservative defaults for load concurrency, preview cache, prefetch, and indexing — **only when you have not already set the same environment variables yourself**.
@@ -139,7 +146,7 @@ Semantic batch/chunk size for AI indexing is **auto-tuned separately** on first 
 | `RAWVIEWER_PERF_V2=1` | Use the newer search and index defaults without clearing a cache made before v3 |
 | `RAWVIEWER_FAST_RAW_DECODE=1` | **Default.** Shared unpack for half/full Fast RAW; `0` falls back toward rawpy |
 | `RAWVIEWER_FAST_DEMOSAIC=1` | **Default.** Rust demosaicing for Adjust and export (`.arw`, `.cr3`, `.nef`, `.dng`, full-size X-Trans `.raf`); `0` uses LibRaw |
-| `RAWVIEWER_SENSOR_DECODE=1` | **Default.** Our own reader for Sony ARW, Nikon NEF (not HE) and lossless-JPEG DNG sensor data; `0` uses LibRaw |
+| `RAWVIEWER_SENSOR_DECODE=1` | **Default.** Our own reader for Sony ARW, Nikon NEF (not HE), lossless Canon CR3 and lossless-JPEG DNG sensor data; `0` uses LibRaw |
 | `RAWVIEWER_FLASHRAW=1` | Off by default. Reads Sony ARW, Canon CR3 and Nikon NEF sensor data with FlashRaw 0.7.0 instead of LibRaw; same values, faster unpack. Source runs on Apple Silicon only: the packaged app leaves it out. Lossless NEFs are re-encoded and compared with the file (`nikon_check.py`); lossy NEFs and anything unusual stay on LibRaw |
 | `RAWVIEWER_SIDECAR_ADJUST=0` | **Default.** Browse shows original pixels; edits render in Adjust. Set `1` to apply saved XMP in browse |
 | `RAWVIEWER_LIBRAW_CONSISTENT_PREVIEW=1` | Same color pipeline for fit vs 100% zoom on RAW (default on) |
@@ -181,7 +188,7 @@ All AI models run locally through ONNX Runtime (Core ML on macOS, DirectML or CP
 
 | Module | What it does | Backend |
 |---|---|---|
-| **AI Masks** | Subject, Sky, Depth (`DA3-SMALL`), Interactive Click (`SAM 2.1`) | Apple Vision (0 MB Subject on macOS) + on-demand ONNX |
+| **AI Masks** | Subject, Sky, Depth (Depth Anything V2 Small), Interactive Click (MobileSAM) | Apple Vision (0 MB Subject on macOS) + on-demand ONNX |
 | **AI Export Enhance** | SCUNet AI noise reduction + Real-ESRGAN 2× upscale (with 0–100% strength slider) | On-demand ONNX (~100 MB+, removable) |
 
 With an NVIDIA card, the Windows installer can add `cupy-cuda12x` and the NVIDIA files it needs (about 350 MB, no CUDA toolkit required) for GPU demosaic. This option is unticked because a modern processor is often as fast; it can help on a PC with a slower one. Without it, RAWviewer uses CPU Fast RAW. AI features use ONNX DirectML on Windows, falling back to the CPU, and Core ML search on macOS. On NVIDIA PCs, setup can also add **CUDA for AI features** (unticked, about 2.2 GB, or 0.4 GB when the CUDA 12 toolkit and cuDNN 9 already on the PC work with it): much faster AI masks and AI denoise, slower AI upscale. If CUDA cannot start, RAWviewer warns you and uses DirectML.

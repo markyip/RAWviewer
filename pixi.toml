@@ -104,6 +104,11 @@ libbrotlidec = "*"
 libintl = "*"
 libbrotlidec = "*"
 
+[target.win-64.tasks]
+# Dev runs use the LibRaw the installer ships, once that has been built.
+ensure-libraw = "python scripts/libraw/ensure_libraw_windows.py"
+start = { cmd = "python src/main.py", depends-on = ["ensure-libraw"] }
+
 [target.osx-arm64.tasks]
 # Dev runs decode with the same pinned LibRaw as the packaged app.
 start = { cmd = "python src/main.py", depends-on = ["ensure-libraw"] }
