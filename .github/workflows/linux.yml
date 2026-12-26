@@ -65,7 +65,7 @@ jobs:
                    t_folder_names t_fewer_libraries t_ai_folder_edit t_card_ingest_filters \
                    t_duplicate_finder t_linear_dng t_rust_metadata t_raster_ai_denoise t_vectorscope \
                    t_xmp_adobe_interop t_color_labels_complete t_noise_stacking t_siglip2_search \
-                   t_brush_edges t_photo_aux_maps; do
+                   t_brush_edges t_photo_aux_maps t_unused_library_stubs; do
             echo "::group::$t"
             pixi run python "testplan/auto/$t.py" || { echo "::error::$t failed"; failed=1; }
             echo "::endgroup::"

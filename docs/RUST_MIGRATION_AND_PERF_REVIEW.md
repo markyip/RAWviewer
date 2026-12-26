@@ -187,7 +187,11 @@ Android and iPad shaders still have the glow.
 - **OpenCV's video libraries and libheif's HEIC encoder (GPL)** are linked but never used. The Mac build swaps each for
   a few-KB stand-in whose functions do nothing, then drops what only they needed, and strips OpenCV's debug names
   (`build.py`, `_darwin_stub_unused_libraries`). App 259 → 211 MB, zip 105 → 88 MB, no custom build. Reading HEIC is
-  unchanged. `pi-heif`, the decode-only package, is stuck at 1.4.0 while pillow-heif is at 1.9.0, so it was not used.
+  unchanged. Linux does the same swap after the package is built (`build.py`): libx265, and OpenCV's `libavcodec`,
+  `libavformat`, `libavutil` and `libswscale`. Windows does it after setup installs the pixi environment
+  (`src/bootstrap.py`), because the setup exe does not contain pillow-heif or OpenCV. Windows OpenCV has no separate
+  FFmpeg libraries; the unused video piece is `opencv_videoio_ffmpeg510_64.dll`. Both keep the file names the loader
+  opens. `pi-heif`, the decode-only package, is stuck at 1.4.0 while pillow-heif is at 1.9.0, so it was not used.
 
 ### Rust in place of LibRaw (2026-12-25)
 
