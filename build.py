@@ -2208,6 +2208,7 @@ def main():
             "--exclude-module", "lensfunpy",
             "--exclude-module", "pillow_heif",
             "--exclude-module", "tifffile",
+            "--hidden-import", "unused_library_stub",
         ])
         
         add_data_args.append('--add-data "src;src"')
@@ -2292,6 +2293,15 @@ def main():
             print(f"[INFO] Left to the system: {', '.join(drop_linux_system_libraries(exe_path))}")
             copied = use_environment_libraries(exe_path, Path(sys.prefix) / "lib")
             print(f"[INFO] Taken from the Python environment: {', '.join(copied) or 'nothing'}")
+            # Same stand-in as the Mac build: OpenCV's video libraries and
+            # libheif's HEIC encoder stay under the names the loader opens.
+            sys.path.insert(0, str(REPO_ROOT / "src"))
+            from unused_library_stub import stub_unused_libraries
+
+            replaced = stub_unused_libraries(exe_path)
+            if not any("libx265" in Path(path).name for path in replaced):
+                print("[ERROR] Packaged libx265 was not found, so it could not be replaced.")
+                sys.exit(1)
             package_linux(exe_path)
     else:
         print("[ERROR] Executable was not created!")

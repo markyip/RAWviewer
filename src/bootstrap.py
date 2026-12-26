@@ -1187,6 +1187,17 @@ class InstallWorker(QObject):
             self.progress_label_signal.emit("Finishing setup...")
             shutil.rmtree(setup_cache, ignore_errors=True)
             _remove_unused_files(target_dir, self.log_signal.emit)
+            # The installed app reads HEIC and never writes it, and never opens
+            # video. The libraries stay under the names the loader opens.
+            site = os.path.join(target_dir, ".pixi", "envs", "default", "Lib", "site-packages")
+            src_dir = os.path.join(BUNDLE_DIR, "src")
+            if src_dir not in sys.path:
+                sys.path.insert(0, src_dir)
+            from unused_library_stub import stub_unused_libraries
+
+            replaced = stub_unused_libraries(site, self.log_signal.emit)
+            if not any("libx265" in os.path.basename(path) for path in replaced):
+                raise RuntimeError("Installed libx265 was not found, so it could not be replaced.")
             self.progress_signal.emit(100)
 
             if self._is_cancelled():

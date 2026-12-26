@@ -82,3 +82,6 @@ jobs:
       - name: Multilingual search (SigLIP 2; real-model part skipped without the download)
         shell: bash
         run: pixi run python testplan/auto/t_siglip2_search.py
+      - name: Unused library stubs
+        shell: bash
+        run: pixi run python testplan/auto/t_unused_library_stubs.py

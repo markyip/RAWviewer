@@ -68,7 +68,7 @@ run "raw jpeg pairing" testplan/auto/t_raw_jpeg_pairing.py
 run "export options" testplan/auto/t_export_options.py
 run "exported photos keep the camera information" testplan/auto/t_export_metadata.py
 run "native metadata library" testplan/auto/t_rust_metadata.py
-run "done without a library" testplan/auto/t_fewer_libraries.py testplan/auto/t_macos_unused_libraries.py
+run "done without a library" testplan/auto/t_fewer_libraries.py testplan/auto/t_macos_unused_libraries.py testplan/auto/t_unused_library_stubs.py
 run "saved edits survive what goes on around them" testplan/auto/t_edit_storage.py
 run "next RAW decoded while editing" testplan/auto/t_edit_next_photo_ready.py
 run "Chinese and Japanese label font" testplan/auto/t_cjk_ui_font.py
