@@ -175,6 +175,11 @@ pub fn read_exif_bytes(data: &[u8]) -> Result<HashMap<String, String>> {
         // HEIF / AVIF: standard tags via kamadak-exif.
         merge_kamadak(data, &mut out);
     }
+    // RW2 MakerNote lives in the preview JPEG, but the sensor canvas is in the
+    // RW2 IFD. Focus boxes need that canvas, not the 1920x1440 preview size.
+    if data.starts_with(b"IIU\0") {
+        merge_rw2_sensor_tags(data, &mut out);
+    }
     if out.is_empty() {
         merge_kamadak(data, &mut out);
     } else {
@@ -1115,6 +1120,23 @@ fn raf_jpeg(data: &[u8]) -> Option<&[u8]> {
     let off = u32::from_be_bytes(data[84..88].try_into().ok()?) as usize;
     let len = u32::from_be_bytes(data[88..92].try_into().ok()?) as usize;
     data.get(off..off + len)
+}
+
+fn merge_rw2_sensor_tags(data: &[u8], out: &mut HashMap<String, String>) {
+    let Ok(parsed) = parse_tiff(data) else {
+        return;
+    };
+    let ifd0 = &parsed.ifds[0];
+    if let Some(width) = ifd0.get(&0x0002).and_then(|e| entry_u32(e, parsed.endian)) {
+        if width > 0 {
+            out.insert("Exif.PanasonicRaw.SensorWidth".into(), width.to_string());
+        }
+    }
+    if let Some(height) = ifd0.get(&0x0003).and_then(|e| entry_u32(e, parsed.endian)) {
+        if height > 0 {
+            out.insert("Exif.PanasonicRaw.SensorHeight".into(), height.to_string());
+        }
+    }
 }
 
 fn rw2_preview(data: &[u8]) -> Option<&[u8]> {

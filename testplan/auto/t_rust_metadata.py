@@ -306,6 +306,11 @@ else:
                 got.get(key),
             )
             check(f"{name}: focus hint", hint is not None and hint[1] == "maker_af", hint)
+            check(
+                f"{name}: focus box uses the sensor canvas",
+                hint == ((3675, 1844, 216, 216), "maker_af", 5264, 3904),
+                hint,
+            )
         elif name == "OM-System-OM-1.ORF":
             print(f"NOTE  {name} has no usable AF point on this sample; hint={hint}")
         else:
