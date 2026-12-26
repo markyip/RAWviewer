@@ -4240,6 +4240,12 @@
       "ja": "顔の肌",
       "ref": ""
     },
+    "mask.hair": {
+      "en": "Hair",
+      "zh_TW": "頭髮",
+      "ja": "髪",
+      "ref": "src/face_analysis.py"
+    },
     "mask.eyes": {
       "en": "Eyes",
       "zh_TW": "眼睛",
@@ -10980,6 +10986,78 @@
       "en": "Only RAW photos can be merged into a DNG, so this one was saved as a TIFF.",
       "zh_TW": "只有 RAW 照片可以合併成 DNG，所以這張已儲存為 TIFF。",
       "ja": "DNGに合成できるのはRAW写真だけのため、TIFFで保存しました。",
+      "ref": "message"
+    },
+    "msg.face01": {
+      "en": "Face area excluding eyes, eyebrows, and lips — ideal for skin tone & softening.",
+      "zh_TW": "臉部範圍，不含眼睛、眉毛與嘴唇，適合調整膚色與柔膚。",
+      "ja": "目・眉・唇を除く顔の範囲。肌色の調整や柔らかさに。",
+      "ref": "message"
+    },
+    "msg.face02": {
+      "en": "Left and right eyes — ideal for subtle brightening and sharpening.",
+      "zh_TW": "左右眼，適合輕微提亮與銳利化。",
+      "ja": "左右の目。さりげない明るさとシャープに。",
+      "ref": "message"
+    },
+    "msg.face03": {
+      "en": "Left and right eyebrows — ideal for darkening or adding definition.",
+      "zh_TW": "左右眉毛，適合加深或增加輪廓。",
+      "ja": "左右の眉。濃くしたり輪郭を強めたり。",
+      "ref": "message"
+    },
+    "msg.face04": {
+      "en": "Lips region — ideal for color, contrast, or saturation tweaks.",
+      "zh_TW": "嘴唇，適合調整顏色、對比或飽和度。",
+      "ja": "唇。色・コントラスト・彩度の調整に。",
+      "ref": "message"
+    },
+    "msg.face05": {
+      "en": "Inner mouth / teeth highlights — ideal for subtle whitening.",
+      "zh_TW": "牙齒，適合輕微美白。",
+      "ja": "歯。自然なホワイトニングに。",
+      "ref": "message"
+    },
+    "msg.face06": {
+      "en": "Complete face oval including forehead — ideal for lifting face exposure.",
+      "zh_TW": "整張臉，包含額頭，適合提亮臉部。",
+      "ja": "額を含む顔全体。顔を明るくするのに。",
+      "ref": "message"
+    },
+    "msg.face07": {
+      "en": "Hair as the phone cut it out — ideal for shine, color, or lifting shadows.",
+      "zh_TW": "使用手機儲存的頭髮範圍，適合調整光澤、顏色或提亮陰影。",
+      "ja": "スマートフォンが保存した髪の範囲。ツヤ・色・シャドウの調整に。",
+      "ref": "message"
+    },
+    "msg.face08": {
+      "en": "Detected {0} face",
+      "zh_TW": "偵測到 {0} 張臉",
+      "ja": "{0}人の顔を検出",
+      "ref": "message"
+    },
+    "msg.face09": {
+      "en": "Detected {0} faces",
+      "zh_TW": "偵測到 {0} 張臉",
+      "ja": "{0}人の顔を検出",
+      "ref": "message"
+    },
+    "msg.face10": {
+      "en": "Detected {0} face ({1} blink detected)",
+      "zh_TW": "偵測到 {0} 張臉（{1} 張眨眼）",
+      "ja": "{0}人の顔を検出（まばたき{1}人）",
+      "ref": "message"
+    },
+    "msg.face11": {
+      "en": "Detected {0} faces ({1} blink detected)",
+      "zh_TW": "偵測到 {0} 張臉（{1} 張眨眼）",
+      "ja": "{0}人の顔を検出（まばたき{1}人）",
+      "ref": "message"
+    },
+    "msg.face12": {
+      "en": "Detected {0} faces ({1} blinks detected)",
+      "zh_TW": "偵測到 {0} 張臉（{1} 張眨眼）",
+      "ja": "{0}人の顔を検出（まばたき{1}人）",
       "ref": "message"
     }
   }

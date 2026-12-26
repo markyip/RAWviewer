@@ -2387,6 +2387,7 @@ class _AIMaskWorker(QRunnable):
         target_hw,
         signals,
         focus_xy=None,
+        stored=None,
     ):
         super().__init__()
         self.token = token
@@ -2396,13 +2397,33 @@ class _AIMaskWorker(QRunnable):
         self.target_hw = target_hw
         self.signals = signals
         self.focus_xy = focus_xy
+        # Depth or cut-out the camera saved in the photo, already in mask frame.
+        self.stored = stored
+
+    def _from_stored(self):
+        import raw_ai_masks
+
+        if self.kind in ("depth", "smart_depth"):
+            return raw_ai_masks.prepare_stored_depth(self.stored, self.rgb)
+        if self.kind == "bokeh":
+            return raw_ai_masks.grow_subject_lock(self.stored)
+        if self.kind == "subject" and raw_ai_masks._apple_vision_subject_available():
+            # Several subjects: keep the picker, which can separate them.
+            instances = raw_ai_masks.segment_subject_instances(self.rgb, self.target_hw)
+            if len(instances) >= 2:
+                return {
+                    "combined": self.stored, "instances": instances, "rgb": self.rgb,
+                }
+        return self.stored
 
     def run(self) -> None:
         alpha = None
         try:
             import raw_ai_masks
 
-            if self.kind == "sky":
+            if self.stored is not None:
+                alpha = self._from_stored()
+            elif self.kind == "sky":
                 alpha = raw_ai_masks.segment_sky(self.rgb, self.target_hw)
             elif self.kind == "subject":
                 if self.focus_xy is None:
@@ -25563,7 +25584,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     def _editing_supported_for_file(self, file_path: str | None) -> bool:
         """Whether the Adjust panel supports editing for this file.
 
-        Supported: RAW files and standard raster images (JPEG, WebP, PNG, TIFF, BMP).
+        Supported: RAW files and raster images (JPEG, HEIC, WebP, PNG, TIFF, BMP).
         Unsupported: animated images (GIF/APNG), video files, and unreadable formats.
         """
         if not file_path:
@@ -25577,10 +25598,13 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             ext = os.path.splitext(file_path)[1].lower()
             if ext in (".jpg", ".jpeg", ".webp", ".png", ".tif", ".tiff", ".bmp"):
                 return True
+            from unified_image_processor import _HEIF_EXTS, _LIBRAW_UNSUPPORTED_PATHS
+
+            if ext in _HEIF_EXTS:
+                return True
             if not is_raw_file(file_path):
                 return False
             from common_image_loader import dng_prefers_embedded_preview_first
-            from unified_image_processor import _LIBRAW_UNSUPPORTED_PATHS
 
             if dng_prefers_embedded_preview_first(file_path):
                 return False
@@ -27582,7 +27606,12 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._show_status(f"Face detection failed: {summary}", 4000)
             return
 
-        from face_analysis import FACE_MASK_PARTS, FACE_PART_STARTER_ADJUSTMENTS, generate_face_part_mask
+        from face_analysis import (
+            FACE_MASK_PARTS,
+            FACE_PART_STARTER_ADJUSTMENTS,
+            HAIR_MASK_PART,
+            generate_face_part_mask,
+        )
         from rawviewer_ui.face_mask_dialog import FaceMaskPickerDialog
 
         if not summary.faces:
@@ -27591,15 +27620,26 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
 
         self._show_status(f"Detected {summary.status_label()}", 2500)
+        hair = self._stored_mask_map("hair", mask_shape)
+        extra_parts = (HAIR_MASK_PART,) if hair is not None else ()
         dlg = FaceMaskPickerDialog(
-            disp_rgb, summary.faces, parent=self, single_part_only=bool(single_part_only)
+            disp_rgb,
+            summary.faces,
+            parent=self,
+            single_part_only=bool(single_part_only),
+            extra_parts=extra_parts,
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             self._pending_mask_component_target = None
             return
 
         face_indices, parts, apply_starter = dlg.selection()
-        part_labels = {k: lbl for k, lbl, _d in FACE_MASK_PARTS}
+        part_labels = {k: lbl for k, lbl, _d in (*FACE_MASK_PARTS, *extra_parts)}
+        stored = {"hair": hair}
+        if "face_skin" in parts:
+            stored["skin"] = self._stored_mask_map("skin", mask_shape)
+        if "teeth" in parts:
+            stored["teeth"] = self._stored_mask_map("teeth", mask_shape)
         edge_snap = os.environ.get("RAWVIEWER_AI_MASK_EDGE_SNAP", "1").strip().lower() not in (
             "0", "false", "no", "off",
         )
@@ -27618,6 +27658,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 face_indices=face_indices,
                 target_hw=mask_shape,
                 edge_snap=edge_snap,
+                stored=stored,
             )
             if alpha is None:
                 continue
@@ -28137,6 +28178,51 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return buf
         return None
 
+    def _mask_frame_geometry(self) -> dict:
+        """Crop / straighten that masks and the Adjust display share right now."""
+        panel = getattr(self, "single_image_adjust_panel", None)
+        try:
+            geo = dict(panel.get_adjustments() or {}) if panel is not None else {}
+        except Exception:
+            geo = {}
+        if getattr(self, "_crop_preview_uncropped", False):
+            for k in ("CropLeft", "CropRight", "CropTop", "CropBottom"):
+                geo[k] = 0.0
+        return geo
+
+    def _stored_mask_map(self, kind: str, target_hw, *, focus_xy=None):
+        """Depth or cut-out saved in the current photo by the phone, or None.
+
+        ``kind`` is a photo_aux_maps kind. The result lines up with the masks.
+        """
+        base = getattr(self, "_adjust_preview_base_rgb", None)
+        path = str(getattr(self, "current_file_path", "") or "")
+        if base is None or not path or target_hw is None:
+            return None
+        try:
+            import photo_aux_maps
+
+            if kind not in photo_aux_maps.available(path):
+                return None
+            stored = photo_aux_maps.load(path, kind)
+            if stored is None:
+                return None
+            out = photo_aux_maps.place_in_frame(
+                stored, base.shape[:2], self._mask_frame_geometry(), target_hw
+            )
+            if focus_xy is not None:
+                # The person is not what the photographer focused on.
+                x = int(min(max(focus_xy[0], 0), out.shape[1] - 1))
+                y = int(min(max(focus_xy[1], 0), out.shape[0] - 1))
+                if out[y, x] < 0.35:
+                    return None
+            return out
+        except Exception:
+            logging.getLogger(__name__).debug(
+                "[AUXMAP] %s unusable for %s", kind, path, exc_info=True
+            )
+            return None
+
     def _smart_refine_source_rgb(self):
         """Display-referred RGB for Smart Refine color, luminance, and edges.
 
@@ -28231,6 +28317,14 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if reused is not None:
                 self._commit_bokeh_layer(reused, already_grown=False)
                 return
+        stored = self._stored_mask_map(
+            {"subject": "person", "bokeh": "person"}.get(kind, kind),
+            mask_shape,
+            focus_xy=focus_xy,
+        )
+        if stored is not None:
+            model_kind, ready = kind, True
+        elif kind == "bokeh":
             model_kind = raw_ai_masks.bokeh_model_kind(focus_xy is not None)
             ready = bool(raw_ai_masks.op_is_ready(model_kind))
         else:
@@ -28265,6 +28359,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             mask_shape,
             signals,
             focus_xy=focus_xy,
+            stored=stored,
         )
         _get_bg_thread_pool().start(worker)
 
@@ -28457,10 +28552,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             if result is None:
                 self._show_status("Depth estimation unavailable for Smart Refine.", 3500)
                 return
-            import numpy as _np
-
-            depth_arr = _np.ascontiguousarray(result, dtype=_np.float32)
-            self._smart_depth_cache = (file_path, depth_arr)
+            self._store_smart_depth(file_path, result)
             stack = getattr(self, "_mask_layer_stack", None)
             if stack is not None:
                 for _i, _lyr in enumerate(stack.layers):
@@ -28512,12 +28604,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         look = _DEPTH_LOOKS.get(getattr(self, "_ai_mask_look", "")) if kind == "depth" else None
         self._ai_mask_look = ""
         if look is not None:
-            import numpy as _np
-
             name, invert, adjustments = look
-            self._smart_depth_cache = (
-                file_path, _np.ascontiguousarray(result, dtype=_np.float32)
-            )
+            self._store_smart_depth(file_path, result)
             self._add_mask_layer_from_alpha(
                 result, name=name, source="depth", invert=invert,
                 adjustments=dict(adjustments),
@@ -28556,12 +28644,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             return
 
         if kind == "depth":
-            import numpy as _np
-
-            self._smart_depth_cache = (
-                file_path,
-                _np.ascontiguousarray(result, dtype=_np.float32),
-            )
+            self._store_smart_depth(file_path, result)
 
         layer = self._add_mask_layer_from_alpha(
             result, name=chosen_label, source=kind
@@ -29154,12 +29237,40 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         return True
 
     def _get_cached_smart_depth(self):
-        """Return cached float32 depth map for the current photo, or None."""
-        cache = getattr(self, "_smart_depth_cache", None)
+        """Depth map for the current photo in the masks' frame, or None.
+
+        One the phone stored in the photo counts, so nothing has to be
+        estimated. An estimate made before a crop no longer lines up.
+        """
         cur = str(getattr(self, "current_file_path", "") or "")
-        if isinstance(cache, tuple) and len(cache) == 2 and cache[0] == cur:
+        frame = self._depth_frame_key()
+        cache = getattr(self, "_smart_depth_cache", None)
+        if isinstance(cache, tuple) and cache[0] == cur and cache[2] == frame:
             return cache[1]
-        return None
+        if getattr(self, "_no_stored_depth_key", None) == (cur, frame):
+            return None
+        stored = self._stored_mask_map("depth", self._dodge_burn_mask_shape())
+        if stored is None:
+            self._no_stored_depth_key = (cur, frame)
+            return None
+        self._smart_depth_cache = (cur, stored, frame)
+        return stored
+
+    def _depth_frame_key(self) -> tuple:
+        from raw_transform import TRANSFORM_KEYS
+
+        geo = self._mask_frame_geometry()
+        shape = getattr(getattr(self, "_adjust_preview_base_rgb", None), "shape", None)
+        return (shape, *(float(geo.get(k, 0.0) or 0.0) for k in TRANSFORM_KEYS))
+
+    def _store_smart_depth(self, file_path: str, depth) -> None:
+        import numpy as np
+
+        self._smart_depth_cache = (
+            file_path,
+            np.ascontiguousarray(depth, dtype=np.float32),
+            self._depth_frame_key(),
+        )
 
     def _attach_smart_refine_to_layer(self, layer, raw_alpha, *, click_xy=None) -> None:
         """Seed Smart Refine (AI + Edge Snap on; Depth/Color/Luma opt-in) on a layer."""
@@ -29354,6 +29465,8 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         self._sam_labels = []
         self._sam_layer = None
         self._smart_depth_cache = None
+        self._no_stored_depth_key = None
+        self._brush_depth_resized = None
         self._invalidate_smart_refine()
         try:
             from raw_ai_masks import release_bokeh_sam_predictor, release_sessions
@@ -29584,18 +29697,27 @@ class RAWImageViewer(SessionMixin, QMainWindow):
         with a plain INTER_AREA stretch — anamorphic / crop / straighten
         would otherwise leave the gate looking at the wrong edges.
         """
+        panel = getattr(self, "single_image_adjust_panel", None)
+        adj = {}
+        if panel is not None:
+            try:
+                adj = panel.get_adjustments() or {}
+            except Exception:
+                adj = {}
+        # The guides follow Exposure, in half stops so small moves reuse them.
+        try:
+            exposure = round(float(adj.get("Exposure2012", 0.0) or 0.0) * 2.0) / 2.0
+        except (TypeError, ValueError):
+            exposure = 0.0
         luma = getattr(self, "_dodge_burn_luma_guide", None)
         chroma_guide = getattr(self, "_dodge_burn_chroma_guide", None)
-        if luma is not None and getattr(luma, "shape", None) == (mh, mw):
+        if (
+            luma is not None
+            and getattr(luma, "shape", None) == (mh, mw)
+            and getattr(self, "_brush_guide_exposure", 0.0) == exposure
+        ):
             return luma, chroma_guide
         try:
-            panel = getattr(self, "single_image_adjust_panel", None)
-            adj = {}
-            if panel is not None:
-                try:
-                    adj = panel.get_adjustments() or {}
-                except Exception:
-                    adj = {}
             sample = self._wb_linear_sample_buffer(adj)
             if sample is None or not hasattr(sample, "shape"):
                 return None, None
@@ -29604,17 +29726,33 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 import cv2
 
                 b = cv2.resize(b, (mw, mh), interpolation=cv2.INTER_AREA)
-            luma = (
-                0.2126 * b[..., 0] + 0.7152 * b[..., 1] + 0.0722 * b[..., 2]
-            ).astype(np.float32)
-            chroma_guide = np.stack(
-                [b[..., 0] - luma, b[..., 2] - luma], axis=-1
-            ).astype(np.float32)
+            from raw_dodge_burn import build_edge_guides
+
+            luma, chroma_guide = build_edge_guides(b, exposure)
+            self._brush_guide_exposure = exposure
             self._dodge_burn_luma_guide = luma
             self._dodge_burn_chroma_guide = chroma_guide
             return luma, chroma_guide
         except Exception:
             return None, None
+
+    def _brush_depth_guide(self, mh: int, mw: int):
+        """Depth for Edge Assist when the photo has some already; never estimates."""
+        try:
+            depth = self._get_cached_smart_depth()
+            if depth is None:
+                return None
+            if depth.shape == (mh, mw):
+                return depth
+            cached = getattr(self, "_brush_depth_resized", None)
+            if cached is None or cached[0] is not depth or cached[1].shape != (mh, mw):
+                import cv2
+
+                cached = (depth, cv2.resize(depth, (mw, mh), interpolation=cv2.INTER_LINEAR))
+                self._brush_depth_resized = cached
+            return cached[1]
+        except Exception:
+            return None
 
     def _on_mask_layer_stroke(self, pt, pressure: float, is_end: bool) -> None:
         """Brush stroke routed to the active mask layer (paint or erase).
@@ -29679,6 +29817,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
 
             luma, chroma_guide = self._ensure_brush_guides(mh, mw)
             edge_on = bool(panel.dodge_burn_edge_assist())
+            depth_guide = self._brush_depth_guide(mh, mw) if edge_on else None
             feather = float(panel.dodge_burn_brush_feather())
 
             def _apply_brush_to(target_l, want_add: bool) -> None:
@@ -29687,7 +29826,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     stamp_mask_layer_brush(
                         target_l, mx, my, radius, strength,
                         luminance=luma, chroma=chroma_guide, edge_assist=edge_on,
-                        feather=feather,
+                        feather=feather, depth=depth_guide,
                     )
                 else:
                     erase_mask_layer_brush(
@@ -30763,6 +30902,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     stroke_baseline=getattr(self, "_dodge_burn_mask_at_stroke_start", None),
                     max_stroke_delta=max_stroke_cap,
                     feather=brush_feather,
+                    depth=self._brush_depth_guide(mh, mw) if edge_on else None,
                 )
             stamp_ms = (time.perf_counter() - t_stamp) * 1000.0
             perf_acc = getattr(self, "_dodge_burn_stroke_perf", None)

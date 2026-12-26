@@ -128,44 +128,39 @@ def _sample_luma(luminance: np.ndarray, cx: float, cy: float) -> float:
     return float(luminance[y, x])
 
 
-def _sample_luma_robust(
-    luminance: np.ndarray, cx: float, cy: float, *, radius: int = 2
-) -> float:
-    """Median luma in a small window — survives a noisy/edge pixel under the tip."""
-    h, w = luminance.shape[:2]
-    x = int(np.clip(round(cx), 0, w - 1))
-    y = int(np.clip(round(cy), 0, h - 1))
-    y0 = max(0, y - int(radius))
-    y1 = min(h, y + int(radius) + 1)
-    x0 = max(0, x - int(radius))
-    x1 = min(w, x + int(radius) + 1)
-    window = luminance[y0:y1, x0:x1]
-    if window.size == 0:
-        return float(luminance[y, x])
-    return float(np.median(window))
-
-
-def _sample_chroma_robust(
-    chroma: np.ndarray, cx: float, cy: float, *, radius: int = 2
-) -> np.ndarray:
-    """Median opponent-chroma in a small window around the brush tip."""
-    h, w = chroma.shape[:2]
-    x = int(np.clip(round(cx), 0, w - 1))
-    y = int(np.clip(round(cy), 0, h - 1))
-    y0 = max(0, y - int(radius))
-    y1 = min(h, y + int(radius) + 1)
-    x0 = max(0, x - int(radius))
-    x1 = min(w, x + int(radius) + 1)
-    window = chroma[y0:y1, x0:x1]
-    if window.size == 0:
-        return np.asarray(chroma[y, x], dtype=np.float32)
-    return np.median(window.reshape(-1, window.shape[-1]), axis=0).astype(np.float32)
-
-
 # Flood-fill cost is O(brush area). Above this patch side length, run the gate
 # at reduced resolution and upsample — large brushes stay interactive without
 # changing the hard-boundary contract on typical portrait/product edges.
 _EDGE_ASSIST_MAX_DIM = 160
+
+# Median |Laplacian| of white noise with sigma 1: the MAD factor times the
+# gain of cv2's ksize=3 kernel. Leaving the gain out overstates noise ninefold.
+_LAPLACIAN_NOISE_GAIN = 0.6745 * 8.944
+
+
+def build_edge_guides(
+    linear_rgb: np.ndarray, exposure_ev: float = 0.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """(luma, colour) guides for the brush, from scene-linear RGB.
+
+    Values are gamma-encoded after the photo's Exposure, so a step in the
+    shadows counts for as much as it looks. In linear light a dark subject on a
+    slightly lighter one is a difference of 0.02, far inside any tolerance that
+    works in the midtones, and paint went straight across.
+    """
+    import cv2
+
+    rgb = np.maximum(linear_rgb[..., :3], 0.0).astype(np.float32, copy=False)
+    if exposure_ev:
+        rgb = rgb * np.float32(2.0 ** float(exposure_ev))
+
+    def encode(plane: np.ndarray) -> np.ndarray:
+        # The small offset keeps near-black noise from being stretched.
+        return cv2.pow(plane + 0.002, 1.0 / 2.2) - np.float32(0.0593)
+
+    luma = encode(rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32))
+    r, g, b = (encode(p) for p in cv2.split(np.ascontiguousarray(rgb)))
+    return luma, cv2.merge([r - g, b - (r + g) * 0.5])
 
 
 def _edge_assist_gate(
@@ -179,243 +174,284 @@ def _edge_assist_gate(
     *,
     luma_tol: float = 0.10,
     chroma: Optional[np.ndarray] = None,
+    depth: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Per-pixel [0,1] weight: keep paint on the seed's connected subject.
+    """Per-pixel [0,1] weight: keep paint on the subject under the brush tip.
 
-    Previous approach multiplied by *local* Sobel magnitude — that dims paint
-    sitting *on* an edge, but does not stop bleed onto a neighbor across the
-    edge (the classic failure mode). Correct behavior is a seed flood-fill
-    within a luma tolerance so a hard subject boundary breaks connectivity
-    even when the far side happens to share a similar tone.
+    ``luminance`` and ``chroma`` are the guides from ``build_edge_guides``.
+    The region is grown from the tip through pixels of similar brightness and
+    colour, and never across a sharp step, so a neighbour that happens to share
+    the subject's tone still gets no paint.
 
-    Steps:
-      1. Soft luma similarity to a robust brush-center seed (median window),
-         with the tolerance widened by the patch's own noise floor and a
-         low-contrast boost so soft subjects (skin, fog) do not fragment
-      2. Optional chroma similarity (``chroma``: (H,W,2) opponent-color
-         channels) — catches iso-luminance color boundaries (e.g. a red
-         subject against green foliage of similar brightness) a luma-only
-         gate would walk straight through
-      3. A real gradient-magnitude edge stop: pixels sitting on a strong
-         local luminance gradient are excluded from the flood fill outright,
-         even if their raw luma still falls inside the (noise-widened)
-         tolerance -- stops a thin, high-contrast rim from being bridged
-      4. Binary connected component of the combined similar-pixel mask,
-         grown from the seed via flood fill (or a nearby similar pixel when
-         the tip itself sits on a boundary / noise spike)
-      5. Soften the region mask so stamp edges aren't a hard cut
+    ``depth`` (nearness, same size) is a second opinion, see ``_depth_gate``.
 
-    Large brush patches downsample the flood-fill working resolution, then
-    upsample the gate, so cost stays bounded while hard edges still block.
+    Large patches are shrunk first, so cost stays bounded.
     """
     h = int(y1) - int(y0)
     w = int(x1) - int(x0)
     if h <= 0 or w <= 0:
         return np.zeros((0, 0), dtype=np.float32)
+    if h < 3 or w < 3:
+        return np.ones((h, w), dtype=np.float32)  # too small to hold an edge
+    import cv2
 
-    longest = max(h, w)
-    if longest > _EDGE_ASSIST_MAX_DIM:
-        scale = float(_EDGE_ASSIST_MAX_DIM) / float(longest)
-        small_h = max(1, int(round(h * scale)))
-        small_w = max(1, int(round(w * scale)))
-        try:
-            import cv2
+    luma = luminance[y0:y1, x0:x1].astype(np.float32, copy=False)
+    colour = None
+    if chroma is not None and chroma.shape[:2] == luminance.shape[:2]:
+        colour = chroma[y0:y1, x0:x1].astype(np.float32, copy=False)
+    tip_x = float(cx) - x0
+    tip_y = float(cy) - y0
 
-            patch = luminance[y0:y1, x0:x1].astype(np.float32, copy=False)
-            small_luma = cv2.resize(patch, (small_w, small_h), interpolation=cv2.INTER_AREA)
-            small_chroma = None
-            if chroma is not None and chroma.shape[:2] == luminance.shape[:2]:
-                cpatch = chroma[y0:y1, x0:x1].astype(np.float32, copy=False)
-                small_chroma = cv2.resize(
-                    cpatch, (small_w, small_h), interpolation=cv2.INTER_AREA
-                )
-            # Map brush centre into the downsampled patch's local frame, then
-            # into "full image" coords expected by the core (origin at 0,0).
-            local_cx = (float(cx) - float(x0)) * (small_w / float(w))
-            local_cy = (float(cy) - float(y0)) * (small_h / float(h))
-            small_gate = _edge_assist_gate_core(
-                small_luma,
-                0,
-                0,
-                small_h,
-                small_w,
-                local_cx,
-                local_cy,
-                luma_tol=luma_tol,
-                chroma=small_chroma,
-            )
-            return cv2.resize(
-                small_gate, (w, h), interpolation=cv2.INTER_LINEAR
-            ).astype(np.float32)
-        except Exception:
-            pass
-
-    return _edge_assist_gate_core(
-        luminance, y0, x0, y1, x1, cx, cy, luma_tol=luma_tol, chroma=chroma
+    scale = float(_EDGE_ASSIST_MAX_DIM) / float(max(h, w))
+    if scale >= 1.0:
+        gate = _edge_assist_gate_core(luma, colour, tip_x, tip_y, luma_tol)
+        return _depth_gate(gate, depth, luminance.shape, y0, x0, y1, x1, tip_x, tip_y)
+    sh = max(3, int(round(h * scale)))
+    sw = max(3, int(round(w * scale)))
+    small = _edge_assist_gate_core(
+        cv2.resize(luma, (sw, sh), interpolation=cv2.INTER_AREA),
+        None
+        if colour is None
+        else cv2.resize(colour, (sw, sh), interpolation=cv2.INTER_AREA),
+        (tip_x + 0.5) * sw / w - 0.5,
+        (tip_y + 0.5) * sh / h - 0.5,
+        luma_tol,
     )
+    gate = cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+    return _depth_gate(gate, depth, luminance.shape, y0, x0, y1, x1, tip_x, tip_y)
 
 
-def _edge_assist_gate_core(
-    luminance: np.ndarray,
+# A depth map is a few hundred pixels wide whatever the photo's size, and its
+# outlines can sit a couple of its own pixels away from the real ones.
+_DEPTH_MAP_LONGEST = 768.0
+_DEPTH_SLACK_PX = 2.0
+_DEPTH_STEP = 0.14
+
+
+def _depth_gate(
+    gate: np.ndarray,
+    depth: Optional[np.ndarray],
+    full_shape: tuple,
     y0: int,
     x0: int,
     y1: int,
     x1: int,
-    cx: float,
-    cy: float,
-    *,
-    luma_tol: float = 0.10,
-    chroma: Optional[np.ndarray] = None,
+    tip_x: float,
+    tip_y: float,
 ) -> np.ndarray:
-    """Full-resolution gate body (see ``_edge_assist_gate``)."""
-    patch = luminance[y0:y1, x0:x1].astype(np.float32, copy=False)
-    h, w = patch.shape
-    seed = _sample_luma_robust(luminance, cx, cy)
+    """Take paint off things that are clearly at another distance.
 
-    local_span = float(max(0.08, np.percentile(patch, 90) - np.percentile(patch, 10)))
+    This settles what the picture cannot: two things of one tone, or an edge
+    blurred away. The picture still draws the outline. Nothing is refused close
+    to a jump in depth, because the map is too coarse to say where that jump is.
+    """
+    if depth is None or depth.shape[:2] != tuple(full_shape[:2]):
+        return gate
+    import cv2
 
-    # Robust local noise estimate (median-absolute-deviation of a Laplacian
-    # response) so a grainy/high-ISO patch widens tolerance instead of the
-    # flood fill randomly fragmenting on sensor noise.
-    noise_sigma = 0.0
-    try:
-        import cv2
+    h, w = gate.shape
+    patch = depth[y0:y1, x0:x1]
+    slack = _DEPTH_SLACK_PX * max(full_shape[:2]) / _DEPTH_MAP_LONGEST
+    scale = min(1.0, float(_EDGE_ASSIST_MAX_DIM) / max(h, w))
+    if scale < 1.0:
+        size = (max(3, round(w * scale)), max(3, round(h * scale)))
+        patch = cv2.resize(patch, size, interpolation=cv2.INTER_AREA)
+    ph, pw = patch.shape
+    tx = int(np.clip(round(tip_x * pw / w), 0, pw - 1))
+    ty = int(np.clip(round(tip_y * ph / h), 0, ph - 1))
+    reach = max(1, int(round(slack * scale)))
 
-        lap = cv2.Laplacian(patch, cv2.CV_32F, ksize=3)
-        noise_sigma = float(np.median(np.abs(lap))) / 0.6745
-    except Exception:
-        noise_sigma = 0.0
-
-    # Low-contrast subjects (skin, haze): raise the floor so grain does not
-    # shatter connectivity. High-contrast patches keep the tighter base so
-    # real edges still stop the flood.
-    base_tol = float(luma_tol)
-    if local_span < 0.18:
-        base_tol *= 1.0 + 0.45 * (1.0 - local_span / 0.18)
-    tol = max(base_tol, 0.45 * local_span, 2.5 * noise_sigma)
-    diff = np.abs(patch - seed)
-    sim = np.clip(1.0 - diff / tol, 0.0, 1.0)
-    sim = sim * sim * (3.0 - 2.0 * sim)  # smoothstep
-    similar = diff <= tol
-
-    # Gradient-magnitude edge stop: a real boundary pixel can still fall
-    # inside a wide (noisy/low-contrast-patch) tolerance window, so block
-    # connectivity through any pixel sitting on a strong local gradient
-    # regardless of its raw luma distance to the seed.
-    try:
-        import cv2
-
-        gx = cv2.Sobel(patch, cv2.CV_32F, 1, 0, ksize=3)
-        gy = cv2.Sobel(patch, cv2.CV_32F, 0, 1, ksize=3)
-        grad_mag = cv2.magnitude(gx, gy)
-        grad_tol = max(0.5 * local_span, 6.0 * noise_sigma + 0.05)
-        similar &= grad_mag <= grad_tol
-    except Exception:
-        pass
-
-    # Chroma similarity: same seed/flood-fill machinery, gated by color
-    # distance instead of luma, so a same-brightness/different-hue boundary
-    # (which the luma test alone cannot see) still breaks connectivity.
-    if chroma is not None and chroma.shape[:2] == luminance.shape[:2]:
-        cpatch = chroma[y0:y1, x0:x1].astype(np.float32, copy=False)
-        seed_c = _sample_chroma_robust(chroma, cx, cy)
-        cdiff = np.sqrt(np.sum((cpatch - seed_c) ** 2, axis=-1))
-        c_span = float(
-            max(
-                0.04,
-                np.percentile(cpatch[..., 0], 90) - np.percentile(cpatch[..., 0], 10),
-            )
-        )
-        ctol = max(0.05, 0.6 * c_span)
-        if c_span < 0.10:
-            ctol *= 1.0 + 0.35 * (1.0 - c_span / 0.10)
-        csim = np.clip(1.0 - cdiff / ctol, 0.0, 1.0)
-        csim = csim * csim * (3.0 - 2.0 * csim)
-        sim = sim * csim
-        similar &= cdiff <= ctol
-
-    sx = int(np.clip(round(cx), x0, max(x0, x1 - 1))) - x0
-    sy = int(np.clip(round(cy), y0, max(y0, y1 - 1))) - y0
-    sx = int(np.clip(sx, 0, w - 1))
-    sy = int(np.clip(sy, 0, h - 1))
-
-    # Tip on a boundary/noise pixel: flood from the nearest similar neighbour
-    # so the stamp still covers the subject under the brush instead of dying.
-    if not bool(similar[sy, sx]) and bool(similar.any()):
-        search_r = max(3, min(h, w) // 6)
-        y_lo = max(0, sy - search_r)
-        y_hi = min(h, sy + search_r + 1)
-        x_lo = max(0, sx - search_r)
-        x_hi = min(w, sx + search_r + 1)
-        ys, xs = np.nonzero(similar[y_lo:y_hi, x_lo:x_hi])
-        if ys.size:
-            d2 = (ys + y_lo - sy) ** 2 + (xs + x_lo - sx) ** 2
-            best = int(np.argmin(d2))
-            sy = int(ys[best] + y_lo)
-            sx = int(xs[best] + x_lo)
-
-    connected = np.zeros((h, w), dtype=np.float32)
-    if similar[sy, sx]:
-        try:
-            import cv2
-
-            # FLOODFILL_MASK_ONLY: non-zero mask cells block fill; filled
-            # cells are written as 255 in the padded mask.
-            ff_mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
-            ff_mask[1 : h + 1, 1 : w + 1][~similar] = 1
-            fill_img = np.zeros((h, w), dtype=np.uint8)
-            flags = 4 | (255 << 8) | cv2.FLOODFILL_MASK_ONLY
-            cv2.floodFill(fill_img, ff_mask, (sx, sy), 0, 0, 0, flags)
-            connected = (ff_mask[1 : h + 1, 1 : w + 1] == 255).astype(np.float32)
-        except Exception:
-            # BFS fallback (4-connected) when OpenCV is unavailable.
-            from collections import deque
-
-            seen = np.zeros((h, w), dtype=bool)
-            q: deque = deque()
-            q.append((sy, sx))
-            seen[sy, sx] = True
-            while q:
-                y, x = q.popleft()
-                connected[y, x] = 1.0
-                for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                    ny, nx = y + dy, x + dx
-                    if (
-                        0 <= ny < h
-                        and 0 <= nx < w
-                        and not seen[ny, nx]
-                        and similar[ny, nx]
-                    ):
-                        seen[ny, nx] = True
-                        q.append((ny, nx))
+    around = patch[
+        max(0, ty - 2 * reach) : ty + 2 * reach + 1,
+        max(0, tx - 2 * reach) : tx + 2 * reach + 1,
+    ]
+    tip = float(patch[ty, tx])
+    beside_jump = False
+    low, high = float(around.min()), float(around.max())
+    if high - low > _DEPTH_STEP:
+        # The tip is beside a jump, where the map blends the two sides.
+        place = (tip - low) / (high - low)
+        if 0.25 < place < 0.75:
+            return gate  # cannot tell which side it is on
+        tip = high if place >= 0.75 else low
+        slope = 0.0
+        beside_jump = True
     else:
-        # No similar pixel near the tip — keep a soft core so the brush
-        # never fully vanishes under aggressive tolerances.
-        connected[sy, sx] = 1.0
+        # Ground or a wall running away from the camera changes steadily.
+        slope = (high - low) / max(1.0, 2.0 * np.hypot(*around.shape))
+    yy, xx = np.ogrid[0:ph, 0:pw]
+    away = np.sqrt(((yy - ty) ** 2 + (xx - tx) ** 2).astype(np.float32))
+    other = (np.abs(patch - tip) > _DEPTH_STEP + 3.0 * slope * away).astype(np.uint8)
+    if not other.any():
+        return gate
+    side = 2 * reach + 1
+    other = cv2.erode(other, np.ones((side, side), np.uint8), borderValue=1)
+    allowed = 1.0 - cv2.GaussianBlur(other.astype(np.float32), (0, 0), max(0.8, 0.4 * reach))
+    if scale < 1.0:
+        allowed = cv2.resize(allowed, (w, h), interpolation=cv2.INTER_LINEAR)
+    kept = gate * allowed
+    if beside_jump and float(kept.sum()) < 0.25 * float(gate.sum()):
+        # The picture found a clear outline here and the map puts it on the
+        # wrong side of the tip. Believe the picture.
+        return gate
+    return kept
 
-    # Soften the hard flood region so stamps don't look cut with scissors.
-    try:
-        import cv2
 
-        soft_sigma = max(0.8, 0.06 * max(h, w))
-        region = cv2.GaussianBlur(connected, (0, 0), soft_sigma)
-    except Exception:
-        region = connected
+def _edge_assist_gate_core(
+    luma: np.ndarray,
+    colour: Optional[np.ndarray],
+    tip_x: float,
+    tip_y: float,
+    luma_tol: float,
+) -> np.ndarray:
+    """Gate for one patch; ``tip_x``/``tip_y`` are in patch pixels."""
+    import cv2
 
-    tip_sx = int(np.clip(round(cx), x0, max(x0, x1 - 1))) - x0
-    tip_sy = int(np.clip(round(cy), y0, max(y0, y1 - 1))) - y0
-    tip_sx = int(np.clip(tip_sx, 0, w - 1))
-    tip_sy = int(np.clip(tip_sy, 0, h - 1))
+    h, w = luma.shape
+    sx = int(np.clip(round(tip_x), 0, w - 1))
+    sy = int(np.clip(round(tip_y), 0, h - 1))
 
-    gate = region * sim
-    # Preserve a small core around the tip so the brush never fully dies
-    # under aggressive tolerances.
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    dist = np.sqrt((xx - tip_sx) ** 2 + (yy - tip_sy) ** 2)
-    core_r = max(2.0, 0.12 * max(h, w))
-    core = np.clip(1.0 - dist / core_r, 0.0, 1.0)
-    gate = np.maximum(gate, core * sim)
-    return np.clip(gate, 0.0, 1.0).astype(np.float32)
+    def noise_of(plane):
+        def sigma(p):
+            lap = cv2.Laplacian(p, cv2.CV_32F, ksize=3)
+            return float(np.median(np.abs(lap))) / _LAPLACIAN_NOISE_GAIN
+
+        # At full size a photo's grain is several pixels wide and hardly shows
+        # in a 3px kernel; it does at half scale, where fine grain has halved.
+        half = cv2.resize(plane, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        return max(sigma(plane), 1.6 * sigma(half))
+
+    def spread_of(plane):
+        lo, hi = np.percentile(plane[::3, ::3], (10, 90))
+        return float(hi - lo)
+
+    def slope_of(plane):
+        return cv2.magnitude(
+            cv2.Sobel(plane, cv2.CV_32F, 1, 0, ksize=3),
+            cv2.Sobel(plane, cv2.CV_32F, 0, 1, ksize=3),
+        )
+
+    planes = [luma] if colour is None else [luma, *cv2.split(colour)]
+    noise = [noise_of(p) for p in planes]
+    if max(noise) > 0.006:
+        # Grain breaks the region into speckles. A bilateral filter takes the
+        # grain out and leaves the edges where they are.
+        merged = luma if colour is None else cv2.merge(planes)
+        merged = cv2.bilateralFilter(merged, 9, max(0.03, 3.0 * sum(noise)), 2.5)
+        planes = list(cv2.split(merged))
+        noise = [noise_of(p) for p in planes]
+
+    # Texture around the tip (hair, leaves, cloth) widens the tolerance.
+    # Measured against a blurred copy: a plain spread would also count a second
+    # subject beside the tip as texture, and let paint across to it.
+    reach = max(3, min(h, w) // 4)
+    near = np.s_[max(0, sy - reach) : sy + reach + 1, max(0, sx - reach) : sx + reach + 1]
+
+    def texture_of(plane):
+        part = plane[near]
+        return 1.4826 * float(np.median(np.abs(part - cv2.GaussianBlur(part, (0, 0), 8))))
+
+    seed = [
+        float(np.median(p[max(0, sy - 2) : sy + 3, max(0, sx - 2) : sx + 3]))
+        for p in planes
+    ]
+    span = max(0.08, spread_of(planes[0]))
+    # Low-contrast subjects (skin, haze) get a little more room.
+    base_tol = 0.8 * float(luma_tol) * (1.0 + 0.45 * max(0.0, 1.0 - span / 0.18))
+    tol = max(
+        base_tol,
+        min(0.45 * span, 0.20),
+        3.0 * noise[0],
+        min(4.0 * texture_of(planes[0]), 0.30),
+    )
+    # 1.0 is the furthest a pixel may be from the tip and still be the subject.
+    distance = np.abs(planes[0] - seed[0]) / tol
+
+    slope = slope_of(planes[0])
+    slope_tol = max(
+        min(0.5 * span, 0.22),
+        0.05 + 6.0 * noise[0],
+        3.0 * float(np.median(slope[near])),
+    )
+    step = slope / slope_tol
+    if colour is not None:
+        c_span = max(0.04, spread_of(planes[1]), spread_of(planes[2]))
+        c_noise = max(noise[1:])
+        c_tol = max(
+            0.06,
+            min(0.5 * c_span, 0.15),
+            3.5 * c_noise,
+            min(4.0 * max(texture_of(planes[1]), texture_of(planes[2])), 0.18),
+        )
+        distance = np.maximum(
+            distance, cv2.magnitude(planes[1] - seed[1], planes[2] - seed[2]) / c_tol
+        )
+        c_slope_tol = max(min(0.6 * c_span, 0.25), 0.08 + 6.0 * c_noise, slope_tol)
+        step = np.maximum(
+            step, np.maximum(slope_of(planes[1]), slope_of(planes[2])) / c_slope_tol
+        )
+
+    similar = (distance <= 1.0).astype(np.uint8)
+    open_px = similar & (step <= 1.0).astype(np.uint8)
+
+    def grow(passable, search):
+        """4-connected region from the tip, or from the nearest open pixel."""
+        y, x = sy, sx
+        if not passable[y, x]:
+            top, left = max(0, y - search), max(0, x - search)
+            ys, xs = np.nonzero(passable[top : y + search + 1, left : x + search + 1])
+            if not ys.size:
+                return None
+            best = int(np.argmin((ys + top - y) ** 2 + (xs + left - x) ** 2))
+            y, x = int(ys[best]) + top, int(xs[best]) + left
+        blocked = np.ones((h + 2, w + 2), dtype=np.uint8)
+        blocked[1:-1, 1:-1] = 1 - passable
+        cv2.floodFill(
+            np.zeros((h, w), dtype=np.uint8), blocked, (x, y), 0, 0, 0,
+            4 | (255 << 8) | cv2.FLOODFILL_MASK_ONLY,
+        )
+        return (blocked[1:-1, 1:-1] == 255).astype(np.uint8)
+
+    # Grow through a slightly narrowed copy first, so paint cannot slip through
+    # a gap of a few pixels in an outline; then give the rim back.
+    square = np.ones((3, 3), dtype=np.uint8)
+    region = grow(cv2.erode(open_px, square, borderValue=1), 4)
+    if region is not None and int(region.sum()) >= 9:
+        region = cv2.dilate(region, square) & open_px
+    else:
+        region = grow(open_px, max(3, min(h, w) // 6))
+        if region is None:
+            region = np.zeros((h, w), dtype=np.uint8)
+    # The brush never goes completely dead under the tip.
+    region[sy, sx] = 1
+    # The step test also blocks the subject's own last pixel before the edge.
+    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    region |= cv2.dilate(region, cross) & similar
+
+    # Fill specks left by grain. Something small but clearly different, such as
+    # a catchlight or a white dot, stays out.
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(1 - region, connectivity=4)
+    area = stats[:, cv2.CC_STAT_AREA]
+    distinct = np.bincount(labels[distance > 1.6], minlength=count)
+    longest = max(h, w)
+    speck = (area <= 3) | ((area <= (0.08 * longest) ** 2) & (distinct < 2))
+    speck[0] = False
+    filled = speck[labels]
+    region |= filled.astype(np.uint8)
+
+    gate = np.clip((cv2.blur(region.astype(np.float32), (3, 3)) - 0.4) / 0.4, 0.0, 1.0)
+    # Where the subject drifts away gradually there is no edge to stop at, so
+    # fade out over the last fifth of the tolerance. Rim pixels take the value
+    # of their neighbour inside: at a real edge that keeps the rim crisp.
+    fade = np.clip((1.0 - cv2.blur(np.minimum(distance, 2.0), (3, 3))) / 0.2, 0.0, 1.0)
+    fade[filled] = 1.0
+    inside = cv2.erode(region, square, borderValue=1)
+    from_inside = cv2.dilate(fade * inside, square)
+    has_inside = cv2.dilate(inside, square) > 0
+    rim = (inside == 0) & has_inside
+    fade[rim] = from_inside[rim]
+    fade[~has_inside] = 1.0
+    return (gate * fade).astype(np.float32)
 
 
 def circular_brush_falloff(
@@ -486,6 +522,7 @@ def stamp_brush(
     stroke_baseline: Optional[np.ndarray] = None,
     max_stroke_delta: Optional[float] = None,
     feather: float = DEFAULT_BRUSH_FEATHER,
+    depth: Optional[np.ndarray] = None,
 ) -> tuple[int, int, int, int]:
     """Add one soft circular stamp to ``mask`` in place.
 
@@ -520,7 +557,8 @@ def stamp_brush(
         and luminance.shape[:2] == (h, w)
     ):
         falloff = falloff * _edge_assist_gate(
-            luminance, y0, x0, y1, x1, cx, cy, luma_tol=luma_tol, chroma=chroma
+            luminance, y0, x0, y1, x1, cx, cy,
+            luma_tol=luma_tol, chroma=chroma, depth=depth,
         )
 
     delta = falloff * float(strength) * (1.0 if dodge else -1.0)

@@ -52,6 +52,11 @@ FACE_MASK_PARTS: Tuple[Tuple[str, str, str], ...] = (
     ("full_face", "Full Face", "Complete face oval including forehead — ideal for lifting face exposure."),
 )
 
+# Offered only for photos in which the camera stored a hair cut-out.
+HAIR_MASK_PART: Tuple[str, str, str] = (
+    "hair", "Hair", "Hair as the phone cut it out — ideal for shine, color, or lifting shadows.",
+)
+
 # Subtle, tasteful optional starter adjustments (applied only when user opts in).
 FACE_PART_STARTER_ADJUSTMENTS: Dict[str, Dict[str, float]] = {
     # Mask-pipeline keys (raw_mask_layers): "Clarity2012" / "Contrast2012",
@@ -61,6 +66,7 @@ FACE_PART_STARTER_ADJUSTMENTS: Dict[str, Dict[str, float]] = {
     "eyebrows": {"Contrast2012": 15.0, "Clarity2012": 15.0},
     "lips": {"Saturation": 14.0},
     "teeth": {"Exposure2012": 0.20, "Saturation": -28.0},
+    "hair": {"Shadows2012": 15.0, "Clarity2012": 10.0},
     "full_face": {"Exposure2012": 0.20},
 }
 
@@ -759,6 +765,45 @@ def _build_full_face_polygon(face: FaceAnalysis, w: int, h: int) -> Optional[np.
     return _poly_px(full, w, h)
 
 
+def _cutout_near_faces(
+    cutout: np.ndarray,
+    faces: Sequence[FaceAnalysis],
+    selected: Sequence[FaceAnalysis],
+    kind: str,
+    w: int,
+    h: int,
+) -> Optional[np.ndarray]:
+    """The part of a stored cut-out that belongs to the selected faces.
+
+    None when it covers nothing there, so the caller falls back to landmarks.
+    """
+    if kind == "hair" and len(selected) == len(faces):
+        return cutout if float(cutout.max()) > 0.3 else None
+
+    # (left, top, right, bottom) reach around the face box, in box sizes. Skin
+    # stays on the face: the cut-out also covers neck, arms and hands.
+    left, top, right, bottom = {
+        "face_skin": (0.12, 0.35, 0.12, 0.12),
+        "teeth": (0.0, 0.0, 0.0, 0.1),
+        "hair": (0.7, 0.9, 0.7, 1.6),
+    }.get(kind, (0.1, 0.1, 0.1, 0.1))
+    region = np.zeros((h, w), dtype=np.float32)
+    size = 8.0
+    for face in selected:
+        x, y, fw, fh = face.bbox
+        cv2.rectangle(
+            region,
+            (int((x - left * fw) * w), int((y - top * fh) * h)),
+            (int((x + (1 + right) * fw) * w), int((y + (1 + bottom) * fh) * h)),
+            1.0,
+            -1,
+        )
+        size = max(size, min(fw * w, fh * h))
+    soft = max(1.0, size * 0.04)
+    out = cutout * cv2.GaussianBlur(region, (0, 0), soft)
+    return out if float(out.max()) > 0.3 else None
+
+
 def generate_face_part_mask(
     rgb: np.ndarray,
     faces: Sequence[FaceAnalysis],
@@ -767,11 +812,14 @@ def generate_face_part_mask(
     face_indices: Optional[Sequence[int]] = None,
     target_hw: Optional[Tuple[int, int]] = None,
     edge_snap: bool = True,
+    stored: Optional[Dict[str, np.ndarray]] = None,
 ) -> Optional[np.ndarray]:
     """Generate a smooth float32 [0, 1] portrait mask for one anatomical region.
 
-    ``part``: ``"face_skin" | "eyes" | "eyebrows" | "lips" | "teeth" | "full_face"``.
+    ``part``: ``"face_skin" | "eyes" | "eyebrows" | "lips" | "teeth" | "full_face" | "hair"``.
     ``face_indices``: optional 1-based face indices to include (None = all detected faces).
+    ``stored``: cut-outs from the photo file (``skin``, ``teeth``, ``hair``) at
+    ``target_hw``. They follow the real outline, which the landmarks only sketch.
     """
     if not faces:
         return None
@@ -791,6 +839,14 @@ def generate_face_part_mask(
 
     mask = np.zeros((h, w), dtype=np.float32)
     kind = (part or "face_skin").strip().lower()
+
+    cutout = (stored or {}).get({"face_skin": "skin"}.get(kind, kind))
+    if cutout is not None and cutout.shape == (h, w):
+        out = _cutout_near_faces(cutout, faces, selected, kind, w, h)
+        if out is not None:
+            return out
+    if kind == "hair":
+        return None  # landmarks say nothing about hair
 
     for face in selected:
         f_px_w = max(8.0, face.bbox[2] * w)

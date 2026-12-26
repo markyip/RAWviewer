@@ -69,6 +69,7 @@ class FaceMaskPickerDialog(QDialog):
         parent: Optional[QWidget] = None,
         *,
         single_part_only: bool = False,
+        extra_parts: Sequence[Tuple[str, str, str]] = (),
     ) -> None:
         super().__init__(parent)
         self._faces = list(faces)
@@ -98,7 +99,7 @@ class FaceMaskPickerDialog(QDialog):
         hdr_txt = f"Detected {n_faces} face{'s' if n_faces != 1 else ''}"
         if n_blinks:
             hdr_txt += f" ({n_blinks} blink{'s' if n_blinks != 1 else ''} detected)"
-        hdr = QLabel(hdr_txt, self)
+        hdr = QLabel(_msg(hdr_txt), self)
         hdr.setStyleSheet(f"font-weight: 600; font-size: 13px; color: {theme.INK};")
         root.addWidget(hdr)
 
@@ -107,7 +108,10 @@ class FaceMaskPickerDialog(QDialog):
         strip_scroll.setWidgetResizable(True)
         strip_scroll.setFixedHeight(132)
         strip_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        strip_scroll.setStyleSheet("QScrollArea { background: transparent; }")
         strip_inner = QWidget(strip_scroll)
+        strip_inner.setObjectName("faceStrip")
+        strip_inner.setStyleSheet("#faceStrip { background: transparent; }")
         strip_row = QHBoxLayout(strip_inner)
         strip_row.setContentsMargins(2, 2, 2, 2)
         strip_row.setSpacing(8)
@@ -165,11 +169,14 @@ class FaceMaskPickerDialog(QDialog):
         )
         p_lay = QVBoxLayout(parts_card)
         p_lay.setContentsMargins(10, 8, 10, 8)
-        p_lay.setSpacing(6)
+        p_lay.setSpacing(2)
 
         self._part_checks: Dict[str, QCheckBox] = {}
-        for key, label, desc in FACE_MASK_PARTS:
-            cb = QCheckBox(f"{label} — {desc}", parts_card)
+        for key, label, desc in (*FACE_MASK_PARTS, *extra_parts):
+            # "&&": a single one marks a shortcut key and is not drawn.
+            text = f"{_msg(label)} — {_msg(desc)}".replace("&", "&&")
+            cb = QCheckBox(text, parts_card)
+            cb.setMinimumHeight(24)
             cb.setChecked(key == "face_skin")
             cb.setStyleSheet("border: none;")
             if self._single_part_only:

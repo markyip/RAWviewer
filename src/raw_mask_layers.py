@@ -844,6 +844,7 @@ def stamp_mask_layer_brush(
     edge_assist: bool = True,
     luma_tol: float = 0.10,
     feather: float = DEFAULT_BRUSH_FEATHER,
+    depth: Optional[np.ndarray] = None,
 ) -> tuple[int, int, int, int]:
     """Accumulate soft brush coverage into ``layer.alpha`` (max-blend, 0..1).
 
@@ -875,7 +876,8 @@ def stamp_mask_layer_brush(
         from raw_dodge_burn import _edge_assist_gate
 
         falloff = falloff * _edge_assist_gate(
-            luminance, y0, x0, y1, x1, cx, cy, luma_tol=luma_tol, chroma=chroma
+            luminance, y0, x0, y1, x1, cx, cy,
+            luma_tol=luma_tol, chroma=chroma, depth=depth,
         )
 
     amount = np.clip(falloff * float(strength), 0.0, 1.0)

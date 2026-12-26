@@ -1418,6 +1418,18 @@ class SamPredictor:
 # ----------------------------------------------------------------------
 
 
+def prepare_stored_depth(depth: np.ndarray, rgb: np.ndarray) -> np.ndarray:
+    """Fit a depth map the camera stored to the photo's edges.
+
+    Same finish as ``estimate_depth``, so either can feed the depth tools.
+    """
+    snapped = edge_snap_alpha(depth, rgb, is_depth=True)
+    lo, hi = float(snapped.min()), float(snapped.max())
+    if not (np.isfinite(lo) and np.isfinite(hi) and hi - lo > 1e-6):
+        return depth
+    return np.clip((snapped - lo) / (hi - lo), 0.0, 1.0).astype(np.float32)
+
+
 def edge_snap_alpha(
     alpha: np.ndarray,
     rgb: Optional[np.ndarray],

@@ -24,6 +24,8 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 - **Folding:** click the lit icon to fold the panel to its icons, and any icon to open it. A crop or brush in progress carries on.
 - **Undo and redo buttons** at the foot of the icon column: up to 50 steps per photo, until you quit.
 - **Masks as previews:** each mask is a thumbnail you click to edit; a combined mask lists its parts.
+- **Brush edges:** with Edge Assist on, the brush keeps to your subject in dark areas and in grainy high-ISO photos, where it used to spill over or leave gaps. It follows the photo's Exposure too.
+- **Phone portraits bring their own masks:** for iPhone Portrait photos (HEIC or JPEG), Subject, Blur background, Sky, Depth, Smart Refine, Face Skin and Teeth use the depth and cut-outs saved in the photo, with no model download. **Hair** joins the Face / Portrait masks when the photo has it, and the brush uses depth to tell apart things of the same tone.
 - **Favorites** collects the sliders you use most. **Versions** keeps several named edits of one photo, masks included.
 - Drag in the docked histogram to change tone; double-click a slider to reset it. Point at a look to preview it, and save the current edit as a preset with only the groups you choose.
 
