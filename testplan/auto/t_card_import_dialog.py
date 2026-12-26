@@ -50,7 +50,7 @@ def until(done, seconds=20):
 def make_card(root):
     import cv2
     import numpy as np
-    import pyexiv2
+    from metadata_backend import exiv2_image
 
     folder = os.path.join(root, "DCIM", "100TEST")
     os.makedirs(folder)
@@ -59,7 +59,7 @@ def make_card(root):
         p = os.path.join(folder, f"IMG_{i}.jpg")
         img[0, 0] = i * 40
         cv2.imwrite(p, img)
-        with pyexiv2.Image(p) as im:
+        with exiv2_image(p, write=True) as im:
             im.modify_exif({
                 "Exif.Photo.DateTimeOriginal": f"2026:03:0{i + 1} 10:20:30",
                 "Exif.Image.Model": "TestCam",

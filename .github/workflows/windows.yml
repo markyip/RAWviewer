@@ -61,6 +61,9 @@ jobs:
       - name: Linear DNG
         shell: bash
         run: pixi run python testplan/auto/t_linear_dng.py
+      - name: Native metadata library
+        shell: bash
+        run: pixi run python testplan/auto/t_rust_metadata.py
       - name: AI denoise for JPEG / HEIC
         shell: bash
         run: pixi run python testplan/auto/t_raster_ai_denoise.py

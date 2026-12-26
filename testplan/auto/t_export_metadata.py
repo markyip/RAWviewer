@@ -32,7 +32,7 @@ def check(name, ok, detail=""):
 
 
 if not has_pyexiv2():
-    print("SKIP  pyexiv2 is not installed")
+    print("SKIP  metadata library is not available")
     sys.exit(0)
 
 TAKEN = "2024:12:26 10:19:06"

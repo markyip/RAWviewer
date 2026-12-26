@@ -520,9 +520,12 @@ def _darwin_preflight_pyexiv2_import() -> None:
     try:
         import pyexiv2  # noqa: F401
     except Exception as e:
+        if rust_meta_problem() is None:
+            print("[INFO] pyexiv2 is not installed; the native metadata library will be used.")
+            return
         print(
-            "[ERROR] pyexiv2 failed to import (required for this macOS build).\n"
-            "  Install native libraries, then re-run:\n"
+            "[ERROR] pyexiv2 failed to import and the native metadata library is missing.\n"
+            "  Build the metadata library, or install pyexiv2 with:\n"
             "    brew install inih gettext\n"
             f"  Underlying error: {e}"
         )
@@ -1514,6 +1517,13 @@ def rust_core_lib_name() -> str:
     }.get(platform.system(), "librawviewer_core.so")
 
 
+def rust_meta_lib_name() -> str:
+    return {
+        "Darwin": "librawviewer_meta.dylib",
+        "Windows": "rawviewer_meta.dll",
+    }.get(platform.system(), "librawviewer_meta.so")
+
+
 def rust_core_problem(root: Path = REPO_ROOT) -> str | None:
     """Why the Rust library in src/_native can't be packaged, or None if it can.
 
@@ -1540,6 +1550,33 @@ def rust_core_problem(root: Path = REPO_ROOT) -> str | None:
         for name in re.findall(r'extern "C" fn (rv_\w+)', f.read_text(encoding="utf-8"))
     ]
     absent = [name for name in wanted if not hasattr(core, name)]
+    if absent:
+        return f"{lib} lacks {', '.join(absent)}"
+    return None
+
+
+def rust_meta_problem(root: Path = REPO_ROOT) -> str | None:
+    """Why the metadata library in src/_native can't be packaged, or None if it can."""
+    lib = root / "src" / "_native" / rust_meta_lib_name()
+    crate = root / "rust" / "rawviewer_meta"
+    if not lib.is_file():
+        return f"{lib} is missing"
+    rs_files = sorted((crate / "src").rglob("*.rs"))
+    sources = rs_files + [crate / "Cargo.toml", crate / "Cargo.lock"]
+    built = lib.stat().st_mtime
+    newer = [f.name for f in sources if f.is_file() and f.stat().st_mtime > built]
+    if newer:
+        return f"{lib} is older than its source ({', '.join(newer)})"
+    try:
+        meta = ctypes.CDLL(str(lib))
+    except OSError as exc:
+        return f"{lib} does not load: {exc}"
+    wanted = [
+        name
+        for f in rs_files
+        for name in re.findall(r'extern "C" fn (rv_\w+)', f.read_text(encoding="utf-8"))
+    ]
+    absent = [name for name in wanted if not hasattr(meta, name)]
     if absent:
         return f"{lib} lacks {', '.join(absent)}"
     return None
@@ -1669,6 +1706,12 @@ def main():
     problem = rust_core_problem()
     if problem:
         print(f"[ERROR] Rust core: {problem}.")
+        print("  Build it, then run this again:  bash scripts/build_rust_core.sh")
+        print("  (Needs Rust, https://rustup.rs. On Windows use Git Bash.)")
+        sys.exit(1)
+    problem = rust_meta_problem()
+    if problem:
+        print(f"[ERROR] Rust metadata library: {problem}.")
         print("  Build it, then run this again:  bash scripts/build_rust_core.sh")
         print("  (Needs Rust, https://rustup.rs. On Windows use Git Bash.)")
         sys.exit(1)
@@ -1979,6 +2022,7 @@ def main():
         "--hidden-import", "i18n",
         "--hidden-import", "people_clustering",
         "--hidden-import", "rawviewer_core_bridge",
+        "--hidden-import", "rawviewer_meta_bridge",
         "--hidden-import", "focus_peaking",
         "--hidden-import", "quick_ev_preview",
         "--hidden-import", "raw_sensor_histogram",
@@ -2023,16 +2067,16 @@ def main():
     _rust_lib_path = os.path.join(src_path, "_native", rust_core_lib_name())
     cmd_base.extend(["--add-binary", f"{_rust_lib_path}{add_data_sep}_native"])
     print(f"[INFO] PyInstaller: bundling Rust native core {_rust_lib_path}")
+    _meta_lib_path = os.path.join(src_path, "_native", rust_meta_lib_name())
+    cmd_base.extend(["--add-binary", f"{_meta_lib_path}{add_data_sep}_native"])
+    print(f"[INFO] PyInstaller: bundling Rust metadata library {_meta_lib_path}")
     try:
         import pyexiv2  # noqa: F401
 
         cmd_base.extend(["--hidden-import", "pyexiv2", "--collect-all", "pyexiv2"])
-        print("[INFO] PyInstaller: bundling pyexiv2 with --collect-all (native Exiv2 libs).")
+        print("[INFO] PyInstaller: bundling optional pyexiv2 fallback with --collect-all.")
     except ImportError:
-        print(
-            "[WARNING] pyexiv2 not importable; build continues without pyexiv2 bundling. "
-            "Install pyexiv2 before packaging for EXIF read/write in the app."
-        )
+        print("[INFO] pyexiv2 not importable; packaging uses the native metadata library.")
 
     if platform.system() == "Darwin":
         cmd_base.extend([

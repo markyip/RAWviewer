@@ -46,7 +46,7 @@ run "compile check" -m py_compile \
   src/rawviewer_ui/export_options_dialog.py src/rawviewer_ui/adjust_panel.py \
   src/startup_splash.py src/color_calibration.py src/dpreview_samples.py \
   src/rawviewer_ui/color_calibration_dialog.py src/rawviewer_ui/color_checker_overlay.py \
-  src/rawviewer_core_bridge.py src/raw_sensor_histogram.py src/focus_peaking.py \
+  src/rawviewer_core_bridge.py src/rawviewer_meta_bridge.py src/metadata_backend.py src/raw_sensor_histogram.py src/focus_peaking.py \
   src/quick_ev_preview.py src/burst_sharpness.py src/card_ingest.py \
   src/raw_lens_correction.py src/raw_transform.py src/focus_stacking.py \
   src/raw_stitching.py src/rawviewer_ui/hdr_panorama_dialog.py \
@@ -67,6 +67,7 @@ run "mcp tools (headless)" testplan/auto/t_mcp_tools.py
 run "raw jpeg pairing" testplan/auto/t_raw_jpeg_pairing.py
 run "export options" testplan/auto/t_export_options.py
 run "exported photos keep the camera information" testplan/auto/t_export_metadata.py
+run "native metadata library" testplan/auto/t_rust_metadata.py
 run "done without a library" testplan/auto/t_fewer_libraries.py testplan/auto/t_macos_unused_libraries.py
 run "saved edits survive what goes on around them" testplan/auto/t_edit_storage.py
 run "next RAW decoded while editing" testplan/auto/t_edit_next_photo_ready.py

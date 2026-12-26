@@ -17,3 +17,12 @@ $SrcDll = Join-Path $CrateDir "target\release\rawviewer_core.dll"
 if (-not (Test-Path $SrcDll)) { throw "Expected artifact not found: $SrcDll" }
 Copy-Item -Force $SrcDll (Join-Path $OutDir "rawviewer_core.dll")
 Write-Host "[rust] Installed $(Join-Path $OutDir 'rawviewer_core.dll')"
+
+$MetaDir = Join-Path $RepoRoot "rust\rawviewer_meta"
+Write-Host "[rust] Building rawviewer_meta (--release)..."
+cargo build --release --manifest-path (Join-Path $MetaDir "Cargo.toml")
+if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+$MetaDll = Join-Path $MetaDir "target\release\rawviewer_meta.dll"
+if (-not (Test-Path $MetaDll)) { throw "Expected artifact not found: $MetaDll" }
+Copy-Item -Force $MetaDll (Join-Path $OutDir "rawviewer_meta.dll")
+Write-Host "[rust] Installed $(Join-Path $OutDir 'rawviewer_meta.dll')"

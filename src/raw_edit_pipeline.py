@@ -1744,7 +1744,7 @@ def _copy_source_exif(
     source_path: str, output_path: str, *, strip_gps: bool, camera_only: bool = False,
     keep_ppi: bool = False,
 ) -> None:
-    """Copy the source's EXIF into an exported photo (best effort).
+    """Copy the source's EXIF into an exported photo.
 
     ``camera_only`` keeps camera, exposure, lens and place; a JPEG has room for
     64 KB of EXIF, and the export is sRGB whatever the camera was set to.
@@ -1753,7 +1753,11 @@ def _copy_source_exif(
     if not source_path or not os.path.isfile(source_path):
         return
     try:
-        from metadata_backend import exiv2_image
+        from metadata_backend import exiv2_image, has_metadata_engine
+
+        if not has_metadata_engine():
+            logger.warning("Could not copy EXIF from %s: metadata library unavailable", source_path)
+            return
 
         with exiv2_image(source_path) as src_meta:
             exif = src_meta.read_exif() or {}
@@ -1782,7 +1786,8 @@ def _copy_source_exif(
             with exiv2_image(output_path, write=True) as dst_meta:
                 dst_meta.modify_exif(keep)
     except Exception:
-        logger.debug("Could not copy EXIF from %s", source_path, exc_info=True)
+        logger.warning("Could not copy EXIF from %s to %s", source_path, output_path, exc_info=True)
+        raise
 
 
 def _write_16bit_rgb_tiff(

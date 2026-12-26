@@ -34,7 +34,7 @@ def check(name, ok, detail=""):
 def _make_card(root: str) -> dict:
     import cv2
     import numpy as np
-    import pyexiv2
+    from metadata_backend import exiv2_image
 
     d = os.path.join(root, "DCIM", "100TEST")
     os.makedirs(d)
@@ -55,7 +55,7 @@ def _make_card(root: str) -> dict:
         if label:
             xmp["Xmp.xmp.Label"] = label
         if xmp:
-            with pyexiv2.Image(p) as im:
+            with exiv2_image(p, write=True) as im:
                 im.modify_xmp(xmp)
         paths[name] = p
     # RAW-typed stand-in (type filter only; never decoded here).

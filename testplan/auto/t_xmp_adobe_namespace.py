@@ -34,12 +34,14 @@ def check(name, ok, detail=""):
 
 
 def exiv2_value(path, key):
-    """What an independent reader sees, or None without pyexiv2."""
+    """What an independent reader sees, or None without a metadata library."""
     try:
-        import pyexiv2
+        from metadata_backend import exiv2_image, has_metadata_engine
     except ImportError:
         return None
-    with open(path, "rb") as f, pyexiv2.ImageData(f.read()) as im:
+    if not has_metadata_engine():
+        return None
+    with exiv2_image(path) as im:
         return im.read_xmp().get(key, "")
 
 

@@ -21,6 +21,7 @@ start = "python src/main.py"
 ensure-libraw = "bash scripts/libraw/ensure_libraw.sh"
 start-windowless = "pythonw src/main.py"
 build-rust = "bash scripts/build_rust_core.sh"
+build-rust-meta = "bash scripts/build_rust_meta.sh"
 
 [activation.env]
 PYTHONNOUSERSITE = "1"

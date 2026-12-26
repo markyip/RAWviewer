@@ -5372,9 +5372,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                 # pyexiv2 failed to load in a packaged build).
                 pyexiv2_ok = False
                 try:
-                    from metadata_backend import has_pyexiv2
+                    from metadata_backend import has_metadata_engine
 
-                    pyexiv2_ok = bool(has_pyexiv2())
+                    pyexiv2_ok = bool(has_metadata_engine())
                 except Exception:
                     pyexiv2_ok = False
                 if pyexiv2_ok:
@@ -5385,7 +5385,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     )
                 else:
                     self.status_bar.showMessage(
-                        "Focus outline ON — EXIF engine (pyexiv2) unavailable; "
+                        "Focus outline ON — metadata engine unavailable; "
                         "maker AF points cannot be read. F = off.",
                         8000,
                     )

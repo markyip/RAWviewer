@@ -1,15 +1,16 @@
 """
-EXIF read path: prefer pyexiv2 (Exiv2), fall back to exifread.
+EXIF read path: native metadata library first, then optional pyexiv2, then exifread.
 
 Environment:
-  RAWVIEWER_EXIF_BACKEND=auto|pyexiv2|exifread
-    auto   — try pyexiv2 first when installed, else exifread (default)
-    pyexiv2 — only pyexiv2 (raises / empty dict if unusable)
+  RAWVIEWER_EXIF_BACKEND=auto|pyexiv2|exifread|rust
+    auto     — native library when built, else pyexiv2, else exifread (default)
+    rust     — native library, with exifread as the read fallback
+    pyexiv2  — pyexiv2 if installed, otherwise the native library
     exifread — only exifread
 
-``details=True`` is not supported here (no MakerNote decode parity). Maker AF
-overlays prefer :func:`read_exif_raw_string_dict` + ``exif_subject_area``; exifread
-fallback is in ``exifread_af``.
+``details=True`` still uses exifread. Maker AF overlays prefer
+:func:`read_exif_raw_string_dict` + ``exif_subject_area``; exifread fallback is
+in ``exifread_af``.
 """
 
 from __future__ import annotations
@@ -49,19 +50,95 @@ def exif_backend_mode() -> str:
     return _BACKEND
 
 
+def has_native_metadata() -> bool:
+    try:
+        import rawviewer_meta_bridge
+
+        return rawviewer_meta_bridge.available()
+    except Exception:
+        return False
+
+
+def has_metadata_engine() -> bool:
+    """True when EXIF can be read and written without falling back to headers only."""
+    return has_native_metadata() or _ensure_pyexiv2()
+
+
 def has_pyexiv2() -> bool:
-    return _ensure_pyexiv2()
+    """Historical name. True when the native library or pyexiv2 can serve metadata."""
+    return has_metadata_engine()
+
+
+class _NativeImage:
+    """Subset of the pyexiv2 Image methods the app actually calls."""
+
+    def __init__(self, path: str):
+        self.path = os.fspath(path)
+
+    def read_exif(self, encoding: str | None = None) -> dict[str, str]:
+        import rawviewer_meta_bridge
+
+        return rawviewer_meta_bridge.read_exif(self.path)
+
+    def read_xmp(self, encoding: str | None = None) -> dict:
+        import rawviewer_meta_bridge
+
+        return rawviewer_meta_bridge.read_xmp(self.path)
+
+    def read_iptc(self, encoding: str | None = None) -> dict:
+        import rawviewer_meta_bridge
+
+        return rawviewer_meta_bridge.read_iptc(self.path)
+
+    def read_raw_xmp(self) -> str:
+        import rawviewer_meta_bridge
+
+        return rawviewer_meta_bridge.read_raw_xmp(self.path)
+
+    def modify_exif(self, changes: dict) -> None:
+        import rawviewer_meta_bridge
+
+        rawviewer_meta_bridge.modify_exif(self.path, changes)
+
+    def modify_xmp(self, changes: dict) -> None:
+        import rawviewer_meta_bridge
+
+        rawviewer_meta_bridge.modify_xmp(self.path, changes)
+
+    def modify_iptc(self, changes: dict) -> None:
+        import rawviewer_meta_bridge
+
+        rawviewer_meta_bridge.modify_iptc(self.path, changes)
+
+    def close(self) -> None:
+        return None
 
 
 @contextmanager
 def exiv2_image(path: str, *, write: bool = False):
-    """``pyexiv2.Image(path)`` that also opens names in other alphabets on Windows.
+    """Open metadata for ``path``.
 
-    Exiv2 opens files there with the system's own code page. A name that code page
-    lacks goes through memory instead; pass ``write=True`` to have changes saved.
+    Prefers the native library, which accepts Unicode paths directly. pyexiv2
+    remains a fallback when that library is not built. ``write`` is accepted for
+    callers; native writes are saved by each modify call.
     """
-    if not has_pyexiv2() or _pyexiv2 is None:
-        raise RuntimeError("pyexiv2 is unavailable")
+    path = os.fspath(path)
+    if has_native_metadata() and _BACKEND != "pyexiv2":
+        img = _NativeImage(path)
+        try:
+            yield img
+        finally:
+            img.close()
+        return
+    if _BACKEND == "pyexiv2" and has_native_metadata() and not _ensure_pyexiv2():
+        img = _NativeImage(path)
+        try:
+            yield img
+        finally:
+            img.close()
+        return
+    if not _ensure_pyexiv2() or _pyexiv2 is None:
+        raise RuntimeError("metadata library is unavailable")
     path = os.fspath(path)
     if sys.platform != "win32" or path.isascii():
         img = _pyexiv2.Image(path)
@@ -97,9 +174,9 @@ def read_exif_raw_string_dict(path: str) -> dict[str, str] | None:
     Full Exiv2 Exif key → string value (e.g. ``Exif.Photo.SubjectArea``,
     ``Exif.Canon.AFImageWidth``). No exifread-style renaming.
 
-    Returns ``None`` when pyexiv2 is unavailable or the file cannot be read.
+    Returns ``None`` when no metadata library is available or the file cannot be read.
     """
-    if not has_pyexiv2() or _pyexiv2 is None:
+    if not has_metadata_engine():
         return None
     try:
         with exiv2_image(path) as img:
@@ -110,7 +187,10 @@ def read_exif_raw_string_dict(path: str) -> dict[str, str] | None:
         return None
     out: dict[str, str] = {}
     for k, v in raw.items():
-        out[str(k)] = "" if v is None else str(v)
+        if isinstance(v, (list, dict)):
+            out[str(k)] = str(v)
+        else:
+            out[str(k)] = "" if v is None else str(v)
     return out
 
 
@@ -170,13 +250,21 @@ def rotate_exif_orientation_meta_cw90(path: str) -> None:
     """
     Advance EXIF Orientation by 90° clockwise (metadata only; RAW sensor data unchanged).
 
-    Uses pyexiv2 / Exiv2. Raises ``RuntimeError`` if pyexiv2 is unavailable or the write fails.
+    JPEG and other writable photos only. Original RAW files are left unchanged.
+    Raises ``RuntimeError`` if the metadata library is unavailable or the write fails.
     """
-    if not has_pyexiv2() or _pyexiv2 is None:
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    try:
+        from raw_file_extensions import RAW_FILE_EXTENSIONS
+    except Exception:
+        RAW_FILE_EXTENSIONS = set()
+    if ext in RAW_FILE_EXTENSIONS:
         raise RuntimeError(
-            "Rotating RAW files updates metadata only (sensor pixels are unchanged) and "
-            "requires pyexiv2 (Exiv2). Install pyexiv2 for your platform (see RAWviewer "
-            "requirements / build scripts)."
+            "Orientation is not written back to the original RAW file."
+        )
+    if not has_metadata_engine():
+        raise RuntimeError(
+            "Writing EXIF Orientation requires the native metadata library."
         )
     o = read_exif_orientation(path)
     new_o = exif_orientation_after_cw90(o)
@@ -284,7 +372,7 @@ def _maybe_gps_tag_lite(exiv_key: str, val: str) -> IfdTagLite:
 
 
 def _pyexiv2_tags(path: str) -> dict[str, Any] | None:
-    if not has_pyexiv2() or _pyexiv2 is None:
+    if not has_metadata_engine():
         return None
     try:
         with exiv2_image(path) as img:
@@ -342,12 +430,12 @@ def process_file_from_path(
     """
     Return an exifread-like tag dict (IfdTagLite or native IfdTag values).
 
-    When ``details=True``, always uses exifread (pyexiv2 path skips MakerNote parity).
+    When ``details=True``, always uses exifread.
     """
     if details:
         return _exifread_process_path(path, details=True, stop_tag=stop_tag)
 
-    mode = _BACKEND if _BACKEND in ("auto", "pyexiv2", "exifread") else "auto"
+    mode = _BACKEND if _BACKEND in ("auto", "pyexiv2", "exifread", "rust") else "auto"
 
     if mode == "exifread":
         return _exifread_process_path(path, details=False, stop_tag=stop_tag)
@@ -358,8 +446,8 @@ def process_file_from_path(
             return tags
         return _exifread_process_path(path, details=False, stop_tag=stop_tag)
 
-    # auto
-    if mode == "auto":
+    # auto / rust: native library (or pyexiv2 when auto and native is missing)
+    if mode in ("auto", "rust"):
         # Check if the file is a RAW/DNG file. If so, prefer the high-performance exifread path,
         # which reads only headers and avoids pyexiv2/Exiv2 loading the huge raw sensor data (700ms -> 1ms).
         ext = os.path.splitext(path)[1].lower().lstrip(".")
@@ -367,13 +455,13 @@ def process_file_from_path(
         if ext in RAW_FILE_EXTENSIONS:
             tags = _exifread_process_path(path, details=False, stop_tag=stop_tag)
             # Canon CR2/CR3: exifread header-only reads often omit orientation and capture time.
-            if (ext in ("cr2", "cr3") or len(tags) < 3) and has_pyexiv2():
+            if (ext in ("cr2", "cr3") or len(tags) < 3) and has_metadata_engine():
                 py_tags = _pyexiv2_tags(path)
                 if py_tags:
                     return py_tags
             return tags
 
-        if has_pyexiv2():
+        if has_metadata_engine():
             tags = _pyexiv2_tags(path)
             if tags and len(tags) >= 2:
                 return tags

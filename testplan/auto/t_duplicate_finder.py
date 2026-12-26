@@ -45,9 +45,9 @@ def _photo(seed: int, w: int = 900, h: int = 600):
 
 
 def _set_time(path: str, t: str) -> None:
-    import pyexiv2
+    from metadata_backend import exiv2_image
 
-    with pyexiv2.Image(path) as im:
+    with exiv2_image(path, write=True) as im:
         im.modify_exif({"Exif.Photo.DateTimeOriginal": t})
 
 

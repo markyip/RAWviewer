@@ -30,6 +30,7 @@ preview. The picture is deflated in tiles, about 40% smaller than unpacked.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import struct
@@ -38,6 +39,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 # XYZ (D65) -> linear sRGB (IEC 61966-2-1).
 XYZ_TO_SRGB_D65 = np.array(
@@ -300,11 +303,12 @@ def _copy_capture_metadata(
     source_path: str, dng_path: str, *, strip_gps: bool = False, also=(), fixed=None
 ) -> None:
     """Capture date, exposure, lens and (unless ``strip_gps``) GPS from the
-    source RAW (best effort)."""
+    source RAW. A write failure is raised after it is logged."""
     try:
-        from metadata_backend import exiv2_image, has_pyexiv2
+        from metadata_backend import exiv2_image, has_metadata_engine
 
-        if not has_pyexiv2():
+        if not has_metadata_engine():
+            logger.warning("Capture metadata not copied into %s: metadata library unavailable", dng_path)
             return
         with exiv2_image(source_path) as src:
             exif = src.read_exif() or {}
@@ -325,7 +329,10 @@ def _copy_capture_metadata(
             with exiv2_image(dng_path, write=True) as dst:
                 dst.modify_exif(keep)
     except Exception:
-        pass
+        logger.warning(
+            "Could not copy capture metadata from %s to %s", source_path, dng_path, exc_info=True
+        )
+        raise
 
 
 # ---------------------------------------------------------------------------

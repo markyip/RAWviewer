@@ -156,9 +156,9 @@ def read_ingest_info(path: str, *, with_metadata: bool = True) -> IngestFileInfo
     info.meta_read = True
     vals: dict = {}
     try:
-        from metadata_backend import exiv2_image, has_pyexiv2
+        from metadata_backend import exiv2_image, has_metadata_engine
 
-        if has_pyexiv2():
+        if has_metadata_engine():
             with exiv2_image(path) as im:
                 try:
                     vals.update(im.read_exif() or {})
