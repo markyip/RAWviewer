@@ -342,7 +342,8 @@ if ($needWheel) {
 }
 
 if ($PythonExe) {
-    & $PythonExe -m pip install --no-deps --force-reinstall $wheel
+    # -s: never touch the user's own packages.
+    & $PythonExe -s -m pip install --no-deps --force-reinstall $wheel
     if ($LASTEXITCODE -ne 0) { throw "could not install $wheel into $PythonExe (needs Python $AppPython)" }
 }
 Write-Host "[libraw] OK - $wheel"

@@ -20,9 +20,9 @@
 #   #   Windows: $env:RAWVIEWER_LIBRAW_FORCE="1"; powershell -File scripts\libraw\build_libraw_windows.ps1
 #
 # LibRaw (third_party/LibRaw)
-#   target:  202611 (master; master b29395f4 (2026-12-18), includes src/decoders/nikonhe.cpp)
+#   target:  202611 (master; master a8f6488f (2026-12-24), includes src/decoders/nikonhe.cpp)
 # LibRaw-cmake (third_party/LibRaw-cmake)
 #   commit:  eb98e43
 LibRawTarget=202611
-LibRaw=b29395f4
+LibRaw=a8f6488f
 LibRaw-cmake=eb98e43

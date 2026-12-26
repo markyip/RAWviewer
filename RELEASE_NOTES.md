@@ -85,7 +85,7 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 
 **Windows**
 
-- **One installer** in place of Standard and Plus. AI models are no longer part of it: each feature downloads its own the first time you use it.
+- **One installer** in place of Standard and Plus. AI models are no longer part of it: each feature downloads its own the first time you use it. On Windows it installs exactly the library versions the release was tested with.
 - **NVIDIA options appear only when setup finds an NVIDIA card,** and both start unticked: GPU RAW processing (about 350 MB), and CUDA for AI masks and denoise (up to 2.2 GB). If CUDA cannot start, the app says so and uses DirectML.
 - **Snapping:** the window can snap to the screen edges and with **Win+arrow** keys.
 - Chinese and Japanese labels are no longer cut off at the left edge.
@@ -128,7 +128,7 @@ One edition instead of Standard and Plus, a new Adjust panel, local masks, much 
 ### System Requirements
 
 - **macOS 15 Sequoia or newer** (was macOS 13). Every bundled library is now checked against that minimum at build time; test builds of 4.0 silently required the build Mac's macOS because LibRaw and pyexiv2's Homebrew dependencies were built for it. Windows 10+ is unchanged.
-- **LibRaw 0.23 snapshot (202611, `b29395f4`)** in both dev runs and the app, kept in step automatically (`scripts/libraw/ensure_libraw.sh`).
+- **LibRaw 0.23 snapshot (202611, `a8f6488f`)** in both dev runs and the app, kept in step automatically (`scripts/libraw/ensure_libraw.sh`).
 
 ### Lightroom-Grade Local Masking & Face / Portrait Masks
 
