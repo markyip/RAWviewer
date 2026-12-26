@@ -128,6 +128,14 @@ def font_families() -> list:
 
         cjk = ["Microsoft JhengHei UI", "Yu Gothic UI"]
         names += cjk[::-1] if get_language() == "ja" else cjk
+    elif sys.platform.startswith("linux"):
+        from i18n import get_language
+
+        # None of FONT_FAMILIES comes with Linux. Noto is on most systems; the
+        # Chinese and Japanese parts draw the same characters differently.
+        cjk = ["Noto Sans CJK TC", "Noto Sans CJK JP"]
+        names += ["Noto Sans", "Ubuntu", "DejaVu Sans"]
+        names += cjk[::-1] if get_language() == "ja" else cjk
     return names
 
 

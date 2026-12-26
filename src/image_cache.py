@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 def _is_libraw_native_name(name: str) -> bool:
     lower = name.lower()
     return lower == "raw_r.dll" or (
-        lower.startswith("libraw_r") and lower.endswith((".dylib", ".so", ".dll"))
+        lower.startswith("libraw_r") and (lower.endswith((".dylib", ".so", ".dll")) or ".so." in lower)
     )
 
 
@@ -46,6 +46,7 @@ def _libraw_native_search_dirs() -> list[str]:
 
         rawpy_dir = os.path.dirname(os.path.abspath(rawpy.__file__))
         dirs.append(rawpy_dir)
+        dirs.append(rawpy_dir + ".libs")  # Linux wheels
         parent = os.path.dirname(rawpy_dir)
         if parent:
             dirs.append(parent)
@@ -62,6 +63,7 @@ def _libraw_native_search_dirs() -> list[str]:
     if meipass:
         dirs.append(meipass)
         dirs.append(os.path.join(meipass, "rawpy"))
+        dirs.append(os.path.join(meipass, "rawpy.libs"))
     try:
         if getattr(sys, "frozen", False) and sys.argv:
             root = os.path.dirname(os.path.abspath(sys.argv[0]))

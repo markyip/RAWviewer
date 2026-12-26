@@ -19657,7 +19657,7 @@ class RAWImageViewer(SessionMixin, QMainWindow):
     @staticmethod
     def _share_button_platform_enabled() -> bool:
         """Bottom action opens selected image(s) in another app on desktop platforms."""
-        return sys.platform in ("darwin", "win32")
+        return sys.platform in ("darwin", "win32") or sys.platform.startswith("linux")
 
     def _sync_gallery_selection_chrome(self) -> None:
         """Status text when multi-select is active."""
@@ -35036,11 +35036,21 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             )
             menu.addAction(open_other)
         else:
-            open_other = QAction(self._ui_tr("Open with other app..."), self)
-            open_other.triggered.connect(
-                lambda _checked=False, ps=list(paths): self._open_paths_in_editing_app(ps)
-            )
-            menu.addAction(open_other)
+            from linux_desktop import photo_apps
+
+            apps = photo_apps()
+            if not apps:
+                open_other = QAction(self._ui_tr("Open with other app..."), self)
+                open_other.triggered.connect(
+                    lambda _checked=False, ps=list(paths): self._open_paths_in_editing_app(ps)
+                )
+                menu.addAction(open_other)
+            for app in apps:
+                action = QAction(f"{self._ui_tr('Open with')} {app.name}", self)
+                action.triggered.connect(
+                    lambda _checked=False, ps=list(paths), a=app: self._open_with_linux_app(ps, a)
+                )
+                menu.addAction(action)
 
         menu.addSeparator()
         if sys.platform == "darwin":
@@ -36430,6 +36440,15 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             self._copy_paths_to_clipboard(valid)
             self.status_bar.showMessage("Paths copied to clipboard", 2500)
 
+    def _open_with_linux_app(self, paths: List[str], app) -> None:
+        from linux_desktop import open_with
+
+        valid = self._valid_open_target_paths(paths)
+        if not valid:
+            self.status_bar.showMessage("No file to open", 2000)
+        elif not open_with(app, valid):
+            self.status_bar.showMessage("Open With unavailable for this file", 3500)
+
     def _open_image_with_app(self, path: str) -> None:
         """Show the platform Open With/default-app flow for one file."""
         if not path or not os.path.isfile(path):
@@ -36460,6 +36479,10 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             mime.setText(text_val)
             urls = [QUrl.fromLocalFile(os.path.abspath(p)) for p in paths]
             mime.setUrls(urls)
+            if sys.platform.startswith("linux"):
+                # What the GNOME, Cinnamon and XFCE file managers paste from.
+                lines = ["copy", *(bytes(u.toEncoded()).decode("ascii") for u in urls)]
+                mime.setData("x-special/gnome-copied-files", "\n".join(lines).encode())
 
             if sys.platform == "darwin":
                 try:
@@ -36487,7 +36510,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             elif sys.platform == "win32":
                 os.startfile(path)  # type: ignore[attr-defined]
             else:
-                subprocess.Popen(["xdg-open", path])
+                from linux_desktop import open_default
+
+                return open_default(path)
             return True
         except Exception:
             return False
@@ -36615,6 +36640,16 @@ class RAWImageViewer(SessionMixin, QMainWindow):
             # The share sheet helper takes one file; sharing only the first of
             # several and reporting success would mislead. Fall through and
             # copy every path instead.
+        elif sys.platform.startswith("linux"):
+            # Linux has no share sheet: the photos go on the clipboard as files.
+            self._copy_paths_to_clipboard([self._share_path_for_messaging(p) for p in paths])
+            self.status_bar.showMessage(
+                "File copied to clipboard — paste into Mail, Teams, or other apps"
+                if n == 1
+                else f"{n} files copied to clipboard — paste into Mail, WhatsApp, or other apps",
+                4500,
+            )
+            return
         if n == 1:
             self._copy_file_path_to_clipboard(paths[0])
         else:
@@ -38433,7 +38468,9 @@ class RAWImageViewer(SessionMixin, QMainWindow):
                     ["explorer", "/select,", os.path.normpath(p)], check=False
                 )
             else:
-                subprocess.run(["xdg-open", os.path.dirname(p)], check=False)
+                from linux_desktop import open_default
+
+                open_default(os.path.dirname(p))
             self.status_bar.showMessage("Revealed in file manager", 2000)
         except Exception:
             self.status_bar.showMessage("Could not open file manager", 2000)
@@ -47534,6 +47571,12 @@ def main():
             app = _qt_app()
             app.setApplicationName("RAWviewer")
             app.setApplicationVersion(APP_VERSION)
+            if sys.platform.startswith("linux"):
+                from linux_desktop import install_url_handler
+
+                # Ties the window to rawviewer.desktop, which has the taskbar icon.
+                app.setDesktopFileName("rawviewer")
+                install_url_handler()
             _brand_icon = _load_branded_qicon()
             if _brand_icon is not None:
                 app.setWindowIcon(_brand_icon)

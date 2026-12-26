@@ -46,7 +46,9 @@ def reveal_in_file_manager(path: str) -> None:
         elif sys.platform == "win32":
             subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
         else:
-            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+            from linux_desktop import open_default
+
+            open_default(os.path.dirname(path))
     except Exception:
         pass
 

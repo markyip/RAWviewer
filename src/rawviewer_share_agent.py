@@ -770,6 +770,10 @@ def _run(cmd: Sequence[str], *, console: bool = False, **kwargs: Any) -> bool:
         kwargs["creationflags"] = getattr(subprocess, flag, 0)
     else:
         kwargs["start_new_session"] = True  # It outlives RAWviewer.
+        if sys.platform.startswith("linux"):
+            from linux_desktop import child_env
+
+            kwargs.setdefault("env", child_env())
     if not console:
         for stream in ("stdin", "stdout", "stderr"):
             kwargs[stream] = subprocess.DEVNULL
@@ -807,8 +811,10 @@ def _open_in_terminal(program: str, args: Sequence[str], share_dir: str) -> bool
     os.chmod(script, 0o700)
     if sys.platform == "darwin":
         return _run(["/usr/bin/open", "-a", "Terminal", script])
-    terminal = shutil.which("x-terminal-emulator")
-    return bool(terminal) and _run([terminal, "-e", script], cwd=share_dir)
+    from linux_desktop import terminal_command
+
+    command = terminal_command(script)
+    return bool(command) and _run(command, cwd=share_dir)
 
 
 def launch_agent(share_dir: str, agent: str = "") -> dict[str, Any]:

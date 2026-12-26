@@ -444,8 +444,7 @@ def install_dependencies(windows_accel: str = "cuda", *, profile: str = "full"):
         'lensfunpy',
     ]
 
-    if system_name in ("Darwin", "Windows"):
-        dependencies.append("certifi")
+    dependencies.append("certifi")
     if system_name == "Windows":
         if not lite:
             # Windows semantic backend uses ONNX with selectable acceleration backend.
@@ -462,8 +461,9 @@ def install_dependencies(windows_accel: str = "cuda", *, profile: str = "full"):
             dependencies.append('pyobjc-framework-CoreML')
             dependencies.append('pyobjc-framework-Vision')
         dependencies.append('pyobjc-framework-Quartz')
-    if system_name in ("Darwin", "Windows"):
-        dependencies.append("pyexiv2")
+    if system_name == "Linux" and not lite:
+        dependencies.append("onnxruntime")
+    dependencies.append("pyexiv2")
 
     for dep in dependencies:
         print(f"Installing {dep}...")
@@ -1452,6 +1452,21 @@ def _prune_built_app(exe_path: Path, profile: str) -> None:
             shutil.rmtree(info, ignore_errors=True)
 
 
+# Parts of Qt the app never uses, left out of every package.
+UNUSED_PYQT6 = [
+    "PyQt6.Qt3DAnimation", "PyQt6.Qt3DCore", "PyQt6.Qt3DExtras", "PyQt6.Qt3DInput",
+    "PyQt6.Qt3DLogic", "PyQt6.Qt3DRender", "PyQt6.QtBluetooth", "PyQt6.QtCharts",
+    "PyQt6.QtDataVisualization", "PyQt6.QtDesigner", "PyQt6.QtHelp", "PyQt6.QtMultimedia",
+    "PyQt6.QtMultimediaWidgets", "PyQt6.QtNetwork", "PyQt6.QtNfc", "PyQt6.QtPdf",
+    "PyQt6.QtPdfWidgets", "PyQt6.QtPositioning", "PyQt6.QtQml", "PyQt6.QtQuick",
+    "PyQt6.QtQuick3D", "PyQt6.QtQuickWidgets", "PyQt6.QtRemoteObjects", "PyQt6.QtSensors",
+    "PyQt6.QtSerialBus", "PyQt6.QtSerialPort", "PyQt6.QtSpatialAudio", "PyQt6.QtSql",
+    "PyQt6.QtTest", "PyQt6.QtTextToSpeech", "PyQt6.QtWebChannel", "PyQt6.QtWebEngineCore",
+    "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebSockets", "PyQt6.QtXml", "PyQt6.QtSvg",
+    "PyQt6.QtSvgWidgets"
+]
+
+
 def rust_core_lib_name() -> str:
     return {
         "Darwin": "librawviewer_core.dylib",
@@ -1488,6 +1503,50 @@ def rust_core_problem(root: Path = REPO_ROOT) -> str | None:
     if absent:
         return f"{lib} lacks {', '.join(absent)}"
     return None
+
+
+# The system's own copies are used instead. Graphics drivers and desktop add-ons on
+# a newer Linux need newer ones than the build system has, and would fail to load.
+LINUX_SYSTEM_LIBRARIES = (
+    "libstdc++.so", "libgcc_s.so", "libglib-2.0.so", "libgobject-2.0.so",
+    "libgio-2.0.so", "libgmodule-2.0.so", "libgthread-2.0.so",
+)
+
+
+def drop_linux_system_libraries(app_dir: Path) -> list[str]:
+    dropped = []
+    # Only the top level: a wheel's own folder holds copies made for that wheel.
+    for path in sorted((app_dir / "_internal").iterdir()):
+        if path.name.startswith(LINUX_SYSTEM_LIBRARIES):
+            path.unlink()
+            dropped.append(path.name)
+    return dropped
+
+
+def package_linux(app_dir: Path) -> Path:
+    """Put the app, its install scripts and icon into dist/RAWviewer-<version>-linux-x86_64.tar.gz."""
+    import io
+    import tarfile
+
+    from PIL import Image
+
+    icon = io.BytesIO()
+    Image.open(REPO_ROOT / "icons" / "appicon.png").resize((512, 512), Image.Resampling.LANCZOS).save(icon, "PNG")
+
+    name = f"RAWviewer-{VERSION}-linux-{platform.machine()}"
+    kit = REPO_ROOT / "scripts" / "packaging" / "linux"
+    archive = app_dir.parent / f"{name}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(app_dir, f"{name}/RAWviewer")
+        for item in sorted(kit.iterdir()):
+            tar.add(item, f"{name}/{item.name}")
+        entry = tarfile.TarInfo(f"{name}/rawviewer.png")
+        entry.size, entry.mtime = icon.tell(), int(time.time())
+        icon.seek(0)
+        tar.addfile(entry, icon)
+        tar.add(REPO_ROOT / "LICENSE", f"{name}/LICENSE")
+    print(f"[SUCCESS] Linux package: {archive} ({archive.stat().st_size / 1e6:.0f} MB)")
+    return archive
 
 
 def main():
@@ -1697,7 +1756,7 @@ def main():
                     exe_path = os.path.join("dist", exe_name)
                     if os.path.exists(exe_path):
                         try:
-                            os.remove(exe_path)
+                            shutil.rmtree(exe_path)
                             print(f"  Removed {exe_name}")
                         except PermissionError:
                             print(f"[ERROR] Cannot delete {exe_name} - it may be running.")
@@ -1733,7 +1792,7 @@ def main():
     elif platform.system() == 'Darwin':
         icon_file = os.path.join('icons', 'appicon.icns')
     else:
-        icon_file = os.path.join('icons', 'appicon.ico')  # fallback
+        icon_file = os.path.join('icons', 'appicon.png')
     icon_path = os.path.abspath(icon_file)
     if not os.path.exists(icon_path):
         print(f"[ERROR] Icon file not found: {icon_path}")
@@ -1770,7 +1829,11 @@ def main():
     else:
         # PyInstaller already collects Qt's image plugins under PyQt6/.
         add_data_args = [
-            f'--add-data "icons{os.sep}appicon.icns{add_data_sep}icons"',
+            *(
+                [f'--add-data "icons{os.sep}appicon.icns{add_data_sep}icons"']
+                if platform.system() == 'Darwin'
+                else []
+            ),
             f'--add-data "icons{os.sep}appicon.png{add_data_sep}icons"',
             f'--add-data "src{os.sep}icons{os.sep}folder_open_md3.svg{add_data_sep}icons"',
             f'--add-data "src{os.sep}icons{os.sep}cities500.csv.gz{add_data_sep}icons"',
@@ -1861,6 +1924,7 @@ def main():
         # Still being tried out (RAWVIEWER_FLASHRAW), so not shipped yet: 13 MB.
         "--exclude-module", "flashraw",
         "--hidden-import", "macos_share",
+        "--hidden-import", "linux_desktop",
         "--hidden-import", "share_payload",
         "--hidden-import", "send2trash",
         "--hidden-import", "metadata_backend",
@@ -1890,9 +1954,8 @@ def main():
     try:
         import pyexiv2  # noqa: F401
 
-        if platform.system() in ("Darwin", "Windows"):
-            cmd_base.extend(["--hidden-import", "pyexiv2", "--collect-all", "pyexiv2"])
-            print("[INFO] PyInstaller: bundling pyexiv2 with --collect-all (native Exiv2 libs).")
+        cmd_base.extend(["--hidden-import", "pyexiv2", "--collect-all", "pyexiv2"])
+        print("[INFO] PyInstaller: bundling pyexiv2 with --collect-all (native Exiv2 libs).")
     except ImportError:
         print(
             "[WARNING] pyexiv2 not importable; build continues without pyexiv2 bundling. "
@@ -1954,19 +2017,7 @@ def main():
             print(f"[INFO] Bundling OpenMP LibRaw binary: {bin_path.name}")
         
         # Exclude unused heavy PyQt6 modules to keep built bundle lightweight
-        unused_pyqt6 = [
-            "PyQt6.Qt3DAnimation", "PyQt6.Qt3DCore", "PyQt6.Qt3DExtras", "PyQt6.Qt3DInput",
-            "PyQt6.Qt3DLogic", "PyQt6.Qt3DRender", "PyQt6.QtBluetooth", "PyQt6.QtCharts",
-            "PyQt6.QtDataVisualization", "PyQt6.QtDesigner", "PyQt6.QtHelp", "PyQt6.QtMultimedia",
-            "PyQt6.QtMultimediaWidgets", "PyQt6.QtNetwork", "PyQt6.QtNfc", "PyQt6.QtPdf",
-            "PyQt6.QtPdfWidgets", "PyQt6.QtPositioning", "PyQt6.QtQml", "PyQt6.QtQuick",
-            "PyQt6.QtQuick3D", "PyQt6.QtQuickWidgets", "PyQt6.QtRemoteObjects", "PyQt6.QtSensors",
-            "PyQt6.QtSerialBus", "PyQt6.QtSerialPort", "PyQt6.QtSpatialAudio", "PyQt6.QtSql",
-            "PyQt6.QtTest", "PyQt6.QtTextToSpeech", "PyQt6.QtWebChannel", "PyQt6.QtWebEngineCore",
-            "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebSockets", "PyQt6.QtXml", "PyQt6.QtSvg",
-            "PyQt6.QtSvgWidgets"
-        ]
-        for mod in unused_pyqt6:
+        for mod in UNUSED_PYQT6:
             cmd_base.extend(["--exclude-module", mod])
 
         if is_lite:
@@ -1979,6 +2030,21 @@ def main():
                 "--hidden-import", "CoreML",
                 "--hidden-import", "Vision",
             ])
+    elif platform.system() == "Linux":
+        cmd_base.extend([
+            "--hidden-import", "certifi",
+            "--hidden-import", "ssl_certs",
+            "--collect-data", "certifi",
+            *(["--add-data", f"{haar}{os.pathsep}cv2/data"] if (haar := _haar_face_file()) else []),
+        ])
+        for mod in (
+            "torch", "torchvision", "kornia", "kornia_rs", "cupy", "transformers", "tokenizers",
+            "pyqtgraph", "hf_xet", "tkinter", "_tkinter", "setuptools", *UNUSED_PYQT6,
+        ):
+            cmd_base.extend(["--exclude-module", mod])
+        if not is_lite:
+            # Imported by name in ai_runtime, where the analysis cannot see it.
+            cmd_base.extend(["--hidden-import", "onnxruntime"])
     elif platform.system() == "Windows":
         cmd_base.extend([
             "--hidden-import", "win32com.client",
@@ -1986,19 +2052,7 @@ def main():
             "--hidden-import", "pywintypes",
         ])
         # Exclude unused heavy PyQt6 modules to keep built bootstrapper lightweight
-        unused_pyqt6 = [
-            "PyQt6.Qt3DAnimation", "PyQt6.Qt3DCore", "PyQt6.Qt3DExtras", "PyQt6.Qt3DInput",
-            "PyQt6.Qt3DLogic", "PyQt6.Qt3DRender", "PyQt6.QtBluetooth", "PyQt6.QtCharts",
-            "PyQt6.QtDataVisualization", "PyQt6.QtDesigner", "PyQt6.QtHelp", "PyQt6.QtMultimedia",
-            "PyQt6.QtMultimediaWidgets", "PyQt6.QtNetwork", "PyQt6.QtNfc", "PyQt6.QtPdf",
-            "PyQt6.QtPdfWidgets", "PyQt6.QtPositioning", "PyQt6.QtQml", "PyQt6.QtQuick",
-            "PyQt6.QtQuick3D", "PyQt6.QtQuickWidgets", "PyQt6.QtRemoteObjects", "PyQt6.QtSensors",
-            "PyQt6.QtSerialBus", "PyQt6.QtSerialPort", "PyQt6.QtSpatialAudio", "PyQt6.QtSql",
-            "PyQt6.QtTest", "PyQt6.QtTextToSpeech", "PyQt6.QtWebChannel", "PyQt6.QtWebEngineCore",
-            "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebSockets", "PyQt6.QtXml", "PyQt6.QtSvg",
-            "PyQt6.QtSvgWidgets"
-        ]
-        for mod in unused_pyqt6:
+        for mod in UNUSED_PYQT6:
             cmd_base.extend(["--exclude-module", mod])
 
         # Windows uses Pixi bootstrap. Exclude everything except PyQt6 and standard libs
@@ -2059,7 +2113,11 @@ def main():
         bundle_id = "com.markyip.rawviewer.lite" if is_lite else "com.markyip.rawviewer"
         cmd_base.extend(["--osx-bundle-identifier", bundle_id])
     else:
-        cmd_base.append("--onefile")
+        # Linux: a folder. A single file would unpack itself at every start.
+        cmd_base.append("--onedir" if platform.system() == "Linux" else "--onefile")
+        ssl_certs_hook = os.path.join(src_path, "pyi_rth_ssl_certs.py")
+        if platform.system() == "Linux" and os.path.isfile(ssl_certs_hook):
+            cmd_base.extend(["--runtime-hook", ssl_certs_hook])
         release_defaults_hook = os.path.join(src_path, "pyi_rth_release_defaults.py")
         profile_hook = os.path.join(src_path, "pyi_rth_profile_defaults.py")
         if os.path.isfile(profile_hook):
@@ -2067,11 +2125,9 @@ def main():
         if os.path.isfile(release_defaults_hook):
             cmd_base.extend(["--runtime-hook", release_defaults_hook])
         
-    if icon_arg:
-        if platform.system() == 'Windows':
-            cmd_base.extend(["--icon", icon_path])
-        else:
-            cmd_base.extend(["--icon", icon_path])
+    # Linux programs have no icon of their own: rawviewer.desktop names it.
+    if icon_arg and platform.system() != "Linux":
+        cmd_base.extend(["--icon", icon_path])
             
     # Add data
     for arg in add_data_args:
@@ -2116,9 +2172,13 @@ def main():
                 run_command(["codesign", "--force", "--deep", "-s", "-", str(exe_path)])
             print("Clearing macOS quarantine attribute...")
             run_command(['xattr', '-cr', str(exe_path)])
+        if platform.system() == "Linux":
+            print(f"[INFO] Left to the system: {', '.join(drop_linux_system_libraries(exe_path))}")
+            package_linux(exe_path)
     else:
         print("[ERROR] Executable was not created!")
-        
+        sys.exit(1)
+
     if platform.system() == 'Windows' and exe_path.exists():
         print("Build completed successfully.")
         print(f"  Installer: {exe_path}")

@@ -11,6 +11,8 @@ platforms = [
     "win-64",
     { platform = "osx-arm64", macos = "15.0" },
     { platform = "osx-64", macos = "15.0" },
+    # Ubuntu 22.04 / Debian 12 and newer: the oldest C library the build runs on.
+    { platform = "linux-64", glibc = "2.35" },
 ]
 
 [tasks]
@@ -123,4 +125,10 @@ pyobjc-framework-Cocoa = "*"
 pyobjc-framework-Quartz = "*"
 pyobjc-framework-CoreML = "*"
 pyobjc-framework-Vision = "*"
+onnxruntime = "*"
+
+# Linux (x86-64). RAW files open with the LibRaw inside the rawpy wheel, plus the
+# app's own Rust readers; AI models run on the processor.
+[target.linux-64.pypi-dependencies]
+pyexiv2 = ">=2.15.4"
 onnxruntime = "*"

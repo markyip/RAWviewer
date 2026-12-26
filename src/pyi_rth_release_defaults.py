@@ -14,7 +14,8 @@ os.environ.setdefault("RAWVIEWER_AUTO_METADATA_INDEX", "1")
 #   builds also exclude torch so forcing 1 is misleading.
 # Lite already setdefault'd RAWVIEWER_PREFER_GPU_DECODE=0 in pyi_rth_profile_defaults
 # (runs before this hook).
-if sys.platform == "darwin":
+# - Linux: the package has no CuPy, so there is nothing to prefer.
+if sys.platform != "win32":
     os.environ.setdefault("RAWVIEWER_PREFER_GPU_DECODE", "0")
 else:
     os.environ.setdefault("RAWVIEWER_PREFER_GPU_DECODE", "1")

@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=RAWviewer
+GenericName=Photo Editor
+GenericName[zh_TW]=相片編輯
+GenericName[ja]=写真編集
+Comment=View, edit and organise RAW photos
+Comment[zh_TW]=檢視、編輯與整理 RAW 照片
+Comment[ja]=RAW写真の表示・編集・整理
+Exec=@EXEC@ %f
+Icon=rawviewer
+Terminal=false
+StartupWMClass=rawviewer
+Categories=Graphics;Photography;RasterGraphics;Viewer;
+Keywords=raw;photo;camera;develop;
+MimeType=inode/directory;image/x-dcraw;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-nikon-nef;image/x-nikon-nrw;image/x-sony-arw;image/x-sony-sr2;image/x-sony-srf;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw;image/x-panasonic-rw2;image/x-pentax-pef;image/x-samsung-srw;image/x-sigma-x3f;image/x-kodak-dcr;image/x-minolta-mrw;image/jpeg;image/tiff;image/png;image/webp;image/heif;image/avif;

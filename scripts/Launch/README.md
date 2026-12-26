@@ -83,6 +83,28 @@ Copied into `dist/RAWviewer-v*-macOS*.zip` by `build_macos.sh`:
 
 ---
 
+## Linux (x86-64)
+
+```bash
+pixi run build-rust
+pixi run python -m pip install pyinstaller
+pixi run python build.py --profile full --skip-deps
+```
+
+This makes `dist/RAWviewer-<version>-linux-x86_64.tar.gz`: the app, and from
+[`scripts/packaging/linux/`](../packaging/linux/) the install and uninstall scripts, menu entry and readme.
+
+- **Build on the oldest system the package should support** (Ubuntu 22.04): a program built on a newer one does not
+  start on it. [`.github/workflows/linux.yml`](../../.github/workflows/linux.yml) builds in that container, installs the
+  package, opens a photo in it and keeps the package as a download of the run.
+- **RAW files** use the LibRaw in the rawpy wheel plus the app's own Rust readers. The newest LibRaw that the Mac and
+  Windows apps carry is not built for Linux yet, so Nikon HE/HE* and a few new cameras do not open.
+- **AI features** run on the processor. Search by text inside photos is not available.
+- **Programs the app starts** must go through `src/linux_desktop.py`: otherwise they load the app's own libraries.
+- A new file that `install.sh` installs must be added to `uninstall.sh`; `t_linux_integration.py` checks both.
+
+---
+
 ## Notes
 
 - Env-var reference for memory / GPU / session: [`docs/DEVELOPING.md`](../../docs/DEVELOPING.md).

@@ -226,13 +226,14 @@ def _find_loaded_libraw_path() -> str:
         rawpy_dir = os.path.dirname(os.path.abspath(rawpy.__file__))
         dirs.append(rawpy_dir)
         dirs.append(os.path.join(rawpy_dir, ".dylibs"))
+        dirs.append(rawpy_dir + ".libs")  # Linux wheels
     except Exception:
         pass
     try:
         if getattr(sys, "frozen", False):
             meipass = getattr(sys, "_MEIPASS", None)
             if meipass:
-                dirs.extend([meipass, os.path.join(meipass, "rawpy")])
+                dirs.extend([meipass, os.path.join(meipass, "rawpy"), os.path.join(meipass, "rawpy.libs")])
             exe_dir = os.path.dirname(os.path.abspath(sys.executable))
             dirs.extend([exe_dir, os.path.join(exe_dir, "_internal"), os.path.join(exe_dir, "_internal", "rawpy")])
     except Exception:
