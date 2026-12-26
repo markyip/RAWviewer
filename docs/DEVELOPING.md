@@ -92,8 +92,9 @@ On Windows the same command (and `pixi run start`) runs `ensure_libraw_windows.p
 `build_libraw_windows.ps1` left in `.cache/libraw_master/windows/wheels`; without that wheel dev runs keep stock rawpy.
 
 `pixi.lock` holds the same library versions for every system. After `pixi update` on one of them, run
-`pixi update --no-install --platform <other>` for the rest as well. The Windows installer does not use the lock file: it gets
-the newest versions `pixi.toml` allows on that day.
+`pixi update --no-install --platform <other>` for the rest as well. The Windows installer
+installs these versions too: `build.py` makes `pixi-cuda.lock` and `pixi-directml.lock` from `pixi.lock` and stops if any
+version differs (only rawpy, with the pinned LibRaw, may). This needs the pixi version named in `src/bootstrap.py`.
 
 ## Automatic memory tuning
 

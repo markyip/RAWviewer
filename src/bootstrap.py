@@ -493,6 +493,25 @@ def _run_logged_subprocess(cmd, cwd, log, cancelled, extra_env=None) -> int | No
             process.stdout.close()
 
 
+def _copy_library_list(mode: str, target_dir: str) -> bool:
+    """Put ``mode``'s pixi.toml and pixi.lock in place; True if there is a lock.
+
+    With it setup installs exactly the versions the build was tested with. Without
+    one an old install's lock must go: it would hold back or contradict the new list.
+    """
+    source = os.path.join(BUNDLE_DIR, f"pixi-{mode}.toml")
+    if not os.path.isfile(source):
+        source = os.path.join(BUNDLE_DIR, "pixi.toml")
+    shutil.copy2(source, os.path.join(target_dir, "pixi.toml"))
+    lock, target_lock = source[: -len("toml")] + "lock", os.path.join(target_dir, "pixi.lock")
+    if os.path.isfile(lock):
+        shutil.copy2(lock, target_lock)
+        return True
+    if os.path.isfile(target_lock):
+        os.remove(target_lock)
+    return False
+
+
 def _run_subprocess_with_retry(cmd, cwd, log, label, cancelled, extra_env=None) -> int | None:
     last_code = 1
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
@@ -942,16 +961,7 @@ class InstallWorker(QObject):
                 return
 
             self.log_signal.emit("Copying core files...")
-            # Copy the selected variant of pixi.toml to the target folder
-            manifest_name = f"pixi-{effective_mode}.toml"
-            manifest_source = os.path.join(BUNDLE_DIR, manifest_name)
-            if not os.path.isfile(manifest_source):
-                manifest_source = os.path.join(
-                    BUNDLE_DIR, f"pixi-{self.install_mode}.toml"
-                )
-            if not os.path.isfile(manifest_source):
-                manifest_source = os.path.join(BUNDLE_DIR, "pixi.toml")
-            shutil.copy2(manifest_source, os.path.join(target_dir, "pixi.toml"))
+            fixed_versions = _copy_library_list(effective_mode, target_dir)
 
             # rawpy built with the pinned LibRaw; pixi.toml refers to it by path.
             wheels_dir = os.path.join(target_dir, "wheels")
@@ -1132,7 +1142,7 @@ class InstallWorker(QObject):
                 )
             setup_cache = os.path.join(target_dir, ".setup_cache")
             pixi_code = _run_subprocess_with_retry(
-                [pixi_exe, "install", "-v"],
+                [pixi_exe, "install", *(["--frozen"] if fixed_versions else []), "-v"],
                 target_dir,
                 self.log_signal.emit,
                 "Dependency install",

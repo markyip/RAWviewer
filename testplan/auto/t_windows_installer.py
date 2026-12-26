@@ -239,7 +239,7 @@ with tempfile.TemporaryDirectory() as tmp:
     worker.finished.connect(lambda ok, note: results.append(ok))
     worker.run()
     bootstrap._run_subprocess_with_retry, bootstrap._kill_running_app_processes = real_run, real_kill
-    check("setup reached the component download", state.get("commands") == [["install", "-v"]])
+    check("setup reached the component download, with fixed versions", state.get("commands") == [["install", "--frozen", "-v"]])
     check("the full app is installed", state.get("profile") == 'PROFILE = "full"\n')
     check("translations are installed", state.get("i18n"))
     check("the failure is reported", results == [False])
@@ -249,6 +249,34 @@ with tempfile.TemporaryDirectory() as tmp:
         sorted(os.listdir(target)) == ["models", "my notes.txt"]
         and os.path.isfile(os.path.join(target, "models", "scunet.onnx")),
     )
+
+# Library versions come from the lock file next to the chosen manifest.
+with tempfile.TemporaryDirectory() as tmp:
+    bundle, target = os.path.join(tmp, "bundle"), os.path.join(tmp, "app")
+    os.makedirs(bundle)
+    os.makedirs(target)
+
+    def put(folder, name, text):
+        with open(os.path.join(folder, name), "w") as f:
+            f.write(text)
+
+    def have(name):
+        path = os.path.join(target, name)
+        return open(path).read() if os.path.isfile(path) else None
+
+    for mode in ("cuda", "directml"):
+        put(bundle, f"pixi-{mode}.toml", f"{mode} list")
+        put(bundle, f"pixi-{mode}.lock", f"{mode} versions")
+    put(target, "pixi.lock", "versions of an older app")
+    real_bundle, bootstrap.BUNDLE_DIR = bootstrap.BUNDLE_DIR, bundle
+    for mode in ("cuda", "directml"):
+        fixed = bootstrap._copy_library_list(mode, target)
+        check(f"{mode}: its own list and versions replace the old ones",
+              fixed and have("pixi.toml") == f"{mode} list" and have("pixi.lock") == f"{mode} versions")
+    os.remove(os.path.join(bundle, "pixi-cuda.lock"))
+    check("without a lock file the old one is removed",
+          not bootstrap._copy_library_list("cuda", target) and have("pixi.toml") == "cuda list" and have("pixi.lock") is None)
+    bootstrap.BUNDLE_DIR = real_bundle
 
 print("ALL PASSED" if not failures else f"{len(failures)} FAILED: {failures}")
 sys.stdout.flush()

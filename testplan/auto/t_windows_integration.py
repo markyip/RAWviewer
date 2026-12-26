@@ -245,7 +245,7 @@ def main() -> int:
     check("wheel script targets the same Python", f'$AppPython = "{B.WINDOWS_APP_PYTHON}"' in ps1)
     check(
         "setup copies wheels/ before pixi install",
-        0 < bs.find('os.path.join(BUNDLE_DIR, "wheels"), wheels_dir)') < bs.find('[pixi_exe, "install", "-v"]'),
+        0 < bs.find('os.path.join(BUNDLE_DIR, "wheels"), wheels_dir)') < bs.find('[pixi_exe, "install", '),
     )
 
     print(f"\n{len(FAILURES)} failure(s)")

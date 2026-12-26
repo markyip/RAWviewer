@@ -15,6 +15,7 @@ import shutil
 import time
 import sys
 import argparse
+import json
 from pathlib import Path
 
 # Repository root (directory containing this script)
@@ -609,6 +610,45 @@ def _prepare_windows_pixi_manifest(
         suffix = accel
     out = tmp_dir / f"pixi-{suffix}.toml"
     out.write_text(raw, encoding="utf-8")
+    return out
+
+
+def _pixi_windows_versions(folder: Path) -> dict[str, str]:
+    """Library versions in ``folder``'s lock file for Windows."""
+    done = subprocess.run(
+        ["pixi", "list", "--frozen", "--no-install", "--json", "--platform", "win-64"],
+        cwd=str(folder), capture_output=True, text=True, encoding="utf-8", check=True,
+    )
+    return {p["name"].lower().replace("_", "-"): p["version"] for p in json.loads(done.stdout)}
+
+
+def _lock_windows_manifest(manifest: Path, rawpy_wheel: Path | None = None) -> Path:
+    """The lock file for one of the installer's manifests: ``pixi-<accel>.lock``.
+
+    It starts from the project's pixi.lock, so users get the versions we tested;
+    pixi only changes what the manifest changes (rawpy's wheel, no CuPy).
+    """
+    # The installer brings its own pixi, which may not read a newer one's lock file.
+    wanted = re.search(r'^PIXI_VERSION = "([^"]+)"', (REPO_ROOT / "src" / "bootstrap.py").read_text(encoding="utf-8"), re.M).group(1)
+    have = subprocess.run(["pixi", "--version"], capture_output=True, text=True, check=True).stdout.split()[-1]
+    if have != wanted:
+        raise RuntimeError(f"The installer uses pixi {wanted}, this is {have}. Run: pixi self-update --version {wanted}")
+    folder = manifest.with_suffix("")
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    shutil.copy2(manifest, folder / "pixi.toml")
+    shutil.copy2(REPO_ROOT / "pixi.lock", folder / "pixi.lock")
+    if rawpy_wheel is not None:
+        (folder / "wheels").mkdir()
+        shutil.copy2(rawpy_wheel, folder / "wheels")
+    subprocess.run(["pixi", "lock"], cwd=str(folder), check=True)
+    tested, locked = _pixi_windows_versions(REPO_ROOT), _pixi_windows_versions(folder)
+    other = {n: (tested.get(n), v) for n, v in locked.items() if n != "rawpy" and tested.get(n) != v}
+    if other:
+        raise RuntimeError(f"Installer versions differ from pixi.lock (tested, installer): {other}")
+    out = manifest.with_suffix(".lock")
+    shutil.copy2(folder / "pixi.lock", out)
+    print(f"[INFO] {out.name}: {len(locked)} libraries, same versions as pixi.lock")
     return out
 
 
@@ -1890,6 +1930,13 @@ def main():
         
         add_data_args.append(f'--add-data "{cuda_str};."')
         add_data_args.append(f'--add-data "{dml_str};."')
+        try:
+            for manifest in (cuda_manifest, dml_manifest):
+                lock_str = str(_lock_windows_manifest(manifest, wheel)).replace("\\", "/")
+                add_data_args.append(f'--add-data "{lock_str};."')
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+            print(f"[ERROR] Could not fix the installer's library versions: {exc}")
+            sys.exit(1)
         
         app_bundle_name = "RAWviewer_Setup"
         launcher_exe, launcher_runtime = build_windows_launcher_stub(
