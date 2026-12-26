@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Native metadata library: standard tags, MakerNote focus, writes, and fallbacks.
 
-Real camera files are used when they are present. Panasonic and Olympus focus
-points are also covered with synthetic MakerNotes, because the available
-camera samples have no usable AF point. Brands the current focus code does
-not support (Pentax and others) are listed at the end.
+Real camera files are used when they are present. Olympus focus is also
+covered with a synthetic MakerNote, because the OM-1 sample has no usable AF
+point. Brands the current focus code does not support (Pentax and others)
+are listed at the end.
 """
 from __future__ import annotations
 
@@ -299,7 +299,14 @@ else:
         check(f"{name}: Make and capture time", bool(got.get("Exif.Image.Make")) and bool(got.get("Exif.Photo.DateTimeOriginal")), list(got)[:8])
         check(f"{name}: {key}", bool(got.get(key)), got.get(key))
         hint = _get_focus_hint_sensor_space(path)
-        if name in ("Panasonic-G9.RW2", "OM-System-OM-1.ORF"):
+        if name == "Panasonic-G9.RW2":
+            check(
+                f"{name}: AFPointPosition matches the camera value",
+                got.get(key) == "184/256 128/256",
+                got.get(key),
+            )
+            check(f"{name}: focus hint", hint is not None and hint[1] == "maker_af", hint)
+        elif name == "OM-System-OM-1.ORF":
             print(f"NOTE  {name} has no usable AF point on this sample; hint={hint}")
         else:
             check(f"{name}: focus hint", hint is not None and hint[1] == "maker_af", hint)
@@ -312,7 +319,7 @@ if os.path.isfile(heic):
 
 print("covered real samples:", ", ".join(covered) or "(none)")
 print("missing real samples:", ", ".join(missing) or "(none)")
-print("brands not covered by a usable real AF point: Panasonic G9 sample, OM System OM-1 sample")
+print("brands not covered by a usable real AF point: OM System OM-1 sample")
 print("brands the current focus code does not support: Pentax, Samsung, Sigma, Ricoh, Hasselblad, Phase One")
 
 print(f"{len(FAILURES)} failure(s)")

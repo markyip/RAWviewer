@@ -22,7 +22,7 @@ pub fn decode_makernote(
     } else if make_u.contains("FUJI") {
         decode_fuji(note)
     } else if make_u.contains("PANASONIC") {
-        decode_panasonic(note)
+        decode_panasonic(parent, note_off, note)
     } else if make_u.contains("OLYMPUS") || make_u.contains("OM DIGITAL") || make_u.contains("OM SYSTEM")
     {
         decode_olympus(note)
@@ -230,20 +230,65 @@ fn decode_fuji(note: &[u8]) -> HashMap<String, String> {
     out
 }
 
-fn decode_panasonic(note: &[u8]) -> HashMap<String, String> {
+fn decode_panasonic(parent: &[u8], note_off: usize, note: &[u8]) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let ifd = if note.starts_with(b"Panasonic") { 12 } else { 0 };
     let endian = Endian::Little;
-    let Ok((entries, _)) = read_ifd(note, ifd, endian, 0) else {
-        return out;
+    // Real Panasonic files store value offsets against the parent TIFF.
+    // Synthetic notes keep those offsets inside the MakerNote itself.
+    let parent_af = note_off
+        .checked_add(ifd)
+        .and_then(|at| read_ifd(parent, at, endian, 0).ok())
+        .and_then(|(entries, _)| panasonic_af_text(entries.get(&0x004d), endian));
+    let note_af = read_ifd(note, ifd, endian, 0)
+        .ok()
+        .and_then(|(entries, _)| panasonic_af_text(entries.get(&0x004d), endian));
+    let text = match (&parent_af, &note_af) {
+        (Some(parent), _) if panasonic_af_usable(parent) => parent_af,
+        (_, Some(note)) if panasonic_af_usable(note) => note_af,
+        (Some(_), _) => parent_af,
+        _ => note_af,
     };
-    if let Some(af) = entries.get(&0x004d) {
-        let text = format_entry(af, endian);
+    if let Some(text) = text {
         if !text.is_empty() {
             out.insert("Exif.Panasonic.AFPointPosition".into(), text);
         }
     }
     out
+}
+
+fn panasonic_af_text(entry: Option<&Entry>, endian: Endian) -> Option<String> {
+    let text = format_entry(entry?, endian);
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn panasonic_af_usable(text: &str) -> bool {
+    let mut parts = text.split_whitespace();
+    let Some(x) = parts.next() else {
+        return false;
+    };
+    let Some(y) = parts.next() else {
+        return false;
+    };
+    rational_nonzero(x) && rational_nonzero(y)
+}
+
+fn rational_nonzero(part: &str) -> bool {
+    let Some((num, den)) = part.split_once('/') else {
+        return part.parse::<f64>().map(|v| v > 0.0 && v <= 1.0).unwrap_or(false);
+    };
+    let Ok(n) = num.parse::<i64>() else {
+        return false;
+    };
+    let Ok(d) = den.parse::<i64>() else {
+        return false;
+    };
+    // Camera AF points are normalized rationals such as 184/256 or 512/1024.
+    d > 0 && d <= 65535 && n > 0 && n <= d
 }
 
 fn decode_olympus(note: &[u8]) -> HashMap<String, String> {

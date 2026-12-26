@@ -1,4 +1,4 @@
-use crate::bytes::Endian;
+use crate::bytes::{type_size, Endian};
 use crate::error::{err, MetaError, Result};
 use crate::iptc::{jpeg_iptc_segment, read_iptc_from_app13, replace_jpeg_app13, write_app13};
 use crate::makernote::decode_makernote;
@@ -12,13 +12,159 @@ use img_parts::webp::WebP;
 use img_parts::{Bytes, ImageEXIF};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
-use std::io::Cursor;
+use std::fs::{self, File};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub fn read_exif(path: &Path) -> Result<HashMap<String, String>> {
-    let data = fs::read(path)?;
-    read_exif_bytes(&data)
+    let data = read_exif_container(path)?;
+    match read_exif_bytes(&data) {
+        Ok(map) if !map.is_empty() => Ok(map),
+        other => {
+            let full = fs::read(path)?;
+            if full.len() == data.len() {
+                other
+            } else {
+                read_exif_bytes(&full)
+            }
+        }
+    }
+}
+
+/// TIFF-based RAW files keep metadata near the IFDs. Skip the image strips.
+fn read_exif_container(path: &Path) -> Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let mut header = [0u8; 16];
+    let n = file.read(&mut header)?;
+    if n >= 8 && looks_like_tiff(&header[..n]) {
+        if let Ok(buf) = read_tiff_metadata_bytes(&mut file) {
+            if !buf.is_empty() {
+                return Ok(buf);
+            }
+        }
+    }
+    Ok(fs::read(path)?)
+}
+
+fn read_tiff_metadata_bytes(file: &mut File) -> Result<Vec<u8>> {
+    let file_len = file.seek(SeekFrom::End(0))?;
+    if file_len < 8 {
+        return err("TIFF is truncated");
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut header = [0u8; 8];
+    file.read_exact(&mut header)?;
+    let endian = if &header[0..2] == b"II" {
+        Endian::Little
+    } else if &header[0..2] == b"MM" {
+        Endian::Big
+    } else {
+        return err("not a TIFF container");
+    };
+    let mut ranges = vec![(0usize, 8usize.min(file_len as usize))];
+    let mut queue = vec![endian.u32(&header[4..8]) as usize];
+    let mut seen = Vec::new();
+    while let Some(ifd) = queue.pop() {
+        if ifd == 0 || seen.contains(&ifd) || seen.len() >= 16 {
+            continue;
+        }
+        seen.push(ifd);
+        collect_ifd_ranges(file, file_len, endian, ifd, &mut ranges, &mut queue)?;
+    }
+    materialize_ranges(file, file_len, &ranges)
+}
+
+fn collect_ifd_ranges(
+    file: &mut File,
+    file_len: u64,
+    endian: Endian,
+    ifd: usize,
+    ranges: &mut Vec<(usize, usize)>,
+    queue: &mut Vec<usize>,
+) -> Result<()> {
+    if (ifd as u64) + 2 > file_len {
+        return err("IFD offset out of range");
+    }
+    let count_bytes = read_file_range(file, ifd as u64, 2)?;
+    let count = endian.u16(&count_bytes) as usize;
+    if count > 4096 {
+        return err("IFD is truncated or too large");
+    }
+    let dir_len = 2 + count * 12 + 4;
+    if (ifd as u64) + dir_len as u64 > file_len {
+        return err("IFD is truncated or too large");
+    }
+    let dir = read_file_range(file, ifd as u64, dir_len)?;
+    ranges.push((ifd, ifd + dir_len));
+    for i in 0..count {
+        let e = 2 + i * 12;
+        let tag = endian.u16(&dir[e..e + 2]);
+        let typ = endian.u16(&dir[e + 2..e + 4]);
+        let n = endian.u32(&dir[e + 4..e + 8]);
+        let Some(unit) = type_size(typ) else {
+            continue;
+        };
+        let nbytes = (n as usize).saturating_mul(unit);
+        if nbytes > 16 * 1024 * 1024 {
+            continue;
+        }
+        if nbytes > 4 {
+            let at = endian.u32(&dir[e + 8..e + 12]) as usize;
+            if (at as u64).saturating_add(nbytes as u64) <= file_len {
+                ranges.push((at, at + nbytes));
+            }
+        }
+        if matches!(tag, 0x8769 | 0x8825 | 0xa005) {
+            let ptr = if nbytes <= 4 {
+                endian.u32(&dir[e + 8..e + 12]) as usize
+            } else {
+                0
+            };
+            if ptr != 0 {
+                queue.push(ptr);
+            }
+        }
+    }
+    let next = endian.u32(&dir[2 + count * 12..2 + count * 12 + 4]) as usize;
+    if next != 0 {
+        queue.push(next);
+    }
+    Ok(())
+}
+
+fn materialize_ranges(file: &mut File, file_len: u64, ranges: &[(usize, usize)]) -> Result<Vec<u8>> {
+    let mut merged = ranges.to_vec();
+    merged.sort_unstable();
+    let mut compact: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in merged {
+        if start >= end {
+            continue;
+        }
+        if let Some(last) = compact.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        compact.push((start, end));
+    }
+    let max_end = compact.iter().map(|r| r.1).max().unwrap_or(0);
+    if max_end == 0 || max_end as u64 > file_len {
+        return err("metadata ranges are out of range");
+    }
+    let mut buf = vec![0u8; max_end];
+    for (start, end) in compact {
+        file.seek(SeekFrom::Start(start as u64))?;
+        file.read_exact(&mut buf[start..end])?;
+    }
+    Ok(buf)
+}
+
+fn read_file_range(file: &mut File, off: u64, len: usize) -> Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(off))?;
+    let mut buf = vec![0u8; len];
+    file.read_exact(&mut buf)?;
+    Ok(buf)
 }
 
 pub fn read_exif_bytes(data: &[u8]) -> Result<HashMap<String, String>> {
