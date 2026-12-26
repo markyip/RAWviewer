@@ -1002,6 +1002,7 @@ class UnifiedImageProcessor:
             )
 
             rgb_image: Optional[np.ndarray] = None
+            cam_mul_for_scale = None
             if skip_key not in _LIBRAW_UNSUPPORTED_PATHS:
                 try:
                     import rawpy
@@ -1015,10 +1016,12 @@ class UnifiedImageProcessor:
                         try_fast_raw_decode,
                     )
 
-                    # Prefer browse half-unpack stash (peek, don't consume) so
-                    # opening Adjust skips a second LibRaw unpack when possible.
+                    # Prefer browse unpack stash (peek, don't consume) so
+                    # opening Adjust skips a second unpack when possible.
+                    # Reconstruct stays on the highlight rebuild; the clip/blend
+                    # replica still rejects highlight mode 5.
+                    stashed = self._peek_unpacked_raw(file_path)
                     if half_size:
-                        stashed = self._peek_unpacked_raw(file_path)
                         if (
                             stashed is not None
                             and params_supported_half(edit_params, return_linear=True)
@@ -1027,7 +1030,12 @@ class UnifiedImageProcessor:
                                 rgb_image = decode_half_from_unpacked(
                                     stashed, return_linear=True
                                 )
-                            except Exception:
+                            except Exception as exc:
+                                logging.getLogger(__name__).warning(
+                                    "Half-size stash decode failed for %s: %s",
+                                    os.path.basename(file_path),
+                                    exc,
+                                )
                                 rgb_image = None
                     else:
                         # Full-res export / use_full_resolution bases: reuse
@@ -1039,9 +1047,19 @@ class UnifiedImageProcessor:
                         )
 
                         rgb_image = finish_linear_edit_base_from_unpacked(
-                            self._peek_unpacked_raw(file_path),
+                            stashed,
                             edit_params,
                         )
+
+                    if rgb_image is None and stashed is not None:
+                        from raw_highlights import postprocess_from_unpacked
+
+                        decoded = {}
+                        rgb_image = postprocess_from_unpacked(
+                            stashed, edit_params, file_path, decoded
+                        )
+                        if rgb_image is not None:
+                            cam_mul_for_scale = decoded.get("white_balance")
 
                     if rgb_image is None:
                         rgb_image = try_fast_raw_decode(
@@ -1051,7 +1069,6 @@ class UnifiedImageProcessor:
                             return_linear=True,
                         )
 
-                    cam_mul_for_scale = None
                     if rgb_image is None:
                         from raw_highlights import postprocess
                         from rawpy_gil import warm_file_head
@@ -1092,9 +1109,19 @@ class UnifiedImageProcessor:
                                     raw_hdr = rawpy_imread_warm(file_path)
                                 with raw_hdr as _rh:
                                     mul = list(_rh.camera_whitebalance or [])
-                            except Exception:
+                            except Exception as exc:
+                                logging.getLogger(__name__).warning(
+                                    "Could not read white balance for %s: %s",
+                                    os.path.basename(file_path),
+                                    exc,
+                                )
                                 mul = None
-                    except Exception:
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning(
+                            "White balance lookup failed for %s: %s",
+                            os.path.basename(file_path),
+                            exc,
+                        )
                         mul = cam_mul_for_scale
                     if rgb_image is not None and rgb_image.dtype == np.uint16:
                         measured = None
@@ -1109,7 +1136,12 @@ class UnifiedImageProcessor:
                                     measured = measure_reconstruct_browse_gain(
                                         file_path, edit_params, rgb_image
                                     )
-                                except Exception:
+                                except Exception as exc:
+                                    logging.getLogger(__name__).warning(
+                                        "Reconstruct browse gain failed for %s: %s",
+                                        os.path.basename(file_path),
+                                        exc,
+                                    )
                                     measured = None
                         rgb_image = linearize_reconstruct_edit_base(
                             rgb_image, mul, gain=measured

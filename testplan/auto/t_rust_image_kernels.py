@@ -115,17 +115,18 @@ for t in threads:
 check("six callers at once stay correct", not bad)
 
 # ------------------------------------------------------------ encode cache
-# Once the final buffer was evicted, the next one could land at the same
-# address; an edit missing the sampled pixels then showed the old picture.
+# The same display buffer can be rewritten in place. The three formerly
+# sampled pixels stay put; only a generation bump keeps the preview honest.
 base = np.full((900, 1350, 3), 0.2, np.float32) + rng.random((900, 1350, 1), dtype=np.float32) * 0.05
 stage, display = P.process_linear_edit_buffer_staged, P._apply_display_stage_staged
 step = [0]
+held = base.copy()
 
 
-def moving_patch(_img, _merged, _cache):
-    out = base.copy()
-    out[100 + step[0] * 20: 120 + step[0] * 20, 100:300] = 0.9
-    return out
+def moving_patch(_img, _merged, cache):
+    held[100 + step[0] * 20: 120 + step[0] * 20, 100:300] = 0.9
+    cache.display_generation = int(getattr(cache, "display_generation", 0)) + 1
+    return held
 
 
 P.process_linear_edit_buffer_staged = lambda b, *_a, **_k: b

@@ -56,7 +56,8 @@ def discard_photos(photo_paths: Sequence[str]) -> List[Tuple[str, str]]:
 
     Returns every move as (from, to), photos first, for ``restore_photos``.
     All files, sidecars included, get the same free name, so nothing there is
-    replaced and a pair stays a pair. If one photo cannot move, none does.
+    replaced and a pair stays a pair. If a photo or a sidecar cannot move,
+    everything already moved goes back and the error is raised.
     """
     from custom_models import _sidecar_dest_name
 
@@ -82,19 +83,20 @@ def discard_photos(photo_paths: Sequence[str]) -> List[Tuple[str, str]]:
         n += 1
     done: List[Tuple[Path, Path]] = []
     try:
-        for src, dst in photo_moves:
+        for src, dst in photo_moves + side_moves:
             os.rename(src, dst)
             done.append((src, dst))
     except OSError:
         for src, dst in reversed(done):
-            os.rename(dst, src)
+            try:
+                os.rename(dst, src)
+            except OSError as rollback_exc:
+                logger.error(
+                    "Could not put %s back after a failed Discard: %s",
+                    dst,
+                    rollback_exc,
+                )
         raise
-    for src, dst in side_moves:
-        try:
-            os.rename(src, dst)
-            done.append((src, dst))
-        except OSError as exc:
-            logger.warning("Sidecar %s stayed behind: %s", src, exc)
     return [(str(a), str(b)) for a, b in done]
 
 

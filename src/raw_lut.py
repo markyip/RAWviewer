@@ -17,11 +17,14 @@ display-linear (pre-encode) apply for scene-referred / identity cubes.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
 from dataclasses import dataclass
 from typing import Callable, Optional
+
+logger = logging.getLogger(__name__)
 
 import numpy as np
 
@@ -384,8 +387,8 @@ def apply_cube_lut(img: np.ndarray, lut: CubeLUT, amount: float = 100.0) -> np.n
         rust_out = rust_apply_cube_lut_f32(img, lut.data, lut.domain_min, lut.domain_max, a)
         if rust_out is not None:
             return rust_out
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Rust LUT failed; using the NumPy path: %s", exc)
     rgb = np.clip(img.astype(np.float32, copy=False), 0.0, 1.0)
     # Map into LUT domain.
     span = np.maximum(lut.domain_max - lut.domain_min, 1e-6)
